@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/web-build-schema-recovery"
+  at: "2026-10-13T10:32:18Z"
+  kind: reread
+  status: pass
+  method: "Read web staging and Docker build inputs, worker entrypoint and schema gate, and scoped release and worker error passages. Packaging omissions reproduced separately; schema restart and polling refusal tests passed. Full deployment and remaining note sections not reverified."
+  details: "Document shared web build fixtures, deployment-chain blocking, and bounded schema-fault interpreter restart."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/web-build-schema-recovery"
+  at: "2026-10-13T10:32:18Z"
+  kind: reread
+  status: pass
+  method: "Read web staging and Docker build inputs, worker entrypoint and schema gate, and scoped release and worker error passages. Packaging omissions reproduced separately; schema restart and polling refusal tests passed. Full deployment and remaining note sections not reverified."
+  details: "Document shared web build fixtures, deployment-chain blocking, and bounded schema-fault interpreter restart."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/web-build-schema-recovery"
+  at: "2026-10-13T10:32:18Z"
+  kind: reread
+  status: pass
+  method: "Read web staging and Docker build inputs, worker entrypoint and schema gate, and scoped release and worker error passages. Packaging omissions reproduced separately; schema restart and polling refusal tests passed. Full deployment and remaining note sections not reverified."
+  details: "Document shared web build fixtures, deployment-chain blocking, and bounded schema-fault interpreter restart."

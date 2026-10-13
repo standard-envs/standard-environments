@@ -179,11 +179,12 @@ def _stage_runner_code(context: Path) -> None:
 
 
 def _stage_web(context: Path) -> None:
-    """The Next app, plus .nvmrc and the checksum row the node stage installs."""
+    """The Next app, its shared JSON inputs, and the pinned Node installer."""
     _archive(
         context,
         "web",
         "packages/ge-core/src/ge_core/sensitive-key-policy.json",
+        "packages/plugins/run-analysis/tests/fixtures",
         ".nvmrc",
         "images/web/fetch_node.py",
         "images/web/node-releases.json",

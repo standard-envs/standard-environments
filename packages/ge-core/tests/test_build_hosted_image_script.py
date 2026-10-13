@@ -521,6 +521,28 @@ def test_the_web_context_carries_the_node_release_files(tmp_path: Path) -> None:
         assert (tmp_path / path).is_file(), path
 
 
+def test_the_web_build_can_resolve_shared_analysis_fixtures(tmp_path: Path) -> None:
+    """Both the archived context and build stage retain the shared test inputs."""
+    mod = _load()
+    mod._stage_web(tmp_path)
+    fixtures = Path("packages/plugins/run-analysis/tests/fixtures")
+    for name in (
+        "judge_metrics.json",
+        "execution_outcomes.json",
+        "paired_metrics.json",
+        "frozen_configuration.json",
+    ):
+        assert (tmp_path / fixtures / name).read_bytes() == (
+            REPO / fixtures / name
+        ).read_bytes()
+    dockerfile = (WEB_IMAGE / "Dockerfile").read_text()
+    build = dockerfile.split("FROM ${BASE} AS build", 1)[1].split("\nFROM ${BASE}", 1)[
+        0
+    ]
+    assert f"COPY {fixtures}/ /repo/{fixtures}/" in build
+    assert build.index(f"COPY {fixtures}/") < build.index("RUN pnpm build")
+
+
 def _node_tarball(tmp_path: Path, version: str) -> Path:
     """A release-shaped tarball: one top folder holding bin/node."""
     import tarfile

@@ -12,7 +12,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import signal
+import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -52,7 +55,13 @@ from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
 from ge_worker.schedules import ensure_schedules
-from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
+from ge_worker.schema_gate import (
+    DatabaseSchemaMismatch,
+    DatabaseSchemaUnreadable,
+    WorkerFailFast,
+    WorkerRestartRequired,
+    assert_database_schema_current,
+)
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.verifier_parity import assert_verifier_parity
@@ -172,6 +181,7 @@ async def run() -> None:
         if lease is not None:
             await lease.release()
         locks.release()
+        await dispose_engine()
         raise
 
     stop = asyncio.Event()
@@ -180,6 +190,7 @@ async def run() -> None:
         loop.add_signal_handler(sig, stop.set)
 
     logger.info("worker starting queues=%s kinds=%s", queues, settings.kinds)
+    os.environ.pop("GE_WORKER_SCHEMA_RESTART_ATTEMPT", None)
     try:
         async with contextlib.AsyncExitStack() as stack:
             for worker in workers:
@@ -317,11 +328,34 @@ async def warm_runner_code(runners: Mapping[str, object]) -> None:
 
 
 def main() -> None:
+    """Reload after schema faults; leave unrelated fatal errors to the operator."""
     try:
         asyncio.run(run())
+    except (
+        DatabaseSchemaMismatch,
+        DatabaseSchemaUnreadable,
+        WorkerRestartRequired,
+    ) as exc:
+        _restart_after_schema_fault(exc)
     except WorkerFailFast as exc:
         logger.critical("worker refused to poll: %s", exc)
         raise SystemExit(1) from None
+
+
+def _restart_after_schema_fault(exc: WorkerFailFast) -> None:
+    """Carry bounded backoff across exec so a checkout update reloads every retry."""
+    try:
+        attempt = max(0, int(os.environ.get("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")))
+    except ValueError:
+        attempt = 0
+    delay = min(30, 5 * 2 ** min(attempt, 3))
+    logger.error("worker refused to poll: %s; restarting in %ss", exc, delay)
+    try:
+        time.sleep(delay)
+    except KeyboardInterrupt:
+        return
+    os.environ["GE_WORKER_SCHEMA_RESTART_ATTEMPT"] = str(min(attempt + 1, 3))
+    os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
 
 
 if __name__ == "__main__":

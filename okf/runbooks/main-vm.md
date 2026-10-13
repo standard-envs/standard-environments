@@ -224,6 +224,15 @@ that release's `x64` and `arm64` checksums; `test_build_hosted_image_script` fai
 all three agree. The runtime stage copies only the `node` binary and creates the `node`
 user as uid 1000, which compose's `user:` and `ge-web-egress` key on.
 
+The web build type-checks test files. Its committed archive and Docker build stage
+both include `packages/plugins/run-analysis/tests/fixtures/`, shared with the web
+observability tests, and `packages/ge-core/src/ge_core/sensitive-key-policy.json`.
+An import outside `web/` must be present in both `_stage_web` and the Dockerfile;
+checkout-level tests alone do not prove that the image builds. Validate with
+`scripts/build_hosted_image.py web --no-push` from the committed change.
+Image-build failure prevents the following migration and deployment, so a local
+checkout can be ahead of the shared database even while production remains aligned.
+
 The control-plane image carries `okf/research/gateway-smokes.json` in its working
 directory `/app`, where the API's registry finds it: without it no harness counts as
 gateway-proven and the roster shows most harnesses unavailable. Editing that ledger on

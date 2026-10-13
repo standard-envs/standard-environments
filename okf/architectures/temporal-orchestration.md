@@ -400,7 +400,8 @@ housekeeping Schedule no row names, so a sweep the settings turn off stops.
 The activity boundary raises `ApplicationError` with a scrubbed message and the
 exception's type and no cause chain, so provider text with a credential never
 reaches history; a `StaleRun` is non-retryable. A `WorkerFailFast` inside an
-activity stops the worker process so a restart reloads schema state. Payloads
+activity drains the worker. Schema faults restart its interpreter with bounded
+backoff; other fatal faults exit 1. No queue is polled with a mismatched schema. Payloads
 carry identities and non-secret facts only. A recorded history
 (`tests/data/job_workflow_history.json`) is replayed on every test run.
 

@@ -16,6 +16,7 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN corepack enable && pnpm install --frozen-lockfile
 COPY web ./
 COPY packages/ge-core/src/ge_core/sensitive-key-policy.json /repo/packages/ge-core/src/ge_core/
+COPY packages/plugins/run-analysis/tests/fixtures/ /repo/packages/plugins/run-analysis/tests/fixtures/
 ENV GE_IDENTITY__BACKEND=oidc GE_WEB_STANDALONE=1 NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 
