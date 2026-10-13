@@ -149,9 +149,21 @@ async def _refuse_pinned_reports(session: AsyncSession, benchmark_id: UUID) -> N
             )
         )
     )
+    followups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            Analysis.previous_analysis_id.in_(sources),
+            Analysis.analysis_id.not_in(sources),
+        )
+    )
     if comparisons:
         raise CustomBenchmarkConflict(
             f"saved analysis comparisons ({comparisons}) prevent benchmark deletion"
+        )
+    if followups:
+        raise CustomBenchmarkConflict(
+            f"saved analysis follow-ups ({followups}) prevent benchmark deletion"
         )
 
 
@@ -239,7 +251,7 @@ async def delete_benchmark(
     # have gone public or seen new activity since the check above.
     try:
         benchmark, _ = await _deletable(session, principal, benchmark_id)
-    except CustomBenchmarkNotFound:
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
         await session.rollback()
         remaining = len(await _open_jobs(session, benchmark_id))
         # A row another confirm deleted meanwhile is gone, not kept.

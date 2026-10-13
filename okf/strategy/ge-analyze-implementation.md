@@ -377,3 +377,13 @@ input path, byte limit and SHA-256 environment variable. The executor applies th
 declaration without run-analysis-specific names. Browser grouping uses ordinary Map
 operations, so the dashboard does not require Map.groupBy support. Trusted-finalization
 and comparison-launch tests live in focused modules with shared setup reused.
+
+Indexed configurations preserve the available trial identity fields, including verifier
+environment mode, with trial values taking precedence over job and target metadata.
+The group runner setting is not substituted for an unavailable Harbor environment type.
+Paired dashboard changes require one explicit configuration from each mixed run.
+Recommendation admission requires a suggestions list, matching the plugin reader.
+Follow-up references survive source deletion: benchmark and task deletion refuse
+references from analyses outside their actual cascade set before purging runs and
+recheck before final deletion. A deferred foreign key permits complete internal
+chains to be removed atomically while retaining every surviving predecessor link.

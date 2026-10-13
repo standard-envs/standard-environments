@@ -142,8 +142,18 @@ async def _blockers(
             )
         )
     )
+    followups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            Analysis.previous_analysis_id.in_(sources),
+            Analysis.analysis_id.not_in(sources),
+        )
+    )
     if comparisons:
         held.append(f"saved analysis comparisons ({comparisons})")
+    if followups:
+        held.append(f"saved analysis follow-ups ({followups})")
     return sorted(set(held))
 
 

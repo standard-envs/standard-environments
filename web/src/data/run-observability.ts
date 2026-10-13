@@ -33,7 +33,11 @@ function measured(value: number | null, source: string) {
   return { value, source, covered: value == null ? 0 : 1, eligible: 1 };
 }
 
-const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() });
+// Group environment names the runner, not the retained Harbor environment type.
+// Indexed configuration leaves environment unavailable until result evidence supplies it.
+const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
+const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
+const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() }).extend(configurationSchema.shape);
 const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional() });
 
 /** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
@@ -56,11 +60,13 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const row = slots[0];
     const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));
     const target = slots.length === 1 ? group.targets[row.targetOrdinal] : undefined;
+    const promoted = { agent_version: target?.harnessVersion, judge: target?.judge, reasoning_effort: target?.reasoningEffort, model_provider: target?.modelProvider };
+    const jobConfiguration = Object.fromEntries(configurationFields.flatMap((key) => job[key] != null ? [[key, job[key]]] : []));
     const base: ExecutionMetrics = {
       execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: null,
       draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
-      configuration: { agent_version: target?.harnessVersion, environment: group.environment, judge: target?.judge, reasoning_effort: target?.reasoningEffort },
+      configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
     if (!job.trial_ids.length) return job.status === "failed" ? [base] : [];
@@ -73,10 +79,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;
       const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), trial.criterion_results.filter((c) => c.dimension === "recall").map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
       return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
-        harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name ?? trial.resolved_model_name,
-        configuration: { ...base.configuration, reasoning_effort: target?.reasoningEffort ?? trial.reasoning_effort, agent_version: target?.harnessVersion ?? trial.agent_version,
-          model_provider: trial.model_provider, resolved_model_name: trial.resolved_model_name,
-          reported_agent_version: trial.reported_agent_version, judge: target?.judge ?? trial.judge },
+        harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name,
+        configuration: { ...base.configuration, ...Object.fromEntries(configurationFields.flatMap((key) => trial[key] != null ? [[key, trial[key]]] : [])) },
         started_at: trial.started_at, finished_at: trial.finished_at,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
         criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score })),

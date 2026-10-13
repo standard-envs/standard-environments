@@ -2356,7 +2356,8 @@ their existing behavior when this option is absent.
 The serialized snapshot also has a 32 MiB cap, including JSON escaping. Admission
 and staging use the same bounded UTF-8 JSON encoder off the event loop; ready
 sources that exceed the encoded limit are refused before queueing. Queued sources
-are rechecked once their reports are available.
+are checked every 30 seconds for at most 24 hours; expiry fails the comparison
+with an instruction to retry once its source finishes.
 
 A public round report keeps `SUMMARY.md`, `recommendations.json`, existing
 `results.csv`/`ledger.tsv` and Markdown under `sections/` readable to signed-in viewers. Enriched execution artifacts (`run.json`, `metrics.json`
@@ -2471,3 +2472,13 @@ behavior observations: kind, finding, observed/inferred basis and evidence locat
 The checker validates their shape and relative raw/facts paths; CSV and metrics
 exports retain them. Older reports without the field remain readable. Metrics are
 calculated from recorded facts, not numbers estimated by the analyst.
+
+Analysis predecessor retention uses schema head `b73f9c14d208`, after `a62d8e90f713`.
+The predecessor foreign key is deferred NO ACTION: deletion cannot clear a surviving
+follow-up’s requested recommendation source, but can remove a whole chain together.
+Benchmark and sole-task-group deletion preflights and final checks name surviving
+follow-up references before removing source analyses. Recommendation launch admission
+requires a suggestions list, as the staged plugin reader does.
+
+If a saved-report reference appears after benchmark run purging, final deletion keeps
+the benchmark and returns the completed run deletions with outcome `kept`.

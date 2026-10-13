@@ -1299,3 +1299,140 @@ async def test_a_saved_comparison_is_named_before_deleting_its_source_task(
     )
     assert response.status_code == 409, response.text
     assert "saved analysis comparisons" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("stage", ["preview", "confirm", "final"])
+async def test_followup_in_surviving_group_blocks_source_task_deletion(
+    client, session, users, monkeypatch, stage
+) -> None:
+    """Same-benchmark membership does not put surviving groups in the deletion set."""
+    task = await _imported_task(session)
+    other = await _imported_task(session)
+    source_group = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupTask)
+        .where(RunGroupTask.task_id == task.task_id)
+    )
+    survivor = await session.scalar(
+        sa.select(RunGroup)
+        .join(RunGroupTask)
+        .where(RunGroupTask.task_id == other.task_id)
+    )
+    survivor.custom_benchmark_id = source_group.custom_benchmark_id
+    source = Analysis(
+        target_kind="run_group",
+        group_id=source_group.group_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    job = await _run(session, task)
+    await session.commit()
+    token = None
+    if stage != "preview":
+        preview = await client.post(
+            f"/tasks/{task.task_id}/delete/preview", headers=as_user(OWNER)
+        )
+        assert preview.status_code == 200, preview.text
+        token = preview.json()["preview_token"]
+    followup = Analysis(
+        target_kind="run_group",
+        group_id=survivor.group_id,
+        previous_analysis_id=source.analysis_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    if stage == "final":
+
+        async def add_followup(current, *args, **kwargs):
+            """Introduce a committed pin before the final locked admission."""
+            current.add(followup)
+            await current.commit()
+            return {"deleted_job_ids": [], "failed_job_ids": []}
+
+        monkeypatch.setattr(task_deletion, "delete_owned_runs", add_followup)
+    else:
+        session.add(followup)
+        await session.commit()
+    response = await client.post(
+        f"/tasks/{task.task_id}/delete/preview"
+        if stage == "preview"
+        else f"/tasks/{task.task_id}/delete",
+        json={} if stage == "preview" else {"preview_token": token},
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 409, response.text
+    assert "saved analysis follow-ups" in response.json()["detail"]
+    assert await session.get(Task, task.task_id) is not None
+    assert (
+        await session.scalar(
+            sa.select(Analysis.previous_analysis_id).where(
+                Analysis.analysis_id == followup.analysis_id
+            )
+        )
+        == source.analysis_id
+    )
+    assert (
+        await session.scalar(
+            sa.select(JobSubmission.purged_at).where(JobSubmission.job_id == job.job_id)
+        )
+        is None
+    )
+
+
+async def test_task_deletion_allows_followups_between_deleted_sole_groups(
+    client, session, users
+) -> None:
+    """Deleting all sole-task groups removes their complete predecessor chain."""
+    task = await _imported_task(session)
+    other = await _imported_task(session)
+    group_ids = list(
+        await session.scalars(
+            sa.select(RunGroupTask.group_id).where(
+                RunGroupTask.task_id.in_([task.task_id, other.task_id])
+            )
+        )
+    )
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.task_id == other.task_id)
+        .values(
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=task.archive_digest,
+        )
+    )
+    source = Analysis(
+        target_kind="run_group",
+        group_id=group_ids[0],
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    await session.flush()
+    followup = Analysis(
+        target_kind="run_group",
+        group_id=group_ids[1],
+        previous_analysis_id=source.analysis_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(followup)
+    await session.commit()
+    task_id, source_id, followup_id = (
+        task.task_id,
+        source.analysis_id,
+        followup.analysis_id,
+    )
+    response = await client.post(
+        f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
+    )
+    assert response.status_code == 200, response.text
+    session.expire_all()
+    assert await session.get(Task, task_id) is None
+    assert await session.get(Analysis, source_id) is None
+    assert await session.get(Analysis, followup_id) is None

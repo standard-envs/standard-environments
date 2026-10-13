@@ -238,7 +238,20 @@ async def test_comparison_refuses_unverified_or_pre_metrics_sources(
     assert "GE Analyze" in response.json()["detail"]["message"]
 
 
-@pytest.mark.parametrize("content", [None, "[]", "null", "not json", "[[]]"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "[]",
+        "null",
+        "not json",
+        "[[]]",
+        "{}",
+        '{"suggestions":null}',
+        '{"suggestions":{}}',
+        '{"suggestions":"bad"}',
+    ],
+)
 async def test_previous_recommendations_refused_before_queue(
     client, session, users, api_app, content
 ) -> None:

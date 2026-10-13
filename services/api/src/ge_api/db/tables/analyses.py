@@ -85,7 +85,13 @@ class Analysis(Base):
         sa.Uuid, sa.ForeignKey("analyses.analysis_id", ondelete="RESTRICT")
     )
     previous_analysis_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("analyses.analysis_id", ondelete="SET NULL")
+        sa.Uuid,
+        sa.ForeignKey(
+            "analyses.analysis_id",
+            ondelete="NO ACTION",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
     )
     manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
     file_count: Mapped[int | None] = mapped_column(sa.Integer)

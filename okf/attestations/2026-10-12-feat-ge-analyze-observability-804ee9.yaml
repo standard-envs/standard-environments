@@ -404,3 +404,31 @@
   status: pass
   method: "Read the two cited chronology passages against current dashboard and comparison behavior; removed update/review narration while retaining implementation and evidence statements. Other note sections were not re-read."
   details: "Use current-state wording in the prototype foundation and comparison implementation paragraphs; no behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:41:03Z"
+  kind: reread
+  status: pass
+  method: "Read indexed configuration projection, paired configuration selection, recommendation admission and predecessor migration/deletion guards against the changed paragraphs. Serial focused validation: 30 launch tests, 76 migration/deletion tests, 35 dashboard/projection tests; Python AST types checked. Other note sections were not re-read."
+  details: "Preserve verifier configuration identity, avoid cross-configuration paired deltas, refuse malformed suggestion lists, and retain surviving predecessor references while allowing atomic internal-chain deletion."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:41:03Z"
+  kind: reread
+  status: pass
+  method: "Read indexed configuration projection, paired configuration selection, recommendation admission and predecessor migration/deletion guards against the changed paragraphs. Serial focused validation: 30 launch tests, 76 migration/deletion tests, 35 dashboard/projection tests; Python AST types checked. Other note sections were not re-read."
+  details: "Preserve verifier configuration identity, avoid cross-configuration paired deltas, refuse malformed suggestion lists, and retain surviving predecessor references while allowing atomic internal-chain deletion."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:45:56Z"
+  kind: reread
+  status: pass
+  method: "Read PluginRunWorkflow source deadline and polling constants against both lifecycle descriptions; read final benchmark conflict handling and focused real-purge tests against kept-outcome documentation. Other sections were not re-read."
+  details: "Document existing 24-hour source expiry and preserve completed purge results when a new saved-report reference prevents final benchmark deletion."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:45:56Z"
+  kind: reread
+  status: pass
+  method: "Read PluginRunWorkflow source deadline and polling constants against both lifecycle descriptions; read final benchmark conflict handling and focused real-purge tests against kept-outcome documentation. Other sections were not re-read."
+  details: "Document existing 24-hour source expiry and preserve completed purge results when a new saved-report reference prevents final benchmark deletion."

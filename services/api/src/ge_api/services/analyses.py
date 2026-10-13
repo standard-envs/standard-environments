@@ -613,8 +613,10 @@ async def read_recommendations(
         raise AnalysisRefused(
             "previous analysis has no readable recommendations"
         ) from exc
-    if not isinstance(value, dict):
-        raise AnalysisRefused("previous analysis recommendations must be an object")
+    if not isinstance(value, dict) or not isinstance(value.get("suggestions"), list):
+        raise AnalysisRefused(
+            "previous analysis recommendations must contain a suggestions list"
+        )
     return value
 
 

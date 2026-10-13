@@ -220,7 +220,8 @@ running dispatcher histories replay) starts one per queued analysis its own depl
 every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). A
 comparison target waits on source analyses during staging, before creating a credential
 secret or starting Cloud Run. Pending sources are checked after a 30-second workflow
-timer; a failed or cancelled source fails the comparison with a retry explanation.
+timer for at most 24 hours; expiry fails with an instruction to retry once the
+source finishes. A failed or cancelled source fails the comparison with a retry explanation.
 Cancelling the comparison leaves its source analyses running. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`

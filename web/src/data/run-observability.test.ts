@@ -169,3 +169,28 @@ it.each(outcomeCases)("shares the extractor outcome: $name", async (example) => 
   const report = await fetchRunObservability("group", new AbortController().signal);
   expect(report.executions[0].outcome).toBe(example.outcome);
 });
+
+it("preserves retained configuration fields with trial-over-job-over-target precedence", async () => {
+  const judge = { backend: "rewardkit", model: "retained-judge", effort: "high" };
+  const retained = { agent_name: "recorded-agent", agent_version: "trial-version", reported_agent_version: "reported-version",
+    model_provider: "retained-provider", resolved_model_name: "revision", judge, reasoning_effort: "high",
+    verifier_environment_mode: "isolated", task_digest: "sha256:task" };
+  vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "alias", harnessVersion: "target-version", reasoningEffort: "low", judge: { ...judge, model: "target-judge" } }], environment: "gcpbatch" } as never);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+    trial_ids: [TRIAL], status: "succeeded", agent_version: "job-version", reasoning_effort: "medium",
+  } : { trial_id: TRIAL, task_id: TASK, model_name: "alias", exception_type: null, started_at: null, finished_at: null, cost_usd: null, ...retained }), { status: 200 })));
+  const execution = (await fetchRunObservability("group", new AbortController().signal)).executions[0];
+  expect(execution.configuration).toEqual(retained);
+  expect(execution.configuration).not.toHaveProperty("environment");
+  expect(configurationKey(execution)).not.toBe(configurationKey({ ...execution, configuration: { ...retained, verifier_environment_mode: "same" } }));
+});
+
+it("omits unavailable configuration values and falls back to job then target fields", async () => {
+  vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "alias", harnessVersion: "target-version", reasoningEffort: "low" }], environment: "gcpbatch" } as never);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+    trial_ids: [TRIAL], status: "succeeded", agent_version: "job-version", reasoning_effort: null,
+  } : { trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "alias", agent_version: null, reasoning_effort: null,
+    exception_type: null, started_at: null, finished_at: null, cost_usd: null }), { status: 200 })));
+  const execution = (await fetchRunObservability("group", new AbortController().signal)).executions[0];
+  expect(execution.configuration).toEqual({ agent_name: "codex", agent_version: "job-version", reasoning_effort: "low" });
+});

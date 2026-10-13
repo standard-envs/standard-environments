@@ -148,3 +148,22 @@ it.each([
   const rates = screen.getByRole("img", { name: "weighted_recall across selected runs" });
   expect([...rates.querySelectorAll('text[x="35"]')].map((tick) => tick.textContent)).toEqual(["0%", "50%", "100%"]);
 });
+
+it("requires configuration choices before calculating mixed-model paired improvements", async () => {
+  const baseRows = [{ ...row("a", 0), model: "model-a" }, { ...row("b", 1), model: "model-b" }];
+  const candidateRows = [{ ...row("c", 0.75), model: "model-a" }, { ...row("d", 0.25), model: "model-b" }];
+  const runs: ObservedRun[] = [baseRows, candidateRows].map((executions, i) => ({ id: i ? "candidate" : "baseline", label: "Mixed models", date: `2026-10-${11 + i}T12:00:00Z`, report: { schema: 1, extractor_version: 1, scope: "test", executions } }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.getByText("Choose a configuration from each run to calculate paired changes.", { selector: "p" })).toBeInTheDocument();
+  expect(screen.queryByText(/mean paired change/, { selector: "p" })).not.toBeInTheDocument();
+  const baseChoice = screen.getByRole("combobox", { name: "Baseline configuration for candidate" });
+  const candidateChoice = screen.getByRole("combobox", { name: "Candidate configuration for candidate" });
+  await user.selectOptions(baseChoice, JSON.stringify({ harness: "codex", model: "model-a" }));
+  await user.selectOptions(candidateChoice, JSON.stringify({ harness: "codex", model: "model-a" }));
+  expect(screen.getByText(/1 shared scored tasks · 1 improved · 0 regressed · mean paired change 0.75/, { selector: "p" })).toBeInTheDocument();
+  await user.selectOptions(baseChoice, JSON.stringify({ harness: "codex", model: "model-b" }));
+  await user.selectOptions(candidateChoice, JSON.stringify({ harness: "codex", model: "model-b" }));
+  expect(screen.getByText(/1 shared scored tasks · 0 improved · 1 regressed · mean paired change -0.75/, { selector: "p" })).toBeInTheDocument();
+});
