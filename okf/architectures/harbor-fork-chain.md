@@ -27,6 +27,7 @@ verified:
   status: pass
 stale_after: "2027-03-30"
 related:
+  - "okf/runbooks/harbor-update.md"
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/research/wheel-104d81c8-evidence/README.md"
   - "okf/runbooks/beast-wheel-validation.md"
@@ -49,8 +50,8 @@ metadata, refuses a branch or tag, and refuses entries that name two commits.
 The images never resolve the private fork. The fork is private, and a build
 that resolved it would need a GitHub credential. Instead, `stage_harbor_wheels`
 in `scripts/build_batch_runner_image.py` clones the fork on the build host,
-checks that `HEAD` is the pinned commit, builds both wheels, and moves them
-into the stage directory. It then writes `harbor-wheels.json` beside them with
+checks that `HEAD` is the pinned commit, builds both wheels with
+`build_harbor_wheels`, and moves them into the stage directory. It then writes `harbor-wheels.json` beside them with
 `write_wheel_manifest`:
 
 ```json
@@ -103,6 +104,10 @@ callers compare that with the pin:
   `vcs_info` when that interpreter has no ge-core.
 
 ## Changing the pin
+
+A new upstream Harbor release reaches the fork through
+[Harbor update](../runbooks/harbor-update.md), whose `mise run harbor:pin` does
+step 1 below.
 
 To change the pin:
 

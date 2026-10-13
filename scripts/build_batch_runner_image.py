@@ -205,31 +205,37 @@ def stage_harbor_wheels(pin: HarborPin, out_dir: Path) -> None:
         head = _git("-C", str(checkout), "rev-parse", "HEAD").strip().lower()
         if head != pin.commit:
             raise PinMismatch(f"{pin.url} resolved to {head}, not {pin.commit}")
-        backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
-        build_options = (
-            ["--offline", "--no-index", "--find-links", backend_wheels]
-            if backend_wheels
-            else []
-        )
-        for source in (checkout, checkout / "packages" / "rewardkit"):
-            subprocess.run(
-                [
-                    "uv",
-                    "build",
-                    *build_options,
-                    "--quiet",
-                    "--wheel",
-                    "--out-dir",
-                    str(built),
-                ],
-                cwd=source,
-                check=True,
-            )
         staged = [
             Path(shutil.move(wheel, out_dir / wheel.name))
-            for wheel in sorted(built.glob("*.whl"))
+            for wheel in build_harbor_wheels(checkout, built)
         ]
         write_wheel_manifest(pin, staged, out_dir)
+
+
+def build_harbor_wheels(checkout: Path, out_dir: Path) -> list[Path]:
+    """Build the `harbor` and `harbor-rewardkit` wheels from a fork checkout into
+    `out_dir`, offline when a managed build names its backend wheelhouse."""
+    backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
+    build_options = (
+        ["--offline", "--no-index", "--find-links", backend_wheels]
+        if backend_wheels
+        else []
+    )
+    for source in (checkout, checkout / "packages" / "rewardkit"):
+        subprocess.run(
+            [
+                "uv",
+                "build",
+                *build_options,
+                "--quiet",
+                "--wheel",
+                "--out-dir",
+                str(out_dir),
+            ],
+            cwd=source,
+            check=True,
+        )
+    return sorted(out_dir.glob("*.whl"))
 
 
 def stage(

@@ -1,0 +1,520 @@
+"""`scripts/harbor_update.py` against real git repositories: a fake upstream with
+two release tags, a fork carrying a patch stack, and a working clone of the fork."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+SCRIPT = SCRIPTS / "harbor_update.py"
+#: Two entries in the shape upstream Harbor's CHANGELOG.md writes them.
+CHANGELOG_BASE = "# Changelog\n\n## Read only Legacy archive\n\nOld entries.\n"
+CHANGELOG_NEXT = (
+    "# Changelog\n\n"
+    "## Unreleased\n\n"
+    "- **Breaking (separate verifiers):** Verifier-specific images now take "
+    "precedence over inherited agent images.\n\n"
+    "## Unreleased — RewardKit pass-style aggregations require full marks\n\n"
+    "**Breaking.** `all-pass`, `any-pass`, and `required-pass` count a score as\n"
+    "passing only when it is at least `1.0`.\n\n"
+    "## Unreleased — Qwen Code subagent trajectories included in trials\n\n"
+    "Subagent trajectories are saved.\n\n"
+    "## Read only Legacy archive\n\nOld entries.\n"
+)
+
+
+def _load():
+    """Import the script as a module, with `scripts/` importable for its sibling."""
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    spec = importlib.util.spec_from_file_location("harbor_update", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run git in `repo` and return its trimmed stdout."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _init(repo: Path, *, bare: bool = False) -> Path:
+    """Create a repository whose commits need no global identity or signing key."""
+    repo.mkdir(parents=True)
+    subprocess.run(
+        ["git", "init", "--quiet", "-b", "main", *(["--bare"] if bare else []), "."],
+        cwd=repo,
+        check=True,
+    )
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    _git(repo, "config", "commit.gpgsign", "false")
+    return repo
+
+
+def _commit(repo: Path, message: str, **files: str) -> str:
+    """Write `files` (underscores in a name become dots), commit, return the sha."""
+    for name, text in files.items():
+        (repo / name.replace("__", ".")).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "--quiet", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _patch(subject: str, slug: str) -> str:
+    """A patch commit message carrying the three trailers the stack requires."""
+    return (
+        f"{subject}\n\nPatch: {slug}\nWhy: we need {slug}\n"
+        f"Proof: tests/test_{slug}.py\n"
+    )
+
+
+@dataclass(frozen=True)
+class World:
+    """The three repositories a run touches, plus the tag commits upstream holds."""
+
+    upstream: Path
+    origin: Path
+    clone: Path
+    v100: str
+    v110: str
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    """Upstream at v1.0.0 and v1.1.0; the fork's `patched/v1.0.0` holds four commits
+    in three patches: one clean, one that conflicts, one upstream later absorbed."""
+    upstream = _init(tmp_path / "upstream")
+    v100 = _commit(
+        upstream,
+        "base",
+        a__txt="one\ntwo\nthree\n",
+        b__txt="b\n",
+        CHANGELOG__md=CHANGELOG_BASE,
+    )
+    _git(upstream, "tag", "v1.0.0")
+    v110 = _commit(
+        upstream,
+        "upstream moves",
+        a__txt="one\nTWO upstream\nthree\n",
+        b__txt="b\nabsorbed\n",
+        CHANGELOG__md=CHANGELOG_NEXT,
+    )
+    _git(upstream, "tag", "v1.1.0")
+
+    origin = _init(tmp_path / "origin.git", bare=True)
+    clone = _init(tmp_path / "harbor-patches")
+    _git(clone, "remote", "add", "origin", str(origin))
+    _git(clone, "fetch", "--quiet", str(upstream), "tag", "v1.0.0")
+    _git(clone, "switch", "--quiet", "-c", "patched/v1.0.0", "v1.0.0")
+    _commit(clone, _patch("add c", "alpha"), c__txt="c\n")
+    _commit(clone, _patch("patch a", "beta"), a__txt="one\ntwo patched\nthree\n")
+    _commit(clone, _patch("extend b", "gamma"), b__txt="b\nabsorbed\n")
+    _commit(clone, _patch("more c", "alpha"), c__txt="c\nmore\n")
+    _git(clone, "push", "--quiet", "origin", "patched/v1.0.0", "v1.0.0")
+    _git(clone, "switch", "--quiet", "--detach")
+    return World(upstream, origin, clone, v100, v110)
+
+
+def _begin(mod, world: World, **target: str):
+    """Start a run in the fixture clone against the fixture fork and upstream."""
+    return mod.begin(
+        world.clone,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        **target,
+    )
+
+
+def _worktree(mod, world: World) -> Path:
+    """The sync worktree the run in progress is replaying into."""
+    return Path(mod.load_state(world.clone)["worktree"])
+
+
+def test_the_stack_is_read_as_patches_in_first_appearance_order(world: World) -> None:
+    """Commits sharing a slug are one patch, described by its first commit."""
+    mod = _load()
+
+    stack = mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+    assert [(p.slug, len(p.commits)) for p in stack] == [
+        ("alpha", 2),
+        ("beta", 1),
+        ("gamma", 1),
+    ]
+    assert stack[1].why == "we need beta"
+    assert stack[1].proof == "tests/test_beta.py"
+
+
+def test_a_commit_without_trailers_is_refused_by_name(world: World) -> None:
+    """Rule 4: a stack with an undescribed commit cannot be replayed."""
+    mod = _load()
+    _git(world.clone, "switch", "--quiet", "patched/v1.0.0")
+    _commit(world.clone, "drive-by edit", d__txt="d\n")
+
+    with pytest.raises(mod.UpdateError, match="drive-by edit"):
+        mod.read_stack(world.clone, "v1.0.0", "patched/v1.0.0")
+
+
+def test_the_upstream_remote_cannot_be_pushed_to(world: World) -> None:
+    """Rule 1: nothing reaches upstream Harbor from a fork checkout."""
+    mod = _load()
+
+    mod.ensure_upstream(world.clone, str(world.upstream))
+
+    assert _git(world.clone, "remote", "get-url", "--push", "upstream") == "DISABLED"
+    assert _git(world.clone, "remote", "get-url", "upstream") == str(world.upstream)
+
+
+def test_status_names_a_release_the_fork_has_not_reached(world: World) -> None:
+    """The newest upstream tag is compared with the newest patched branch and pin."""
+    mod = _load()
+
+    report = mod.status(
+        world.clone,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        pin_commit="0" * 40,
+    )
+
+    assert report["upstream_tag"] == "v1.1.0"
+    assert report["patched"] == "v1.0.0"
+    assert report["up_to_date"] is False
+    assert report["pin_current"] is False
+
+
+def test_a_run_targets_the_newest_release_and_stops_at_the_first_conflict(
+    world: World,
+) -> None:
+    """The clean patch lands folded into one commit; the conflict report carries
+    what is needed to re-patch."""
+    mod = _load()
+    state = _begin(mod, world)
+    assert state["name"] == "v1.1.0"
+    assert state["target"] == world.v110
+
+    with pytest.raises(mod.Conflict) as stopped:
+        mod.advance(world.clone)
+
+    report = str(stopped.value)
+    for expected in (
+        "beta",
+        "we need beta",
+        "tests/test_beta.py",
+        "a.txt",
+        "upstream moves",
+    ):
+        assert expected in report
+    worktree = _worktree(mod, world)
+    assert _git(worktree, "log", "--format=%s", "v1.1.0..HEAD") == "add c"
+    assert (worktree / "c.txt").read_text() == "c\nmore\n"
+
+
+def test_continue_keeps_the_repatched_commit_and_drops_what_upstream_absorbed(
+    world: World,
+) -> None:
+    """A resolved conflict is recorded as rewritten; an empty replay is dropped."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    worktree = _worktree(mod, world)
+    (worktree / "a.txt").write_text("one\nTWO upstream patched\nthree\n")
+    _git(worktree, "add", "a.txt")
+
+    mod.resume(world.clone)
+
+    state = mod.load_state(world.clone)
+    assert state["kept"] == ["alpha"]
+    assert state["rewritten"] == ["beta"]
+    assert state["dropped"] == [{"slug": "gamma", "reason": mod.ABSORBED}]
+    stack = mod.read_stack(worktree, "v1.1.0", "HEAD")
+    assert [(p.slug, len(p.commits)) for p in stack] == [("alpha", 1), ("beta", 1)]
+    changed = _git(worktree, "diff", "--name-only", "v1.1.0", "HEAD").split()
+    assert changed == ["a.txt", "c.txt"]
+
+
+def test_continue_refuses_a_conflict_that_was_abandoned_without_a_commit(
+    world: World,
+) -> None:
+    """An aborted cherry-pick must not pass for a re-patch and lose the patch."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    _git(_worktree(mod, world), "cherry-pick", "--abort")
+
+    with pytest.raises(mod.UpdateError, match="beta"):
+        mod.resume(world.clone)
+
+    assert mod.load_state(world.clone)["queue"][0]["done"] == 0
+
+
+def test_a_folded_patch_keeps_the_message_it_was_repatched_under(
+    world: World,
+) -> None:
+    """Folding uses the first commit as it now stands, so an amended reason survives."""
+    mod = _load()
+    _git(world.clone, "switch", "--quiet", "patched/v1.0.0")
+    _commit(world.clone, _patch("patch a again", "beta"), e__txt="e\n")
+    _git(world.clone, "push", "--quiet", "origin", "patched/v1.0.0")
+    _git(world.clone, "switch", "--quiet", "--detach")
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    worktree = _worktree(mod, world)
+    (worktree / "a.txt").write_text("one\nTWO upstream patched\nthree\n")
+    _git(worktree, "add", "a.txt")
+    amended = _patch("patch a for 1.1", "beta").replace("we need beta", "new reason")
+    _git(worktree, "-c", "core.editor=true", "cherry-pick", "--continue")
+    _git(worktree, "commit", "--quiet", "--amend", "-m", amended)
+
+    mod.resume(world.clone)
+
+    beta = mod.read_stack(worktree, "v1.1.0", "HEAD")[1]
+    assert (beta.slug, beta.why, len(beta.commits)) == ("beta", "new reason", 1)
+    assert (worktree / "e.txt").read_text() == "e\n"
+
+
+def test_drop_removes_the_conflicting_patch_with_its_reason(world: World) -> None:
+    """A patch upstream now covers leaves the stack and its reason is kept."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+
+    state = mod.load_state(world.clone)
+    assert state["kept"] == ["alpha"]
+    assert state["dropped"] == [
+        {"slug": "beta", "reason": "upstream #1 covers it"},
+        {"slug": "gamma", "reason": mod.ABSORBED},
+    ]
+    worktree = _worktree(mod, world)
+    assert (worktree / "a.txt").read_text() == "one\nTWO upstream\nthree\n"
+    assert [p.slug for p in mod.read_stack(worktree, "v1.1.0", "HEAD")] == ["alpha"]
+
+
+def test_finish_gates_then_pushes_the_tag_the_base_and_the_stack(world: World) -> None:
+    """The fork receives the tag, `patched/<tag>` at the tag, and the sync branch a
+    pull request compares against it."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    tip = _git(_worktree(mod, world), "rev-parse", "HEAD")
+    calls: list[tuple[str, object]] = []
+
+    mod.finish(
+        world.clone,
+        push=True,
+        gate=lambda worktree, base: calls.append(("gate", base)),
+        open_pr=lambda **pr: calls.append(("pr", pr)),
+    )
+
+    assert _git(world.origin, "rev-parse", "refs/tags/v1.1.0^{commit}") == world.v110
+    assert _git(world.origin, "rev-parse", "refs/heads/patched/v1.1.0") == world.v110
+    assert _git(world.origin, "rev-parse", "refs/heads/sync/v1.1.0") == tip
+    assert calls[0] == ("gate", world.v110)
+    name, pr = calls[1]
+    assert name == "pr"
+    assert (pr["base"], pr["head"]) == ("patched/v1.1.0", "sync/v1.1.0")
+    assert "upstream #1 covers it" in pr["body"]
+    assert "we need alpha" in pr["body"]
+    assert mod.load_state(world.clone) is None
+
+
+def test_a_rehearsal_pushes_nothing_and_abort_removes_what_it_made(
+    world: World,
+) -> None:
+    """`--no-push` leaves the fork untouched and the run abortable."""
+    mod = _load()
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "rehearsal")
+    worktree = _worktree(mod, world)
+
+    mod.finish(world.clone, push=False, gate=lambda worktree, base: None, open_pr=None)
+
+    heads = _git(world.origin, "for-each-ref", "--format=%(refname)").split()
+    assert heads == ["refs/heads/patched/v1.0.0", "refs/tags/v1.0.0"]
+    assert mod.load_state(world.clone)["phase"] == "unpushed"
+
+    mod.abort(world.clone)
+
+    assert mod.load_state(world.clone) is None
+    assert not worktree.exists()
+    assert _git(world.clone, "branch", "--list", "sync/*", "patched/v1.1.0") == ""
+
+
+def test_a_first_run_has_no_stack_to_replay_and_still_requires_trailers(
+    tmp_path: Path,
+) -> None:
+    """With no patched branch yet, the stack is built by hand and checked the same."""
+    mod = _load()
+    upstream = _init(tmp_path / "upstream")
+    _commit(upstream, "base", a__txt="one\n")
+    _git(upstream, "tag", "v1.0.0")
+    origin = _init(tmp_path / "origin.git", bare=True)
+    clone = _init(tmp_path / "harbor-patches")
+    _git(clone, "remote", "add", "origin", str(origin))
+
+    state = mod.begin(clone, fork_url=str(origin), upstream_url=str(upstream))
+    mod.advance(clone)
+    assert state["queue"] == []
+    worktree = Path(state["worktree"])
+    _commit(worktree, "hand-built patch", c__txt="c\n")
+
+    with pytest.raises(mod.UpdateError, match="hand-built patch"):
+        mod.finish(clone, push=False, gate=lambda worktree, base: None, open_pr=None)
+
+    _git(worktree, "commit", "--quiet", "--amend", "-m", _patch("add c", "alpha"))
+    mod.finish(clone, push=False, gate=lambda worktree, base: None, open_pr=None)
+    assert mod.load_state(clone)["kept"] == ["alpha"]
+
+
+def test_breaking_changes_are_read_from_the_changelog_between_two_bases(
+    world: World,
+) -> None:
+    """Each added breaking entry is returned under the heading it was added to."""
+    mod = _load()
+    mod.ensure_upstream(world.clone, str(world.upstream))
+
+    found = mod.breaking_changes(world.clone, "v1.0.0", "v1.1.0")
+
+    assert len(found) == 2
+    assert found[0].startswith("Unreleased: - **Breaking (separate verifiers):**")
+    assert found[1].startswith(
+        "Unreleased — RewardKit pass-style aggregations require full marks: "
+        "**Breaking.**"
+    )
+
+
+#: The three pin lines, as `ge-core` and `ge-criteria` declare them.
+_URL = "https://github.com/davidbzyk/harbor-patches"
+_OLD = "056edc7f837e420b7525a5f09a84868f486b5fb2"
+_NEW = "1" * 40
+_CORE = (
+    "dependencies = [\n"
+    f'    "harbor[dspy] @ git+{_URL}@{_OLD}",\n'
+    f'    "harbor-rewardkit @ git+{_URL}@{_OLD}#subdirectory=packages/rewardkit",\n'
+    '    "pydantic==2.11.7",\n'
+    "]\n"
+)
+_CRITERIA = (
+    "dependencies = [\n"
+    f'    "harbor-rewardkit @ git+{_URL}@{_OLD}#subdirectory=packages/rewardkit",\n'
+    "]\n"
+)
+
+
+def _ge_root(tmp_path: Path, *, criteria: str = _CRITERIA) -> Path:
+    """A GE checkout reduced to the two files that declare the pin."""
+    for package, text in (("ge-core", _CORE), ("ge-criteria", criteria)):
+        target = tmp_path / "packages" / package
+        target.mkdir(parents=True)
+        (target / "pyproject.toml").write_text(text)
+    return tmp_path
+
+
+def test_the_pin_moves_on_all_three_lines_and_nowhere_else(tmp_path: Path) -> None:
+    """Both distributions keep naming one commit after a move."""
+    mod = _load()
+    root = _ge_root(tmp_path)
+
+    mod.rewrite_pin(root, url=_URL, old=_OLD, new=_NEW)
+
+    core = (root / "packages/ge-core/pyproject.toml").read_text()
+    criteria = (root / "packages/ge-criteria/pyproject.toml").read_text()
+    assert core == _CORE.replace(_OLD, _NEW)
+    assert criteria == _CRITERIA.replace(_OLD, _NEW)
+
+
+def test_a_manifest_on_a_third_commit_stops_the_move_before_any_file_changes(
+    tmp_path: Path,
+) -> None:
+    """A half-moved pin is what `harbor_pin()` refuses, so none is written."""
+    mod = _load()
+    root = _ge_root(tmp_path, criteria=_CRITERIA.replace(_OLD, "2" * 40))
+
+    with pytest.raises(mod.UpdateError, match="ge-criteria"):
+        mod.rewrite_pin(root, url=_URL, old=_OLD, new=_NEW)
+
+    assert (root / "packages/ge-core/pyproject.toml").read_text() == _CORE
+
+
+def _merged_release(mod, world: World) -> None:
+    """Run the fixture update to the end and merge its stack as the fork would."""
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    mod.finish(world.clone, push=True, gate=lambda worktree, base: None, open_pr=None)
+    _git(world.clone, "push", "--quiet", "origin", "sync/v1.1.0:patched/v1.1.0")
+
+
+def _datasets_checkout(world: World, tmp_path: Path) -> Path:
+    """An editable checkout that names the fork `priv`, sitting on the old release."""
+    checkout = _init(tmp_path / "datasets")
+    _git(checkout, "remote", "add", "priv", str(world.origin))
+    _git(checkout, "fetch", "--quiet", "priv")
+    _git(checkout, "switch", "--quiet", "-c", "patched/v1.0.0", "priv/patched/v1.0.0")
+    return checkout
+
+
+def test_checkout_moves_an_editable_checkout_to_the_newest_patched_branch(
+    world: World, tmp_path: Path
+) -> None:
+    """The fork is found by URL, whatever the checkout calls its remote."""
+    mod = _load()
+    checkout = _datasets_checkout(world, tmp_path)
+    _merged_release(mod, world)
+    synced: list[Path] = []
+
+    branch = mod.checkout(checkout, fork_url=str(world.origin), sync=synced.append)
+
+    assert branch == "patched/v1.1.0"
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.1.0"
+    assert (checkout / "b.txt").read_text() == "b\nabsorbed\n"
+    assert synced == [checkout]
+
+
+def test_checkout_refuses_a_checkout_with_uncommitted_tracked_changes(
+    world: World, tmp_path: Path
+) -> None:
+    """Someone's work in progress is reported, never switched away from."""
+    mod = _load()
+    checkout = _datasets_checkout(world, tmp_path)
+    _merged_release(mod, world)
+    (checkout / "a.txt").write_text("in progress\n")
+    (checkout / "NOTES.md").write_text("untracked notes\n")
+
+    with pytest.raises(mod.UpdateError, match=r"a\.txt"):
+        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.0.0"
+
+
+def test_state_survives_between_invocations_in_the_git_directory(world: World) -> None:
+    """`--continue` runs in a new process, so the run is recorded on disk."""
+    mod = _load()
+    _begin(mod, world)
+
+    recorded = json.loads((world.clone / ".git" / "ge-harbor-update.json").read_text())
+
+    assert recorded["name"] == "v1.1.0"
+    assert [item["slug"] for item in recorded["queue"]] == ["alpha", "beta", "gamma"]

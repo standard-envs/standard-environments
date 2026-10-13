@@ -1,0 +1,14 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-update-command"
+  at: "2026-10-13T15:53:13Z"
+  kind: reread
+  status: pass
+  method: "Read Wheels and Changing the pin in harbor-fork-chain.md against scripts/build_batch_runner_image.py (stage_harbor_wheels now calls build_harbor_wheels) and scripts/harbor_update.py (_pin, rewrite_pin); the note's other sections were not re-read. Wrote harbor-update.md from scripts/harbor_update.py and mise.toml, with its 17 tests passing and one real status run against the fork."
+  details: "The fork chain note names build_harbor_wheels and points at the new Harbor update runbook; the pin itself does not move."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-update-command"
+  at: "2026-10-13T15:53:13Z"
+  kind: reread
+  status: pass
+  method: "Read Wheels and Changing the pin in harbor-fork-chain.md against scripts/build_batch_runner_image.py (stage_harbor_wheels now calls build_harbor_wheels) and scripts/harbor_update.py (_pin, rewrite_pin); the note's other sections were not re-read. Wrote harbor-update.md from scripts/harbor_update.py and mise.toml, with its 17 tests passing and one real status run against the fork."
+  details: "The fork chain note names build_harbor_wheels and points at the new Harbor update runbook; the pin itself does not move."

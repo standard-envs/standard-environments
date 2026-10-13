@@ -1,0 +1,132 @@
+---
+type: runbook
+title: "Runbook: Harbor Update"
+description: "Move the Harbor fork onto a new upstream release with scripts/harbor_update.py, re-patch what conflicts, and move this repo's pin to the result."
+resource: "scripts/harbor_update.py"
+tags:
+  - runbook
+  - harbor
+  - fork
+  - pin
+  - upstream
+timestamp: "2026-10-13T19:00:00Z"
+status: stable
+sources:
+  - "scripts/harbor_update.py"
+  - "scripts/build_batch_runner_image.py"
+  - "mise.toml"
+related:
+  - "okf/architectures/harbor-fork-chain.md"
+  - "okf/runbooks/beast-wheel-validation.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Runbook: Harbor Update
+
+Use this when upstream Harbor publishes a release. Nothing is ever pushed to
+upstream: the fork's `upstream` remote has its push URL set to `DISABLED`.
+
+## How the fork is laid out
+
+For each upstream release the fork holds the upstream tag and one branch,
+`patched/<tag>`: that tag plus our patches, one commit per patch. Old branches
+are never deleted or force-pushed, so every commit this repo has pinned stays
+reachable. A fix between releases is one pull request into the current
+`patched/<tag>`.
+
+The patch commits are the only record of what we changed and why. Each one ends
+with three trailers, and the tool refuses a stack that has a commit without them:
+
+```
+antigravity-cli: deny web tools by default
+
+Patch: agy-deny-web
+Why: a task that forbids web access must not be graded on a run that browsed
+Proof: tests/unit/agents/installed/test_antigravity_cli.py
+```
+
+A later fix to the same patch reuses its `Patch:` slug. The next update folds
+commits that share a slug into one, under the first commit's message.
+
+## Commands
+
+All four run from this repo and work in a fork checkout, `~/Projects/harbor-patches`
+unless `--fork <dir>` comes before the subcommand.
+
+| Task | What it does |
+|---|---|
+| `mise run harbor:status` | Prints the newest upstream tag, the fork's newest `patched/*` and our pin. Exits 3 when either is behind. |
+| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets an upstream commit instead; `--no-push` rehearses. |
+| `mise run harbor:update --continue` | Resumes after a conflict has been re-patched and staged. |
+| `mise run harbor:update --drop <slug> --reason "..."` | Leaves a patch out of the new stack, recording why. |
+| `mise run harbor:update --abort` | Removes the worktree and the two local branches of a run that has not been pushed. |
+| `mise run harbor:pin [<commit>]` | Moves this checkout's pin to a fork commit, by default the newest `patched/*` tip, and runs `uv lock`. |
+| `mise run harbor:checkout <path>` | Moves an editable Harbor checkout to the newest `patched/*` and runs `uv sync`. |
+
+## What an update does
+
+1. Adds the `upstream` remote if the checkout lacks it, and fetches its tags.
+2. Creates `patched/<tag>` at the upstream tag and a worktree on `sync/<tag>`
+   beside the checkout, in `harbor-patches-worktrees/`.
+3. Replays the previous stack with `git cherry-pick`, patch by patch. A patch
+   whose every commit replays empty is dropped as already in upstream.
+4. Runs the fork gate in the worktree: `uv sync`, the unit suites under
+   `tests/unit` and `packages/rewardkit/tests`, ruff on the Python files the
+   stack changes, and both wheels built by `build_harbor_wheels`, the function
+   the image builders use.
+5. Pushes the tag, `patched/<tag>` and `sync/<tag>` to the fork and opens a
+   pull request from `sync/<tag>` into `patched/<tag>`. Its diff is exactly our
+   patch set and its body lists each patch as kept, rewritten or dropped.
+
+Merge that pull request by rebase, not squash, so one commit per patch
+survives. Then set the fork's default branch to `patched/<tag>`.
+
+The command records the run in the fork checkout's git directory as
+`ge-harbor-update.json`, which is how `--continue` finds it in a new process.
+
+## When a patch conflicts
+
+The command stops with exit code 2 and prints the patch's slug, its `Why` and
+`Proof`, the conflicted files, and the upstream commits that touched those
+files since the previous base. Then either:
+
+- re-patch in the worktree against the new upstream logic, `git add` the
+  result, and run `mise run harbor:update --continue`; or
+- run `mise run harbor:update --drop <slug> --reason "upstream #NNNN covers it"`
+  when upstream's own change does the job.
+
+A re-patched commit keeps its original message. If the reason or the proof
+changed, amend the message before continuing.
+
+## Moving this repo's pin
+
+After the fork pull request merges, in a worktree of this repo:
+
+```bash
+mise run harbor:pin
+```
+
+It rewrites every `pyproject.toml` line that pins the fork at the old commit,
+runs `uv lock`, and prints the breaking entries upstream's `CHANGELOG.md` gained
+between the two bases. Put those entries in the pull request's "Rules this sets
+for users" box. The rest is "Changing the pin" in the
+[Harbor fork chain](../architectures/harbor-fork-chain.md): the images rebuild
+their wheels from the new pin, and no image is published by hand.
+
+## Moving an editable checkout
+
+```bash
+mise run harbor:checkout /mnt/HDD14TB/datasets/harbor
+```
+
+The command finds the fork by URL, so it does not matter what the checkout
+calls the remote. It refuses a checkout with uncommitted changes to tracked
+files and leaves it where it is.
+
+## The first stack
+
+With no `patched/*` branch on the fork there is nothing to replay. The command
+creates the branch and the worktree and stops. Build the stack there by hand;
+`--continue` then checks the trailers, runs the gate and pushes.
