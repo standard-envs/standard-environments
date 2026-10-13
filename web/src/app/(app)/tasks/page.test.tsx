@@ -713,7 +713,10 @@ describe("TasksPage", () => {
   });
 
   it("deletes a task version from its row's menu, naming what goes first", async () => {
-    mockTaskLists(() => taskPage(0, "Mine"));
+    let deleted = false;
+    mockTaskLists(() =>
+      deleted ? { ...taskPage(0, "Mine"), items: [], total: 0 } : taskPage(0, "Mine"),
+    );
     vi.spyOn(customBenchmarksApi, "previewTaskDeletion").mockResolvedValue({
       name: "page-zero",
       version: 1,
@@ -723,7 +726,9 @@ describe("TasksPage", () => {
       runGroupCount: 0,
       previewToken: "task-token",
     });
-    const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockResolvedValue(undefined);
+    const remove = vi.spyOn(customBenchmarksApi, "deleteTask").mockImplementation(async () => {
+      deleted = true;
+    });
     const user = userEvent.setup();
 
     renderPage();
@@ -733,6 +738,10 @@ describe("TasksPage", () => {
     await user.click(screen.getByRole("button", { name: "Delete task" }));
 
     expect(remove).toHaveBeenCalledWith(expect.any(String), "task-token");
+    // Review (PR 890): the deleted row leaves the list once it is read again.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Actions for .*page-zero/ })).toBeNull(),
+    );
   });
 
   it("keeps a partial delete's note and a link back once the archived card leaves the list", async () => {
