@@ -19,3 +19,17 @@
   status: pass
   method: "Read web staging and Docker build inputs, worker entrypoint and schema gate, and scoped release and worker error passages. Packaging omissions reproduced separately; schema restart and polling refusal tests passed. Full deployment and remaining note sections not reverified."
   details: "Document shared web build fixtures, deployment-chain blocking, and bounded schema-fault interpreter restart."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/web-build-schema-recovery"
+  at: "2026-10-13T10:40:10Z"
+  kind: reread
+  status: pass
+  method: "Validated schema refusal, bounded exec restart and interrupt handling in focused tests; extracted the actual restart helper into the pinned Python base as PID 1, reproduced dropped SIGTERM before the fix and confirmed clean exit after it. Remaining note sections not reverified."
+  details: "Explicit SIGTERM handler makes the documented container backoff interruptible; tests restore their environment."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/web-build-schema-recovery"
+  at: "2026-10-13T10:40:10Z"
+  kind: reread
+  status: pass
+  method: "Validated schema refusal, bounded exec restart and interrupt handling in focused tests; extracted the actual restart helper into the pinned Python base as PID 1, reproduced dropped SIGTERM before the fix and confirmed clean exit after it. Remaining note sections not reverified."
+  details: "Explicit SIGTERM handler makes the documented container backoff interruptible; tests restore their environment."

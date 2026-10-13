@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -136,7 +137,7 @@ def test_schema_fault_restarts_the_interpreter_after_backoff(
         """Record process replacement without replacing the test runner."""
         executions.append((executable, argv))
 
-    monkeypatch.delenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", raising=False)
+    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-m", "ge_worker.main"])
     monkeypatch.setattr("time.sleep", sleeps.append)
@@ -162,11 +163,33 @@ def test_schema_backoff_can_be_interrupted_without_restart(monkeypatch) -> None:
         """Deliver the default SIGINT behavior during backoff."""
         raise KeyboardInterrupt
 
-    monkeypatch.delenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", raising=False)
+    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr("time.sleep", interrupt)
     monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
     worker_main.main()
+
+
+def test_sigterm_during_schema_backoff_stops_and_restores_handler(monkeypatch):
+    """PID 1 needs an explicit handler to honor SIGTERM during its wait."""
+    previous = signal.getsignal(signal.SIGTERM)
+
+    async def refuse() -> None:
+        """Keep the worker behind the schema gate."""
+        raise DatabaseSchemaMismatch(("old",))
+
+    def terminate(_delay: float) -> None:
+        """Deliver SIGTERM only once an explicit handler makes it safe here."""
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler), "PID 1 drops the default SIGTERM action"
+        handler(signal.SIGTERM, None)
+
+    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setattr(worker_main, "run", refuse)
+    monkeypatch.setattr("time.sleep", terminate)
+    monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
+    worker_main.main()
+    assert signal.getsignal(signal.SIGTERM) == previous
 
 
 def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(

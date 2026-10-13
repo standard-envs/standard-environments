@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
+from types import FrameType
 from typing import Any
 
 from temporalio.client import Client
@@ -350,12 +351,20 @@ def _restart_after_schema_fault(exc: WorkerFailFast) -> None:
         attempt = 0
     delay = min(30, 5 * 2 ** min(attempt, 3))
     logger.error("worker refused to poll: %s; restarting in %ss", exc, delay)
+    previous = signal.signal(signal.SIGTERM, _interrupt_schema_restart)
     try:
         time.sleep(delay)
     except KeyboardInterrupt:
         return
+    finally:
+        signal.signal(signal.SIGTERM, previous)
     os.environ["GE_WORKER_SCHEMA_RESTART_ATTEMPT"] = str(min(attempt + 1, 3))
     os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+
+
+def _interrupt_schema_restart(_signal: int, _frame: FrameType | None) -> None:
+    """Honor SIGTERM during backoff even when the worker is container PID 1."""
+    raise KeyboardInterrupt
 
 
 if __name__ == "__main__":
