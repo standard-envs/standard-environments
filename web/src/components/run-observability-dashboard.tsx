@@ -129,7 +129,9 @@ function byTask(executions: ExecutionMetrics[]): Group[] {
 function byRunConfiguration(runs: ObservedRun[]): Group[] {
   return runs.flatMap((run, i) => {
     const keys = [...new Set(run.report.executions.map(configurationKey))];
-    return keys.map((key) => ({ label: `${run.id.slice(0, 8)} · ${keys.length > 1 ? pairedConfigurationLabel(key) : run.label.split(" · ")[0]}`,
+    const labels = keys.map((key) => `${run.id.slice(0, 8)} · ${keys.length > 1 ? pairedConfigurationLabel(key) : run.label.split(" · ")[0]}`);
+    // Labels are chart keys: configurations the short label cannot tell apart (judge, lane, …) get an ordinal.
+    return keys.map((key, k) => ({ label: labels.indexOf(labels[k]) === labels.lastIndexOf(labels[k]) ? labels[k] : `${labels[k]} · config ${labels.slice(0, k + 1).filter((l) => l === labels[k]).length}`,
       executions: run.report.executions.filter((e) => configurationKey(e) === key), color: COLORS[i % COLORS.length] }));
   });
 }

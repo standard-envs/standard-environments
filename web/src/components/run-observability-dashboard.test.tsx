@@ -199,6 +199,21 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
+it("gives configurations that differ only in judge distinct Compare labels", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const judged = (id: string, judge: string): ExecutionMetrics => ({ ...row(id, .5), configuration: { judge },
+    metrics: { cost_usd: { value: .1, source: "indexed", covered: 1, eligible: 1 } } });
+  const run: ObservedRun = { id: "judgesrun", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [judged("j1", "claude-haiku-5-5"), judged("j2", "gpt-6-luna")] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="judgesrun" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
+  const labels = cost.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("judgesru"));
+  expect(labels).toHaveLength(2);
+  expect(new Set(labels).size).toBe(2);
+});
+
 it("shows review trends in Compare only when a selected run has an answer key", async () => {
   const plain: ObservedRun = { id: "plainrun", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("p1", .5)] } };
   const { unmount } = render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, { ...plain, id: "plainrun2" }]} baselineId="plainrun" /></QueryClientProvider>);
