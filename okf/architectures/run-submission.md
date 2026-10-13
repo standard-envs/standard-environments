@@ -1424,8 +1424,12 @@ an unspecified effort is labeled `Not recorded`, not a claim of provider behavio
 Session byte limits, the 1,024-file ingestion cap, and malformed events keep already
 observed effort; the
 projection records available evidence without claiming every turn was readable.
-The session-file and byte budgets span all trials; exhaustion preserves each trial’s
-ATIF metrics and explicit effort.
+The session-file, byte, and 4,096-entry traversal budgets span all trials; every
+visited local or manifest session entry consumes traversal allowance, including
+nonmatching files and directories. Exhaustion preserves ATIF metrics and explicit
+effort while leaving incomplete session usage unknown. Local session reads reject
+symlinks and special files without blocking; unreadable step inventories leave
+optional metadata unknown. Oversized JSON integers are malformed session events.
 Ingest streams each trajectory and Codex session once for metrics, effort and agent
 identity; session limits also bound cost and token parsing across the job.
 `retained_agent_metadata` owns these bounded readers; `retained_job_metrics` owns

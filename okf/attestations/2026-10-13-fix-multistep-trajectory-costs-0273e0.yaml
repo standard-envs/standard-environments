@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-metrics"
+  at: "2026-10-13T14:27:02Z"
+  kind: reread
+  status: pass
+  method: "Read retained-reader paragraphs against the semantically ported PR896 entry budget, nonblocking regular-file reads and malformed JSON handling. Four parent baseline regressions failed; six focused port and shared-budget cases pass, with scoped Ruff and mypy. Traversal exhaustion leaves session usage unknown. Other sections not reverified."
