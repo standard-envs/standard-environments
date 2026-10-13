@@ -5,3 +5,10 @@
   status: pass
   method: "Read the owner run deletion passage against routers/owned_run_deletion.py (preview and confirm routes) and the new web/src/components/run-delete.tsx plus completed-runs-table.tsx. The rest of the note was not re-read."
   details: "Adds the per-run \u22ef Delete run menu on every completed-runs table, shown only on the viewer's own runs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-run-row-delete"
+  at: "2026-10-13T17:09:25Z"
+  kind: reread
+  status: pass
+  method: "Review finding (2026-10-13): reread the run-delete paragraph against services/owned_run_deletion.py preview (returns every requested id or raises ValueError -> 409), run-delete.tsx, runs-table.tsx and completed-runs-table.tsx. The rest of the note was not re-read."
+  details: "The menu also sits on /runs, hides on pending or running runs, and shows the server's 409 reason."

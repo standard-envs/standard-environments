@@ -283,15 +283,18 @@ describe("run row menu", () => {
     expect(screen.getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
   });
 
-  it("says so when the server will not delete the run yet", async () => {
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
-      preview_token: "tok", job_ids: [], expires_at: "2099-01-01T00:00:00Z",
-    });
+  it("shows the server's refusal when the run cannot be deleted", async () => {
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockRejectedValue(
+      new skill2env.Skill2EnvRequestError("selected runs are not eligible for deletion", 409),
+    );
+    const remove = vi.spyOn(skill2env, "deleteOwnerRuns");
     const user = userEvent.setup();
     renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
 
     await openDelete(user);
-    expect(screen.getByRole("alert")).toHaveTextContent("This run cannot be deleted yet.");
+    expect(screen.getByRole("alert")).toHaveTextContent("selected runs are not eligible for deletion");
+    expect(screen.queryByRole("button", { name: "Delete run" })).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("reports a run the server failed to delete", async () => {

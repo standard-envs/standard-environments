@@ -6,14 +6,14 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import { rereadAfterDelete } from "@/data/delete-reread";
-import type { Run } from "@/data/runs-client";
+import { ACTIVE_RUN_STATUSES, type Run } from "@/data/runs-client";
 import { deleteOwnerRuns, previewOwnerRunDeletion } from "@/data/skill2env-client";
 import { useIdentity } from "@/lib/identity";
 
 import { errorText } from "./delete-notes";
 
 /** A ⋯ menu on one of the viewer's own finished runs: Delete run…, previewed then
-    confirmed in place; another user's run shows no menu. */
+    confirmed in place; another user's run, or one still pending or running, shows none. */
 export function RunDeleteMenu({ run }: { run: Run }) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
@@ -21,15 +21,14 @@ export function RunDeleteMenu({ run }: { run: Run }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   if (!capabilities.canWrite || run.submittedBy !== identity.userId) return null;
+  if (ACTIVE_RUN_STATUSES.has(run.status)) return null;
 
-  /** Asks the server which of this run's records a delete would take. */
+  /** Asks the server to preview this run's delete; it refuses (409) a run it will not delete. */
   async function start() {
     setBusy(true);
     setError(undefined);
     try {
-      const preview = await previewOwnerRunDeletion([run.jobId]);
-      if (preview.job_ids.includes(run.jobId)) setToken(preview.preview_token);
-      else setError("This run cannot be deleted yet.");
+      setToken((await previewOwnerRunDeletion([run.jobId])).preview_token);
     } catch (failure) {
       setError(errorText(failure, "Delete preview failed"));
     } finally {
