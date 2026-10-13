@@ -341,6 +341,10 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
         return ()
     if not isinstance(judge_table, Mapping) or not isinstance(criterion_tables, list):
         raise ValueError("judge rubric is invalid")
+    # The pinned RewardKit refuses unknown keys at discovery; refuse them here first.
+    from rewardkit.models import JudgeTomlConfig
+
+    JudgeTomlConfig.model_validate(raw)
     judge = judge_table.get("judge", "anthropic/claude-sonnet-4-6")
     model = judge_table.get("model", judge)
     mode = judge_table.get("mode", "batched")
@@ -351,9 +355,7 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     scoring = raw.get("scoring", {})
     if not isinstance(scoring, Mapping):
         raise ValueError("judge rubric is invalid")
-    aggregation = scoring.get("aggregation", "weighted_mean")
-    if aggregation not in _AGGREGATIONS:
-        raise ValueError("judge rubric is invalid")
+    aggregation = _aggregation(scoring.get("aggregation", "weighted_mean"))
     # The dimension is the rubric's folder, as RewardKit names it.
     dimension = _dimension(path, PurePosixPath(path).parent.name)
     projected: list[CriterionProjection] = []

@@ -52,7 +52,7 @@ The `ge-rewardkit` verifier (`packages/ge-criteria/src/ge_criteria/verifier.py`)
 
 ## `reward.json`
 
-A flat object from reward name to a float. Harbor requires every value to be numeric, so a dimension whose judge failed is omitted rather than written as a score.
+A flat object from reward name to a float. Harbor requires every value to be numeric, so a dimension whose judge failed is omitted rather than written as a score. Since Harbor 0.24, `ge-rewardkit` scores dimensions and root `[[reward]]` aggregates with RewardKit 0.2's own layout (`_layout_output_state` in `verifier.py`), so a task with only root-level criteria files is written as `reward`, as plain RewardKit writes it, and a fully scored run matches `rewardkit.run` exactly.
 
 ```json
 { "mean_score": 0.5, "reward": 0.5 }
@@ -60,7 +60,7 @@ A flat object from reward name to a float. Harbor requires every value to be num
 
 ## `reward-details.json`
 
-An object keyed by reward name. A value is one detail object, or a list of them when several discovered rewards share a dimension name (`_output_state`); ingest accepts both (`detail_leaves` in `packages/ge-core/src/ge_core/harbor/reward_details.py`). Each detail object has `status` (`scored` or `errored`), `criteria`, `kind` (`programmatic`, `llm` or `agent`) and `attempts`; a scored one has `score`, an errored one has `error`. A scored judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
+An object keyed by reward name. A value is one detail object, or a list of the files' details when a dimension did not finish (`_layout_output_state`); ingest accepts both (`detail_leaves` in `packages/ge-core/src/ge_core/harbor/reward_details.py`). Each detail object has `status` (`scored` or `errored`), `criteria`, `kind` (`programmatic`, `llm` or `agent`) and `attempts`; a scored one has `score`, an errored one has `error`. A scored judged reward also carries `judge` (`agent`, `model`), `judge_output` and, when present, `usage` and `judge_logs`.
 
 ```json
 {
@@ -122,7 +122,7 @@ A criterion entry may also carry `negate` or `optional`. A grouped reward has `k
 
 ## `reward-errors.json`
 
-An object keyed by dimension name, with `status` (`errored`), `kind` (the judge kind, `aggregate`, `pending` or `verifier`), `error` and `attempts`. It is `{}` when every dimension scored. A reward that depends on an errored dimension is recorded as `aggregate` with zero attempts.
+An object keyed by dimension name, with `status` (`errored`), `kind` (the judge kind, `aggregate`, `pending` or `verifier`), `error` and `attempts`. Each criteria file still runs on its own: one that fails errors its dimension, its `error` names the file, and sibling dimensions are still scored. It is `{}` when every dimension scored. A reward that depends on an errored dimension is recorded as `aggregate` with zero attempts.
 
 ## Ingest
 

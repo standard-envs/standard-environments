@@ -414,15 +414,29 @@ def test_rewardkit_0_2_group_components_keep_their_dimension():
                 "score": 0.75,
                 "aggregation": "weighted-mean",
                 "components": [
-                    {"name": "content", "weight": 1.0, "detail": {"score": 1.0, "kind": "programmatic",
-                     "criteria": [{"name": "file_contains:a.txt", "value": 1.0}]}},
-                    {"name": "files", "weight": 1.0, "detail": {"score": 0.5, "kind": "programmatic",
-                     "criteria": [{"name": "file_exists:missing.txt", "value": 0.0}]}},
+                    {
+                        "name": "content",
+                        "weight": 1.0,
+                        "detail": {
+                            "score": 1.0,
+                            "kind": "programmatic",
+                            "criteria": [{"name": "file_contains:a.txt", "value": 1.0}],
+                        },
+                    },
+                    {
+                        "name": "files",
+                        "weight": 1.0,
+                        "detail": {
+                            "score": 0.5,
+                            "kind": "programmatic",
+                            "criteria": [{"name": "file_exists:missing.txt", "value": 0.0}],
+                        },
+                    },
                 ],
             }
         }
     )
-    assert [(row["dimension"], row["criterion_id"]) for row in found] == [
-        ("quality", "file_contains:a.txt"),
-        ("quality", "file_exists:missing.txt"),
+    assert [(row["dimension"], row["criterion_id"], row["score"]) for row in found] == [
+        ("quality", "file_contains:a.txt", 1.0),
+        ("quality", "file_exists:missing.txt", 0.0),
     ]

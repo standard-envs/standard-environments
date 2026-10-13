@@ -1083,6 +1083,33 @@ def test_a_nested_rubric_roots_reward_toml_sets_the_aggregation() -> None:
     assert projection.aggregation == "all_pass"
 
 
+def test_a_judge_toml_typo_is_refused_like_rewardkit_refuses_it() -> None:
+    """RewardKit 0.2 validates judge TOMLs strictly; an unknown key fails here too."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources([("tests/rubric/recall/judge.toml", rubric)])
+
+
+def test_a_judge_toml_kebab_case_aggregation_is_read() -> None:
+    """A judge TOML's `[scoring]` takes RewardKit 0.2's kebab-case spelling too."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n\n'
+        '[scoring]\naggregation = "all-pass"\n'
+    )
+    projection = project_criteria_sources([("tests/rubric/recall/judge.toml", rubric)])
+
+    assert [item.dimension for item in projection.criteria] == ["recall"]
+
+
 def test_rewardkit_kebab_case_aggregations_are_read() -> None:
     """RewardKit 0.2 spells aggregations in kebab case; snake case still works."""
     from ge_api.services.authoring_criteria import project_criteria_sources

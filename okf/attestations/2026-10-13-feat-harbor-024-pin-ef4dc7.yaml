@@ -166,3 +166,10 @@
   status: pass
   method: "Read the paragraph against ra_metrics.criterion_scores.visit and test_rewardkit_0_2_group_components_keep_their_dimension; the rest of the note not re-read."
   details: "Criterion charts paragraph says criterion_scores walks RewardKit 0.2 group components and keeps the dimension."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:47:15Z"
+  kind: reread
+  status: pass
+  method: "Read the three sections against verifier._layout_output_state and run, and the three real-folder tests in test_judge_hardening.py (scaffold shape, grouped plus [[reward]], broken file)."
+  details: "reward.json, reward-details.json and reward-errors.json sections say ge-rewardkit scores through RewardKit 0.2's layout (root-only tasks write reward), lists one detail per file for an unfinished dimension, and names the failing file in its error."

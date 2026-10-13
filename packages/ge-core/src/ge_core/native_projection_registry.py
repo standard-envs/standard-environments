@@ -90,10 +90,15 @@ _LOG_FILES: dict[str, str] = {
     "antigravity-sdk": "antigravity_sdk.txt",
     "cline-cli": "cline.txt",
     "deerflow": "deerflow.jsonl",
+    "eve": "eve-events.ndjson",
+    "fx": "fx.json",
+    "fx-dev": "fx.json",
     "mcode": "mcode.jsonl",
+    "muse-code": "muse-code.jsonl",
     "nemo-agent": "nemo-agent-output.txt",
     "openhands-sdk": "openhands_sdk.txt",
     "qwen-coder": "qwen-code.txt",
+    "strands": "strands-events.jsonl",
 }
 
 
