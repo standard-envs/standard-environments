@@ -46,7 +46,12 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     rows.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);
-  const jobs = Map.groupBy(rows, (row) => row.jobId);
+  const jobs = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const slots = jobs.get(row.jobId);
+    if (slots) slots.push(row);
+    else jobs.set(row.jobId, [row]);
+  }
   const executions = (await boundedMap([...jobs.values()], async (slots): Promise<ExecutionMetrics[]> => {
     const row = slots[0];
     const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));

@@ -35,6 +35,7 @@ omit_prefixes = ["draft-"]
 # analyzed, every capability group summarized and SUMMARY.md current, or the run fails.
 # -E -s ignore PYTHON* variables and user site-packages; -I would also drop the script's own
 # folder, which holds the modules ra_report.py imports.
+input_integrity = { target = "comparison", path = "comparison.json", max_bytes = 33554432, environment_variable = "GE_COMPARISON_SNAPSHOT_SHA256" }
 prepare_check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_restore.py", "--order", "{order}", "--inputs", "{inputs}", "--out", "{out}"]
 check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}"]
 

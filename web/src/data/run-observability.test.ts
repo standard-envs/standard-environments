@@ -56,26 +56,33 @@ it("keeps cost sources separate and preserves missing turn usage while excluding
 
 
 it("expands a shared job once and retains each trial's own recorded configuration", async () => {
-  const second = "44444444-4444-4444-8444-444444444444";
-  vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "first" }, { harness: "claude", modelName: "second" }], environment: "gcpbatch" } as never);
-  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [0, 1].map((targetOrdinal) => ({ jobId: JOB, taskId: TASK, targetOrdinal })), nextCursor: null } as never);
-  const fetcher = vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
-    trial_ids: [TRIAL, second], status: "succeeded",
-  } : {
-    trial_id: path.endsWith(TRIAL) ? TRIAL : second, task_id: TASK,
-    agent_name: path.endsWith(TRIAL) ? "codex" : "claude", model_name: path.endsWith(TRIAL) ? "first" : "second",
-    agent_version: "recorded-version", reasoning_effort: path.endsWith(TRIAL) ? "low" : "high", exception_type: null, started_at: null, finished_at: null,
-    cost_usd: path.endsWith(TRIAL) ? 2 : 3, n_input_tokens: 100,
-  }), { status: 200 }));
-  vi.stubGlobal("fetch", fetcher);
-  const report = await fetchRunObservability("group", new AbortController().signal);
-  expect(report.executions).toHaveLength(2);
-  expect(report.executions.map((e) => [e.trial_id, e.harness, e.model, e.configuration.agent_version, e.configuration.reasoning_effort])).toEqual([
-    [TRIAL, "codex", "first", "recorded-version", "low"], [second, "claude", "second", "recorded-version", "high"],
-  ]);
-  expect(report.executions.reduce((sum, e) => sum + e.metrics.cost_usd.value!, 0)).toBe(5);
-  expect(report.executions.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0)).toBe(200);
-  expect(fetcher.mock.calls.filter(([path]) => path.includes("/jobs/"))).toHaveLength(1);
+  const groupBy = Object.getOwnPropertyDescriptor(Map, "groupBy");
+  Object.defineProperty(Map, "groupBy", { configurable: true, value: undefined });
+  try {
+    const second = "44444444-4444-4444-8444-444444444444";
+    vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "first" }, { harness: "claude", modelName: "second" }], environment: "gcpbatch" } as never);
+    vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [0, 1].map((targetOrdinal) => ({ jobId: JOB, taskId: TASK, targetOrdinal })), nextCursor: null } as never);
+    const fetcher = vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+      trial_ids: [TRIAL, second], status: "succeeded",
+    } : {
+      trial_id: path.endsWith(TRIAL) ? TRIAL : second, task_id: TASK,
+      agent_name: path.endsWith(TRIAL) ? "codex" : "claude", model_name: path.endsWith(TRIAL) ? "first" : "second",
+      agent_version: "recorded-version", reasoning_effort: path.endsWith(TRIAL) ? "low" : "high", exception_type: null, started_at: null, finished_at: null,
+      cost_usd: path.endsWith(TRIAL) ? 2 : 3, n_input_tokens: 100,
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetcher);
+    const report = await fetchRunObservability("group", new AbortController().signal);
+    expect(report.executions).toHaveLength(2);
+    expect(report.executions.map((e) => [e.trial_id, e.harness, e.model, e.configuration.agent_version, e.configuration.reasoning_effort])).toEqual([
+      [TRIAL, "codex", "first", "recorded-version", "low"], [second, "claude", "second", "recorded-version", "high"],
+    ]);
+    expect(report.executions.reduce((sum, e) => sum + e.metrics.cost_usd.value!, 0)).toBe(5);
+    expect(report.executions.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0)).toBe(200);
+    expect(fetcher.mock.calls.filter(([path]) => path.includes("/jobs/"))).toHaveLength(1);
+  } finally {
+    if (groupBy) Object.defineProperty(Map, "groupBy", groupBy);
+    else Reflect.deleteProperty(Map, "groupBy");
+  }
 });
 
 

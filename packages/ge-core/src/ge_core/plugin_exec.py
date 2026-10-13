@@ -56,7 +56,6 @@ _KEY_FILE = ".plugin-api-key"
 #: What one report may hold; filing applies the same caps, so nothing past them uploads.
 MAX_REPORT_FILES = 5_000
 MAX_REPORT_BYTES = 64 * 1024 * 1024
-MAX_COMPARISON_SNAPSHOT_BYTES = 32 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
 REPORT_FILE_LIMITS = {"metrics.json": 16 * 1024 * 1024}
 #: Exports the key file as the row's env name, then runs the CLI.
@@ -602,13 +601,17 @@ def execution_timeout(found: Plugin) -> int:
     return found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC
 
 
-def comparison_snapshot_digest(path: Path) -> str:
-    """Capture staged comparison identity before any analyst can alter its HOME."""
+def staged_input_digest(path: Path, max_bytes: int) -> str:
+    """Capture a declared staged input's bounded identity before the analyst starts."""
+    digest = hashlib.sha256()
+    remaining = max_bytes
     with path.open("rb") as source:
-        raw = source.read(MAX_COMPARISON_SNAPSHOT_BYTES + 1)
-    if len(raw) > MAX_COMPARISON_SNAPSHOT_BYTES:
-        raise ValueError("comparison snapshot exceeds 32 MiB")
-    return hashlib.sha256(raw).hexdigest()
+        while chunk := source.read(min(1024 * 1024, remaining + 1)):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("declared integrity input exceeds its byte limit")
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def copy_check_report(
@@ -650,14 +653,14 @@ async def final_check(
     launcher: Path,
     logs: Path,
     material: Sequence[str] = (),
-    comparison_sha256: str | None = None,
+    input_digest: str | None = None,
     preparation_fields: dict[str, str] | None = None,
 ) -> str | None:
     """Why the plugin's own check refuses the report, or None when it passes or there
     is none; run sandboxed without egress, from a fresh copy of the skill."""
     if not found.report.check:
         return (
-            "comparison snapshot requires a final check" if comparison_sha256 else None
+            "declared input integrity requires a final check" if input_digest else None
         )
     # The agent could edit the skill it ran; the check runs this image's untouched copy
     # of the skill, without the staged inputs, which may be gigabytes.
@@ -691,8 +694,8 @@ async def final_check(
             return "the plugin's trusted preparation refused the report"
 
     argv = [part.format(**fields) for part in found.report.check]
-    if comparison_sha256 is not None:
-        env = {**env, "GE_COMPARISON_SNAPSHOT_SHA256": comparison_sha256}
+    if input_digest is not None and found.report.input_integrity is not None:
+        env = {**env, found.report.input_integrity.environment_variable: input_digest}
     said = logs / "check.txt"
     with said.open("wb") as output:
         process = await asyncio.create_subprocess_exec(
@@ -788,11 +791,13 @@ async def run_plugin(
     try:
         skills = home / row.run.skills_dir
         await storage.materialise_dir(skill[0], skills)
-        comparison_sha256 = (
-            comparison_snapshot_digest(
-                skills / skill[1] / found.inputs.folder / "comparison.json"
+        integrity = found.report.input_integrity
+        input_digest = (
+            staged_input_digest(
+                skills / skill[1] / found.inputs.folder / integrity.path,
+                integrity.max_bytes,
             )
-            if order.target == "comparison"
+            if integrity is not None and order.target == integrity.target
             else None
         )
         out = home / found.report.folder
@@ -907,7 +912,7 @@ async def run_plugin(
                     launcher=launcher,
                     logs=logs,
                     material=material,
-                    comparison_sha256=comparison_sha256,
+                    input_digest=input_digest,
                     preparation_fields=preparation_fields,
                 )
                 if failed is not None:

@@ -369,3 +369,31 @@
   status: pass
   method: "Inspected ordinary CSV_COLUMNS/csv_text and write_ledger: existing result/classification/state fields do not contain new cost/cache/configuration metadata. Re-ran legacy public-round read and privacy tests; other note sections not re-read."
   details: "Preserved existing public CSV and ledger access; enriched run.json/metrics and raw/facts remain restricted."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:53:39Z"
+  kind: reread
+  status: pass
+  method: "Read the integrity handoff and observability paragraphs against InputIntegritySpec, run_plugin/final_check and both browser grouping loops; verified the two focused test modules reuse existing setup. Other note sections were not re-read."
+  details: "Declare bounded input digest handoff in plugin metadata, remove Map.groupBy browser dependency, and separate trusted-finalization and comparison-launch tests."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:53:39Z"
+  kind: reread
+  status: pass
+  method: "Read the integrity handoff and observability paragraphs against InputIntegritySpec, run_plugin/final_check and both browser grouping loops; verified the two focused test modules reuse existing setup. Other note sections were not re-read."
+  details: "Declare bounded input digest handoff in plugin metadata, remove Map.groupBy browser dependency, and separate trusted-finalization and comparison-launch tests."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:58:33Z"
+  kind: reread
+  status: pass
+  method: "Read ra_restore and ra_plan regeneration paths, the real-runner facts citation regression, and Scatter/Trend/Bars signed range code against the changed note paragraphs. Other note sections were not re-read."
+  details: "Rebuild deterministic facts and transcript outlines before final checks; preserve negative reward visibility in trends and both reward bar panels."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:58:33Z"
+  kind: reread
+  status: pass
+  method: "Read ra_restore and ra_plan regeneration paths, the real-runner facts citation regression, and Scatter/Trend/Bars signed range code against the changed note paragraphs. Other note sections were not re-read."
+  details: "Rebuild deterministic facts and transcript outlines before final checks; preserve negative reward visibility in trends and both reward bar panels."

@@ -360,15 +360,22 @@ ready oversize sources are refused before queueing.
 Run-analysis also rebuilds ordinary round, group and jobs evidence during trusted
 final validation. A separate temporary HOME receives bounded regular report copies,
 original CAS inputs, trusted target IDs and fresh scripts. The preparation command
-recreates run.json and raw inputs; final validation recomputes metrics there before
+recreates run.json, raw inputs and planner facts/outline citations; final validation recomputes metrics there before
 publication. Analyst edits to the working index, artifacts or staged responses cannot
 change deterministic observations. The optional preparation hook leaves other plugins
 unchanged, and its temporary workspace is removed on exit.
 
 Saved configurations retain the API-projected reasoning effort even when original
-trial artifacts are unavailable. Quality scatter plots include negative reward ranges.
+trial artifacts are unavailable. Reward scatter plots, trends and reward bars include
+negative values; other metric bars keep their nonnegative scales.
 Custom benchmark deletion refuses saved comparisons that pin its source reports in
 preview, confirmation and the final cascade; it does not silently remove comparisons.
 Comparison synthesis refuses more than 1,024 configuration pairs or 10,000 matched
 task rows before constructing the matrix, and bounds metrics/CSV output at the existing
 16 MiB/2 MiB publication limits. These are explicit failures, not truncated comparisons.
+
+The plugin manifest declares the comparison input integrity handoff: target, relative
+input path, byte limit and SHA-256 environment variable. The executor applies that
+declaration without run-analysis-specific names. Browser grouping uses ordinary Map
+operations, so the dashboard does not require Map.groupBy support. Trusted-finalization
+and comparison-launch tests live in focused modules with shared setup reused.

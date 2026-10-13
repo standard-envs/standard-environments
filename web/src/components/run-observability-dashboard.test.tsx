@@ -55,17 +55,24 @@ it("automatically enriches every selected run and exposes token lines and subcen
 
 
 it("aggregates criteria by dimension and id, leaving identityless legacy scores unavailable", () => {
-  mount([
-    { dimension: "recall", criterion_id: "one", name: "Bug", score: 1 },
-    { dimension: "recall", criterion_id: "two", name: "Bug", score: 0 },
-    { dimension: "precision", criterion_id: "one", name: "Bug", score: 0.5 },
-    { name: "Legacy bug", score: 1 },
-  ]);
-  expect(screen.getByRole("button", { name: "Bug · recall / one 1" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Bug · recall / two 0" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Legacy bug/ })).not.toBeInTheDocument();
-  expect(screen.getByText(/1 criterion scores lack dimension or criterion ID/)).toBeInTheDocument();
+  const groupBy = Object.getOwnPropertyDescriptor(Map, "groupBy");
+  Object.defineProperty(Map, "groupBy", { configurable: true, value: undefined });
+  try {
+    mount([
+      { dimension: "recall", criterion_id: "one", name: "Bug", score: 1 },
+      { dimension: "recall", criterion_id: "two", name: "Bug", score: 0 },
+      { dimension: "precision", criterion_id: "one", name: "Bug", score: 0.5 },
+      { name: "Legacy bug", score: 1 },
+    ]);
+    expect(screen.getByRole("button", { name: "Bug · recall / one 1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bug · recall / two 0" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Legacy bug/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/1 criterion scores lack dimension or criterion ID/)).toBeInTheDocument();
+  } finally {
+    if (groupBy) Object.defineProperty(Map, "groupBy", groupBy);
+    else Reflect.deleteProperty(Map, "groupBy");
+  }
 });
 
 
@@ -95,4 +102,49 @@ it.each([[-3, -1, 0, 2], [-2, -2], [0, 0]])("keeps raw reward points inside both
       expect(chart.textContent).toContain("-3");
     }
   }
+});
+
+it.each([
+  { rewards: [-2, 2], name: "mixed signed rewards" },
+  { rewards: [-2, -2], name: "constant negative rewards" },
+  { rewards: [-2, null, 2], name: "missing reward gap" },
+  { rewards: [0, 0], name: "zero rewards" },
+])("keeps reward trend points and connectors visible for $name", async ({ rewards }) => {
+  const runs: ObservedRun[] = rewards.map((reward, i) => ({
+    id: `run-${i}`, label: `Model ${i}`, date: `2026-10-${10 + i}T12:00:00Z`,
+    report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row(`trial-${i}`, reward),
+      metrics: { weighted_recall: { value: .5, source: "judge", covered: 1, eligible: 1 } } }] },
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="run-0" /></QueryClientProvider>);
+  const taskBars = screen.getByRole("heading", { name: /^Task performance/ }).closest("section")!;
+  const firstTaskBar = taskBars.querySelector('button[title] span[style*="background"]') as HTMLElement;
+  expect(parseFloat(firstTaskBar.style.width)).toBeCloseTo(rewards[0] === 0 ? 0 : 100 * 2 / 3, 12);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  const rewardBars = screen.getByRole("heading", { name: /^Mean reward by run/ }).closest("section")!;
+  const bars = [...rewardBars.querySelectorAll('button[title] span[style*="background"]')] as HTMLElement[];
+  const measuredRewards = rewards.filter((r) => r != null);
+  expect(bars).toHaveLength(measuredRewards.length);
+  bars.forEach((bar, i) => {
+    const width = parseFloat(bar.style.width);
+    const left = parseFloat(bar.style.left);
+    expect(Number.isFinite(width + left)).toBe(true);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + width).toBeLessThanOrEqual(100.000001);
+    if (measuredRewards[i] === 0) expect(width).toBe(0);
+    else expect(width).toBeGreaterThan(0);
+  });
+  const chart = screen.getByRole("img", { name: "reward across selected runs" });
+  const points = [...chart.querySelectorAll("circle")];
+  expect(points).toHaveLength(rewards.filter((r) => r != null).length);
+  const connectors = [...chart.querySelectorAll('line[stroke-width="2"]')];
+  expect(connectors).toHaveLength(rewards.filter((r, i) => i > 0 && r != null && rewards[i - 1] != null).length);
+  for (const position of [...points.map((point) => Number(point.getAttribute("cy"))), ...connectors.flatMap((line) => [Number(line.getAttribute("y1")), Number(line.getAttribute("y2"))])]) {
+    expect(Number.isFinite(position)).toBe(true);
+    expect(position).toBeGreaterThanOrEqual(35);
+    expect(position).toBeLessThanOrEqual(185);
+  }
+  if (rewards.includes(-2)) expect(chart.querySelector('text[x="35"]')).toHaveTextContent("-2");
+  if (rewards.includes(null)) expect(chart).toHaveTextContent("No data");
+  const rates = screen.getByRole("img", { name: "weighted_recall across selected runs" });
+  expect([...rates.querySelectorAll('text[x="35"]')].map((tick) => tick.textContent)).toEqual(["0%", "50%", "100%"]);
 });

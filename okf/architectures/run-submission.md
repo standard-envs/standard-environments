@@ -2295,12 +2295,14 @@ reports in a sole-member group before deleting any of that task's runs. Benchmar
 delete preview and confirm also refuse saved comparisons that pin a group report,
 before purging runs; the final deletion rechecks after cleanup. Group and source-report
 locks prevent a new comparison reference from racing that final cascade.
-The trusted plugin entrypoint captures the staged comparison snapshot SHA-256 before
-starting the analyst and keeps it outside the writable sandbox. The fresh final check
+Run-analysis declares its comparison input path, byte limit and digest environment
+variable in `report.input_integrity`. The generic entrypoint captures that input’s
+SHA-256 before starting the analyst and keeps it outside the writable sandbox. The fresh final check
 requires the original bytes before calculating or publishing comparison numbers; changing
 the staged input, raw copy, summary marker or report mode cannot replace that authority.
 Run-analysis opts into the optional `report.prepare_check` command to restore
-ordinary round, group and jobs evidence before the final check; other plugins keep
+ordinary round, group and jobs evidence, including planner facts and transcript
+outlines cited by observations, before the final check; other plugins keep
 their existing behavior when this option is absent.
 The serialized snapshot also has a 32 MiB cap, including JSON escaping. Admission
 and staging use the same bounded UTF-8 JSON encoder off the event loop; ready

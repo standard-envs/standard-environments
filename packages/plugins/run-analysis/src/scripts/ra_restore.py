@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import ra_fetch
+import ra_plan
 import ra_previous
 
 
@@ -25,7 +26,9 @@ def main() -> int:
     result = ra_fetch.main(argv)
     previous = args.inputs / "previous-recommendations.json"
     if result == 0 and previous.is_file():
-        return ra_previous.main(["--file", str(previous), "--out", str(args.out)])
+        result = ra_previous.main(["--file", str(previous), "--out", str(args.out)])
+    if result == 0 and order["target"] != "comparison":
+        result = ra_plan.main(["--out", str(args.out)])
     return result
 
 
