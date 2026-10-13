@@ -499,7 +499,12 @@ function IdentityTasksPage({
           </div>
           <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
             {drafts.data.map((draft) => (
-              <DraftCard key={draft.draftId} draft={draft} canDelete={capabilities.canWrite} />
+              <DraftCard
+                key={draft.draftId}
+                draft={draft}
+                canDelete={capabilities.canWrite}
+                onDeleted={(taskIds) => taskIds.forEach(unpick)}
+              />
             ))}
           </ul>
         </section>

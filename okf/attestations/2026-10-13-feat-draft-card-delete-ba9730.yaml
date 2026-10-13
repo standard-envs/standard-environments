@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: The stores-nothing allowlist gains entries for custom_benchmarks.confirm_delete_benchmark and draft_deletion.confirm_draft_delete (runner_work_dir). Searched this note's body for custom_benchmarks, draft_deletion, confirm_delete, confirm_draft_delete and runner_work_dir: none appear. Not re-read otherwise."
   details: "Attestation only: two delete routes join the control-plane allowlist; Skill2Env entries are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-draft-card-delete"
+  at: "2026-10-13T01:51:31Z"
+  kind: reread
+  status: pass
+  method: "Codex findings (2026-10-12): read the changed Drafts card sentence against draft_deletion.preview_draft_deletion (published_task_ids), DraftDeletionPreviewRead, draft-delete.tsx (onDeleted), tasks/page.tsx (unpick) and delete-notes.remainingNote; test_draft_delete_api.py, draft-delete.test.tsx and delete-notes.test.ts pass. The rest of the note was not re-read."
+  details: "The draft delete preview returns published_task_ids, a deleted draft's versions leave the run selection, and a note names runs started after the preview."

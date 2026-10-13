@@ -72,6 +72,7 @@ class DraftDeletionPreview:
     held_back: int
     revisions: int
     published_versions: list[str]
+    published_task_ids: list[UUID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,11 +264,13 @@ async def preview_draft_deletion(
     revisions = await session.scalar(
         sa.select(sa.func.count()).select_from(_revisions(draft_id).subquery())
     )
-    published = await session.scalars(
-        sa.select(Task)
-        .where(Task.task_id.in_(_published(draft_id)))
-        .order_by(Task.version)
-    )
+    published = (
+        await session.scalars(
+            sa.select(Task)
+            .where(Task.task_id.in_(_published(draft_id)))
+            .order_by(Task.version)
+        )
+    ).all()
     names = [f"{task.org}/{task.name} v{task.version}" for task in published]
     gates = await _live_gates(session, draft_id)
     await session.commit()
@@ -280,6 +283,7 @@ async def preview_draft_deletion(
         held_back=len(finished) - eligible,
         revisions=revisions or 0,
         published_versions=names,
+        published_task_ids=[task.task_id for task in published],
     )
 
 

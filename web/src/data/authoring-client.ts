@@ -852,6 +852,7 @@ const draftDeletionPreviewSchema = z.object({
   held_back: z.number().int(),
   revisions: z.number().int(),
   published_versions: z.array(z.string()),
+  published_task_ids: z.array(z.string()),
 });
 
 /** What one draft delete confirmation removes, and what waits for a later round. */

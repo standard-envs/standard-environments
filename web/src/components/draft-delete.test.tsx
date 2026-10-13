@@ -34,6 +34,7 @@ function preview(overrides: Partial<DraftDeletionPreview> = {}): DraftDeletionPr
     held_back: 0,
     revisions: 2,
     published_versions: ["acme/triage v1"],
+    published_task_ids: ["5f0c1e9a-2b7d-4c3e-9a1f-6d8b2e4c7a90"],
     ...overrides,
   };
 }
@@ -42,14 +43,15 @@ function preview(overrides: Partial<DraftDeletionPreview> = {}): DraftDeletionPr
 function renderCard(canDelete = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const reread = vi.spyOn(client, "invalidateQueries");
+  const deleted = vi.fn();
   render(
     <QueryClientProvider client={client}>
       <ul>
-        <DraftCard draft={DRAFT} canDelete={canDelete} />
+        <DraftCard draft={DRAFT} canDelete={canDelete} onDeleted={deleted} />
       </ul>
     </QueryClientProvider>,
   );
-  return { client, reread };
+  return { client, reread, deleted };
 }
 
 /** Opens the card's menu and picks Delete draft…. */
@@ -67,7 +69,7 @@ it("deletes a draft from its card, naming its revisions, runs and published vers
     outcome: "deleted",
   });
   const user = userEvent.setup();
-  const { client, reread } = renderCard();
+  const { client, reread, deleted } = renderCard();
   client.setQueryData(queryKeys.draftAuthoring(DRAFT.draftId, "dev-user"), { seeded: true });
   client.setQueryData(queryKeys.forkComparisonDraft(DRAFT.draftId, "dev-user"), { seeded: true });
 
@@ -79,6 +81,8 @@ it("deletes a draft from its card, naming its revisions, runs and published vers
 
   expect(remove).toHaveBeenCalledWith(DRAFT.draftId, "draft-token");
   await waitFor(() => expect(reread).toHaveBeenCalledWith({ queryKey: ["drafts"] }));
+  // Review (PR 895): the page drops the gone published versions from its run selection.
+  expect(deleted).toHaveBeenCalledWith(["5f0c1e9a-2b7d-4c3e-9a1f-6d8b2e4c7a90"]);
   // The workbench's reads of the gone draft would answer 404, so they go.
   expect(client.getQueryData(queryKeys.draftAuthoring(DRAFT.draftId, "dev-user"))).toBeUndefined();
   expect(client.getQueryData(queryKeys.forkComparisonDraft(DRAFT.draftId, "dev-user"))).toBeUndefined();
@@ -96,7 +100,7 @@ it("keeps the draft and says what is left when runs remain", async () => {
     outcome: "kept",
   });
   const user = userEvent.setup();
-  renderCard();
+  const { deleted } = renderCard();
 
   await openDelete(user);
   await user.click(await screen.findByRole("button", { name: "Delete draft" }));
@@ -104,6 +108,8 @@ it("keeps the draft and says what is left when runs remain", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent(
     "1 run still to remove; the draft stays until then. Delete again once they finish.",
   );
+  // A kept draft keeps its published versions, so the selection keeps them too.
+  expect(deleted).not.toHaveBeenCalled();
 });
 
 it("shows a refused preview's reason beside the card", async () => {

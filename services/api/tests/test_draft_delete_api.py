@@ -230,6 +230,8 @@ async def test_a_private_version_published_from_the_draft_goes_with_it(
     assert preview.json()["published_versions"] == [
         f"{OWNER}/{published.name} v{published.version}"
     ]
+    # Review (PR 895): the ids let the page drop these versions from a run selection.
+    assert preview.json()["published_task_ids"] == [str(published.task_id)]
     confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
 
     assert confirm.json()["outcome"] == "deleted", confirm.text

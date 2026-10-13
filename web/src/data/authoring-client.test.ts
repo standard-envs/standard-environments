@@ -908,6 +908,7 @@ describe("draft deletion", () => {
     still_running: 0,
     held_back: 0,
     published_versions: ["v1"],
+    published_task_ids: ["5f0c1e9a-2b7d-4c3e-9a1f-6d8b2e4c7a90"],
   };
 
   it("previews with a bodiless POST and parses the counts", async () => {

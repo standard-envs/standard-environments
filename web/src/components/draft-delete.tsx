@@ -19,7 +19,7 @@ import { formatRelative } from "@/lib/utils";
 import { errorText, remainingNote, runs } from "./delete-notes";
 
 /** Preview, confirm and follow-up note for deleting one draft with everything only it holds. */
-export function useDraftDeletion(draftId: string) {
+export function useDraftDeletion(draftId: string, onDeleted?: (taskIds: readonly string[]) => void) {
   const queryClient = useQueryClient();
   const [preview, setPreview] = useState<DraftDeletionPreview | null>(null);
   const [note, setNote] = useState<string>();
@@ -52,6 +52,7 @@ export function useDraftDeletion(draftId: string) {
       if (result.outcome === "deleted") {
         // The workbench's reads of a gone draft would answer 404, so they are dropped.
         queryClient.removeQueries({ queryKey: queryKeys.draft(draftId) });
+        onDeleted?.(asked.published_task_ids);
       } else {
         setNote(
           result.remaining > 0
@@ -114,9 +115,18 @@ function DraftDeleteConfirm({
   );
 }
 
-/** One draft on My tasks: its link, and for a writer a ⋯ menu holding Delete draft…. */
-export function DraftCard({ draft, canDelete }: { draft: DraftListEntry; canDelete: boolean }) {
-  const removal = useDraftDeletion(draft.draftId);
+/** One draft on My tasks: its link, and for a writer a ⋯ menu holding Delete draft…;
+    `onDeleted` gets the published versions that went with it. */
+export function DraftCard({
+  draft,
+  canDelete,
+  onDeleted,
+}: {
+  draft: DraftListEntry;
+  canDelete: boolean;
+  onDeleted?: (taskIds: readonly string[]) => void;
+}) {
+  const removal = useDraftDeletion(draft.draftId, onDeleted);
   return (
     <li className="relative flex flex-col gap-1">
       <Link
