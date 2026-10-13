@@ -74,7 +74,9 @@ covers:
   - "web/src/data/task-qa-client.ts"
 ---
 
-Task QA appears in My Tasks and private benchmark pages for admins. Settings →
+Task QA appears in My Tasks and private benchmark pages for admins. Private
+benchmarks show it as a tab after Prompts, with the chat inline and retained when
+switching tabs. My Tasks keeps its floating panel. Settings →
 Plugins selects the Codex model, effort and credential; Off disables new turns
 and stops active runtimes. The settings form normalizes a saved Everyone launch
 value to Admins only for conversational plugins, matching the choice it submits.
