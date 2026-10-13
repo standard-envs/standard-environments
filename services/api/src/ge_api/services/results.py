@@ -53,6 +53,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from itertools import islice
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -179,6 +180,7 @@ from ge_core.task_tree import ManifestPath, TaskPath, load_manifest_tree
 logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
+_MAX_RETAINED_SESSION_FILES = 1024
 _AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
@@ -798,6 +800,7 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
     """Read explicit ATIF effort or Codex turn-context effort, never a default."""
     efforts: set[str] = set()
     remaining = _MAX_ATIF_BYTES
+    remaining_files = _MAX_RETAINED_SESSION_FILES
     agents = _agent_directories(trial_dir)
     for agent_dir, document in zip(agents, _atif_documents(agents), strict=True):
         agent = (document or {}).get("agent")
@@ -809,7 +812,12 @@ def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
             efforts.add(effort)
         if agent.get("name") != "codex":
             continue
-        for path in sorted(agent_dir.glob("sessions/**/*.jsonl")):
+        paths = list(islice(agent_dir.glob("sessions/**/*.jsonl"), remaining_files + 1))
+        if len(paths) > remaining_files:
+            remaining_files = 0
+            continue
+        remaining_files -= len(paths)
+        for path in sorted(paths):
             try:
                 size = path.stat().st_size
                 if size > remaining:

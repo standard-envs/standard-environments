@@ -157,3 +157,41 @@ def test_aggregate_trajectory_budget_prevents_any_payload_parse(tmp_path, monkey
     monkeypatch.setattr(results, "_atif_document", unexpected_parse)
     assert results.collect_atif_final_metrics(tmp_path) is None
     assert results.collect_reasoning_efforts(tmp_path) == ()
+
+
+def test_session_file_count_is_bounded_before_opening(tmp_path, monkeypatch):
+    """Too many tiny sessions cannot turn bounded bytes into unbounded CAS reads."""
+    from pathlib import Path
+
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": "codex", "extra": {"reasoning_effort": "high"}}},
+    )
+    for number in range(3):
+        _write(tmp_path / f"agent/sessions/{number}.jsonl", {})
+    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2, raising=False)
+    original_open = Path.open
+
+    def guarded_open(path, *args, **kwargs):
+        """Reject session I/O while allowing the bounded ATIF metadata read."""
+        assert path.suffix != ".jsonl", "over-budget session opened"
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)
+
+
+def test_session_file_count_budget_is_shared_across_steps(tmp_path, monkeypatch):
+    """Earlier recorded effort survives when later sessions exhaust the file cap."""
+    for name, effort, count in [("first", "high", 1), ("second", "low", 2)]:
+        _write(
+            tmp_path / "steps" / name / "agent/trajectory.json",
+            {"agent": {"name": "codex"}},
+        )
+        for number in range(count):
+            _write(
+                tmp_path / "steps" / name / f"agent/sessions/{number}.jsonl",
+                {"type": "turn_context", "payload": {"effort": effort}},
+            )
+    monkeypatch.setattr(results, "_MAX_RETAINED_SESSION_FILES", 2, raising=False)
+    assert results.collect_reasoning_efforts(tmp_path) == ("high",)

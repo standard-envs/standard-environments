@@ -1421,7 +1421,8 @@ Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
 projection. Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
-Session byte limits and malformed events keep already observed effort; the
+Session byte limits, the 1,024-file trial cap, and malformed events keep already
+observed effort; the
 projection records available evidence without claiming every turn was readable.
 All step trajectories share one parsing byte limit. A multi-step ATIF cost is
 summed only when every retained step directory supplies a valid dollar total;
