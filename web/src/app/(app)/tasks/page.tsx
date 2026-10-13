@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { CustomBenchmarkCards } from "@/components/custom-benchmark-cards";
+import { TaskDeleteMenu } from "@/components/task-delete";
 import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
@@ -115,6 +116,24 @@ function IdentityTasksPage({
   if (selectionHeld && !held) setHeld({ picks: runnablePicks, of: picked });
   if (!selectionHeld && held && held.of !== picked) setHeld(undefined);
   const shownPicks = held?.picks ?? runnablePicks;
+
+  /** Drops a deleted version from the run selection, so it never reaches a launch. */
+  function unpick(taskId: string) {
+    setPicked((current) => {
+      if (!current.has(taskId)) return current;
+      const next = new Map(current);
+      next.delete(taskId);
+      return next;
+    });
+  }
+
+  // A delete that empties a later page steps back a page, since the empty state hides paging.
+  if (data && data.items.length === 0 && data.offset > 0 && offset === data.offset) {
+    setOffset(Math.max(0, data.offset - data.limit));
+  }
+  if (forks.data && forks.data.items.length === 0 && forks.data.offset > 0 && forkOffset === forks.data.offset) {
+    setForkOffset(Math.max(0, forks.data.offset - forks.data.limit));
+  }
 
   /** Checkbox state for one table's page; the cap counts both tables together. */
   function selectionFor(rows: readonly CorpusTask[], label: string): TaskSetSelection {
@@ -455,9 +474,9 @@ function IdentityTasksPage({
               {benchmarks.data.length}
             </span>
           </div>
-          {benchmarks.data.length > 0 ? (
-            <CustomBenchmarkCards benchmarks={benchmarks.data} />
-          ) : (
+          {/* Mounted even when empty: it keeps a partial delete's note after the last card goes. */}
+          <CustomBenchmarkCards benchmarks={benchmarks.data} />
+          {benchmarks.data.length > 0 ? null : (
             <p className="px-4 py-3 font-mono text-[11px] text-faint">
               No custom benchmarks yet. Fork tasks from a{" "}
               <Link href="/benchmarks" className="underline">
@@ -534,7 +553,10 @@ function IdentityTasksPage({
             selection={selectionFor(forks.data.items, "Select this page of forks")}
             columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
             actions={({ task }) => (
-              <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+              <span className="flex items-center gap-1.5">
+                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
+              </span>
             )}
             ariaLabel="Forks"
           />
@@ -590,7 +612,10 @@ function IdentityTasksPage({
                 : []),
             ]}
             actions={({ task }) => (
-              <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+              <span className="flex items-center gap-1.5">
+                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
+              </span>
             )}
             ariaLabel="My tasks"
           />

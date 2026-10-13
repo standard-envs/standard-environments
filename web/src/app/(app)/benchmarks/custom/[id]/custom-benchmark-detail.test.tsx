@@ -637,7 +637,7 @@ it("rereads the repositories after an archive, so the freed one can hold a new b
 
   const { client } = renderDetail();
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
 
   await waitFor(() =>
@@ -654,10 +654,12 @@ it("holds Edit while an archive is in flight", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
 
-  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  // The confirm replaces the menu, so Edit cannot open the form mid-archive.
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
 });
 
 // Code review, PR 577: a refused order left the stale members in place, so Discard
@@ -746,7 +748,7 @@ it("holds the table and the launcher while an archive is in flight", async () =>
 
   renderDetail();
   await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-  await user.click(screen.getByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
 
   expect(screen.getByRole("button", { name: "Move task-1-fork down" })).toBeDisabled();
@@ -786,8 +788,7 @@ it("holds Edit and Archive while an order save is in flight", async () => {
   await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
   await user.click(screen.getByRole("button", { name: "Save order" }));
 
-  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Benchmark actions" })).toBeDisabled();
 });
 
 it("holds Archive while a launch is in flight", async () => {
@@ -798,8 +799,7 @@ it("holds Archive while a launch is in flight", async () => {
   await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
   await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
 
-  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Benchmark actions" })).toBeDisabled();
 });
 
 // Code review, PR 577: an archived empty benchmark was told to fork into it, which
@@ -827,7 +827,7 @@ it("keeps an order save pending across a members refetch", async () => {
   await act(() => client.invalidateQueries());
   await waitFor(() => expect(screen.getByText(/members changed since you began/)).toBeInTheDocument());
 
-  expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Benchmark actions" })).toBeDisabled();
   expect(screen.getByRole("button", { name: /Sav(e|ing) order|Saving/ })).toBeDisabled();
 });
 
@@ -843,7 +843,7 @@ it("archives without reading the members again", async () => {
   renderDetail();
   await screen.findByRole("table", { name: "Benchmark tasks" });
   const reads = vi.mocked(customBenchmarksApi.fetchCustomBenchmarkMembers).mock.calls.length;
-  await user.click(screen.getByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
 
   await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/tasks"));
@@ -859,10 +859,13 @@ it("holds Archive while the order has unsaved edits", async () => {
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
 
-  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  expect(screen.getByRole("menuitem", { name: /^Archive…/ })).toBeDisabled();
+  expect(screen.getByRole("menuitem", { name: "Edit" })).toBeEnabled();
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Discard" }));
-  expect(screen.getByRole("button", { name: "Archive…" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  expect(screen.getByRole("menuitem", { name: "Archive…" })).toBeEnabled();
 });
 
 // Code review, PR 577: run counts were read once, and then a 30 s poll reread every
@@ -958,7 +961,7 @@ it("holds a membership change until a pending launch settles", async () => {
 
   expect(screen.getByRole("table", { name: "Benchmark tasks" })).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeChecked();
-  expect(screen.getByRole("button", { name: "Archive…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Benchmark actions" })).toBeDisabled();
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {
@@ -1036,6 +1039,62 @@ it("tells an empty benchmark how to fill it and offers no launch", async () => {
   expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
 });
 
+// Review (PR 890): task delete is the owner's alone, so an admin on another's benchmark gets none.
+it("offers an admin no Delete task on another owner's benchmark", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serve([member(1)]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
+
+  expect(screen.getByRole("menuitem", { name: "Remove from benchmark" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Delete task…" })).toBeNull();
+});
+
+// Review (PR 890): moves and launches stayed live while a benchmark delete purged runs.
+it("holds the member table while a benchmark delete is in flight", async () => {
+  serve([member(1), member(2)]);
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockResolvedValue({
+    preview_token: "token",
+    expires_at: "2099-10-12T12:10:00Z",
+    deletable: 1,
+    later: 0,
+    still_running: 0,
+    held_back: 0,
+    last_activity_at: "2026-10-12T12:00:00Z",
+  });
+  vi.spyOn(customBenchmarksApi, "deleteCustomBenchmark").mockReturnValue(new Promise(() => {}));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  await chooseHeader(user, "Delete…");
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+
+  expect(screen.getByRole("button", { name: "Move task-1-fork down" })).toBeDisabled();
+});
+
+// Review (delete menus): a failed archive's message hid a later delete failure.
+it("shows the latest header failure, not an older one", async () => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "archiveCustomBenchmark").mockRejectedValue(new Error("Archive failed: busy"));
+  vi.spyOn(customBenchmarksApi, "previewBenchmarkDeletion").mockRejectedValue(
+    new Error("Delete preview failed: busy"),
+  );
+  const user = userEvent.setup();
+
+  renderDetail();
+  await chooseHeader(user, "Archive…");
+  await user.click(screen.getByRole("button", { name: "Archive" }));
+  expect(await screen.findByText("Archive failed: busy")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Keep" }));
+  await chooseHeader(user, "Delete…");
+
+  expect(await screen.findByText("Delete preview failed: busy")).toBeInTheDocument();
+  expect(screen.queryByText("Archive failed: busy")).toBeNull();
+});
+
 it("shows an archived benchmark read-only, with its runs", async () => {
   serve([member(1)], true);
   const user = userEvent.setup();
@@ -1044,10 +1103,14 @@ it("shows an archived benchmark read-only, with its runs", async () => {
 
   expect(await screen.findByRole("status")).toHaveTextContent("Archived.");
   await screen.findByRole("table", { name: "Benchmark tasks" });
-  for (const name of [/^Edit$/, /^Archive/, /Move/, /Remove/]) {
+  for (const name of [/Move/, /Remove/]) {
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  // Review (delete menus): Edit and Archive moved into the header menu, so they are checked there.
+  await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Delete…"]);
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("tab", { name: "Runs" }));
   expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
 });
@@ -1060,7 +1123,7 @@ it("archives after confirming and returns to My tasks", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
 
   expect(archive).toHaveBeenCalledWith(BENCHMARK_ID);
@@ -1080,7 +1143,7 @@ it("drops the archive redirect once the page unmounts", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
   cleanup();
   finish(customBenchmark({ archivedAt: "2026-09-30T13:00:00Z" }));
@@ -1096,7 +1159,7 @@ it("holds Keep while an archive is in flight", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Archive…" }));
+  await chooseHeader(user, "Archive…");
   await user.click(screen.getByRole("button", { name: "Archive" }));
 
   expect(screen.getByRole("button", { name: "Keep" })).toBeDisabled();
@@ -1127,7 +1190,7 @@ it("edits the fields with the shared form", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await chooseHeader(user, "Edit");
   const form = screen.getByRole("region", { name: "Edit benchmark" });
   const name = within(form).getByRole("textbox", { name: "name" });
   await user.clear(name);
@@ -1155,6 +1218,12 @@ it("says so when the benchmark is not the caller's", async () => {
     `no custom benchmark ${BENCHMARK_ID}`,
   );
 });
+
+/** Opens the header's ⋯ menu and picks *action*. */
+async function chooseHeader(user: ReturnType<typeof userEvent.setup>, action: string) {
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  await user.click(screen.getByRole("menuitem", { name: action }));
+}
 
 /** Opens a member row's `⋯` menu and picks one of its actions. */
 async function chooseRowAction(user: ReturnType<typeof userEvent.setup>, task: string, action: string) {
@@ -1405,7 +1474,7 @@ it("deletes the benchmark with its runs after naming how many go", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   expect(await screen.findByText(/Delete it and 3 runs/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -1427,7 +1496,7 @@ it("says how many runs remain when some were still running", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   expect(await screen.findByText(/1 still running/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -1449,7 +1518,7 @@ it("leaves the page at once even though the deleted benchmark no longer reads", 
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockReturnValue(new Promise(() => {}));
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
@@ -1464,7 +1533,7 @@ it("names runs past the cap that a later delete takes", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
 
   expect(await screen.findByText(/Delete it and 200 runs; 150 more in a later delete/)).toBeInTheDocument();
 });
@@ -1481,7 +1550,7 @@ it("says the benchmark was kept when it stopped being deletable mid-delete", asy
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
   expect(await screen.findByText(/changed meanwhile and was kept/)).toBeInTheDocument();
@@ -1500,10 +1569,10 @@ it("drops a refused confirm's spent token so the next click previews again", asy
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   expect(preview).toHaveBeenCalledTimes(2);
 });
 
@@ -1521,7 +1590,7 @@ it("says another delete can run now when the cap left finished runs behind", asy
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
   expect(await screen.findByText(/Delete again now for the next batch/)).toBeInTheDocument();
@@ -1542,7 +1611,7 @@ it("names another user's run among what can hold a delete back", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
   expect(await screen.findByText(/another user's run/)).toBeInTheDocument();
@@ -1560,7 +1629,7 @@ it("says the delete failed for runs whose cleanup failed", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "Delete…" }));
+  await chooseHeader(user, "Delete…");
   await user.click(await screen.findByRole("button", { name: "Delete" }));
 
   expect(await screen.findByText(/1 run failed to delete; Delete again to retry/)).toBeInTheDocument();
