@@ -12,7 +12,7 @@ from temporalio.exceptions import ActivityError, CancelledError
 
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
-    from ge_worker.plugin_runs import Launched, Seen
+    from ge_worker.plugin_runs import STAGE_WAIT, Launched, Seen
 
 #: Staging reads every trial's files; a run of a whole round takes minutes.
 _STAGE_TIMEOUT = timedelta(hours=1)
@@ -26,6 +26,7 @@ _POLL_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=2)
 )
 _POLL_OUTAGE = timedelta(minutes=30)
+_SOURCE_WAIT_LIMIT = timedelta(hours=24)
 
 
 @workflow.defn(name="PluginRunWorkflow")
@@ -38,13 +39,27 @@ class PluginRunWorkflow:
         launched: Launched | None = None
         seen = Seen(state=ExecutionState.FAILED, message="the plugin run did not start")
         try:
-            skill: str = await workflow.execute_activity(
-                "plugin_run_stage",
-                analysis_id,
-                start_to_close_timeout=_STAGE_TIMEOUT,
-                retry_policy=_RETRY,
-                result_type=str,
-            )
+            skill = STAGE_WAIT
+            deadline = workflow.now() + _SOURCE_WAIT_LIMIT
+            while skill == STAGE_WAIT:
+                skill = await workflow.execute_activity(
+                    "plugin_run_stage",
+                    analysis_id,
+                    start_to_close_timeout=_STAGE_TIMEOUT,
+                    retry_policy=_RETRY,
+                    result_type=str,
+                )
+                if skill == STAGE_WAIT:
+                    if workflow.now() >= deadline:
+                        seen = Seen(
+                            state=ExecutionState.FAILED,
+                            message=(
+                                "a source analysis is still queued after 24 hours; "
+                                "retry once it finishes"
+                            ),
+                        )
+                        return
+                    await workflow.sleep(_LOOK_EVERY)
             if not skill:
                 seen = Seen(state=ExecutionState.CANCELLED)
                 return

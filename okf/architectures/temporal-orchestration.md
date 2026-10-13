@@ -217,7 +217,12 @@ It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): 
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, polls
-every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). The
+every 30 s and always files the run and deletes its secret (`okf/architectures/run-submission.md`). A
+comparison target waits on source analyses during staging, before creating a credential
+secret or starting Cloud Run. Pending sources are checked after a 30-second workflow
+timer for at most 24 hours; expiry fails with an instruction to retry once the
+source finishes. A failed or cancelled source fails the comparison with a retry explanation.
+Cancelling the comparison leaves its source analyses running. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
 on the dataset task queue, shared by every deployment on the namespace. A
@@ -395,7 +400,8 @@ housekeeping Schedule no row names, so a sweep the settings turn off stops.
 The activity boundary raises `ApplicationError` with a scrubbed message and the
 exception's type and no cause chain, so provider text with a credential never
 reaches history; a `StaleRun` is non-retryable. A `WorkerFailFast` inside an
-activity stops the worker process so a restart reloads schema state. Payloads
+activity drains the worker. Schema faults restart its interpreter with bounded
+backoff; other fatal faults exit 1. No queue is polled with a mismatched schema. Payloads
 carry identities and non-secret facts only. A recorded history
 (`tests/data/job_workflow_history.json`) is replayed on every test run.
 

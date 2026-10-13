@@ -7,6 +7,8 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { CustomBenchmarkRequestError, type TaskDeletionPreview } from "@/data/custom-benchmarks-client";
 
 import { ownTask } from "../app/(app)/tasks/page.test-support";
+import { queryKeys } from "@/data/hooks";
+
 import { TaskDeleteMenu } from "./task-delete";
 
 afterEach(() => {
@@ -105,14 +107,32 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
   const user = userEvent.setup();
 
   const { client } = renderMenu();
-  client.setQueryData(["task", ownTask().id], { name: "page-zero" });
-  client.setQueryData(["task", ownTask().id, "dev-user", "inspection"], { files: [] });
-  client.setQueryData(["task", "another-task"], { name: "kept" });
+  const gone = ownTask().id;
+  /** Every read one task version owns, keyed as production keys it. */
+  const reads = (taskId: string) => [
+    queryKeys.task(taskId),
+    queryKeys.taskInspection(taskId, "dev-user"),
+    queryKeys.taskManifest(taskId, "dev-user"),
+    queryKeys.taskFile(taskId, "instruction.md", "dev-user"),
+    queryKeys.taskRuns(taskId, "dev-user"),
+    queryKeys.criteria(taskId),
+    queryKeys.trials(taskId),
+    queryKeys.authoringWorkspace(taskId, "dev-user"),
+    queryKeys.previewWorkspace(taskId, "dev-user"),
+    queryKeys.launchTask(taskId, "dev-user"),
+    queryKeys.activeRun(taskId, "dev-user"),
+    queryKeys.skill2envHistory("dev-user", taskId),
+    queryKeys.skill2envSharingRequests("dev-user", taskId),
+    queryKeys.skill2envSharingTrials("dev-user", taskId, `sha256:${taskId}`),
+  ];
+  for (const key of [...reads(gone), ...reads("another-task")]) {
+    client.setQueryData(key, { seeded: true });
+  }
   await openDelete(user);
   await user.click(await screen.findByRole("button", { name: "Delete task" }));
 
-  // Review (Codex, PR 890): `['tasks']` does not reach the singular `['task', id, ...]` reads.
-  await vi.waitFor(() => expect(client.getQueryData(["task", ownTask().id])).toBeUndefined());
-  expect(client.getQueryData(["task", ownTask().id, "dev-user", "inspection"])).toBeUndefined();
-  expect(client.getQueryData(["task", "another-task"])).toEqual({ name: "kept" });
+  // Review (Codex, PR 890): `['tasks']` does not reach the version's own reads.
+  await vi.waitFor(() => expect(client.getQueryData(queryKeys.task(gone))).toBeUndefined());
+  for (const key of reads(gone)) expect(client.getQueryData(key)).toBeUndefined();
+  for (const key of reads("another-task")) expect(client.getQueryData(key)).toEqual({ seeded: true });
 });

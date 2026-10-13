@@ -385,6 +385,20 @@ names = ["runner_work_dir"]
 host = "EH"
 reason = "deleting a task version runs the owner-bound run deletion above, which frees only local-lane run folders"
 
+[[allow]]
+module = "services/api/src/ge_api/routers/custom_benchmarks.py"
+function = "confirm_delete_benchmark"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "benchmark deletion delegates to owner-bound run deletion, which removes only selected local-lane execution folders"
+
+[[allow]]
+module = "services/api/src/ge_api/routers/draft_deletion.py"
+function = "confirm_draft_delete"
+names = ["runner_work_dir"]
+host = "EH"
+reason = "deleting a draft runs the owner-bound run deletion above, which frees only local-lane run folders"
+
 # == Files outside the app (cli/tests/test_temp_folder_guard.py) ================
 # Tools, scripts and doc commands that use the OS temp folder. Each row says where the
 # file runs and how many uses it covers; one more use in that file fails the guard.

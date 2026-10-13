@@ -13,6 +13,9 @@ import {
 } from "@/data/custom-benchmarks-client";
 import type { CorpusTask } from "@/data/dataset-client";
 import { rereadAfterDelete } from "@/data/delete-reread";
+import { readsTask } from "@/data/hooks";
+
+import { errorText } from "./delete-notes";
 
 /** A row's delete confirm: what the version takes with it, then Delete task or Keep. */
 export function TaskDeleteConfirm({
@@ -67,11 +70,6 @@ export function TaskDeleteConfirm({
   );
 }
 
-/** The message a failed call carries, or *fallback*. */
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
 /** One row's open delete: the version, its preview once counted, a failure, and whether a call is out. */
 export type TaskDeletion = {
   readonly taskId: string;
@@ -86,9 +84,9 @@ export function useTaskDeletion(onDeleted: (taskId: string) => Promise<unknown> 
   const [deleting, setDeleting] = useState<TaskDeletion | null>(null);
   const queryClient = useQueryClient();
 
-  /** Forgets the gone version's own reads (`['task', id, ...]`), then runs the caller's cleanup. */
+  /** Forgets the gone version's own reads, then runs the caller's cleanup. */
   function gone(taskId: string) {
-    queryClient.removeQueries({ queryKey: ["task", taskId] });
+    queryClient.removeQueries({ predicate: (query) => readsTask(query.queryKey, taskId) });
     return onDeleted(taskId);
   }
 

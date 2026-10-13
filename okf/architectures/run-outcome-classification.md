@@ -1375,6 +1375,8 @@ The transcript read model retains the API's task name for trial-page orientation
 
 ## Analyses on a run (2026-10-11)
 
+Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher or an admin who can still read those sources. A private previous report keeps a follow-up report private. Scored means and execution failures remain separate; missing telemetry is not zero.
+
 The in-app plugin's button reads "GE analyze" everywhere (2026-10-12); Harbor's trial analysis
 keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id` on
 `GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. That read 404s for anyone but

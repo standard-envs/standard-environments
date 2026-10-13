@@ -1,0 +1,85 @@
+{
+  "baseline": [
+    {
+      "trial_id": null,
+      "task_name": "task",
+      "capability": "Code",
+      "harness": "codex",
+      "model": "model",
+      "configuration": {},
+      "trace_status": "unavailable",
+      "metrics": {},
+      "tools": {},
+      "findings": {},
+      "criteria": [],
+      "execution_id": "a",
+      "task_id": "immutable",
+      "reward": 1,
+      "outcome": "scored",
+      "draft_revision_id": null
+    },
+    {
+      "trial_id": null,
+      "task_name": "task",
+      "capability": "Code",
+      "harness": "codex",
+      "model": "model",
+      "configuration": {},
+      "trace_status": "unavailable",
+      "metrics": {},
+      "tools": {},
+      "findings": {},
+      "criteria": [],
+      "execution_id": "b",
+      "task_id": "immutable",
+      "reward": 0,
+      "outcome": "scored",
+      "draft_revision_id": null
+    },
+    {
+      "trial_id": null,
+      "task_name": "task",
+      "capability": "Code",
+      "harness": "codex",
+      "model": "model",
+      "configuration": {},
+      "trace_status": "unavailable",
+      "metrics": {},
+      "tools": {},
+      "findings": {},
+      "criteria": [],
+      "execution_id": "failed",
+      "task_id": "immutable",
+      "reward": null,
+      "outcome": "failed",
+      "draft_revision_id": "unscored-draft"
+    }
+  ],
+  "candidate": [
+    {
+      "trial_id": null,
+      "task_name": "task",
+      "capability": "Code",
+      "harness": "codex",
+      "model": "model",
+      "configuration": {},
+      "trace_status": "unavailable",
+      "metrics": {},
+      "tools": {},
+      "findings": {},
+      "criteria": [],
+      "execution_id": "c",
+      "task_id": "immutable",
+      "reward": 0.75,
+      "outcome": "scored",
+      "draft_revision_id": null
+    }
+  ],
+  "expected": {
+    "task_id": "immutable",
+    "baseline": 0.5,
+    "candidate": 0.75,
+    "delta": 0.25,
+    "draft_changed": false
+  }
+}

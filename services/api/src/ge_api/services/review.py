@@ -719,6 +719,13 @@ async def _seal_draft_submission(
     return task
 
 
+#: The reputation counter each review decision adds to; a deleted review takes it back.
+CONTRIBUTOR_COUNTERS = {
+    ReviewDecision.APPROVE: Contributor.accepted_task_count,
+    ReviewDecision.REJECT: Contributor.rejected_task_count,
+}
+
+
 async def _update_contributor_counts(
     session: AsyncSession, submission: Submission, decision: ReviewDecision
 ) -> None:
@@ -732,11 +739,15 @@ async def _update_contributor_counts(
     contributor = await session.get(Contributor, submission.contributor_id)
     if contributor is None:
         return
-    if decision is ReviewDecision.APPROVE:
-        contributor.accepted_task_count += 1
-        if contributor.status.value == "qualifying":
-            from ge_core.models.user import ContributorStatus
+    counter = CONTRIBUTOR_COUNTERS.get(decision)
+    if counter is not None:
+        # In SQL, so a draft delete's decrement committed meanwhile is not overwritten.
+        await session.execute(
+            sa.update(Contributor)
+            .where(Contributor.user_id == contributor.user_id)
+            .values({counter: counter + 1})
+        )
+    if decision is ReviewDecision.APPROVE and contributor.status.value == "qualifying":
+        from ge_core.models.user import ContributorStatus
 
-            contributor.status = ContributorStatus.ACTIVE
-    elif decision is ReviewDecision.REJECT:
-        contributor.rejected_task_count += 1
+        contributor.status = ContributorStatus.ACTIVE

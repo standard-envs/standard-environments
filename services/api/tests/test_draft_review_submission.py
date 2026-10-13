@@ -110,9 +110,9 @@ async def test_opening_an_unpassed_draft_submission_never_mints_a_task(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
 
 
-async def test_approved_source_draft_preserves_runtime_image_policy(
-    session, tmp_path, users
-):
+async def approved_draft(session, tmp_path, users):
+    """A source draft approved through `review.decide`, as production writes one: gate
+    evidence, a promoted history, a validity result and the accepted task."""
     from datetime import UTC, datetime
 
     from ge_api.db.tables import (
@@ -132,6 +132,7 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
     from ge_core.models.review import ReviewDecision, ReviewState
     from ge_core.models.task import GateOutcome, GateRung
     from ge_core.ports.identity import Capability, Principal, Role
+    from ge_core.ports.runner import RunStatus
 
     storage = LocalFileStorage(tmp_path / "cas")
     root = write_bundle(tmp_path / "source-draft", name="review/source-draft")
@@ -171,9 +172,10 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
         quality_check_passed=True,
         n_rungs=2,
     )
+    # Finished, as they are once the gate has passed and the draft can be approved.
     oracle, quality = (
-        JobSubmission(harbor_job_config={}),
-        JobSubmission(harbor_job_config={}),
+        JobSubmission(harbor_job_config={}, status=RunStatus.SUCCEEDED),
+        JobSubmission(harbor_job_config={}, status=RunStatus.SUCCEEDED),
     )
     session.add_all([history, oracle, quality])
     await session.flush()
@@ -236,6 +238,15 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
         ReviewDecision.APPROVE,
         storage=WholeBundleGuard(storage),  # sealing reads parse files only
     )
+    return draft_id, revision_id, archive_digest
+
+
+async def test_approved_source_draft_preserves_runtime_image_policy(
+    session, tmp_path, users
+):
+    from ge_core.models.review import ReviewState
+
+    _, revision_id, archive_digest = await approved_draft(session, tmp_path, users)
     task = await session.scalar(
         sa.select(Task).where(Task.source_draft_revision_id == revision_id)
     )

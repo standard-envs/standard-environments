@@ -35,6 +35,7 @@ class FakeRun:
         launch_error: str | None = None,
         poll_failures: int = 0,
         hold_stage: asyncio.Event | None = None,
+        waiting_sources: int = 0,
     ) -> None:
         """A run that goes as these arguments say; the first *poll_failures* looks
         fail as a Cloud Run API outage would."""
@@ -42,6 +43,7 @@ class FakeRun:
         self.launch_error = launch_error
         self.poll_failures = poll_failures
         self.hold_stage = hold_stage
+        self.waiting_sources = waiting_sources
         self.calls: list[tuple[str, object]] = []
 
     @activity.defn(name="plugin_run_stage")
@@ -50,6 +52,9 @@ class FakeRun:
         self.calls.append(("stage", analysis_id))
         if self.hold_stage is not None:
             await self.hold_stage.wait()
+        if self.waiting_sources:
+            self.waiting_sources -= 1
+            return "wait:analyses"
         return self.skill
 
     @activity.defn(name="plugin_run_launch")
@@ -77,14 +82,20 @@ class FakeRun:
         self.calls.append(("finish", (seen.state, launched)))
 
 
-async def _run(fake: FakeRun) -> list[tuple[str, object]]:
+async def _run(fake: FakeRun, *, unsandboxed: bool = False) -> list[tuple[str, object]]:
     """Run the workflow once against *fake*; the calls it made."""
+    from temporalio.worker import UnsandboxedWorkflowRunner
+    from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"plugin-run-test-{uuid4()}"
         async with Worker(
             env.client,
             task_queue=queue,
             workflows=[PluginRunWorkflow],
+            workflow_runner=UnsandboxedWorkflowRunner()
+            if unsandboxed
+            else SandboxedWorkflowRunner(),
             activities=[fake.stage, fake.launch, fake.poll, fake.finish],
         ):
             await env.client.execute_workflow(
@@ -223,3 +234,30 @@ async def test_a_workflow_cancelled_during_staging_is_filed_cancelled() -> None:
             release.set()
 
     assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, None))
+
+
+async def test_comparison_waits_for_sources_before_starting_a_paid_execution() -> None:
+    """The workflow waits for source reports before launching synthesis."""
+    calls = await _run(FakeRun(waiting_sources=2))
+    assert [name for name, _ in calls] == [
+        "stage",
+        "stage",
+        "stage",
+        "launch",
+        "poll",
+        "finish",
+    ]
+
+
+async def test_waiting_sources_expire_without_starting_paid_execution(
+    monkeypatch,
+) -> None:
+    """The source wait ends failed even when source rows never advance."""
+    from datetime import timedelta
+
+    from ge_worker.workflows import plugin_run
+
+    monkeypatch.setattr(plugin_run, "_SOURCE_WAIT_LIMIT", timedelta(seconds=60))
+    calls = await _run(FakeRun(waiting_sources=10), unsandboxed=True)
+    assert not any(name == "launch" for name, _ in calls)
+    assert calls[-1] == ("finish", (ExecutionState.FAILED, None))

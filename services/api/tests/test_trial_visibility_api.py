@@ -2599,3 +2599,34 @@ async def test_analysis_protocol_switch_readmits_self_hosted_sampling(
         await session.refresh(route)
         assert route.protocol == source_protocol
         assert route.model_sampling == source_sampling
+
+
+@pytest.mark.parametrize("effort", ["low", "high", "secret-unrecognized-effort"])
+async def test_trial_effort_projects_retained_config_without_exposing_kwargs(
+    client, session, corpus, effort
+) -> None:
+    """List/detail retain each trial's safe effort for shared-job comparisons."""
+    trial = corpus["benchmark_trial"]
+    trial.harbor_payload = {
+        "agent_info": {"name": "codex"},
+        "config": {
+            "agent": {"kwargs": {"reasoning_effort": effort, "api_key": "secret"}}
+        },
+    }
+    await session.flush()
+    expected = effort if effort in {"low", "high"} else None
+    for viewer in (RUNNER, STRANGER):
+        detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(viewer))
+        assert detail.status_code == 200
+        assert detail.json()["reasoning_effort"] == expected
+        page = await client.get("/trials", headers=as_user(viewer))
+        row = next(
+            item
+            for item in page.json()["items"]
+            if item["trial_id"] == str(trial.trial_id)
+        )
+        assert row["reasoning_effort"] == expected
+        assert "harbor_payload" not in row
+        assert "secret" not in json.dumps(row)
+        if viewer == STRANGER:
+            assert "secret" not in detail.text

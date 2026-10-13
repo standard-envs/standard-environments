@@ -73,7 +73,9 @@ it("formats cached-token coverage independently", () => {
 /** Server and browser defaults must not change complete or partial token labels. */
 it("uses the same token formatting with a different environment locale", () => {
   const original = Number.prototype.toLocaleString;
-  const formatter = vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(function (this: number, locales, options) {
+  const formatter = vi.spyOn(Number.prototype, "toLocaleString").mockImplementation(
+    /** Simulate a browser whose default locale differs from the server. */
+    function (this: number, locales, options) {
     return original.call(this, locales ?? "de-DE", options);
   });
   try {

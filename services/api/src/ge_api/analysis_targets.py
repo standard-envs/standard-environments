@@ -9,6 +9,7 @@ class AnalysisTarget(StrEnum):
     ROUND = "round"
     RUN_GROUP = "run_group"
     JOBS = "jobs"
+    COMPARISON = "comparison"
 
 
 class AnalysisStatus(StrEnum):

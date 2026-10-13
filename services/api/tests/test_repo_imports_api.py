@@ -70,6 +70,7 @@ class FakeRepo:
         """Serve *folders* (repository path to local folder)."""
         self.folders = folders
         self.blob_reads = 0
+        self.tree_reads = 0
 
     @staticmethod
     def _blob_sha(data: bytes) -> str:
@@ -161,8 +162,9 @@ def repo(api_app, session, bundle_storage, tmp_path):
         handler = transport.handler
 
         def counting(request):
-            """Count blob reads, then answer as recorded."""
+            """Count blob and commit-tree reads, then answer as recorded."""
             fake.blob_reads += "/git/blobs/" in request.url.path
+            fake.tree_reads += request.url.path == f"{REPO}/git/trees/{COMMIT}"
             return handler(request)
 
         transport.handler = counting
@@ -835,6 +837,69 @@ async def test_a_manifest_names_where_the_tasks_are(
     started = await _import(client, source_id)
     assert started.status_code == 202, started.text
     assert [row["path"] for row in started.json()["tasks"]] == ["build/tasks/alpha"]
+
+
+async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
+    client, session, users, api_app, bundle_storage, tmp_path
+) -> None:
+    """A plugin's `ge.toml` away from the root is found, and its output is imported."""
+    nested = "packages/plugins/review/ge.toml"
+    fake = FakeRepo(
+        {
+            "packages/plugins/review/evals/alpha": task_folder(
+                tmp_path / "alpha", "alpha"
+            ),
+            "evals/tasks/beta": task_folder(tmp_path / "beta", "beta"),
+        }
+    )
+    routes = fake.routes()
+    status, tree = routes[f"GET {REPO}/git/trees/{COMMIT}"]
+    blob = next(entry for entry in tree["tree"] if entry["type"] == "blob")
+    tree["tree"].append({**blob, "path": nested})
+    manifest = VALID_MANIFEST.replace(
+        b'output = "build/tasks"', b'output = "packages/plugins/review/evals"'
+    )
+    github = github_app({**routes, f"GET {REPO}/contents/{nested}": (200, manifest)})
+    transport = github._client._transport  # type: ignore[attr-defined]
+    handler, tree_reads = transport.handler, []
+
+    def counting(request):
+        """Count reads of the commit's tree, then answer as recorded."""
+        tree_reads.extend(
+            [1] if request.url.path == f"{REPO}/git/trees/{COMMIT}" else []
+        )
+        return handler(request)
+
+    transport.handler = counting
+    api_app.state.github_app = github
+    api_app.state.repo_import_starter = _never
+    source_id = await _source(client)
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+    assert [row["path"] for row in started.json()["tasks"]] == [
+        "packages/plugins/review/evals/alpha"
+    ]
+    # Review (PR 893): discovery's tree read is the one the import lists folders from.
+    assert len(tree_reads) == 1
+
+
+async def test_an_import_refused_for_several_manifests_names_them(
+    client, session, users, api_app, bundle_storage, tmp_path
+) -> None:
+    """Review: with several ge.toml files none is read, and the 409 says why."""
+    fake = FakeRepo({"tools/tasks/alpha": task_folder(tmp_path / "alpha", "alpha")})
+    routes = fake.routes()
+    tree = routes[f"GET {REPO}/git/trees/{COMMIT}"][1]
+    blob = next(entry for entry in tree["tree"] if entry["type"] == "blob")
+    tree["tree"] += [{**blob, "path": "a/ge.toml"}, {**blob, "path": "b/ge.toml"}]
+    api_app.state.github_app = github_app(routes)
+    api_app.state.repo_import_starter = _never
+    source_id = await _source(client)
+
+    refused = await _import(client, source_id)
+
+    assert refused.status_code == 409
+    assert "a/ge.toml, b/ge.toml" in refused.json()["detail"]
 
 
 async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(

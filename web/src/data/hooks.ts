@@ -75,6 +75,9 @@ export const draftMutationKeys = {
   saveVersion: (draftId: string) => ["draft-save-version", draftId] as const,
 };
 
+/** Every read of one draft is keyed under this root, so one prefix reaches them all. */
+const draftRoot = (draftId: string) => ["draft", draftId] as const;
+
 export const queryKeys = {
   taskList: (
     devUserId: string,
@@ -92,12 +95,22 @@ export const queryKeys = {
       filters?.forked === undefined ? "" : filters.forked ? "forked" : "unforked",
     ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
+  /** One task's skill2env generation history, as its owner reads it. */
+  skill2envHistory: (userId: string, taskId: string) =>
+    ["skill2env", "history", userId, taskId] as const,
+  /** One task's skill2env sharing requests. */
+  skill2envSharingRequests: (userId: string, taskId: string) =>
+    ["skill2env", "sharing-requests", userId, taskId] as const,
+  /** A task's sharing-trial runs per digest; the four-part prefix matches every digest. */
+  skill2envSharingTrials: (userId: string, taskId: string, ...digest: [] | [string]) =>
+    ["skill2env", "sharing-trials", userId, taskId, ...digest] as const,
   previewWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task-preview-workspace", taskId ?? "", devUserId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
+  draft: draftRoot,
   draftAuthoring: (draftId: string, devUserId: string) =>
-    ["draft", draftId, devUserId, "authoring"] as const,
+    [...draftRoot(draftId), devUserId, "authoring"] as const,
   draftList: (devUserId: string) => ["drafts", devUserId] as const,
   appSelectionCatalog: (devUserId: string) =>
     ["app-selection-catalog", devUserId] as const,
@@ -129,7 +142,7 @@ export const queryKeys = {
   activeRun: (taskId: string, devUserId: string) =>
     ["active-run", taskId, devUserId] as const,
   forkComparisonDraft: (draftId: string, devUserId: string) =>
-    ["draft", draftId, devUserId, "comparison-draft"] as const,
+    [...draftRoot(draftId), devUserId, "comparison-draft"] as const,
   forkComparisonParent: (
     parentTaskId: string,
     parentDigest: string,
@@ -174,6 +187,28 @@ export const queryKeys = {
   taskRuns: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "runs"] as const,
 };
+
+/** Roots whose second part is a task id, named by the registry above so a rename follows. */
+const TASK_ROOTS = new Set<unknown>([
+  queryKeys.task("")[0],
+  queryKeys.previewWorkspace("", "")[0],
+  queryKeys.launchTask("", "")[0],
+  queryKeys.activeRun("", "")[0],
+]);
+/** skill2env reads keyed `["skill2env", kind, userId, taskId, ...]`, kinds from the registry. */
+const SKILL2ENV_TASK_KINDS = new Set<unknown>([
+  queryKeys.skill2envHistory("", "")[1],
+  queryKeys.skill2envSharingRequests("", "")[1],
+  queryKeys.skill2envSharingTrials("", "")[1],
+]);
+
+/** Whether *queryKey* reads the task version *taskId*, so deleting it can forget the read. */
+export function readsTask(queryKey: readonly unknown[], taskId: string): boolean {
+  if (TASK_ROOTS.has(queryKey[0])) return queryKey[1] === taskId;
+  return (
+    queryKey[0] === "skill2env" && SKILL2ENV_TASK_KINDS.has(queryKey[1]) && queryKey[3] === taskId
+  );
+}
 
 const ACTIVE_GATE_POLL_INTERVAL_MS = 2_000;
 const STARTED_GATE_POLLING_GRACE_MS = 8_000;

@@ -184,7 +184,7 @@ async def _seed(
         )
         analysis = Analysis(
             target_kind=AnalysisTarget.JOBS,
-            producer="run-analysis@0.3.0",
+            producer="run-analysis@0.4.0",
             submitted_by=LAUNCHER,
             status=status,
             agent="codex",
@@ -701,7 +701,7 @@ async def test_an_unclaimed_run_in_flight_at_the_upgrade_still_launches(
         await session.execute(
             sa.update(Analysis)
             .where(Analysis.analysis_id == analysis_id)
-            .values(deployment=None, producer="run-analysis@0.3.0")
+            .values(deployment=None)
         )
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(
@@ -723,7 +723,7 @@ async def test_two_stacks_launching_one_unclaimed_run_launch_it_once(
         await session.execute(
             sa.update(Analysis)
             .where(Analysis.analysis_id == analysis_id)
-            .values(deployment=None, producer="run-analysis@0.3.0")
+            .values(deployment=None)
         )
     jobs, secrets = FakeJobs(), FakeSecrets()
     stacks = [
@@ -1206,3 +1206,93 @@ async def test_finish_stops_an_execution_the_launch_recorded_but_never_returned(
 
     assert jobs.cancelled == [EXECUTION]
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+@pytest.mark.parametrize("source_status", ["queued", "failed", "cancelled", "ready"])
+async def test_comparison_stage_checks_actual_source_states(
+    sessions, store, tmp_path, monkeypatch, source_status
+) -> None:
+    """Staging waits or refuses before paid execution, and ready sources proceed."""
+    from ge_api.db.tables import AnalysisSource
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, analysis_id)
+        row.target_kind = AnalysisTarget.COMPARISON
+        sources = [
+            Analysis(
+                target_kind="jobs",
+                producer="run-analysis@0.4.0",
+                agent="codex",
+                submitted_by=LAUNCHER,
+                status=state,
+                manifest_digest="sha256:" + "a" * 64 if state == "ready" else None,
+                file_count=1 if state == "ready" else None,
+                unpacked_bytes=1 if state == "ready" else None,
+            )
+            for state in (source_status, "ready")
+        ]
+        session.add_all(sources)
+        await session.flush()
+        row.baseline_analysis_id = sources[0].analysis_id
+        session.add_all(
+            AnalysisSource(analysis_id=analysis_id, source_analysis_id=s.analysis_id)
+            for s in sources
+        )
+    staged = []
+
+    async def stage(target, found, **kwargs):
+        """Record crossing the storage boundary after the real state checks."""
+        staged.append(target)
+        return "cas:skill", {}
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    if source_status in ("failed", "cancelled"):
+        with pytest.raises(plugin_runs.PluginRunUnavailable, match="retry that source"):
+            await activities.stage(str(analysis_id))
+    else:
+        assert await activities.stage(str(analysis_id)) == (
+            plugin_runs.STAGE_WAIT if source_status == "queued" else "cas:skill"
+        )
+    assert len(staged) == (1 if source_status == "ready" else 0)
+
+
+async def test_round_staging_keeps_private_previous_recommendations_private(
+    store, tmp_path, monkeypatch
+) -> None:
+    """The round-specific publication guard cannot widen inherited private context."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from ge_worker import plugin_runs
+
+    row = SimpleNamespace(
+        status=AnalysisStatus.QUEUED,
+        target_kind=AnalysisTarget.ROUND,
+        producer="run-analysis@0.4.0",
+        round_id=uuid4(),
+        submitted_by=LAUNCHER,
+        public_inputs=False,
+        deployment=None,
+        execution=None,
+    )
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock()
+    session.get = AsyncMock(return_value=row)
+    session.begin.return_value.__aenter__ = AsyncMock()
+    session.begin.return_value.__aexit__ = AsyncMock()
+    monkeypatch.setattr(plugin_runs, "queued_run_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(plugin_runs, "staging_target", AsyncMock(return_value=object()))
+    monkeypatch.setattr(
+        plugin_runs, "stage_plugin_run", AsyncMock(return_value=("cas:skill", {}))
+    )
+    monkeypatch.setattr(plugin_runs, "public_inputs", AsyncMock(return_value=True))
+    deps = _deps(lambda: session, store, tmp_path, FakeJobs(), FakeSecrets())
+    assert await PluginRunActivities(deps).stage(str(uuid4())) == "cas:skill"
+    assert row.public_inputs is False

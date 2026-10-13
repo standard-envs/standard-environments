@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 
 import { rereadAfterDelete } from "./delete-reread";
 
-it("rereads every list a task or benchmark delete changes", async () => {
+it("rereads every list a task, benchmark or draft delete changes", async () => {
   const client = new QueryClient();
   const reread = vi.spyOn(client, "invalidateQueries");
 
@@ -19,5 +19,6 @@ it("rereads every list a task or benchmark delete changes", async () => {
     ["run-group-lineage"],
     ["run-group-retry-state"],
     ["repo-sources"],
+    ["drafts"],
   ]);
 });

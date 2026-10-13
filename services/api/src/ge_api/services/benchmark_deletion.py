@@ -11,21 +11,25 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
     CustomBenchmark,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
-    Trial,
 )
-from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+)
 from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
     delete_owned_runs,
     freeze_deletable_runs,
+    regrade_lineage,
 )
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
@@ -76,21 +80,7 @@ def _job_ids(benchmark_id: UUID) -> sa.Select[tuple[UUID]]:
             RunGroupAttemptExecution.group_id.in_(groups)
         ),
     ).subquery()
-    lineage = sa.select(launched.c.job_id).cte("lineage", recursive=True)
-    child = aliased(JobSubmission)
-    lineage = lineage.union(
-        sa.select(child.job_id)
-        .select_from(lineage)
-        .outerjoin(Trial, Trial.job_id == lineage.c.job_id)
-        .join(
-            child,
-            sa.or_(
-                child.source_agent_job_id == lineage.c.job_id,
-                child.retry_of_trial_id == Trial.trial_id,
-            ),
-        )
-    )
-    return sa.select(lineage.c.job_id)
+    return regrade_lineage(sa.select(launched.c.job_id))
 
 
 async def last_activity(session: AsyncSession, benchmark: CustomBenchmark) -> datetime:
@@ -129,7 +119,52 @@ async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: 
     idle_since = await last_activity(session, benchmark)
     if not can_delete(principal, benchmark, idle_since):
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    await _refuse_pinned_reports(session, benchmark_id)
     return benchmark, idle_since
+
+
+async def _refuse_pinned_reports(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Lock cascade sources before checking references that must survive deletion."""
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(RunGroup.custom_benchmark_id == benchmark_id)
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    )
+    sources = sa.select(Analysis.analysis_id).where(
+        Analysis.group_id.in_(_group_ids(benchmark_id))
+    )
+    await session.execute(sources.order_by(Analysis.analysis_id).with_for_update())
+    comparisons = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            sa.or_(
+                Analysis.baseline_analysis_id.in_(sources),
+                Analysis.analysis_id.in_(
+                    sa.select(AnalysisSource.analysis_id).where(
+                        AnalysisSource.source_analysis_id.in_(sources)
+                    )
+                ),
+            )
+        )
+    )
+    followups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(
+            Analysis.previous_analysis_id.in_(sources),
+            Analysis.analysis_id.not_in(sources),
+        )
+    )
+    if comparisons:
+        raise CustomBenchmarkConflict(
+            f"saved analysis comparisons ({comparisons}) prevent benchmark deletion"
+        )
+    if followups:
+        raise CustomBenchmarkConflict(
+            f"saved analysis follow-ups ({followups}) prevent benchmark deletion"
+        )
 
 
 async def _open_jobs(session: AsyncSession, benchmark_id: UUID) -> list[JobSubmission]:
@@ -216,7 +251,7 @@ async def delete_benchmark(
     # have gone public or seen new activity since the check above.
     try:
         benchmark, _ = await _deletable(session, principal, benchmark_id)
-    except CustomBenchmarkNotFound:
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict):
         await session.rollback()
         remaining = len(await _open_jobs(session, benchmark_id))
         # A row another confirm deleted meanwhile is gone, not kept.

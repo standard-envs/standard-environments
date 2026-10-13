@@ -8,9 +8,10 @@ from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
+from ge_api.comparison_limits import comparison_admission_slots
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
     ApiConfig,
@@ -39,6 +40,7 @@ from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
     list_analyses,
+    may_read_analysis_file,
     read_analysis_file,
     read_analysis_tree,
     resolve_target,
@@ -92,6 +94,9 @@ def _spec(
     group_id: UUID | None,
     job_ids: list[UUID] | None,
     max_jobs: int | None = MAX_ANALYSIS_JOBS,
+    *,
+    analysis_ids: list[UUID] | None = None,
+    baseline_analysis_id: UUID | None = None,
 ) -> AnalysisTargetSpec:
     """The one target the query names, or 422."""
     try:
@@ -100,6 +105,8 @@ def _spec(
             group_id=group_id,
             job_ids=job_ids or [],
             max_jobs=max_jobs,
+            analysis_ids=analysis_ids or [],
+            baseline_analysis_id=baseline_analysis_id,
         )
     except AnalysisRefused as exc:
         raise HTTPException(
@@ -145,11 +152,12 @@ def analysis_read(
         round_id=row.round_id,
         round_revision=row.round_revision,
         current_revision=current,
-        stale=current is not None
-        and row.round_revision is not None
-        and row.round_revision < current,
+        stale=row.analysis_id in facts.stale,
         membership_digest=row.membership_digest,
         group_id=row.group_id,
+        source_analysis_ids=facts.source_ids.get(row.analysis_id, []),
+        previous_analysis_id=row.previous_analysis_id,
+        baseline_analysis_id=row.baseline_analysis_id,
         job_ids=facts.job_ids.get(row.analysis_id, []),
         file_count=row.file_count,
         unpacked_bytes=row.unpacked_bytes,
@@ -238,10 +246,14 @@ async def readable_analyses(
     principal: Principal,
     limit: int,
     only: AnalysisStatus | None = None,
+    *,
+    comparisons: bool = False,
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, of status *only* if given."""
     await _target(session, spec, principal)
-    listed = await list_analyses(session, spec, principal, limit=limit, only=only)
+    listed = await list_analyses(
+        session, spec, principal, limit=limit, only=only, comparisons=comparisons
+    )
     facts = await analysis_facts(session, [row for row, _ in listed], principal)
     return [
         analysis_read(row, name, facts)
@@ -305,11 +317,14 @@ async def list_target_analyses(
     # No cursor past 200 (Codex, PR 814, shown edge-case): nothing caps a target's
     # analyses, but each is a manual upload or launch, so reaching 200 is unlikely.
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    comparisons: bool = False,
 ) -> list[AnalysisRead]:
     """The newest *limit* analyses of one target the caller may read; for jobs, every
     analysis that read any of them, uncapped since a launch takes any number."""
     spec = _spec(round_id, group_id, job_ids, max_jobs=None)
-    return await readable_analyses(session, spec, principal, limit)
+    return await readable_analyses(
+        session, spec, principal, limit, comparisons=comparisons
+    )
 
 
 #: The status a launch refusal answers with, by its code.
@@ -354,8 +369,20 @@ async def read_launch_options(
     )
 
 
+async def _comparison_admission(body: PluginRunLaunch) -> AsyncIterator[None]:
+    """Acquire before authentication SQL; release after all request sessions close."""
+    # Authentication can itself open SQL; moving CurrentUser here would let waiters
+    # exhaust the pool. Authentication refusals unwind this slot immediately.
+    if body.analysis_ids:
+        async with comparison_admission_slots():
+            yield
+    else:
+        yield
+
+
 @router.post(
     "/launch",
+    dependencies=[Depends(_comparison_admission)],
     response_model=AnalysisRead,
     status_code=status.HTTP_201_CREATED,
     summary="Run an in-app plugin over a round, a run group or chosen jobs",
@@ -374,10 +401,24 @@ async def launch_analysis(
     # principal asked that selecting a whole run analyze all of it; the admin who pays
     # limits use with the launch switch and their ceiling, and the walk is bounded per
     # trial by its stored manifest.
-    spec = _spec(body.round_id, body.group_id, body.job_ids, max_jobs=None)
+    spec = _spec(
+        body.round_id,
+        body.group_id,
+        body.job_ids,
+        max_jobs=None,
+        analysis_ids=body.analysis_ids,
+        baseline_analysis_id=body.baseline_analysis_id,
+    )
     try:
         row = await launch_plugin_run(
-            session, services, settings, spec, principal, body.plugin, catalogs=catalogs
+            session,
+            services,
+            settings,
+            spec,
+            principal,
+            body.plugin,
+            catalogs=catalogs,
+            previous_analysis_id=body.previous_analysis_id,
         )
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
@@ -421,11 +462,25 @@ async def read_analysis(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    read = analysis_read(row, await _author(session, row), facts)
-    found_round = (
-        await session.get(CompletedRound, row.round_id) if row.round_id else None
+    entries = tuple(
+        entry for entry in entries if may_read_analysis_file(row, principal, entry.path)
     )
-    group = await session.get(RunGroup, row.group_id) if row.group_id else None
+    read = analysis_read(row, await _author(session, row), facts)
+    context = (
+        await session.get(Analysis, row.baseline_analysis_id)
+        if row.baseline_analysis_id
+        else row
+    )
+    found_round = (
+        await session.get(CompletedRound, context.round_id)
+        if context and context.round_id
+        else None
+    )
+    group = (
+        await session.get(RunGroup, context.group_id)
+        if context and context.group_id
+        else None
+    )
     return AnalysisDetailRead(
         **read.model_dump(),
         dataset_id=(
@@ -483,6 +538,10 @@ async def read_analysis_content(
 ) -> TaskFileRead:
     """One bounded, verified UTF-8 file of the analysis."""
     row, _ = await _analysis(session, analysis_id, principal)
+    if not may_read_analysis_file(row, principal, path):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="no analysis file"
+        )
     try:
         found = await read_analysis_file(storage, row, path)
     except TaskFileNotFound as exc:

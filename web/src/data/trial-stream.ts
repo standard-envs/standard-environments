@@ -757,9 +757,11 @@ export interface TrialTraceContent extends TrialTrace {
   readonly text: string;
 }
 
-async function traceJson(path: string): Promise<unknown> {
+/** Read trace JSON with optional cancellation shared by its caller. */
+async function traceJson(path: string, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    method: "GET", signal,
   });
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -803,12 +805,14 @@ export async function fetchTrialTraces(
 export async function fetchTrialTrace(
   trialId: string,
   name: string,
+  signal?: AbortSignal,
 ): Promise<TrialTraceContent | null> {
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts/${name
       .split("/")
       .map(encodeURIComponent)
       .join("/")}`,
+    signal,
   );
   if (payload === null) return null;
   const wire = artifactContentSchema.parse(payload);
@@ -830,13 +834,14 @@ export function traceDownloadName(trialId: string, name: string): string {
 export async function fetchTrialTraceDownload(
   trialId: string,
   name: string,
+  signal?: AbortSignal,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
   const path = `/trials/${encodeURIComponent(trialId)}/artifacts/${name
     .split("/")
     .map(encodeURIComponent)
     .join("/")}/download`;
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "GET",
+    method: "GET", signal,
   });
   if (!response.ok) {
     throw new Error(`Artifact download failed with HTTP ${response.status}`);
@@ -1085,12 +1090,14 @@ export async function readBoundedText(
   return new TextDecoder().decode(joined);
 }
 
+/** Read the bounded projected transcript, preserving caller cancellation. */
 async function fetchProjectedTranscript(
   trialId: string,
+  signal?: AbortSignal,
 ): Promise<AtifTrajectory | null> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
-    { method: "GET" },
+    { method: "GET", signal },
   );
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -1113,31 +1120,35 @@ async function fetchProjectedTranscript(
   return parsed.data;
 }
 
+/** Read retained trajectory evidence without falling back after cancellation. */
 export async function fetchRecordedTrajectory(
   trialId: string,
+  signal?: AbortSignal,
 ): Promise<RecordedTrajectory | null> {
-  const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`);
+  const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal);
   const retained = retainedMetricsSchema.safeParse(typeof detail === "object" && detail !== null && "retained_metrics" in detail ? detail.retained_metrics : null);
+  /** Attach retained coverage without changing trajectory playback evidence. */
   const withMetrics = (trajectory: AtifTrajectory): AtifTrajectory => retained.success ? { ...trajectory, extra: { ...trajectory.extra, _ge_retained_metrics: retained.data } } : trajectory;
   const embedded = embeddedTrajectory(detail);
-  if (embedded) return { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, embedded)) };
-  const artifact = await fetchTrialTrace(trialId, "agent/trajectory.json");
+  if (embedded) return { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, embedded, signal)) };
+  const artifact = await fetchTrialTrace(trialId, "agent/trajectory.json", signal);
   if (artifact === null) return null;
   if (artifact.truncated) {
     // Harbor's goose ATIF folds a whole run into one oversize agent step
     // (181); re-derive the folded steps from the raw transcript before
     // falling back to downloading or tailing the unreadable document.
-    const projected = await fetchProjectedTranscript(trialId).catch(
-      () => null, // the optional projection never blocks the download/tail fallback
+    const projected = await fetchProjectedTranscript(trialId, signal).catch(
+      () => { signal?.throwIfAborted(); return null; },
     );
     if (projected) return { kind: "trajectory", trajectory: withMetrics(projected) };
   }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
-      const full = await fetchTrialTraceDownload(trialId, "agent/trajectory.json");
+      const full = await fetchTrialTraceDownload(trialId, "agent/trajectory.json", signal);
       const trajectory = parseRecordedTrajectoryText(await full.blob.text());
       if (trajectory) return { kind: "trajectory", trajectory: withMetrics(trajectory) };
     } catch {
+      signal?.throwIfAborted();
       // The retained tail still explains that evidence exists when download fails.
     }
     return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
@@ -1147,7 +1158,7 @@ export async function fetchRecordedTrajectory(
   }
   const trajectory = parseRecordedTrajectoryText(artifact.text);
   return trajectory
-    ? { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, trajectory)) }
+    ? { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, trajectory, signal)) }
     : null;
 }
 
@@ -1156,10 +1167,11 @@ export async function fetchRecordedTrajectory(
 async function refolded(
   trialId: string,
   trajectory: AtifTrajectory,
+  signal?: AbortSignal,
 ): Promise<AtifTrajectory> {
   const single = trajectory.steps.length === 1 && trajectory.steps[0]?.source === "agent";
   if (!single) return trajectory;
-  const projected = await fetchProjectedTranscript(trialId).catch(() => null);
+  const projected = await fetchProjectedTranscript(trialId, signal).catch(() => { signal?.throwIfAborted(); return null; });
   if (!projected) return trajectory;
   // Mirrors the API's `_authoritative_or_projected_trajectory`: top-level fields
   // (final_metrics, session_id) stay sealed; empty sealed agent fields defer to the fold.

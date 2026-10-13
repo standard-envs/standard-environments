@@ -189,13 +189,9 @@ base past the one review) (the first word of its `scope.base`, or the SHA of an 
 without another pass, so neither the verdict nor the findings gate the push
 (CLAUDE.md Git rule 6). Tags are not checked. The hook runs the checker and
 `run_touched_tests.py` from its own `scripts/`, since `core.hooksPath` shares it
-across worktrees. OKF validation and the impact policy moved into `make contracts`,
-which every application gate runs, web-only pushes included since the coverage
-policy governs web files; a push touching only `okf/*.md` notes runs
-`make contracts` alone, `infra/` runs the ge-core and cli suites that read those files,
-a tooling, workflow, `scripts/` or `images/` file also runs every suite whose tests
-name it (by path, pathlib parts, a root file's quoted name, or a script's stem), a pushed tree whose
-Makefile differs from the shared hook's also runs that Makefile's `contracts`, and unmapped code files (Python, TypeScript, JavaScript, shell) select the full gate. What follows
+across worktrees. Pre-push selects the `contracts-*` targets whose inputs changed; `make contracts` remains the complete aggregate. Knowledge validation and the temp-folder guard run for production and documentation changes, including OKF attestations. Attestations do not select the OKF implementation suite or either language's static checks. Dependency manifests and pins select dependency policy; Python manifests, locks, and interpreter pins select resolver checks; the LiteLLM GCP module and mise pins select Terraform; API and package inputs select OpenAPI and schema checks. The Makefile and selector themselves retain all contracts and both language checks.
+
+Application source changes retain owning-package suites. Tooling, workflow, `scripts/` and `images/` files select individual tests that name them by path, pathlib parts, a root file's quoted name, or a script's stem. A reader in a support module selects its suite; no named reader falls back to CLI tests. Web tooling retains its named readers, including dependency security-floor tests. Documentation retains its guard, and nested documents retain named readers; files under retired `docs/` retain the directory guard, and plugin prompts retain their plugin suite. Python tool configurations retain lint/type checks, and interpreter pins retain every Python suite. Python and web static checks remain project-wide within the selected language, but shared data no longer selects both by default. Older Makefiles without scoped targets use full contracts; a differing shared-hook Makefile also runs its complete contracts. Unmapped code retains the full gate. What follows
 describes CI as it runs on dispatch. A dispatch has no PR base or push `before`, so
 the OKF freshness and impact steps then compare against the ref's merge base with
 `origin/main`; on `main` that base is `HEAD` itself (2026-09-27).
@@ -233,10 +229,15 @@ The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.
 
 The `lint` job also installs `mise.toml`'s Terraform pin (1.16.4, with
 `TERRAFORM=terraform` since its runner has no mise) and runs the mocked LiteLLM GCP
-module tests after a backend-free initialization; with tests paused, `make contracts`
+module tests after a backend-free initialization; with tests paused, the `contracts-terraform` target
 runs the same two commands through `mise.lock`'s Terraform (never PATH's) when the
 tree has that module, plus the merge-base freshness comparison. The dependency
 policy fails any `required_version` that differs from that pin. Those tests enforce the
 CheaperInference catalog scheduler's OAuth identity, Cloud Run invoker grant,
 runtime service account, exact secret set, and secret-access grant principals;
 they do not read credentials or mutate live infrastructure.
+
+Shell scripts, workflow YAML and JavaScript outside `web/` have no dedicated static linter in the existing gate; Python/web linters do not inspect those files. Mapped tooling retains its reader tests and affected contracts, while unmapped code retains the full gate.
+Scoped-contract fallback recognizes actual Makefile rule heads, so comments mentioning a target do not suppress compatibility with an older tree. The pushed tree still needs its own Makefile: shared contracts supplement successful local checks rather than replace a missing build file.
+
+Generic repository guards are selected by declared input patterns alongside literal reader tests. The storage-removal guard covers Dockerfile, compose, environment and project/lock filenames plus retired AWS-script names, including newly added files; an older pushed tree selects only guards it contains.

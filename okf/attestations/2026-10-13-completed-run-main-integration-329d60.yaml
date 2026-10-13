@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/completed-run-delivery"
+  at: "2026-10-13T16:14:45Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run token, elapsed-time and retained download policies against the integrated 897/906 code. Resolved main conflicts using merged896 head as content base; retained main cancellation handling with retained metrics in trial-stream.ts. Other note sections were not re-verified."
+  details: "906 now carries all published897 fixes and latest main for delivery to main. Independent input/output/cache coverage and day rollover are explicitly tested.83focused web cases passed sequentially; TypeScript and scoped ESLint passed. No Python suite rerun for already-validated parent code. No schema change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/completed-run-delivery"
+  at: "2026-10-13T16:14:45Z"
+  kind: reread
+  status: pass
+  method: "Read completed-run token, elapsed-time and retained download policies against the integrated 897/906 code. Resolved main conflicts using merged896 head as content base; retained main cancellation handling with retained metrics in trial-stream.ts. Other note sections were not re-verified."
+  details: "906 now carries all published897 fixes and latest main for delivery to main. Independent input/output/cache coverage and day rollover are explicitly tested.83focused web cases passed sequentially; TypeScript and scoped ESLint passed. No Python suite rerun for already-validated parent code. No schema change."

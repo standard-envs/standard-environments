@@ -1,0 +1,233 @@
+"""Pre-push plans exclude unrelated checks while retaining affected owners."""
+
+from pathlib import Path
+
+import pytest
+
+from scripts import run_touched_tests as gate
+
+
+def test_worker_change_does_not_select_web_or_terraform() -> None:
+    """A worker source edit keeps its suite and Python checks without web or infra."""
+    targets, _ = gate.production_gate(["services/worker/src/ge_worker/main.py"])
+    assert "lint-py" in targets.split()
+    assert "type-py" in targets.split()
+    assert "lint-web" not in targets.split()
+    assert "contracts" not in targets.split()
+    assert "contracts-terraform" not in targets.split()
+    assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
+        ["services/worker/tests"],
+        False,
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["okf/attestations/change.yaml", "okf/runbooks/worker.md"]
+)
+def test_okf_records_select_validation_without_application_suites(path: str) -> None:
+    """An attestation is knowledge data, not a change to the OKF implementation."""
+    targets, _ = gate.production_gate([path])
+    assert targets.split() == ["contracts-okf", "contracts-temp"]
+    assert gate.touched_surfaces([path]) == ([], False, [])
+
+
+def test_script_reader_does_not_select_unrelated_package_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One reader of a build script should not run every worker test."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "services/worker/tests/test_build.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text('SCRIPT = ROOT / "scripts" / "build_image.py"\n')
+    (reader.parent / "test_unrelated.py").write_text("def test_other(): pass\n")
+    roots, web, unknown = gate.touched_surfaces(["scripts/build_image.py"])
+    assert str(reader.relative_to(tmp_path)) in roots
+    assert "services/worker/tests" not in roots
+    assert not web and not unknown
+
+
+def test_api_and_dependency_changes_retain_contracts() -> None:
+    """Changes to API/schema or resolver inputs must retain their contract checks."""
+    targets, _ = gate.production_gate(["services/api/src/ge_api/main.py", "uv.lock"])
+    assert {
+        "contracts-openapi",
+        "contracts-schema",
+        "contracts-locks",
+        "contracts-policy",
+    } <= set(targets.split())
+    targets, _ = gate.production_gate(["infra/litellm/gcp/main.tf"])
+    assert "contracts-terraform" in targets.split()
+
+
+def test_gate_definition_changes_retain_all_contracts_and_languages() -> None:
+    """Editing the selector itself uses the full static safety net."""
+    targets, _ = gate.production_gate(["scripts/run_touched_tests.py"])
+    assert targets.split() == ["contracts", "lint-py", "type-py", "lint-web"]
+
+
+def test_reader_with_a_directory_constant_remains_selected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Image tests often store the parent directory separately from the filename."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "packages/ge-core/tests/test_image.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text(
+        'IMAGE = ROOT / "images" / "web"\ntext = (IMAGE / "Dockerfile").read_text()\n'
+    )
+    roots, _, _ = gate.touched_surfaces(["images/web/Dockerfile"])
+    assert str(reader.relative_to(tmp_path)) in roots
+
+
+@pytest.mark.parametrize("path", ["web/README.md", "packages/ge-core/README.md"])
+def test_package_documentation_does_not_select_language_or_api_contracts(
+    path: str,
+) -> None:
+    """A package location does not turn prose into executable code."""
+    targets, _ = gate.production_gate([path])
+    assert targets.split() == ["contracts-okf", "contracts-temp"]
+
+
+@pytest.mark.parametrize("path", ["web/package.json", "web/pnpm-lock.yaml"])
+def test_web_dependency_edit_keeps_security_floor_reader(path: str) -> None:
+    """Narrowing CLI coverage must retain tests that read the web dependency files."""
+    roots, web, _ = gate.touched_surfaces([path])
+    assert web
+    assert "cli/tests/test_aikido_dependency_floors.py" in roots
+
+
+def test_new_retired_doc_keeps_the_directory_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The docs-directory rule covers names no existing reader can mention."""
+    monkeypatch.chdir(tmp_path)
+    roots, _, _ = gate.touched_surfaces(["docs/never-mentioned-before.md"])
+    assert "cli/tests/test_repo_tooling.py" in roots
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "packages/plugins/ruff.toml",
+        "packages/plugins/code-review/ruff.toml",
+        ".ruff.toml",
+        ".python-version",
+    ],
+)
+def test_python_tool_input_keeps_language_checks(path: str) -> None:
+    """Lint configurations and interpreter pins affect the selected Python checks."""
+    targets, _ = gate.production_gate([path])
+    assert {"lint-py", "type-py"} <= set(targets.split())
+    assert "lint-web" not in targets.split()
+
+
+def test_shared_lint_configuration_does_not_invent_a_plugin_suite() -> None:
+    """The plugins directory is a container, not a Python package with tests."""
+    assert gate.touched_surfaces(["packages/plugins/ruff.toml"]) == ([], False, [])
+
+
+def test_interpreter_pin_retains_every_python_suite() -> None:
+    """An interpreter change affects runtime tests across the Python workspace."""
+    assert gate.touched_surfaces([".python-version"]) == (
+        ["packages", "services", "cli"],
+        False,
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "path,extra",
+    [
+        ("mise.toml", ["contracts-policy", "contracts-terraform"]),
+        ("mise.lock", ["contracts-policy", "contracts-terraform"]),
+        (".github/workflows/build.yml", []),
+        ("images/web/Dockerfile", ["contracts-policy"]),
+        ("ruff.toml", []),
+    ],
+)
+def test_contract_input_matrix(path: str, extra: list[str]) -> None:
+    """Pins, workflow data, images and lint settings select their own contracts."""
+    assert gate.contract_targets([path]) == ["contracts-okf", "contracts-temp", *extra]
+
+
+@pytest.mark.parametrize(
+    "makefile,expected",
+    [
+        ("contracts:\n", ["contracts"]),
+        (
+            "# contracts-okf:\n# contracts-temp:\ncontracts:\n",
+            ["contracts"],
+        ),
+        (
+            "contracts-okf:\ncontracts-temp:\n",
+            ["contracts-okf", "contracts-temp"],
+        ),
+    ],
+)
+def test_execute_gate_detects_real_contract_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, makefile: str, expected: list[str]
+) -> None:
+    """Comments cannot suppress compatibility with an older Makefile."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Makefile").write_text(makefile)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(gate, "_run_shared_contracts", lambda: None)
+    monkeypatch.setattr(gate, "execute", lambda *args, **kwargs: None)
+    gate.execute_gate(["okf/attestations/change.yaml"])
+    assert commands == [["make", *expected]]
+
+
+@pytest.mark.parametrize("reader_name", ["helpers.py", "conftest.py"])
+def test_shared_file_reader_in_support_module_selects_owning_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader_name: str
+) -> None:
+    """Support readers select their suite rather than a non-runnable helper file."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "services/worker/tests" / reader_name
+    reader.parent.mkdir(parents=True)
+    reader.write_text('SCRIPT = ROOT / "scripts" / "build_image.py"\n')
+    assert gate.touched_surfaces(["scripts/build_image.py"]) == (
+        ["cli/tests/test_temp_folder_guard.py", "services/worker/tests"],
+        False,
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "images/control-plane/Dockerfile",
+        "images/new-image/Dockerfile.debug",
+        "Dockerfile",
+        "compose.yml",
+        "images/new-image/docker-compose.test.yaml",
+        ".env.example",
+        "scripts/config/.env.worker",
+        "Makefile",
+        "scripts/bootstrap/pyproject.toml",
+        "scripts/bootstrap/uv.lock",
+        "scripts/aws-bootstrap.sh",
+    ],
+)
+def test_generic_storage_guard_follows_its_shared_inputs(path: str) -> None:
+    """Directory-wide security guards survive narrowing to literal reader tests."""
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "packages/ge-core/tests/test_storage_removal_guard.py" in roots
+    if path.startswith("images/") or path == "Dockerfile":
+        assert "packages/ge-core/tests" not in roots
+
+
+def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
+    """A workflow without a storage-guard input keeps its ordinary readers."""
+    roots, _, _ = gate.touched_surfaces([".github/workflows/new-check.yml"])
+    assert "packages/ge-core/tests/test_storage_removal_guard.py" not in roots
+
+
+@pytest.mark.parametrize("path", ["Dockerfile.py", ".env.js"])
+def test_generic_guard_does_not_replace_unmapped_code_fallback(path: str) -> None:
+    """A filename guard supplements rather than classifies unknown executable code."""
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/ge-core/tests/test_storage_removal_guard.py" in roots
+    assert unknown == [path]

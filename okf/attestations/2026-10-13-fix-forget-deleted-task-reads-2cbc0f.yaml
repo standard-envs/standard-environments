@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-forget-deleted-task-reads"
+  at: "2026-10-13T00:52:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (2026-10-12): web/src/data/hooks.ts adds readsTask, matching the query keys of one task version (task, preview workspace, launch, active run, skill2env history and sharing) so a task delete can forget them. Searched the body for queryKeys, query key, cache, task delete and removeQueries; the cache mentions are the server-side taxonomy cache, unrelated. Not re-read otherwise."
+  details: "Attestation only: a client-side query-key matcher; no claim in this note changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-forget-deleted-task-reads"
+  at: "2026-10-13T00:52:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (2026-10-12): web/src/data/hooks.ts adds readsTask, matching the query keys of one task version (task, preview workspace, launch, active run, skill2env history and sharing) so a task delete can forget them. Searched the body for queryKeys, query key, cache, task delete and removeQueries; the cache mentions are the server-side taxonomy cache, unrelated. Not re-read otherwise."
+  details: "Attestation only: a client-side query-key matcher; no claim in this note changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-forget-deleted-task-reads"
+  at: "2026-10-13T00:52:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (2026-10-12): web/src/data/hooks.ts adds readsTask, matching the query keys of one task version (task, preview workspace, launch, active run, skill2env history and sharing) so a task delete can forget them. Searched the body for queryKeys, query key, cache, task delete and removeQueries; the cache mentions are the server-side taxonomy cache, unrelated. Not re-read otherwise."
+  details: "Attestation only: a client-side query-key matcher; no claim in this note changes."

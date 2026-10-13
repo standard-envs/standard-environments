@@ -1,0 +1,405 @@
+---
+type: concept
+title: "GE Analyze implementation and real-run evidence"
+description: "Implemented comparison workflow, Harbor metric inventory, and remaining delivery work."
+status: draft
+tags: [observability, evaluation, benchmarks]
+sources:
+  - resource: "web/src/components/benchmark-analyze.tsx"
+  - resource: "packages/plugins/run-analysis/src/scripts/ra_metrics.py"
+  - resource: "packages/plugins/run-analysis/src/scripts/ra_compare.py"
+related:
+  - "okf/architectures/run-submission.md"
+  - "okf/architectures/prompt-workspaces.md"
+depends_on: []
+---
+
+# GE Analyze implementation and real-run evidence
+
+The feature branch `feat/ge-analyze-observability` adds a shared Analyze tab to
+private and standard benchmarks. Select run groups or registered rounds, choose a
+baseline, and launch individual master analyses followed by a saved comparison.
+The comparison pins source analysis IDs and manifest digests. Access to each source
+is checked again when staging and reading it.
+
+The dashboard reads immutable `metrics.json` files produced by run-analysis 0.4.
+It separates configurations, scored reward, execution failures, telemetry coverage
+and analyst weaknesses. Comparisons average scored repeats within each task and
+then show paired task changes. Draft arms use recorded base-task lineage and mark
+changed revisions. These are analysis means, not the leaderboard's selected-attempt
+score. A repository benchmark can carry recommendations into manual prompt editing
+and subsequent analyses through `previous_analysis`.
+
+## Metrics and available evidence
+
+| Source | Implemented extraction or display | Further work |
+| --- | --- | --- |
+| Indexed execution facts | Outcome, reward, input/output/cache tokens, recorded cost and configuration | Immediate dashboard projection before analysis |
+| Harbor result | Setup, agent execution, verifier and wall durations; recorded harness version | Exception taxonomy and retry/recovery aggregation |
+| ATIF | Authoritative usage totals, partial step fallback, tool frequencies, explicit tool errors, repeated-call heuristic, LLM-call counts, peak prompt tokens, child-session references | Context growth and per-step timelines |
+| Optional ATIF fields | Reasoning and cache-write token fields where recorded | Harness-specific extensions and compaction events |
+| Saved analysis | Per-execution strengths, weaknesses and failure diagnoses | Cross-run recurring-failure charts and recommendation verdict dashboard |
+| Verifier artifacts | Existing grades remain authoritative | Criterion/dimension comparison and judge explanations in Analyze |
+| Runtime instrumentation | No new instrumentation in this change | Exact TTFT/tool latency, provider retries, rate limits, CPU/RAM/GPU and infrastructure cost |
+
+Missing measurements remain unknown. A partial sum carries its coverage. Input
+tokens include cached tokens. Primary-session totals are not added to child-session
+totals. Repeated identical calls are a heuristic, not a failure verdict. Reported
+harness cost is not proof of self-hosted infrastructure spend.
+
+## Earlier validation, superseded as the product prototype
+
+Read-only source: `.ge-data/run-analysis/pinchbench-2026-10-07` in the root checkout.
+It contains 173 indexed executions in five run groups and 173 retained analyst
+judgments. The extractor found 170 primary ATIF traces. Derived metrics live in
+the feature worktree's `.ge-data/observability/pinchbench-2026-10-07`.
+
+The local dashboard uses an isolated `ge_test_dev_analyze` database and local CAS.
+Its benchmark is named **PinchBench · real runs · October 7 snapshot**. Original
+run IDs, task IDs, dates, rewards and evidence are retained. Its per-group summaries
+are deterministic snapshot descriptions; `original-master.md` preserves the shared
+historical master. This was not a new trial or a newly executed analyst session.
+
+| Run group | Model | Executions | Scored | Mean scored reward |
+| --- | --- | ---: | ---: | ---: |
+| `c4a3aea1` | Nemotron | 50 | 49 | 0.8691 |
+| `bca33fc1` | Nemotron | 97 | 91 | 0.8569 |
+| `d9157dab` | Nemotron | 17 | 11 | 0.5836 |
+| `ab6a6cd8` | Nemotron | 4 | 3 | 0.0933 |
+| `f5bde196` | Muse Glimmer | 5 | 0 | Unknown |
+
+Against `bca33fc1`, `d9157dab` has six matched scored tasks: three improve,
+two regress and one is unchanged, with mean paired delta **+0.16375**. Its lower
+overall mean does not imply a regression on the same task set. Pricing research
+drops from 0.84 to 0.24; competitive research rises from 0.05 to 0.90.
+The retained Muse diagnosis reports rejection of the first request by a
+4,096-token context limit. Its five failures cannot establish a task-quality score.
+
+The browser verified real counts, rewards, coverage and paired deltas. Local
+analysis launching remains disabled because this isolated stack has no configured
+analysis credential or worker. Hosted analysis execution and deployment are not
+validated by this snapshot.
+
+## Private-benchmark dashboard prototype
+
+The user clarified that the existing master analysis is the desired narrative
+workflow. The prototype now targets their actual **Public Code Review** custom
+benchmark, `6a3db700-334e-473f-b560-0becae66d24a`, rather than the PinchBench snapshot.
+The feature web server on port 3043 reads the same API on port 8001 as the existing
+app. No new trial, analysis, copied benchmark or hosted database migration was used.
+
+The private Analyze tab now includes visual summary cards, reward distribution,
+execution outcomes, task and criterion bars, token composition, cost/score and
+duration/score scatterplots, tool frequency and telemetry coverage. Chart clicks
+open filtered trial evidence. Compare runs charts selected runs in submission order,
+shows resource totals side by side and plots paired task-score deltas around zero.
+The existing narrative analysis remains separately accessible.
+
+Older analyses do not need regeneration for these charts: the dashboard can read
+existing run-group lineage, jobs and indexed trials. Four concurrent job reads bound
+fan-out. Trace metrics load automatically for every selected run through the existing authorized primary
+trace reader and ATIF projection. Missing or unreadable traces remain unknown.
+The richer visual component is enabled on custom benchmarks only, per the user's
+requested rollout scope; standard benchmark reporting remains the reference.
+
+Browser validation used Haiku group `5414046e` and DeepSeek group `7bc32c0b`.
+Both have six scored zeroes and six execution failures. Haiku's recorded cost is
+about $9.71 with 43.8M input tokens, versus about $0.02 and 383K for DeepSeek.
+Six retained Haiku traces supplied 100 tool calls; six traces were unavailable.
+Both overall metrics and the six-task comparison were checked in the browser.
+Twelve focused frontend tests pass, including failure drill-down, paired comparison
+and retaining graded timeouts; TypeScript and touched-file ESLint pass.
+
+## Remaining delivery work
+
+The branch implements the report-based comparison workflow. It does not yet add
+automatic post-ingestion extraction, a global per-trial metric projection, normalized cross-run criterion
+matching, latency distributions or group-snapshot staleness. Recommendation origin
+persists on follow-up analyses; the run group itself still relies on URL context.
+Standard-page browser proof, a controlled edited-prompt experiment, required
+pre-push review and the repository gate remain before production delivery.
+
+Research and the original implementation plan are retained in
+`.notes/plans/2026-10-12-ge-analyze-observability.md` in the root checkout.
+
+## Research references
+
+- [Harbor ATIF](https://docs.harborframework.com/agents/atif)
+- [Harbor custom plugins](https://docs.harborframework.com/plugins/custom-plugins)
+- [Harbor artifact collection](https://docs.harborframework.com/jobs/artifact-collection)
+- [Langfuse experiment comparisons](https://langfuse.com/docs/evaluation/experiments/compare-experiments)
+- [Phoenix](https://arize.com/docs/phoenix/quickstart)
+- [W&B evaluations](https://site.wandb.ai/evaluations/)
+
+## Bespoke observability: evidence and implementation order
+
+The private-benchmark prototype uses the standard observability foundation described by [LangSmith dashboards](https://docs.langchain.com/langsmith/dashboards)
+and [Langfuse metrics](https://langfuse.com/docs/metrics/features/metrics-api): token
+usage, cost, latency and scores. GE's useful extension connects resource consumption
+to exact task versions, rubric outcomes, trace behavior and prompt changes.
+
+The prototype now loads traces automatically for every selected run. Input, output
+and cached-token histories accompany a per-agent-turn comparison, with changing
+sample counts, missing-value gaps and optional per-run peak normalization. A derived
+panel shows token shares on scored-zero attempts separately from execution failures.
+These are descriptive signals, not proof that a prompt caused a difference.
+
+Harbor supplies more than ATIF. Its [trial result model](https://raw.githubusercontent.com/harbor-framework/harbor/main/src/harbor/models/trial/result.py)
+records task identity/checksum, configuration, agent/model identity, phase start/end
+pairs, exceptions, agent usage and verifier results. Multi-step results can carry
+separate execution and verifier records. The [ATIF specification](https://github.com/harbor-framework/harbor/blob/main/rfcs/0001-trajectory-format.md)
+adds step usage, timestamps, tool calls and observations, model overrides, context
+management, continuation links, subagent references, and optional custom metadata.
+Availability must be inventoried from retained artifacts per harness/version; schema
+support alone does not establish that a trial populated a field.
+
+| Bespoke signal | Calculation / evidence | Implementation status |
+| --- | --- | --- |
+| Spend without scored credit | Token share on scored-zero attempts, separate from failed attempts; only rows with both input/output measurements | Implemented as token outcome shares; no universal success threshold assumed |
+| Context growth | Mean input tokens by agent-turn ordinal, with sample counts and absolute/relative scales | Implemented usage chart; input tokens are not necessarily single-call context size |
+| Prompt-change efficiency | Paired task-version delta in reward, cost and tokens; show changed prompt/task/judge configuration | Score pairing exists; paired resource deltas next |
+| Repeated work | Repeat rate of canonical tool name+arguments, with tool-result evidence and repeat streak length | Derivable from traces; label a heuristic, since retries can be useful |
+| Recovery burden | Calls/tokens after an explicit tool error until a recorded successful retry; report unresolved episodes separately | Needs reliable structured error/result markers; instrument when absent |
+| Rubric return on spend | Correct criterion detections per measured token/cost, grouped by criterion and task version | Requires comparable criterion IDs and grading provenance; zero denominators unavailable |
+| Review precision and recall | Match findings to benchmark ground truth, separating true, duplicate, unsupported and missed findings | Judge/plugin output needed if existing verifier evidence lacks matches |
+| Time to first supported finding | Earliest trace step producing a finding later confirmed by verifier evidence | Needs finding-to-step evidence links; cannot infer from prose timestamps alone |
+| Context-compaction impact | Usage and errors before/after explicit context-management events; distinguish association from causation | Extract events when present; plugin/harness instrumentation otherwise |
+| Delegation overhead | Parent/child usage, repeated inherited context and latency by delegation branch | Resolve child references and billing scope first; never sum overlapping parent totals blindly |
+| Failure recurrence after optimization | Compare saved failure taxonomy and rubric misses on shared task versions before/after prompt edits | Needs stable taxonomy version and evidence-linked analyst outputs |
+| Execution bottlenecks | Environment setup, agent setup/execution and verifier durations as phase waterfall | Harbor result fields exist; index/project retained phase measurements next |
+
+Every derived series should carry extractor version, formula, unit, source scope,
+coverage numerator/denominator and evidence trial/step references. Save semantic
+classifications with analysis/model/prompt versions. Plugins should fill concrete
+missing events or classification evidence, not invent absent historical telemetry.
+The supplied custom-plugin documentation URL could not be retrieved during this
+follow-up, so no new hook/API contract is asserted here.
+
+Real-data checks: both selected runs have 12 attempts and six scored zeroes. The
+browser loaded 12/24 primary traces, six for each run. Haiku's indexed cost source
+is `model_gateway_snapshot`; the sampled DeepSeek trial uses `harbor_context`.
+Haiku totals $9.7149005; DeepSeek totals $0.018589452. Retained Haiku primary traces
+lack final cost, so they cannot independently reconcile the gateway amount.
+One higher-cost scored trial (`995da0f5`) returns 404 for `agent/trajectory.json`.
+Indexed totals therefore remain useful while detailed trace coverage is partial.
+Sub-cent formatting now preserves nonzero values and the source table exposes
+these limitations. Neither indexed totals nor trace estimates establish the provider invoice.
+
+
+## Metrics and GE Analyze are separate views
+
+The private benchmark Analyze tab now offers Metrics and GE Analyze. Metrics loads
+recorded observations automatically. GE Analyze has an explicit Run GE Analyze
+button for each selected run and a separate Compare GE Analyze reports action.
+Launching individual analyses no longer automatically launches a comparison. The
+existing Prompts tab remains the prompt editor; the duplicate Edit prompts link is
+removed from Analyze.
+
+Saved reports are read without regeneration: results.csv supplies error causes,
+failure modes, strengths, weaknesses and task improvements; recommendations.json
+supplies proposed changes, expected outcomes and follow-up verdicts. The master
+Markdown appears in the same view, with a link to the complete report. All findings
+retain their source analysis ID, producer and date. The two selected Public Code
+Review runs have no completed GE Analyze reports; the UI says so rather than
+presenting telemetry as completed analysis. The supplied reference report belongs
+to another benchmark and is not attached to these private runs.
+
+The task brief now requests optional behavior observations with kind, finding,
+observed/inferred basis and raw/facts evidence locators. The checker validates the
+new shape and requires each evidence path to resolve to a retained file inside the
+analysis output, rejecting missing files, directories and escaped symlinks. Older
+reports without observations remain valid; results.csv and metrics.json preserve the
+metadata, and the results view can display it. No historical findings are invented.
+This plugin change is local and requires the normal release before hosted analyses
+use it. The existing task/capability/master narrative structure is retained.
+
+See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
+coverage, formulas and the limits of underlying billing verification. Token totals
+now require input and output on the same attempt. Fifteen focused web tests and
+133 plugin tests passed; TypeScript, touched-file ESLint and Ruff checks passed.
+
+
+## Judge quality metrics and PR review
+
+The extractor now reads the retained recall and findings rewards together with
+binary recall criteria from `verifier/reward-details.json`. The live dashboard uses
+the same indexed reward dimensions and criterion results. A shared numeric fixture
+checks both implementations. No task or grader change is required for this rubric
+shape, including its LLM-backed criteria. A standalone judge that emits only an
+overall score cannot supply finding precision or recall; it needs structured matches,
+the answer-key denominator, and the submitted finding count.
+
+- Weighted recall: the recorded importance-weighted recall reward.
+- Key precision: known bugs scored 1 divided by submitted findings. This is an
+  answer-key proxy, not overall finding validity or proof of one-to-one matching.
+- Key F1: harmonic mean of key precision and count recall (matched / known bugs).
+- Key F1 with weighted recall: the requested harmonic mean using weighted recall,
+  separately labelled because its two inputs use different weighting.
+
+Run charts show macro averages of per-trial rates with coverage, never sums of rates
+or F1 calculated from averaged inputs. Missing, partial and nonbinary match evidence
+leaves derived rates unavailable. Zero submissions leave precision undefined; zero
+matches with positive submissions yield zero. More key matches than submissions
+also withholds precision instead of showing a rate above 100 percent.
+
+A retained real trial, `rubric-codex-luna/vo-t02__25SC4BU`, records 4 matches among
+13 known bugs and 6 findings: weighted recall 0.3529, key precision 0.6666667,
+count-based key F1 0.4210526, and weighted-recall harmonic score 0.4615033. This is
+separate evidence from the broken Public Code Review prototype runs; their missing
+or errored grading is not filled with these values.
+
+Telemetry is cached independently of status polling. Comparisons use supported hosted
+reports, retain history and source IDs, bound source waits, align file limits, preserve
+coverage in charts, and use a shared paired-score fixture. Trace
+loading remains automatic as requested; four trial reads run at once across all
+selected runs, and cancellation stops queued reads after the bounded in-flight work.
+
+
+PR feedback fixes preserve each distinct trial when lineage slots share a job, and
+retain scored criteria after the dashboard switches to saved reports. Criterion IDs
+identify recall matches, with names only as a legacy fallback; shared fixtures cover
+ID-only criteria, duplicate labels and rejected duplicate IDs. **Use recommendations**
+opens the existing Prompts tab with the displayed report as follow-up context.
+Admission validates prior recommendation objects before queuing. Comparison staging
+preflights a 32 MiB aggregate source budget and uses two slots per worker.
+
+The Analyze selector, metrics workspace and report workspace render separately in
+the same module; query, mutation and URL state retain one owner. The large-metrics
+publication regression checks the saved manifest entry, byte count and stored bytes,
+so omitting `metrics.json` from the published report fails the test.
+
+Public round summaries remain shared, while the metrics file's execution costs,
+usage and rubric details require launcher/admin access. File listings, direct reads
+and comparison source access enforce the same rule. Existing private group access
+is unchanged. API comparison admission now applies the 32 MiB source budget and
+two validation slots before decoding; authorized queued duplicates skip rereads.
+
+Metrics decoding runs off the API event loop within the admission bounds. Numeric
+artifact fields beyond the finite float range are unavailable measurements, so one
+corrupt value cannot abort report generation. Shared judge metric fixtures assert
+12 decimal places in the browser. Previous recommendations remain untrusted input;
+the credential exposure risk is covered by the existing TM-30 acceptance, not by
+text filtering or report ownership.
+
+Indexed configurations retain provider and resolved-model identity alongside the
+requested model, matching saved reports. RewardKit recall component arrays combine
+criteria before the existing identity and binary-score checks; malformed components
+remain unavailable. Saved comparison CSVs render their source, configuration, task,
+score and delta columns with matched-pair counts.
+
+Dashboard cancellation propagates through active trajectory detail, artifact,
+projection and download requests; cancelled reads do not trigger fallback downloads.
+Staging concurrency tests wait for materialization events rather than fixed sleeps.
+Prior recommendation JSON decoding also runs off the API event loop.
+
+Execution counts now share the extractor's no-trial policy: recorded trials and
+failed launch slots count; other jobs without trials, including never-started
+cancellations, do not. The outcome-chart calculation tooltip names this denominator;
+generic run history still shows those jobs. Comparisons based on selected jobs link
+back to Tasks when neither benchmark identifier exists.
+
+Comparison launch refuses failed or cancelled source reports immediately. Queued
+sources still wait in the existing workflow. The API's two comparison request slots
+are acquired before authentication and request-session SQL and held through cleanup,
+so waiting comparisons do not occupy database connections or advisory locks. Ordinary
+analysis launches do not take a comparison slot. Authentication itself can open SQL,
+so it remains inside the bound; a 401 releases its slot without entering launch.
+
+Criterion charts group recorded dimension/criterion IDs and keep display names
+separate. Both indexed and saved projections carry those identities; old scores
+without them remain readable but are excluded from aggregation with an availability
+count. GE Analyze chooses hosted run-analysis reports before newest/ready selection,
+so uploaded reports cannot replace its master or enable unsupported comparisons.
+Standard benchmark copy describes indexed and saved metrics; automatic trace
+enrichment and the richer dashboard remain custom-benchmark features. A staging
+regression materializes the published skill and verifies predecessor recommendations
+and the authoritative source report ID; removing that bundle entry fails the test.
+
+
+## Indexed and saved measurement parity
+
+Both projections classify explicit attempt failures and errored rewards as failed,
+then accept valid grades (including graded timeouts), then classify remaining
+exceptions or failed jobs as failed. A trial without a grade or failure is ungraded
+and is counted separately in saved reports. A shared fixture checks these cases.
+The trial API exposes only the public-safe retained reasoning effort, allowing
+multi-target jobs to preserve separate low/high configurations without extra queries.
+Reward histograms retain values below zero and above one. Missing capability metadata
+is unavailable and omitted from capability aggregates until a report supplies it.
+
+Comparison numerical integrity is checked against the original staged bytes: the
+trusted runner captures their SHA-256 before the analyst starts, keeps it in host
+memory, and supplies it only to the fresh final check. Writable snapshot/checksum
+files and matching summary markers cannot authorize different numbers. Serialized
+snapshots are capped at 32 MiB, including JSON escaping. This does not remove the
+separately accepted TM-30 credentialed-agent prompt-injection risk.
+
+Main integration retains deployment-scoped plugin launch reuse alongside comparison
+source, baseline and predecessor identity. A no-op merge migration joins the
+comparison and deployment migrations without rewriting either migration history.
+The migration-history check records the new join; the control-plane path audit
+records main’s benchmark deletion delegate alongside the existing owner-bound
+local-run deletion paths. Neither check permits a general control-plane writer.
+
+
+Recommendation follow-ups are supported between distinct run groups only, at both
+launch and staging. Round, jobs and comparison source/target aliases are refused;
+they cannot evaluate recommendations against their own original executions. Ordinary
+analyses and comparisons remain available without prior-recommendation context.
+
+Public round reports retain SUMMARY.md, recommendations.json, sections/*.md and the
+existing results.csv/ledger.tsv views. Enriched execution artifacts, including run.json
+and metrics.json, require
+the launcher or an admin through both listings and direct downloads. Private-target
+permissions are unchanged. Comparison admission and staging use the same off-thread
+bounded encoder for the complete UTF-8 JSON snapshot, including escaping and metadata;
+ready oversize sources are refused before queueing.
+
+Run-analysis also rebuilds ordinary round, group and jobs evidence during trusted
+final validation. A separate temporary HOME receives bounded regular report copies,
+original CAS inputs, trusted target IDs and fresh scripts. The preparation command
+recreates run.json, raw inputs and planner facts/outline citations; final validation recomputes metrics there before
+publication. Analyst edits to the working index, artifacts or staged responses cannot
+change deterministic observations. The optional preparation hook leaves other plugins
+unchanged, and its temporary workspace is removed on exit.
+
+Saved configurations retain the API-projected reasoning effort even when original
+trial artifacts are unavailable. Reward scatter plots, trends and reward bars include
+negative values; other metric bars keep their nonnegative scales.
+Custom benchmark deletion refuses saved comparisons that pin its source reports in
+preview, confirmation and the final cascade; it does not silently remove comparisons.
+Comparison synthesis refuses more than 1,024 configuration pairs or 10,000 matched
+task rows before constructing the matrix, and bounds metrics/CSV output at the existing
+16 MiB/2 MiB publication limits. These are explicit failures, not truncated comparisons.
+
+The plugin manifest declares the comparison input integrity handoff: target, relative
+input path, byte limit and SHA-256 environment variable. The executor applies that
+declaration without run-analysis-specific names. Browser grouping uses ordinary Map
+operations, so the dashboard does not require Map.groupBy support. Trusted-finalization
+and comparison-launch tests live in focused modules with shared setup reused.
+
+Indexed configurations preserve the available trial identity fields, including verifier
+environment mode, with trial values taking precedence over job and target metadata.
+The group runner setting is not substituted for an unavailable Harbor environment type.
+Paired dashboard changes require one explicit configuration from each mixed run.
+Recommendation admission requires a suggestions list, matching the plugin reader.
+Follow-up references survive source deletion: benchmark and task deletion refuse
+references from analyses outside their actual cascade set before purging runs and
+recheck before final deletion. A deferred foreign key permits complete internal
+chains to be removed atomically while retaining every surviving predecessor link.
+
+Saved and indexed configuration identity now also retains the job API's frozen
+execution lane, agent/judge quantization and sampling, model load settings, and
+parallel slots, including failed launches with no trial. `execution_lane` is
+separate from the observed Harbor `environment`; nested object key order is ignored
+while array order is retained. This projection is not the complete internal
+run-group fingerprint: unexposed context windows, compaction and credential or
+infrastructure identity are not inferred. The shared frozen-configuration fixture
+checks each exposed field on both projections, plus order-only equivalence.
+
+Execution status follows the projected trial exception, not raw Harbor exception
+metadata. Ingestion clears that field for admitted graded timeouts, including
+zero grades; an uncleared API exception means failed even if a reward is retained.
+Both projections keep the reward visible without counting that failed execution
+in scored aggregates. Shared cases cover admitted timeouts, legacy exceptions and
+raw retained artifacts that do not override the projected outcome.

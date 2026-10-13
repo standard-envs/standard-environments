@@ -4,8 +4,10 @@ live in CAS only."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,6 +17,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    AnalysisSource,
     AnalysisTarget,
     CompletedRound,
     JobSubmission,
@@ -31,6 +34,7 @@ from ge_api.services.task_tree import (
     TaskFileNotFound,
     TaskFileUnsupported,
     TaskTreeEntry,
+    TaskTreeError,
     project_entries,
     read_manifest,
     read_manifest_file,
@@ -39,8 +43,8 @@ from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_core.layer_manifest import LayerEntry
 from ge_core.plugin_exec import (
     MAX_REPORT_BYTES,
-    MAX_REPORT_FILE_BYTES,
     MAX_REPORT_FILES,
+    report_file_limit,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -92,6 +96,24 @@ class AnalysisTargetSpec:
     round_id: UUID | None = None
     group_id: UUID | None = None
     job_ids: tuple[UUID, ...] = ()
+    analysis_ids: tuple[UUID, ...] = ()
+    baseline_analysis_id: UUID | None = None
+
+
+def recommendation_followup_error(
+    spec: AnalysisTargetSpec, previous: Analysis
+) -> str | None:
+    """Recommendation verdicts require new evidence from a distinct run group."""
+    if (
+        spec.kind != AnalysisTarget.RUN_GROUP
+        or previous.target_kind != AnalysisTarget.RUN_GROUP
+    ):
+        return (
+            "earlier recommendations can only be evaluated across distinct run groups"
+        )
+    if spec.group_id == previous.group_id:
+        return "earlier recommendations need a different run group to evaluate changes"
+    return None
 
 
 def target_spec(
@@ -100,6 +122,8 @@ def target_spec(
     group_id: UUID | None,
     job_ids: Sequence[UUID],
     max_jobs: int | None = MAX_ANALYSIS_JOBS,
+    analysis_ids: Sequence[UUID] = (),
+    baseline_analysis_id: UUID | None = None,
 ) -> AnalysisTargetSpec:
     """The one target the arguments name; refused when they name none or several, or
     more than *max_jobs* jobs (None for a launch, which reads every job it is given)."""
@@ -109,16 +133,31 @@ def target_spec(
             (AnalysisTarget.ROUND, round_id is not None),
             (AnalysisTarget.RUN_GROUP, group_id is not None),
             (AnalysisTarget.JOBS, bool(job_ids)),
+            (AnalysisTarget.COMPARISON, bool(analysis_ids)),
         )
         if given
     ]
     if len(named) != 1:
         raise AnalysisRefused("name exactly one of round_id, group_id or job_id")
+    sources = tuple(dict.fromkeys(analysis_ids))
+    if len(sources) > 20:
+        raise AnalysisRefused("a comparison names at most 20 analyses")
+    if sources and (len(sources) < 2 or baseline_analysis_id not in sources):
+        raise AnalysisRefused(
+            "a comparison needs at least two analyses and a baseline among them"
+        )
+    if baseline_analysis_id is not None and not sources:
+        raise AnalysisRefused("baseline_analysis_id requires analysis_ids")
     unique = tuple(dict.fromkeys(job_ids))
     if max_jobs is not None and len(unique) > max_jobs:
         raise AnalysisRefused(f"an analysis names at most {max_jobs} jobs")
     return AnalysisTargetSpec(
-        kind=named[0], round_id=round_id, group_id=group_id, job_ids=unique
+        kind=named[0],
+        round_id=round_id,
+        group_id=group_id,
+        job_ids=unique,
+        analysis_ids=sources,
+        baseline_analysis_id=baseline_analysis_id,
     )
 
 
@@ -128,9 +167,25 @@ async def resolve_target(
     principal: Principal,
     *,
     finished_only: bool = False,
-) -> CompletedRound | RunGroup | list[JobSubmission]:
+) -> CompletedRound | RunGroup | list[JobSubmission] | list[Analysis]:
     """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
     upload passes *finished_only*, so its jobs must be finished runs."""
+    if spec.kind is AnalysisTarget.COMPARISON:
+        sources = list(
+            await session.scalars(
+                sa.select(Analysis).where(Analysis.analysis_id.in_(spec.analysis_ids))
+            )
+        )
+        facts = await analysis_facts(session, sources, principal)
+        if len(sources) != len(spec.analysis_ids) or any(
+            row.analysis_id not in facts.readable
+            or not may_read_analysis_metrics(row, principal)
+            or row.target_kind == AnalysisTarget.COMPARISON
+            or row.status in (AnalysisStatus.FAILED, AnalysisStatus.CANCELLED)
+            for row in sources
+        ):
+            raise AnalysisTargetMissing("a comparison source is unavailable")
+        return sources
     if spec.kind is AnalysisTarget.ROUND:
         round_row = await session.get(CompletedRound, spec.round_id)
         if round_row is None:
@@ -169,7 +224,13 @@ async def check_report_readable(
     async def opens(path: str) -> None:
         """One file read as a reader reads it."""
         async with pool:
-            await read_manifest_file(storage, files, path, subject="analysis")
+            await read_manifest_file(
+                storage,
+                files,
+                path,
+                subject="analysis",
+                max_bytes=report_file_limit(path),
+            )
 
     await asyncio.gather(*(opens(entry.path) for entry in files if not entry.directory))
 
@@ -204,11 +265,15 @@ async def store_analysis(
     # A report is no task fixture, so it takes no `allow` globs.
     await check_upload_secrets(storage, streamed)
     too_large = next(
-        (e.path for e in streamed.entries if (e.size or 0) > MAX_REPORT_FILE_BYTES),
+        (e.path for e in streamed.entries if (e.size or 0) > report_file_limit(e.path)),
         None,
     )
     if too_large is not None:
-        raise UploadRefused(f"{too_large} is past the 2 MiB a reader can open")
+        raise UploadRefused(
+            f"{too_large} is past the "
+            f"{report_file_limit(too_large) // (1024 * 1024)} MiB "
+            "a reader can open"
+        )
     if streamed.manifest.size_bytes > MAX_MANIFEST_BYTES:
         raise UploadRefused(
             "the report's manifest is past the 16 MiB a reader can open"
@@ -264,6 +329,8 @@ class AnalysisFacts:
     current_revisions: dict[UUID, int]
     readable: frozenset[UUID]
     cancellable: frozenset[UUID] = frozenset()
+    stale: frozenset[UUID] = frozenset()
+    source_ids: dict[UUID, list[UUID]] = field(default_factory=dict)
 
 
 def may_cancel(analysis: Analysis, principal: Principal) -> bool:
@@ -271,11 +338,29 @@ def may_cancel(analysis: Analysis, principal: Principal) -> bool:
     return principal.is_admin or analysis.submitted_by == principal.user_id
 
 
+def may_read_analysis_metrics(analysis: Analysis, principal: Principal) -> bool:
+    """Public round summaries do not expose private execution metrics."""
+    return analysis.target_kind != AnalysisTarget.ROUND or may_cancel(
+        analysis, principal
+    )
+
+
+def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) -> bool:
+    """Existing reports stay public; enriched round evidence requires ownership."""
+    narrative = path in (
+        "SUMMARY.md",
+        "recommendations.json",
+        "results.csv",
+        "ledger.tsv",
+    ) or (path.startswith("sections/") and path.endswith(".md"))
+    return may_read_analysis_metrics(analysis, principal) or narrative
+
+
 async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
     """Each row's jobs, its round's current revision and whether the caller may read
-    it; reads follow the target, and a round analysis of its launcher's runs is open."""
+    it; reads follow the target, while round summaries can be public."""
     ids = [row.analysis_id for row in rows]
     job_ids: dict[UUID, list[UUID]] = {}
     if ids:
@@ -316,8 +401,46 @@ async def analysis_facts(
         )
         owners = {job_id: owner for job_id, owner in found_owners.all()}
 
+    comparison_ids = [
+        row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON
+    ]
+    comparisons: dict[UUID, list[Analysis]] = {}
+    if comparison_ids:
+        links = await session.execute(
+            sa.select(AnalysisSource.analysis_id, Analysis)
+            .join(Analysis, Analysis.analysis_id == AnalysisSource.source_analysis_id)
+            .where(AnalysisSource.analysis_id.in_(comparison_ids))
+        )
+        for comparison_id, source in links:
+            comparisons.setdefault(comparison_id, []).append(source)
+        originals = [
+            source
+            for linked in comparisons.values()
+            for source in linked
+            if source.target_kind != AnalysisTarget.COMPARISON
+        ]
+        source_facts = await analysis_facts(session, originals, principal)
+    else:
+        source_facts = None
+
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
+        if not row.public_inputs and not (
+            principal.is_admin or row.submitted_by == principal.user_id
+        ):
+            return False
+        if row.target_kind == AnalysisTarget.COMPARISON:
+            sources = comparisons.get(row.analysis_id, [])
+            return (
+                bool(sources)
+                and (principal.is_admin or row.submitted_by == principal.user_id)
+                and source_facts is not None
+                and all(
+                    s.analysis_id in source_facts.readable
+                    and may_read_analysis_metrics(s, principal)
+                    for s in sources
+                )
+            )
         if row.target_kind == AnalysisTarget.ROUND:
             # A report that read only its launcher's runs is open to all; one that read
             # another's (an admin's launch reads every member) goes to admins and them.
@@ -341,6 +464,26 @@ async def analysis_facts(
         job_ids=job_ids,
         current_revisions=revisions,
         readable=frozenset(row.analysis_id for row in rows if readable(row)),
+        source_ids={
+            key: sorted(s.analysis_id for s in sources)
+            for key, sources in comparisons.items()
+        },
+        stale=frozenset(
+            row.analysis_id
+            for row in rows
+            if (
+                row.round_id is not None
+                and row.round_revision is not None
+                and revisions.get(row.round_id, row.round_revision) > row.round_revision
+            )
+            or (
+                source_facts is not None
+                and any(
+                    source.analysis_id in source_facts.stale
+                    for source in comparisons.get(row.analysis_id, [])
+                )
+            )
+        ),
         cancellable=frozenset(
             row.analysis_id
             for row in rows
@@ -356,12 +499,17 @@ async def list_analyses(
     *,
     limit: int,
     only: AnalysisStatus | None = None,
+    comparisons: bool = False,
 ) -> list[tuple[Analysis, str | None]]:
     """The target's newest *limit* analyses (of status *only* if given) with publishers'
     names; for a job, `jobs` analyses of only the caller's jobs (any, for admins)."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
+    if not principal.is_admin:
+        query = query.where(
+            sa.or_(Analysis.public_inputs, Analysis.submitted_by == principal.user_id)
+        )
     if only is not None:
         query = query.where(Analysis.status == only)
     if spec.kind is AnalysisTarget.ROUND:
@@ -399,12 +547,77 @@ async def list_analyses(
                 .exists()
             )
             query = query.where(~foreign)
+    if comparisons:
+        source_ids = query.with_only_columns(Analysis.analysis_id)
+        query = (
+            sa.select(Analysis, User.display_name)
+            .outerjoin(User, User.user_id == Analysis.submitted_by)
+            .where(
+                Analysis.analysis_id.in_(
+                    sa.select(AnalysisSource.analysis_id).where(
+                        AnalysisSource.source_analysis_id.in_(source_ids)
+                    )
+                )
+            )
+        )
+        if not principal.is_admin:
+            query = query.where(Analysis.submitted_by == principal.user_id)
     rows = await session.execute(
         query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
             limit
         )
     )
     return [(row, name) for row, name in rows.all()]
+
+
+async def require_comparison_metrics(
+    storage: ObjectStorage, analysis: Analysis
+) -> None:
+    """Only hosted extractor reports with supported metrics can feed a comparison."""
+    if analysis.agent is None:
+        raise AnalysisRefused(
+            "run GE Analyze for this source; uploaded reports are not verified metrics"
+        )
+    if analysis.status != AnalysisStatus.READY:
+        return
+    entries = await read_analysis_tree(storage, analysis)
+    if "metrics.json" not in {entry.path for entry in entries}:
+        raise AnalysisRefused(
+            "run GE Analyze again for this source to extract comparison metrics"
+        )
+    try:
+        content = (await read_analysis_file(storage, analysis, "metrics.json")).content
+        metrics = await asyncio.to_thread(json.loads, content)
+        supported = (
+            isinstance(metrics, dict)
+            and metrics.get("schema") == 1
+            and metrics.get("extractor_version") == 1
+            and isinstance(metrics.get("executions"), list)
+        )
+    except (ValueError, RecursionError):
+        supported = False
+    if not supported:
+        raise AnalysisRefused(
+            "run GE Analyze again; this source has unsupported comparison metrics"
+        )
+
+
+async def read_recommendations(
+    storage: ObjectStorage, analysis: Analysis
+) -> dict[str, Any]:
+    """Require a readable recommendation object before accepting follow-up context."""
+    try:
+        document = await read_analysis_file(storage, analysis, "recommendations.json")
+        value = await asyncio.to_thread(json.loads, document.content)
+    except (TaskTreeError, ValueError, RecursionError) as exc:
+        raise AnalysisRefused(
+            "previous analysis has no readable recommendations"
+        ) from exc
+    if not isinstance(value, dict) or not isinstance(value.get("suggestions"), list):
+        raise AnalysisRefused(
+            "previous analysis recommendations must contain a suggestions list"
+        )
+    return value
 
 
 async def read_analysis_tree(
@@ -425,4 +638,6 @@ async def read_analysis_file(
     if analysis.manifest_digest is None:
         raise TaskFileNotFound(f"analysis {analysis.analysis_id} has no report yet")
     entries = await read_manifest(storage, analysis.manifest_digest, subject="analysis")
-    return await read_manifest_file(storage, entries, path, subject="analysis")
+    return await read_manifest_file(
+        storage, entries, path, subject="analysis", max_bytes=report_file_limit(path)
+    )

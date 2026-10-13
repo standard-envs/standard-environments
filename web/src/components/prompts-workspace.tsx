@@ -24,7 +24,8 @@ import {
   usePromptListing,
   usePromptTree,
 } from "@/data/prompt-workspaces-hooks";
-import { customBenchmarkSource } from "@/data/run-groups-client";
+import { AnalysisRecommendations } from "@/components/analysis-recommendations";
+import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
 
 const PANEL = "border-b border-border-soft p-4 font-mono text-[11.5px]";
@@ -65,8 +66,8 @@ const BUTTON =
 interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
   readonly devUserId: string;
-  /** Told when the comparison launched, so the page can open Run scores. */
-  readonly onLaunched: () => void;
+  /** The launched arms, so Analyze can select both and keep their recommendation origin. */
+  readonly onLaunched: (groups: readonly RunGroup[]) => void;
   /** An archived benchmark, or a caller without write access: prompts read only. */
   readonly readOnly?: boolean;
 }
@@ -143,6 +144,7 @@ function BenchmarkPromptsWorkspace({
 
   return (
     <div>
+      <AnalysisRecommendations />
       {failed}
       <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-faint")}>
         <span className="min-w-0 flex-1">
@@ -546,7 +548,7 @@ function RunEdits({
   readonly benchmarkId: string;
   readonly devUserId: string;
   readonly listing: PromptListing;
-  readonly onLaunched: () => void;
+  readonly onLaunched: (groups: readonly RunGroup[]) => void;
 }) {
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const included = listing.tasks.filter((task) => !excluded.has(task.taskId));

@@ -843,6 +843,49 @@ export interface DraftListEntry {
   readonly updatedAt: string;
 }
 
+const draftDeletionPreviewSchema = z.object({
+  preview_token: z.string(),
+  expires_at: z.string().datetime({ offset: true }),
+  deletable: z.number().int(),
+  later: z.number().int(),
+  still_running: z.number().int(),
+  held_back: z.number().int(),
+  revisions: z.number().int(),
+  published_versions: z.array(z.string()),
+  published_task_ids: z.array(z.string()),
+});
+
+/** What one draft delete confirmation removes, and what waits for a later round. */
+export type DraftDeletionPreview = z.infer<typeof draftDeletionPreviewSchema>;
+
+/** Counts what deleting a draft removes; nothing changes until it is confirmed. */
+export async function previewDraftDeletion(draftId: string): Promise<DraftDeletionPreview> {
+  return draftDeletionPreviewSchema.parse(
+    await authoringJson(`/drafts/${draftId}/delete/preview`, { method: "POST" }),
+  );
+}
+
+const draftDeletionResultSchema = z.object({
+  deleted_job_ids: z.array(z.string()),
+  failed_job_ids: z.array(z.string()),
+  remaining: z.number().int(),
+  outcome: z.enum(["deleted", "kept"]),
+});
+
+/** Deletes the previewed runs, then the draft once none is left (`kept` until then). */
+export async function deleteDraft(
+  draftId: string,
+  previewToken: string,
+): Promise<z.infer<typeof draftDeletionResultSchema>> {
+  return draftDeletionResultSchema.parse(
+    await authoringJson(`/drafts/${draftId}/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preview_token: previewToken }),
+    }),
+  );
+}
+
 /* My Tasks' drafts strip. Drafts are private authoring state, never Task
    rows, so the task listing cannot surface them — this endpoint can. */
 export async function fetchDraftList(

@@ -77,7 +77,7 @@ async def _file(
 
 def _uncapped() -> AbstractContextManager:
     """The container's per-file cap lifted, to store a layer only filing refuses."""
-    return mock.patch.object(plugin_exec, "MAX_REPORT_FILE_BYTES", 1 << 40)
+    return mock.patch.object(plugin_exec, "report_file_limit", return_value=1 << 40)
 
 
 async def _filed(session, api_app, tmp_path: Path, report: dict[str, bytes]):  # noqa: ANN001, ANN202

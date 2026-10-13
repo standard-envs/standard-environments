@@ -49,6 +49,16 @@ class AuthoredRunStatus(StrEnum):
     COMPLETED = "completed"
 
 
+#: A submission in these states seals its revision from editing, gating and deletion.
+SEALED_STATES = frozenset(
+    {
+        ReviewState.SUBMITTED,
+        ReviewState.IN_REVIEW,
+        ReviewState.CHANGES_REQUESTED,
+        ReviewState.ACCEPTED,
+    }
+)
+
 #: Legal transitions. Kept as data next to the enum so a state machine change is
 #: one edit, and so an invalid transition is a caught error rather than a row
 #: that quietly ends up somewhere impossible.
