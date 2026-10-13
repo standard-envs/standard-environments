@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 import test_custom_benchmark_rounds_api as rounds
 import test_draft_gate_schema as gates
+import test_draft_review_submission as submissions
 import test_run_groups_drafts as drafts
 
 from ge_api.db.tables import (
@@ -779,3 +780,35 @@ async def test_an_approval_adds_to_the_stored_count_not_a_stale_one(
     )
     assert stored == 1
     assert contributor.status is ContributorStatus.ACTIVE
+
+
+async def test_a_draft_approved_through_review_goes_whole(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A draft approved through `review.decide`, with all the rows approval writes,
+    deletes whole and takes its approval back off the contributor's count."""
+    contributor = await _contributor(session)
+    await session.flush()
+    draft_id, revision_id, _ = await submissions.approved_draft(
+        session, tmp_path, users
+    )
+    await session.commit()
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 1
+    task_id = await session.scalar(
+        sa.select(Task.task_id).where(Task.source_draft_revision_id == revision_id)
+    )
+
+    preview = await _preview(client, draft_id)
+    assert preview.status_code == 200, preview.text
+    confirm = await _confirm(client, draft_id, preview.json()["preview_token"])
+
+    assert confirm.json()["outcome"] == "deleted", confirm.text
+    assert await _gone(session, Task, Task.task_id == task_id)
+    assert await _gone(session, Submission, Submission.draft_revision_id == revision_id)
+    assert await _gone(
+        session, GateHistory, GateHistory.draft_revision_id == revision_id
+    )
+    assert await _gone(session, TaskDraft, TaskDraft.draft_id == draft_id)
+    await session.refresh(contributor)
+    assert contributor.accepted_task_count == 0
