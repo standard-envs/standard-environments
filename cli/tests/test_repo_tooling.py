@@ -368,7 +368,7 @@ def test_pre_push_code_review_plugin_markdown_still_runs_cli_tests(
         "packages/plugins/code-review/src/plugin/skills/review-tests/SKILL.md",
         capture_all=True,
     )
-    assert "<cli/tests>" in calls[-1]
+    assert "<cli/tests/test_temp_folder_guard.py>" in calls[-1]
     assert "<packages/plugins/code-review/tests>" in calls[-1]
 
 
@@ -656,6 +656,7 @@ def _hook_make_calls_for_change(
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
+    shutil.copy2(Path(__file__).parents[2] / "Makefile", repo / "Makefile")
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
     for relative_path, changed_file in zip(paths, changed_files, strict=True):
@@ -966,7 +967,10 @@ def test_pre_push_keeps_the_source_surface_for_source_to_test_rename(
         capture_all=True,
     )
 
-    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert (
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py>"
+    )
     assert "<packages/ge-core/tests>" in calls[-1]
     assert "<packages/ge-core/tests/test_legacy.py>" not in calls[-1]
     assert "packages/ge-core/tests" in output
@@ -989,7 +993,10 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
         ),
         capture_all=True,
     )
-    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert (
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py>"
+    )
     assert calls[-1].endswith(
         "<pytest> <-c> <pyproject.toml> <services/api/tests> "
         "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <loadfile>"
@@ -1108,7 +1115,10 @@ def test_pre_push_runs_the_temp_folder_guard_for_every_file_it_reads(
     only one of them still runs the suite that holds it."""
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert any("<cli/tests>" in call for call in calls), calls
+    target = (
+        "cli/tests" if path == "mise.toml" else "cli/tests/test_temp_folder_guard.py"
+    )
+    assert any(f"<{target}>" in call for call in calls), calls
     assert "no application test surface" not in output
 
 
@@ -1145,8 +1155,13 @@ def test_pre_push_runs_only_the_owning_python_surface(
     tmp_path: Path, path: str, root: str
 ):
     calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+    contract = (
+        " <contracts-openapi> <contracts-schema>"
+        if path.startswith(("services/api/", "packages/"))
+        else ""
+    )
     assert calls == [
-        "make <contracts> <lint-py> <type-py>",
+        f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>",
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
         f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <loadfile>",
     ]
@@ -1170,7 +1185,10 @@ def test_pre_push_runs_the_tooling_suite_for_a_file_under_docs(
     """docs/ is retired, so a push adding to it runs the suite holding the guard."""
     calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls and "<cli/tests>" in calls[-1]
+    target = (
+        "cli/tests/test_temp_folder_guard.py" if path.endswith(".md") else "cli/tests"
+    )
+    assert calls and f"<{target}>" in calls[-1]
 
 
 def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
@@ -1179,7 +1197,7 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
         tmp_path, "web/src/screen.tsx", capture_all=True
     )
     assert calls == [
-        "make <contracts> <lint-web>",
+        "make <contracts-okf> <contracts-temp> <lint-web>",
         "pnpm <--dir> <web> <install> <--frozen-lockfile>",
         "pnpm <--dir> <web> <exec> <vitest> <run>",
     ]
@@ -1214,7 +1232,10 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
         ),
         capture_all=True,
     )
-    assert calls[0] == "make <contracts> <lint>"
+    assert (
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py> <lint-web>"
+    )
     assert len([call for call in calls if "<pytest>" in call]) == 1
     assert "<services/api/tests>" in calls[-2]
     assert calls[-1] == "pnpm <--dir> <web> <exec> <vitest> <run>"
@@ -1225,7 +1246,15 @@ def test_pre_push_shared_python_configuration_selects_all_python(
     tmp_path: Path, path: str
 ):
     calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
-    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    contract = (
+        " <contracts-policy> <contracts-locks> <contracts-openapi> <contracts-schema>"
+        if path != "conftest.py"
+        else ""
+    )
+    assert (
+        calls[0]
+        == f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>"
+    )
     assert calls[-1].endswith(
         "<pyproject.toml> <packages> <services> <cli> "
         "<-q> <-n> <auto> <--dist> <loadfile>"
@@ -1245,7 +1274,14 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     tmp_path: Path, path: str
 ):
     calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
-    assert calls[0] == "make <contracts> <lint>"
+    expected = (
+        "make <contracts> <lint-py> <type-py> <lint-web>"
+        if path == "Makefile"
+        else "make <contracts-okf> <contracts-temp>"
+    )
+    if path.endswith(".py"):
+        expected += " <lint-py> <type-py>"
+    assert calls[0] == expected
     assert calls[-1].endswith(
         "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <loadfile>"
     )
@@ -1257,7 +1293,7 @@ def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(
     calls, output = _hook_make_calls_for_change(
         tmp_path, "new-surface/input.data", capture_all=True
     )
-    assert calls == ["make <contracts> <lint>"]
+    assert calls == ["make <contracts-okf> <contracts-temp>"]
     assert "no test surface for ['new-surface/input.data']" in output
     assert "runs in CI" not in output
 
@@ -1280,7 +1316,7 @@ def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
         append_paths=("scripts/run_touched_tests.py",),
         capture_all=True,
     )
-    assert calls[0] == "make <contracts> <lint>"
+    assert calls[0] == "make <contracts> <lint-py> <type-py> <lint-web>"
     assert "<cli/tests>" in calls[-1]
 
 
@@ -1332,7 +1368,10 @@ def test_pre_push_mixed_diff_tests_the_exact_pushed_tree(tmp_path: Path):
         capture_all=True,
         remove_paths_before_hook=(test_path,),
     )
-    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert (
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py>"
+    )
     assert f"<{test_path}>" in calls[-1]
 
 
@@ -1343,7 +1382,10 @@ def test_pre_push_uses_the_entire_pr_not_only_the_latest_push(tmp_path: Path):
         earlier_pr_path="services/api/src/ge_api/main.py",
         capture_all=True,
     )
-    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert (
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py>"
+    )
     assert "<services/api/tests> <cli/tests/test_changed.py>" in calls[-1]
 
 
@@ -1415,7 +1457,10 @@ def test_pre_push_static_failure_prevents_behavioral_checks(tmp_path: Path):
         fail_command="make",
         expect_success=False,
     )
-    assert calls == ["make <contracts> <lint-py> <type-py>"]
+    assert calls == [
+        "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py>"
+    ]
 
 
 def test_pre_push_selected_test_failure_rejects_push(tmp_path: Path):
@@ -1440,7 +1485,10 @@ def test_pre_push_clone_lock_covers_static_and_selected_test_stages(
         capture_all=True,
         overlap_during=stage,
     )
-    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert (
+        calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
+        "<contracts-schema> <lint-py> <type-py>"
+    )
     assert len(calls) == 2
 
 
@@ -1518,7 +1566,10 @@ def test_pre_push_accepts_one_review_whose_findings_were_fixed_after_it(
         fix_after_review=True,
     )
 
-    assert calls == ["contracts lint-py type-py"]
+    assert calls == [
+        "contracts-okf contracts-temp contracts-openapi contracts-schema "
+        "lint-py type-py"
+    ]
     assert "review receipt" not in output
 
 
@@ -1624,10 +1675,10 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
 @pytest.mark.parametrize(
     ("paths", "first_call"),
     (
-        (("okf/architectures/note.md",), "make <contracts>"),
+        (("okf/architectures/note.md",), "make <contracts-okf> <contracts-temp>"),
         (
             ("okf/architectures/note.md", "web/src/screen.tsx"),
-            "make <contracts> <lint-web>",
+            "make <contracts-okf> <contracts-temp> <lint-web>",
         ),
     ),
 )
@@ -1654,7 +1705,10 @@ def test_pre_push_runs_the_suites_that_name_a_changed_script(tmp_path: Path):
         },
     )
 
-    assert "<cli/tests> <services/worker/tests>" in calls[-1]
+    assert (
+        "<cli/tests/test_temp_folder_guard.py> "
+        "<services/worker/tests/test_verifier_parity.py>" in calls[-1]
+    )
     assert "<packages/ge-core/tests>" not in calls[-1]
 
 
@@ -1694,7 +1748,8 @@ def test_pre_push_runs_the_suites_whose_tests_read_a_changed_file(
         base_file_text={reader: text},
     )
 
-    assert f"<{root}>" in calls[-1]
+    assert f"<{reader}>" in calls[-1]
+    assert f"<{root}>" not in calls[-1]
 
 
 def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
