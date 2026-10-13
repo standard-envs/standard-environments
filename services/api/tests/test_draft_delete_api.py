@@ -191,6 +191,28 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
     )
 
 
+async def test_an_accepted_submission_keeps_its_draft_and_says_so(
+    client, session, users, bundle_storage
+) -> None:
+    """Review (Gitar): accepted is final, so the refusal names no wait or withdrawal."""
+    _, revision = await _draft(session, bundle_storage)
+    session.add(
+        Submission(
+            draft_revision_id=revision.revision_id,
+            contributor_id=OWNER,
+            state=ReviewState.ACCEPTED,
+            assigned_reviewer_id=users["reviewer"],
+        )
+    )
+    await session.commit()
+
+    refused = await _preview(client, revision.draft_id)
+
+    assert refused.status_code == 409
+    assert "accepted" in refused.json()["detail"]
+    assert "wait" not in refused.json()["detail"]
+
+
 async def test_a_private_version_published_from_the_draft_goes_with_it(
     client, session, users, bundle_storage
 ) -> None:
@@ -353,7 +375,7 @@ async def test_a_sealed_quality_check_goes_with_the_draft(
 async def test_a_running_quality_check_keeps_the_draft_like_a_running_run(
     client, session, users, bundle_storage
 ) -> None:
-    """Review: a live gate is counted as still running and keeps the draft, no refusal."""
+    """Review: a live gate counts as still running and keeps the draft, no refusal."""
     _, revision = await _draft(session, bundle_storage)
     await _gated(session, revision, quality_status=RunStatus.RUNNING)
 
@@ -369,7 +391,7 @@ async def test_a_running_quality_check_keeps_the_draft_like_a_running_run(
 async def test_a_published_run_that_also_ran_another_task_refuses(
     client, session, users, bundle_storage
 ) -> None:
-    """Review: run deletion purges whole jobs, so one holding another task's trial refuses."""
+    """Review: run deletion purges whole jobs; one with another task's trial refuses."""
     base, revision = await _draft(session, bundle_storage)
     published = await gates._promoted_task(session, revision)
     published.org, published.contributor_id = OWNER, OWNER

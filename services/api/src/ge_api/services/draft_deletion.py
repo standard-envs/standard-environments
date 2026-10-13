@@ -46,7 +46,7 @@ from ge_api.services.task_deletion import (
     lock_versions,
     remove_version,
 )
-from ge_core.models.review import SEALED_STATES
+from ge_core.models.review import SEALED_STATES, ReviewState
 from ge_core.ports.runner import RunStatus
 
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
@@ -181,18 +181,24 @@ async def _admit(session: AsyncSession, owner_id: str, draft_id: UUID) -> TaskDr
     private or held by someone else, or while a published run also ran other tasks."""
     draft = await _owned(session, owner_id, draft_id)
     revisions, published = _revisions(draft_id), _published(draft_id)
-    reviewing = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(Submission)
-        .where(
-            sa.or_(
-                Submission.draft_revision_id.in_(revisions),
-                Submission.task_id.in_(published),
-            ),
-            Submission.state.in_(SEALED_STATES),
+    sealed = set(
+        await session.scalars(
+            sa.select(Submission.state).where(
+                sa.or_(
+                    Submission.draft_revision_id.in_(revisions),
+                    Submission.task_id.in_(published),
+                ),
+                Submission.state.in_(SEALED_STATES),
+            )
         )
     )
-    if reviewing:
+    # Accepted is final, so its refusal names no step the owner could take.
+    if ReviewState.ACCEPTED in sealed:
+        raise DraftDeletionRefused(
+            f"draft {draft.org}/{draft.name} has an accepted submission; "
+            "an accepted submission keeps its draft as the record"
+        )
+    if sealed:
         raise DraftDeletionRefused(
             f"draft {draft.org}/{draft.name} has a submission in review; "
             "withdraw it or wait for the review first"
