@@ -19,7 +19,7 @@ export default async function BenchmarkDetailPage({
       datasetId={id}
       initialDomain={search.domain ?? search.sector ?? ""}
       initialCategory={search.category ?? ""}
-      initialView={search.view === "runs" ? "runs" : "tasks"}
+      initialView={search.view === "runs" || search.view === "analyze" ? search.view : "tasks"}
       initialGroupId={search.group}
     />
   );

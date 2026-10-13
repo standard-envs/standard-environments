@@ -3,6 +3,7 @@ an analysis for the worker to run in a pinned CLI's own container, with no Harbo
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,19 +15,32 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.comparison_limits import (
+    COMPARISON_FILES,
+    MAX_COMPARISON_INPUT_BYTES,
+    encode_comparison_snapshot,
+)
 from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    AnalysisSource,
     CompletedRound,
     PluginSettings,
     UserCredential,
 )
 from ge_api.services.analyses import (
+    AnalysisRefused,
     AnalysisTargetMissing,
     AnalysisTargetSpec,
+    analysis_facts,
     may_cancel,
     place_round,
+    read_analysis_file,
+    read_analysis_tree,
+    read_recommendations,
+    recommendation_followup_error,
+    require_comparison_metrics,
     resolve_target,
 )
 from ge_api.services.credentials import (
@@ -41,6 +55,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     validate_models_for_selected_credential,
 )
+from ge_api.services.task_tree import TaskFileNotFound
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -51,7 +66,9 @@ from ge_core.models.credential import (
 )
 from ge_core.models.model_providers import provider_for_harness
 from ge_core.pinned_clis import PINNED_CLIS
+from ge_core.plugin_exec import report_file_limit
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     Plugin,
     PluginManifestError,
@@ -247,6 +264,63 @@ async def save_settings(
     return row
 
 
+async def _validate_comparison(
+    storage: ObjectStorage, sources: list[Analysis], baseline_analysis_id: UUID
+) -> None:
+    """Check source byte budgets inside the route admission slot."""
+    declared = 0
+    for source in sources:
+        if source.status != AnalysisStatus.READY:
+            continue
+        for entry in await read_analysis_tree(storage, source):
+            if entry.path in COMPARISON_FILES:
+                declared += (
+                    entry.size_bytes
+                    if entry.size_bytes is not None
+                    else report_file_limit(entry.path)
+                )
+        if declared > MAX_COMPARISON_INPUT_BYTES:
+            raise AnalysisRefused(
+                "comparison inputs exceed 32 MiB; select fewer reports"
+            )
+    snapshots = []
+    actual = 0
+    for source in sources:
+        await require_comparison_metrics(storage, source)
+        if source.status != AnalysisStatus.READY:
+            continue
+        files = {}
+        for path in COMPARISON_FILES:
+            try:
+                content = (await read_analysis_file(storage, source, path)).content
+            except TaskFileNotFound as exc:
+                raise AnalysisRefused(f"comparison source is missing {path}") from exc
+            actual += len(content.encode("utf-8"))
+            if actual > MAX_COMPARISON_INPUT_BYTES:
+                raise AnalysisRefused(
+                    "comparison inputs exceed 32 MiB; select fewer reports"
+                )
+            files[path] = content
+        snapshots.append(
+            {
+                "analysis_id": str(source.analysis_id),
+                "manifest_digest": source.manifest_digest,
+                "round_revision": source.round_revision,
+                "membership_digest": source.membership_digest,
+                "files": files,
+            }
+        )
+    try:
+        await asyncio.to_thread(
+            encode_comparison_snapshot,
+            str(baseline_analysis_id),
+            snapshots,
+            max_bytes=MAX_COMPARISON_INPUT_BYTES,
+        )
+    except ValueError as exc:
+        raise AnalysisRefused(str(exc)) from exc
+
+
 async def launch_plugin_run(
     session: AsyncSession,
     services: Services,
@@ -256,6 +330,7 @@ async def launch_plugin_run(
     name: str,
     *,
     catalogs: ModelCatalogService | None,
+    previous_analysis_id: UUID | None = None,
 ) -> Analysis:
     """Queue one run of plugin *name* over *spec* on the admin's saved pick; the
     worker runs it. The caller's run on the same target still queued is returned."""
@@ -290,9 +365,48 @@ async def launch_plugin_run(
     # stops queued and running analyses, and any admin can switch the plugin off.
     if not await parties_active(session, credential.user_id):
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
-    active = await _active_launch(session, spec, principal, found.name)
+    previous = (
+        await session.get(Analysis, previous_analysis_id)
+        if previous_analysis_id
+        else None
+    )
+    if previous_analysis_id is not None:
+        facts = await analysis_facts(session, [previous] if previous else [], principal)
+        if (
+            previous is None
+            or previous.analysis_id not in facts.readable
+            or previous.status != AnalysisStatus.READY
+        ):
+            raise PluginRunRefused(
+                "previous analysis is unavailable", code="target_missing"
+            )
+    if previous is not None and (
+        error := recommendation_followup_error(spec, previous)
+    ):
+        raise PluginRunRefused(error, code="same_run")
+    active = await _active_launch(
+        session, spec, principal, found.name, previous_analysis_id
+    )
     if active is not None:
         return active
+    if spec.kind is AnalysisTarget.COMPARISON:
+        assert isinstance(target, list)
+        sources = []
+        for source in target:
+            assert isinstance(source, Analysis)
+            sources.append(source)
+        assert spec.baseline_analysis_id is not None
+        try:
+            await _validate_comparison(
+                services.storage, sources, spec.baseline_analysis_id
+            )
+        except AnalysisRefused as exc:
+            raise PluginRunRefused(str(exc), code="target_missing") from exc
+    if previous is not None:
+        try:
+            await read_recommendations(services.storage, previous)
+        except AnalysisRefused as exc:
+            raise PluginRunRefused(str(exc), code="target_missing") from exc
     try:
         health = credential_health(credential)
         if health not in RUNNABLE_HEALTH:
@@ -337,7 +451,16 @@ async def launch_plugin_run(
         credential_id=credential.credential_id,
         submitted_by=principal.user_id,
         status=AnalysisStatus.QUEUED,
+        previous_analysis_id=previous_analysis_id,
+        baseline_analysis_id=spec.baseline_analysis_id,
+        public_inputs=(
+            previous.public_inputs and previous.target_kind == AnalysisTarget.ROUND
+        )
+        if previous
+        else True,
     )
+    if spec.kind == AnalysisTarget.COMPARISON:
+        analysis.public_inputs = False
     if isinstance(target, CompletedRound):
         place_round(analysis, target, None)
     session.add(analysis)
@@ -346,18 +469,30 @@ async def launch_plugin_run(
         AnalysisJob(analysis_id=analysis.analysis_id, job_id=job_id)
         for job_id in spec.job_ids
     )
+    session.add_all(
+        AnalysisSource(analysis_id=analysis.analysis_id, source_analysis_id=source_id)
+        for source_id in spec.analysis_ids
+    )
     await session.flush()
     return analysis
 
 
 async def _active_launch(
-    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal, name: str
+    session: AsyncSession,
+    spec: AnalysisTargetSpec,
+    principal: Principal,
+    name: str,
+    previous_analysis_id: UUID | None = None,
 ) -> Analysis | None:
     """The caller's queued launch of plugin *name* on exactly *spec*, locked so two
     clicks cannot both start one; a second click returns it."""
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.
-    named = spec.round_id or spec.group_id or ",".join(sorted(map(str, spec.job_ids)))
+    named = (
+        spec.round_id
+        or spec.group_id
+        or ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
+    )
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
@@ -371,6 +506,10 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
+            Analysis.previous_analysis_id.is_not_distinct_from(previous_analysis_id),
+            Analysis.baseline_analysis_id.is_not_distinct_from(
+                spec.baseline_analysis_id
+            ),
             # An unstamped match from an older API is adopted, not launched again.
             sa.or_(
                 Analysis.deployment == current_deployment(),
@@ -391,7 +530,15 @@ async def _active_launch(
     )
     for analysis_id, job_id in links:
         jobs[analysis_id].add(job_id)
-    wanted = set(spec.job_ids)
+    if spec.kind == AnalysisTarget.COMPARISON:
+        links = await session.execute(
+            sa.select(
+                AnalysisSource.analysis_id, AnalysisSource.source_analysis_id
+            ).where(AnalysisSource.analysis_id.in_(jobs))
+        )
+        for analysis_id, source_id in links:
+            jobs[analysis_id].add(source_id)
+    wanted = set(spec.analysis_ids or spec.job_ids)
     match = next((row for row in rows if jobs[row.analysis_id] == wanted), None)
     if match is not None and match.deployment is None and match.execution is None:
         match.deployment = current_deployment()  # this stack's worker now starts it

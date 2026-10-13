@@ -152,7 +152,7 @@ export function BenchmarkRunLauncher({
   /** Launch every version as a Committed prompts and an Edited prompts group. */
   promptArms?: PromptArms;
   /** Told once the server accepted the launch. */
-  onLaunched?: () => void;
+  onLaunched?: (groups: readonly RunGroup[]) => void;
 }) {
   return (
     <BenchmarkRunLauncherIntent
@@ -186,7 +186,7 @@ function BenchmarkRunLauncherIntent({
   devUserId: string;
   onLaunchingChange?: (launching: boolean) => void;
   promptArms?: PromptArms;
-  onLaunched?: () => void;
+  onLaunched?: (groups: readonly RunGroup[]) => void;
   taskSelection?: SubmitRunGroupInput["selection"];
   selectedTaskCount?: number;
   totalTaskCount?: number;
@@ -680,7 +680,7 @@ function BenchmarkRunLauncherIntent({
       if (stale()) return;
       idempotencyKey.current = null;
       setLaunched(created[0]!.groupId);
-      onLaunched?.();
+      onLaunched?.(created);
       setLaunchNotice(
         created.length > 1
           ? `Launched ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}.`

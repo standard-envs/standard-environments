@@ -1,0 +1,65 @@
+{
+  "job": {
+    "environment": "gcpbatch",
+    "model_quantization": "fp8",
+    "judge_model_quantization": "int8",
+    "model_sampling": {
+      "temperature": 0.6,
+      "top_p": 0.95
+    },
+    "judge_model_sampling": {
+      "temperature": 0,
+      "top_p": 1
+    },
+    "model_load_settings": {
+      "cache_type_kv": "q8_0",
+      "llama_extra_args": [
+        "--top-k",
+        "1"
+      ]
+    },
+    "model_parallel_slots": 2
+  },
+  "configuration": {
+    "execution_lane": "gcpbatch",
+    "model_quantization": "fp8",
+    "judge_model_quantization": "int8",
+    "model_sampling": {
+      "temperature": 0.6,
+      "top_p": 0.95
+    },
+    "judge_model_sampling": {
+      "temperature": 0,
+      "top_p": 1
+    },
+    "model_load_settings": {
+      "cache_type_kv": "q8_0",
+      "llama_extra_args": [
+        "--top-k",
+        "1"
+      ]
+    },
+    "model_parallel_slots": 2
+  },
+  "changes": {
+    "environment": "docker",
+    "model_quantization": "fp16",
+    "judge_model_quantization": "fp8",
+    "model_sampling": {
+      "temperature": 0.8,
+      "top_p": 0.95
+    },
+    "judge_model_sampling": {
+      "temperature": 0.5,
+      "top_p": 1
+    },
+    "model_load_settings": {
+      "cache_type_kv": "q4_0",
+      "llama_extra_args": [
+        "--top-k",
+        "1"
+      ]
+    },
+    "model_parallel_slots": 4
+  }
+}

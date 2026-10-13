@@ -87,8 +87,9 @@ async def _set_up(client, launch: str = "everyone") -> str:  # noqa: ANN001
 async def _launch(client, user: str = OWNER, **target):  # noqa: ANN001, ANN003
     """POST /analyses/launch for one target."""
     body = {key: str(value) for key, value in target.items()}
-    if "job_ids" in target:
-        body["job_ids"] = [str(job_id) for job_id in target["job_ids"]]
+    for key in ("job_ids", "analysis_ids"):
+        if key in target:
+            body[key] = [str(value) for value in target[key]]
     return await client.post("/analyses/launch", json=body, headers=as_user(user))
 
 
@@ -150,7 +151,7 @@ async def test_a_launch_queues_an_analysis_and_no_job(
         "codex",
         "openai/gpt-6-luna",
     )
-    assert body["file_count"] is None and body["producer"] == "run-analysis@0.3.0"
+    assert body["file_count"] is None and body["producer"] == "run-analysis@0.4.0"
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER

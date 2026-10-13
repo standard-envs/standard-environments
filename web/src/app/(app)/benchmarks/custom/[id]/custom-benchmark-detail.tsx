@@ -45,6 +45,7 @@ import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
+import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
 
@@ -323,11 +324,13 @@ function CustomBenchmarkDetailView({
 
           {/* Review note (PR 804): a repository benchmark's members stay editable on purpose;
               the next import, or Make current on another import, replaces them again. */}
+          <div className={view === "analyze" ? "hidden" : undefined}>
           <RepoBenchmarkPanel
             benchmarkId={benchmarkId}
             canWrite={editable}
             onMembersMoved={() => void refresh()}
           />
+          </div>
 
           <div
             role="tablist"
@@ -338,6 +341,7 @@ function CustomBenchmarkDetailView({
               [
                 ["tasks", `Tasks · ${data.taskCount}`],
                 ["runs", "Runs"],
+            ["analyze", "Analyze"],
                 ["scores", "Run scores"],
                 ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
               ] as const
@@ -366,7 +370,14 @@ function CustomBenchmarkDetailView({
               <PromptsWorkspace
                 benchmarkId={benchmarkId}
                 devUserId={identity.userId}
-                onLaunched={() => selectView("scores")}
+                onLaunched={(groups) => {
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete("compare");
+                  groups.forEach((group) => url.searchParams.append("compare", group.groupId));
+                  if (groups[0]) url.searchParams.set("baseline", groups[0].groupId);
+                  window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+                  selectView("analyze");
+                }}
                 readOnly={!editable}
               />
             </div>
@@ -374,7 +385,8 @@ function CustomBenchmarkDetailView({
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}
-          {view === "runs" ? (
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={keptByRepository} /> : null}
+      {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
           ) : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}

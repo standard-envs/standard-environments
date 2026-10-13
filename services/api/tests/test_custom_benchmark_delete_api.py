@@ -648,3 +648,190 @@ async def test_a_retry_recorded_only_as_an_attempt_execution_goes_too(
     done = (await _confirm(client, benchmark, preview["preview_token"])).json()
 
     assert retry_id in done["deleted_job_ids"]
+
+
+@pytest.mark.parametrize("after_preview", [False, True])
+@pytest.mark.parametrize("reference", ["baseline", "source"])
+async def test_saved_comparisons_block_benchmark_deletion_before_purge(
+    client, session, users, after_preview, reference
+) -> None:
+    """Preview and confirm preserve a benchmark whose reports feed a comparison."""
+    from ge_api.db.tables import Analysis, AnalysisSource
+
+    benchmark, group, jobs = await _seeded(session)
+    token = (
+        (await _preview(client, benchmark)).json()["preview_token"]
+        if after_preview
+        else None
+    )
+    source = Analysis(
+        target_kind="run_group",
+        group_id=group.group_id,
+        producer="run-analysis@0.4.0",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    await session.flush()
+    comparison = Analysis(
+        target_kind="comparison",
+        baseline_analysis_id=source.analysis_id if reference == "baseline" else None,
+        producer="run-analysis@0.4.0",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(comparison)
+    await session.flush()
+    if reference == "source":
+        session.add(
+            AnalysisSource(
+                analysis_id=comparison.analysis_id,
+                source_analysis_id=source.analysis_id,
+            )
+        )
+    await session.commit()
+    response = (
+        await _confirm(client, benchmark, token)
+        if after_preview
+        else await _preview(client, benchmark)
+    )
+    assert response.status_code == 409, response.text
+    assert "saved analysis comparisons" in response.json()["detail"]
+    assert await session.get(CustomBenchmark, benchmark.benchmark_id) is not None
+    assert await session.get(RunGroup, group.group_id) is not None
+    for job in jobs:
+        assert (
+            await _column(
+                session, JobSubmission.purged_at, JobSubmission.job_id == job.job_id
+            )
+            is None
+        )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(RunPurge)) == 0
+
+
+@pytest.mark.parametrize("stage", ["preview", "confirm", "final"])
+@pytest.mark.parametrize("reference", ["followup", "comparison"])
+async def test_surviving_followups_block_source_benchmark_deletion(
+    client, session, users, monkeypatch, stage, reference
+) -> None:
+    """Every deletion admission preserves predecessor context for a surviving run."""
+    from ge_api.db.tables import Analysis
+
+    benchmark, group, jobs = await _seeded(session)
+    source = Analysis(
+        target_kind="run_group",
+        group_id=group.group_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    await session.commit()
+    benchmark_id, group_id, source_id = (
+        benchmark.benchmark_id,
+        group.group_id,
+        source.analysis_id,
+    )
+    job_ids = [job.job_id for job in jobs]
+    token = None
+    if stage != "preview":
+        token = (await _preview(client, benchmark)).json()["preview_token"]
+    followup = Analysis(
+        target_kind="jobs" if reference == "followup" else "comparison",
+        previous_analysis_id=source.analysis_id if reference == "followup" else None,
+        baseline_analysis_id=source.analysis_id if reference == "comparison" else None,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    if stage == "final":
+        original_delete = benchmark_deletion.delete_owned_runs
+
+        async def add_followup(current, *args, **kwargs):
+            """Introduce a committed reference after initial confirmation admission."""
+            outcome = await original_delete(current, *args, **kwargs)
+            current.add(followup)
+            await current.commit()
+            return outcome
+
+        monkeypatch.setattr(benchmark_deletion, "delete_owned_runs", add_followup)
+    else:
+        session.add(followup)
+        await session.commit()
+    response = (
+        await _preview(client, benchmark)
+        if stage == "preview"
+        else await _confirm(client, benchmark, token)
+    )
+    if stage == "final":
+        assert response.status_code == 200, response.text
+        assert response.json()["outcome"] == "kept"
+        assert set(response.json()["deleted_job_ids"]) == {
+            str(job_id) for job_id in job_ids
+        }
+    else:
+        assert response.status_code == 409, response.text
+        assert "saved analysis" in response.json()["detail"]
+    assert await session.get(CustomBenchmark, benchmark_id) is not None
+    assert await session.get(RunGroup, group_id) is not None
+    assert (
+        await _column(
+            session,
+            Analysis.previous_analysis_id
+            if reference == "followup"
+            else Analysis.baseline_analysis_id,
+            Analysis.analysis_id == sa.inspect(followup).identity[0],
+        )
+        == source_id
+    )
+    for job_id in job_ids:
+        purged_at = await _column(
+            session, JobSubmission.purged_at, JobSubmission.job_id == job_id
+        )
+        assert (purged_at is not None) == (stage == "final")
+    assert await session.scalar(sa.select(sa.func.count()).select_from(RunPurge)) == (
+        1 if stage == "final" else 0
+    )
+
+
+async def test_whole_benchmark_deletion_allows_internal_followup_chain(
+    client, session, users
+) -> None:
+    """Distinct groups deleted together do not pin each other's analyses."""
+    from ge_api.db.tables import Analysis
+
+    benchmark, tasks = await rounds._benchmark(session, count=1)
+    first = await rounds._group(session, benchmark, tasks)
+    second = await rounds._group(session, benchmark, tasks)
+    source = Analysis(
+        target_kind="run_group",
+        group_id=first.group_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(source)
+    await session.flush()
+    followup = Analysis(
+        target_kind="run_group",
+        group_id=second.group_id,
+        previous_analysis_id=source.analysis_id,
+        producer="run-analysis",
+        submitted_by=OWNER,
+        status="queued",
+    )
+    session.add(followup)
+    await session.commit()
+    source_id, followup_id, benchmark_id = (
+        source.analysis_id,
+        followup.analysis_id,
+        benchmark.benchmark_id,
+    )
+    preview = await _preview(client, benchmark)
+    assert preview.status_code == 200, preview.text
+    response = await _confirm(client, benchmark, preview.json()["preview_token"])
+    assert response.status_code == 200, response.text
+    session.expire_all()
+    assert await session.get(CustomBenchmark, benchmark_id) is None
+    assert await session.get(Analysis, source_id) is None
+    assert await session.get(Analysis, followup_id) is None

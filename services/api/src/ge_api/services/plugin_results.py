@@ -32,7 +32,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
     read_layer_manifest,
 )
-from ge_core.plugin_exec import MAX_REPORT_FILE_BYTES, PluginResult
+from ge_core.plugin_exec import PluginResult, report_file_limit
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import LeakScan, platform_key
 
@@ -123,8 +123,13 @@ async def _report_entries(storage: ObjectStorage, digest: str) -> list[LayerEntr
         raise ReportRefused(f"the report holds more than {MAX_ANALYSIS_ENTRIES} files")
     if sum(entry.size or 0 for entry in files) > MAX_ANALYSIS_UNPACKED_BYTES:
         raise ReportRefused("the report is past the 64 MiB an analysis holds")
-    if any((entry.size or 0) > MAX_REPORT_FILE_BYTES for entry in files):
-        raise ReportRefused("a report file is past the 2 MiB a reader can open")
+    for entry in files:
+        if (entry.size or 0) > report_file_limit(entry.path):
+            raise ReportRefused(
+                "a report file is past the "
+                f"{report_file_limit(entry.path) // (1024 * 1024)} MiB "
+                "a reader can open"
+            )
     return files
 
 

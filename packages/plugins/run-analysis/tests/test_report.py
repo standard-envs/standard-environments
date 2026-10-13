@@ -11,7 +11,7 @@ from pathlib import Path
 import ra_common
 import ra_fetch
 import ra_report
-from conftest import (
+from ra_test_support import (
     EARLY,
     LATE,
     RERUN,
@@ -92,6 +92,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "what_changed",
         "improvement",
         "analysis_path",
+        "observations",
     )
     rerun = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
     assert (rerun["outcome"], rerun["reward"], rerun["passed"], rerun["task_status"]) == (
@@ -402,3 +403,44 @@ def test_the_manifest_check_passes_a_complete_report_as_the_app_runs_it(analyzed
 
     assert passed.returncode == 0, passed.stdout + passed.stderr
     assert isolated.returncode != 0 and "ModuleNotFoundError" in isolated.stderr
+
+
+def test_behavior_observations_survive_csv_and_metrics_exports(analyzed, out, capsys):
+    """The new evidence metadata reaches both dashboard-readable report formats."""
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    observation = {
+        "kind": "error_recovery",
+        "finding": "The retry succeeded",
+        "basis": "observed",
+        "evidence": [{"path": "raw/trial/agent/trajectory.json", "locator": "steps 2 and 3"}],
+    }
+    evidence = out / observation["evidence"][0]["path"]
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    evidence.write_text('{"steps": [{}, {}, {}]}')
+    block["executions"][0]["observations"] = [observation]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    report("finish", out, capsys)
+    row = next(row for row in rows(out) if row["task_id"] == TASK_PASSED_ONCE)
+    assert json.loads(row["observations"]) == [observation]
+    metrics = json.loads((out / "metrics.json").read_text())
+    execution = next(row for row in metrics["executions"] if row["task_id"] == TASK_PASSED_ONCE)
+    assert execution["findings"]["observations"] == [observation]
+
+
+def test_missing_grade_is_counted_separately_from_execution_failure(analyzed, out):
+    """Ungraded evidence changes neither scored reward means nor execution failure counts."""
+    index = ra_common.load_index(out)
+    tasks = list(index["tasks"])
+    before = ra_report.Run(out).stats(tasks)
+    original = index["executions"][0]
+    index["executions"].append(
+        {**original, "execution_id": "ungraded-test", "outcome": "ungraded", "passed": False, "reward": None}
+    )
+    (out / ra_common.INDEX_NAME).write_text(json.dumps(index), encoding="utf-8")
+    run = ra_report.Run(out)
+    after = run.stats(tasks)
+    assert after["ungraded"] == 1
+    assert after["failed"] == before["failed"]
+    assert after["scored"] == before["scored"]
+    assert after["mean_scored_reward"] == before["mean_scored_reward"]
+    assert "| Executions ungraded | 1 |" in run.stats_markdown(tasks)

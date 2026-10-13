@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 import ra_common
 import ra_fetch
-from conftest import (
+from ra_test_support import (
     DATASET,
     EARLY,
     LATE,
@@ -126,7 +127,7 @@ def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
 @pytest.mark.parametrize(
     "change, outcome",
     [
-        ({"exception_type": "RewardFileNotFoundError"}, "failed"),
+        ({"exception_type": "RewardFileNotFoundError", "reward": None, "rewards": []}, "failed"),
         ({"attempt_outcome": "failed"}, "failed"),
         (
             {
@@ -144,7 +145,7 @@ def test_cancelled_job_without_a_trial_is_ignored(api, out, capsys):
             },
             "failed",
         ),
-        ({"reward": None, "rewards": []}, "failed"),
+        ({"reward": None, "rewards": []}, "ungraded"),
         (
             {
                 "reward": 0.0,
@@ -681,3 +682,32 @@ def test_a_draft_run_in_a_job_selection_is_left_out_and_named():
 
     assert [e["job_id"] for e in index["executions"]] == [job_id]
     assert index["jobs_without_task"] == [draft]
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads((Path(__file__).parent / "fixtures" / "execution_outcomes.json").read_text()),
+    ids=lambda case: case["name"],
+)
+def test_indexed_outcome_contract(case, tmp_path):
+    """Share execution classification cases with the indexed browser projection."""
+    assert ra_fetch.outcome_of(case["trial"], case["job_status"]) == case["outcome"]
+
+    import ra_metrics
+
+    class Api:
+        """Return the API-projected outcome fixture."""
+
+        def json(self, path):
+            """Serve the selected retained trial."""
+            return {"trial_id": path.rsplit("/", 1)[-1], **case["trial"]}
+
+    entry = ra_fetch.job_executions(
+        Api(), {"job_id": "j", "task_id": "t", "status": case["job_status"], "trial_ids": [TRIAL_PASSED_ONCE]}, None
+    )[0]
+    folder = tmp_path / "raw/missing"
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"exception_info": {"exception_type": "AgentTimeoutError"}}))
+    saved = ra_metrics.execution(tmp_path, entry)
+    assert saved["outcome"] == case["outcome"]
+    assert saved["reward"] == case["trial"].get("reward")

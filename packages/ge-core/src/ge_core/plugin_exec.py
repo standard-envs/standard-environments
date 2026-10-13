@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -56,6 +57,9 @@ _KEY_FILE = ".plugin-api-key"
 MAX_REPORT_FILES = 5_000
 MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
+# Artifact limits also govern uploaded and retained reports without a plugin manifest;
+# keep their reader/publication contract independent of the currently installed plugin.
+REPORT_FILE_LIMITS = {"metrics.json": 16 * 1024 * 1024}
 #: Exports the key file as the row's env name, then runs the CLI.
 _WITH_KEY = 'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"'
 
@@ -302,6 +306,11 @@ def _holds_material(path: Path, material: Sequence[str]) -> bool:
     return False
 
 
+def report_file_limit(path: str) -> int:
+    """The shared publishing and read limit for a report artifact."""
+    return REPORT_FILE_LIMITS.get(path, MAX_REPORT_FILE_BYTES)
+
+
 def _report_files(
     found: Plugin, out: Path, material: Sequence[str] = ()
 ) -> list[LayerEntry]:
@@ -315,9 +324,13 @@ def _report_files(
             continue
         size = path.stat().st_size
         total += size
-        if size > MAX_REPORT_FILE_BYTES:
+        if size > report_file_limit(relative):
             # No path in the message: an agent-chosen name can be key-shaped.
-            raise ReportTooLarge("a report file is past the 2 MiB a reader can open")
+            raise ReportTooLarge(
+                "a report file is past the "
+                f"{report_file_limit(relative) // (1024 * 1024)} MiB "
+                "a reader can open"
+            )
         if len(files) == MAX_REPORT_FILES:
             raise ReportTooLarge(f"the report holds more than {MAX_REPORT_FILES} files")
         if total > MAX_REPORT_BYTES:
@@ -590,6 +603,50 @@ def execution_timeout(found: Plugin) -> int:
     return found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC
 
 
+def staged_input_digest(path: Path, max_bytes: int) -> str:
+    """Capture a declared staged input's bounded identity before the analyst starts."""
+    digest = hashlib.sha256()
+    remaining = max_bytes
+    with path.open("rb") as source:
+        while chunk := source.read(min(1024 * 1024, remaining + 1)):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("declared integrity input exceeds its byte limit")
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# These helpers share report filtering and the executor’s sandbox cleanup lifecycle;
+# keeping them together avoids a second owner for publication and cancellation rules.
+def copy_check_report(
+    found: Plugin, source: Path, destination: Path, material: Sequence[str]
+) -> None:
+    """Copy bounded report bytes into an isolated tree without carrying links."""
+    destination.mkdir()
+    for entry in _report_files(found, source, material):
+        target = destination / entry.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+        with (
+            os.fdopen(os.open(source / entry.path, flags), "rb") as incoming,
+            target.open("xb") as outgoing,
+        ):
+            if not stat.S_ISREG(os.fstat(incoming.fileno()).st_mode):
+                raise ReportWithheld("report changed during trusted copy")
+            assert entry.size is not None
+            remaining = entry.size
+            while remaining:
+                chunk = incoming.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    raise ReportWithheld("report changed during trusted copy")
+                outgoing.write(chunk)
+                remaining -= len(chunk)
+            if incoming.read(1):
+                raise ReportWithheld("report changed during trusted copy")
+        if file_entry(entry.path, target).digest != entry.digest:
+            raise ReportWithheld("report changed during trusted copy")
+
+
 async def final_check(
     found: Plugin,
     *,
@@ -600,17 +657,49 @@ async def final_check(
     launcher: Path,
     logs: Path,
     material: Sequence[str] = (),
+    input_digest: str | None = None,
+    preparation_fields: dict[str, str] | None = None,
 ) -> str | None:
     """Why the plugin's own check refuses the report, or None when it passes or there
     is none; run sandboxed without egress, from a fresh copy of the skill."""
     if not found.report.check:
-        return None
+        return (
+            "declared input integrity requires a final check" if input_digest else None
+        )
     # The agent could edit the skill it ran; the check runs this image's untouched copy
     # of the skill, without the staged inputs, which may be gigabytes.
+    deadline = asyncio.get_running_loop().time() + CHECK_TIMEOUT_SEC
     fresh = Path(tempfile.mkdtemp(prefix="ge-plugin-check-", dir=home)) / skill[1]
     copy_skill(found, fresh)
-    fields = {"skill_dir": str(fresh), "out": str(out)}
+    fields = {"skill_dir": str(fresh), "out": str(out), **(preparation_fields or {})}
+    if found.report.prepare_check:
+        preparation = [part.format(**fields) for part in found.report.prepare_check]
+        with (logs / "prepare.txt").open("wb") as output:
+            process = await asyncio.create_subprocess_exec(
+                *sandboxed(
+                    preparation, home=home, env=env, launcher=launcher, egress=False
+                ),
+                stdout=output,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            try:
+                code = await asyncio.wait_for(
+                    process.wait(), max(0, deadline - asyncio.get_running_loop().time())
+                )
+            except asyncio.CancelledError:
+                process.kill()
+                await process.wait()
+                raise
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+                return "the plugin's trusted preparation did not finish"
+        if code != 0:
+            return "the plugin's trusted preparation refused the report"
+
     argv = [part.format(**fields) for part in found.report.check]
+    if input_digest is not None and found.report.input_integrity is not None:
+        env = {**env, found.report.input_integrity.environment_variable: input_digest}
     said = logs / "check.txt"
     with said.open("wb") as output:
         process = await asyncio.create_subprocess_exec(
@@ -619,7 +708,13 @@ async def final_check(
             stderr=asyncio.subprocess.STDOUT,
         )
         try:
-            code = await asyncio.wait_for(process.wait(), CHECK_TIMEOUT_SEC)
+            code = await asyncio.wait_for(
+                process.wait(), max(0, deadline - asyncio.get_running_loop().time())
+            )
+        except asyncio.CancelledError:
+            process.kill()
+            await process.wait()
+            raise
         except TimeoutError:
             process.kill()
             await process.wait()
@@ -700,6 +795,15 @@ async def run_plugin(
     try:
         skills = home / row.run.skills_dir
         await storage.materialise_dir(skill[0], skills)
+        integrity = found.report.input_integrity
+        input_digest = (
+            staged_input_digest(
+                skills / skill[1] / found.inputs.folder / integrity.path,
+                integrity.max_bytes,
+            )
+            if integrity is not None and order.target == integrity.target
+            else None
+        )
         out = home / found.report.folder
         out.mkdir()
         env = {**child_env(row, home), "PATH": SANDBOX_PATH}
@@ -774,25 +878,63 @@ async def run_plugin(
                 return PluginResult(
                     exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
                 )
-            failed = await final_check(
-                found,
-                skill=skill,
-                home=home,
-                out=out,
-                env=env,
-                launcher=launcher,
-                logs=logs,
-                material=material,
-            )
-            if failed is not None:
-                return PluginResult(exit_code=0, usage=usage, error=failed)
+            check_home, check_out, check_env = home, out, env
+            preparation_fields = None
+            isolated = None
             try:
-                report = await store_report(found, out, storage, material)
+                if found.report.prepare_check:
+                    isolated = tempfile.TemporaryDirectory(
+                        prefix="ge-plugin-verified-", dir=work.resolve()
+                    )
+                    check_home = Path(isolated.name)
+                    check_out = check_home / found.report.folder
+                    copy_check_report(found, out, check_out, material)
+                    inputs_root = check_home / "staged"
+                    prefix = f"{skill[1]}/{found.inputs.folder}/"
+                    await storage.materialise_dir(
+                        skill[0],
+                        inputs_root,
+                        select=lambda entry: entry.path.startswith(prefix),
+                    )
+                    order_path = check_home / "order.json"
+                    order_path.write_text(
+                        json.dumps(
+                            {"target": order.target, "target_ids": order.target_ids}
+                        )
+                    )
+                    preparation_fields = {
+                        "order": str(order_path),
+                        "inputs": str(inputs_root / skill[1] / found.inputs.folder),
+                    }
+                    check_env = {**child_env(row, check_home), "PATH": SANDBOX_PATH}
+                failed = await final_check(
+                    found,
+                    skill=skill,
+                    home=check_home,
+                    out=check_out,
+                    env=check_env,
+                    launcher=launcher,
+                    logs=logs,
+                    material=material,
+                    input_digest=input_digest,
+                    preparation_fields=preparation_fields,
+                )
+                if failed is not None:
+                    return PluginResult(exit_code=0, usage=usage, error=failed)
+                try:
+                    report = await store_report(found, check_out, storage, material)
+                except (ReportTooLarge, ReportWithheld) as exc:
+                    return PluginResult(exit_code=0, usage=usage, error=str(exc))
+                # An empty report uses the agent’s last message as its reason.
+                error = last_message(stdout_path, material) if report is None else None
+                return PluginResult(
+                    exit_code=0, report=report, usage=usage, error=error
+                )
             except (ReportTooLarge, ReportWithheld) as exc:
                 return PluginResult(exit_code=0, usage=usage, error=str(exc))
-            # A clean exit with nothing written: what the agent last said is the reason.
-            error = last_message(stdout_path, material) if report is None else None
-            return PluginResult(exit_code=0, report=report, usage=usage, error=error)
+            finally:
+                if isolated is not None:
+                    isolated.cleanup()
 
         try:
             result = await ended()

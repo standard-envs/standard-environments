@@ -954,6 +954,18 @@
             "title": "Author",
             "type": "string"
           },
+          "baseline_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Analysis Id"
+          },
           "cached_input_tokens": {
             "anyOf": [
               {
@@ -1121,6 +1133,18 @@
             ],
             "title": "Output Tokens"
           },
+          "previous_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Analysis Id"
+          },
           "producer": {
             "title": "Producer",
             "type": "string"
@@ -1160,6 +1184,14 @@
               }
             ],
             "title": "Round Revision"
+          },
+          "source_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Source Analysis Ids",
+            "type": "array"
           },
           "stale": {
             "default": false,
@@ -1221,6 +1253,18 @@
             "description": "`contributor_label` of the publisher, never an id",
             "title": "Author",
             "type": "string"
+          },
+          "baseline_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Analysis Id"
           },
           "cached_input_tokens": {
             "anyOf": [
@@ -1343,6 +1387,18 @@
             ],
             "title": "Output Tokens"
           },
+          "previous_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Analysis Id"
+          },
           "producer": {
             "title": "Producer",
             "type": "string"
@@ -1370,6 +1426,14 @@
               }
             ],
             "title": "Round Revision"
+          },
+          "source_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Source Analysis Ids",
+            "type": "array"
           },
           "stale": {
             "default": false,
@@ -1422,7 +1486,8 @@
         "enum": [
           "round",
           "run_group",
-          "jobs"
+          "jobs",
+          "comparison"
         ],
         "title": "AnalysisTarget",
         "type": "string"
@@ -12379,6 +12444,27 @@
         "additionalProperties": false,
         "description": "Run an in-app plugin over exactly one target.",
         "properties": {
+          "analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Analysis Ids",
+            "type": "array"
+          },
+          "baseline_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Analysis Id"
+          },
           "group_id": {
             "anyOf": [
               {
@@ -12405,6 +12491,18 @@
             "minLength": 1,
             "title": "Plugin",
             "type": "string"
+          },
+          "previous_analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Analysis Id"
           },
           "round_id": {
             "anyOf": [
@@ -20809,6 +20907,17 @@
             ],
             "title": "N Output Tokens"
           },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
           "redacted": {
             "default": false,
             "title": "Redacted",
@@ -21401,6 +21510,17 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
           },
           "redacted": {
             "default": false,
@@ -22999,6 +23119,16 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "comparisons",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Comparisons",
+              "type": "boolean"
             }
           }
         ],

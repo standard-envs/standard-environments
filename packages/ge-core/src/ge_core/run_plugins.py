@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ge_core.bundle import skill_reference
 from ge_core.layer_manifest import (
@@ -30,7 +30,7 @@ MANIFEST_NAME = "plugin.toml"
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
-TargetKind = Literal["round", "run_group", "jobs"]
+TargetKind = Literal["round", "run_group", "jobs", "comparison"]
 
 
 def plugins_root() -> Path | None:
@@ -73,6 +73,28 @@ class InputSpec(_Strict):
     omit_suffixes_from: str
 
 
+class InputIntegritySpec(_Strict):
+    """One staged input whose pre-agent digest a plugin's final check requires."""
+
+    target: TargetKind
+    path: str = Field(pattern=r"^[A-Za-z0-9._/-]+$")
+    max_bytes: int = Field(gt=0, strict=True)
+    environment_variable: str = Field(pattern=r"^GE_[A-Z][A-Z0-9_]*_SHA256$")
+
+    @model_validator(mode="after")
+    def safe_path(self) -> InputIntegritySpec:
+        """Accept only a normalized relative path beneath staged inputs."""
+        if (
+            not self.path
+            or "\\" in self.path
+            or any(part in ("", ".", "..") for part in self.path.split("/"))
+        ):
+            raise ValueError(
+                "input integrity path must be a normalized relative file path"
+            )
+        return self
+
+
 class ReportSpec(_Strict):
     """The folder the plugin writes in the run's HOME, and the files the app records."""
 
@@ -85,6 +107,21 @@ class ReportSpec(_Strict):
     #: The plugin's own completeness check, run from a fresh skill copy after the agent
     #: exits; `{skill_dir}` and `{out}` are filled in, and a non-zero exit fails it.
     check: tuple[str, ...] = ()
+    prepare_check: tuple[str, ...] = ()
+    input_integrity: InputIntegritySpec | None = None
+
+    @model_validator(mode="after")
+    def valid_preparation(self) -> ReportSpec:
+        """Preparation requires a final check and nonempty argv elements."""
+        if self.prepare_check and (
+            not self.check or any(not part.strip() for part in self.prepare_check)
+        ):
+            raise ValueError(
+                "prepare_check requires a check and nonempty argv elements"
+            )
+        if self.input_integrity is not None and not self.check:
+            raise ValueError("input integrity requires a final check")
+        return self
 
 
 class InstructionSpec(_Strict):
@@ -107,6 +144,14 @@ class PluginManifest(_Strict):
     inputs: InputSpec
     report: ReportSpec
     instruction: InstructionSpec
+
+    @model_validator(mode="after")
+    def declared_integrity_target(self) -> PluginManifest:
+        """The digest declaration must apply to a supported plugin target."""
+        integrity = self.report.input_integrity
+        if integrity is not None and integrity.target not in self.targets:
+            raise ValueError("input integrity target is not supported by this plugin")
+        return self
 
 
 @dataclass(frozen=True, slots=True)

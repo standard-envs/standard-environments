@@ -198,12 +198,23 @@ def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
             return rows
 
 
-def outcome_of(trial: dict[str, Any] | None) -> str:
-    """`scored` or `failed` from one trial's fields, in the platform's own order; no trial is failed."""
-    if trial is None or trial.get("attempt_outcome") == "failed" or trial.get("exception_type"):
+def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> str:
+    """Prefer authoritative failures, then valid grades; missing grades remain ungraded."""
+    if (
+        trial is None
+        or trial.get("attempt_outcome") == "failed"
+        or trial.get("attempt_failure")
+        or trial.get("exception_type")
+    ):
         return "failed"
-    statuses = {reward.get("status") for reward in trial.get("rewards") or []}
-    return "scored" if "scored" in statuses and "errored" not in statuses else "failed"
+    # Ingestion clears the API exception for admitted graded/zero timeouts.
+    # A retained raw Harbor exception is not this projected field.
+    rewards = trial.get("rewards") or []
+    if any(reward.get("status") == "errored" for reward in rewards):
+        return "failed"
+    if any(reward.get("status") == "scored" and reward.get("value") is not None for reward in rewards):
+        return "scored"
+    return "failed" if job_status == "failed" else "ungraded"
 
 
 def job_executions(
@@ -224,7 +235,13 @@ def job_executions(
     executions = []
     for trial in trials or [None]:
         facts = {**job, **(trial or {})}
-        outcome = outcome_of(trial)
+        promoted = {**(target or {}), "agent_version": (target or {}).get("harness_version")}
+        configuration = {
+            **promoted,
+            **{k: v for k, v in job.items() if v is not None},
+            **{k: v for k, v in (trial or {}).items() if v is not None},
+        }
+        outcome = outcome_of(trial, job["status"])
         execution_id = job["job_id"] if len(trials) <= 1 else trial["trial_id"]
         executions.append(
             {
@@ -248,6 +265,37 @@ def job_executions(
                 "error_excerpt": (job.get("last_error") or "")[:400],
                 "tokens_in": facts.get("n_input_tokens"),
                 "tokens_out": facts.get("n_output_tokens"),
+                "tokens_cached": facts.get("n_cache_tokens"),
+                "cost_usd": facts.get("cost_usd"),
+                "cost_measurement_source": facts.get("cost_measurement_source"),
+                "configuration": {
+                    "execution_lane": job.get("environment"),
+                    **{
+                        key: job.get(key)
+                        for key in (
+                            "model_quantization",
+                            "judge_model_quantization",
+                            "model_sampling",
+                            "judge_model_sampling",
+                            "model_load_settings",
+                            "model_parallel_slots",
+                        )
+                    },
+                    **{
+                        key: configuration.get(key)
+                        for key in (
+                            "agent_name",
+                            "reasoning_effort",
+                            "agent_version",
+                            "reported_agent_version",
+                            "model_provider",
+                            "resolved_model_name",
+                            "judge",
+                            "verifier_environment_mode",
+                            "task_digest",
+                        )
+                    },
+                },
                 "files": {"dir": None, "count": 0, "bytes": 0, "omitted": [], "complete": trial is None},
             }
         )
@@ -465,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument(
         "--job", action="append", default=[], help="job id, for one task's run; repeatable for a set of tasks"
     )
+    which.add_argument("--comparison", help="a staged comparison analysis id")
     which.add_argument("--round", help="one completed leaderboard round id")
     parser.add_argument("--benchmark", help="benchmark id, needed to look up a short run-group id")
     parser.add_argument("--out", required=True, type=Path, help="output folder")
@@ -477,6 +526,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
+    if args.comparison:
+        import ra_compare
+
+        if args.recorded is None:
+            raise Fatal("comparisons read staged source analyses; --recorded is required")
+        summary = ra_compare.prepare(args.recorded, args.out)
+        emit(summary, args.json, [summary["brief"]])
+        return EXIT_OK
     index_path = args.out / INDEX_NAME
     previous = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
     bar = args.pass_at if args.pass_at is not None else previous.get("pass_bar")

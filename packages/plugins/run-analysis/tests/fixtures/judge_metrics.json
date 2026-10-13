@@ -1,0 +1,333 @@
+[
+  {
+    "name": "retained-rubric-example",
+    "recall": 0.3529,
+    "submitted": 6,
+    "criteria": [
+      {
+        "name": "bug-0",
+        "value": 1
+      },
+      {
+        "name": "bug-1",
+        "value": 1
+      },
+      {
+        "name": "bug-2",
+        "value": 1
+      },
+      {
+        "name": "bug-3",
+        "value": 1
+      },
+      {
+        "name": "bug-4",
+        "value": 0
+      },
+      {
+        "name": "bug-5",
+        "value": 0
+      },
+      {
+        "name": "bug-6",
+        "value": 0
+      },
+      {
+        "name": "bug-7",
+        "value": 0
+      },
+      {
+        "name": "bug-8",
+        "value": 0
+      },
+      {
+        "name": "bug-9",
+        "value": 0
+      },
+      {
+        "name": "bug-10",
+        "value": 0
+      },
+      {
+        "name": "bug-11",
+        "value": 0
+      },
+      {
+        "name": "bug-12",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "weighted_recall": 0.3529,
+      "key_recall": 0.3076923076923077,
+      "key_precision": 0.6666666666666666,
+      "key_f1": 0.42105263157894735,
+      "weighted_key_f1": 0.4615032530159872
+    }
+  },
+  {
+    "name": "zero-submissions",
+    "recall": 0,
+    "submitted": 0,
+    "criteria": [],
+    "expected": {
+      "weighted_recall": 0,
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "scalar-judge-only",
+    "recall": 0.7,
+    "submitted": null,
+    "criteria": [],
+    "expected": {
+      "weighted_recall": null,
+      "key_precision": null
+    }
+  },
+  {
+    "name": "partial-judge",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "name": "a",
+        "value": 1
+      },
+      {
+        "name": "b",
+        "value": null,
+        "status": "errored"
+      }
+    ],
+    "expected": {
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "many-key-matches-per-finding",
+    "recall": 1,
+    "submitted": 1,
+    "criteria": [
+      {
+        "name": "a",
+        "value": 1
+      },
+      {
+        "name": "b",
+        "value": 1
+      }
+    ],
+    "expected": {
+      "key_recall": 1,
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "zero-matches",
+    "recall": 0,
+    "submitted": 2,
+    "criteria": [
+      {
+        "name": "a",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "key_precision": 0,
+      "key_f1": 0,
+      "weighted_key_f1": 0
+    }
+  },
+  {
+    "name": "id-only-criteria",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "a",
+        "value": 1
+      },
+      {
+        "id": "b",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "known_bugs": 2,
+      "key_precision": 0.5,
+      "key_f1": 0.5
+    }
+  },
+  {
+    "name": "distinct-ids-shared-display-name",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "a",
+        "name": "Bug",
+        "value": 1
+      },
+      {
+        "id": "b",
+        "name": "Bug",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "known_bugs": 2,
+      "key_precision": 0.5,
+      "key_f1": 0.5
+    }
+  },
+  {
+    "name": "duplicate-explicit-id",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "a",
+        "name": "First",
+        "value": 1
+      },
+      {
+        "id": "a",
+        "name": "Second",
+        "value": 0
+      }
+    ],
+    "expected": {
+      "known_bugs": null,
+      "key_precision": null
+    }
+  },
+  {
+    "name": "overflowing-recall",
+    "recall": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
+    "submitted": 2,
+    "criteria": [
+      {
+        "name": "bug",
+        "value": 1
+      }
+    ],
+    "expected": {
+      "weighted_recall": null,
+      "submitted_findings": null,
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "overflowing-submitted",
+    "recall": 0.5,
+    "submitted": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
+    "criteria": [
+      {
+        "name": "bug",
+        "value": 1
+      }
+    ],
+    "expected": {
+      "weighted_recall": null,
+      "submitted_findings": null,
+      "key_precision": null,
+      "key_f1": null
+    }
+  },
+  {
+    "name": "rewardkit-recall-component-list",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "bug-a",
+        "name": "Bug",
+        "value": 1
+      },
+      {
+        "id": "bug-b",
+        "name": "Bug",
+        "value": 0
+      }
+    ],
+    "details": {
+      "recall": [
+        {
+          "kind": "rubric",
+          "criteria": [
+            {
+              "id": "bug-a",
+              "name": "Bug",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "kind": "rubric",
+          "criteria": [
+            {
+              "id": "bug-b",
+              "name": "Bug",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "weighted_recall": 0.5,
+      "known_bugs": 2,
+      "matched_bugs": 1,
+      "key_recall": 0.5,
+      "key_precision": 0.5,
+      "key_f1": 0.5,
+      "weighted_key_f1": 0.5
+    }
+  },
+  {
+    "name": "rewardkit-component-duplicate-id",
+    "recall": 0.5,
+    "submitted": 2,
+    "criteria": [
+      {
+        "id": "bug",
+        "value": 1
+      },
+      {
+        "id": "bug",
+        "value": 0
+      }
+    ],
+    "details": {
+      "recall": [
+        {
+          "criteria": [
+            {
+              "id": "bug",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "criteria": [
+            {
+              "id": "bug",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "weighted_recall": 0.5,
+      "known_bugs": null,
+      "key_precision": null,
+      "key_f1": null
+    }
+  }
+]

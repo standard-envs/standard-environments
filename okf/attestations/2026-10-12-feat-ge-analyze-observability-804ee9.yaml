@@ -1,0 +1,440 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T18:22:08Z"
+  kind: reread
+  status: pass
+  method: "Read and updated the affected plugin staging/storage, workflow waiting, Analyze UI, custom benchmark and prompt launch passages against the changed API, worker, plugin and web code. Extracted 173 retained PinchBench executions and verified the private snapshot dashboard in Chrome. Other sections were not re-read. Hosted execution and standard-page browser validation remain unverified."
+  details: "Adds report metrics, persisted comparison sources, private previous-analysis context, shared Analyze selection and real-run evidence."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added private dashboard passages against run-observability.ts and run-observability-dashboard.tsx. Verified the actual Public Code Review benchmark on port 3043 against the existing API, including outcome drill-down, paired task charts and trace coverage. The earlier PinchBench snapshot is no longer the product prototype. Other note sections were not re-read."
+  details: "Private-only visual observability, indexed fallback for old reports and explicit trace loading."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added private dashboard passages against run-observability.ts and run-observability-dashboard.tsx. Verified the actual Public Code Review benchmark on port 3043 against the existing API, including outcome drill-down, paired task charts and trace coverage. The earlier PinchBench snapshot is no longer the product prototype. Other note sections were not re-read."
+  details: "Private-only visual observability, indexed fallback for old reports and explicit trace loading."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:11:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added private dashboard passages against run-observability.ts and run-observability-dashboard.tsx. Verified the actual Public Code Review benchmark on port 3043 against the existing API, including outcome drill-down, paired task charts and trace coverage. The earlier PinchBench snapshot is no longer the product prototype. Other note sections were not re-read."
+  details: "Private-only visual observability, indexed fallback for old reports and explicit trace loading."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed private observability passages against run-observability.ts, observability.ts and run-observability-dashboard.tsx. Checked both real private runs in Chrome, including automatic trace coverage, token selectors and cost sources. Other sections were not reread."
+  details: "Automatic trace enrichment, token line comparisons, calculation tooltips, subcent costs and a sourced bespoke metric inventory with implementation status."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T19:50:39Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Metrics/GE Analyze and optional observation passages against the frontend, task brief, checker and exports. Independently summed both private groups from authorized API records; inspected reference SUMMARY.md/results.csv/recommendations.json and verified private view switching in Chrome. Other sections were not reread; provider billing and hosted plugin execution were not verified."
+  details: "Separates measured telemetry from saved analyst findings, removes duplicate prompt link, fixes disjoint token coverage and adds evidence-linked behavior metadata."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:29:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyses on a run and Plugin runs passages against analysis_facts, read_analysis, BenchmarkDetailForDataset, PluginRunActivities.stage and PluginRunWorkflow.run. Updated comparison visibility, staleness and waiting behavior. Other sections were not re-read."
+  details: "Documents selected-run metrics and reports, source access, private follow-up reports and pre-launch comparison waits."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:29:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyses on a run and Plugin runs passages against analysis_facts, read_analysis, BenchmarkDetailForDataset, PluginRunActivities.stage and PluginRunWorkflow.run. Updated comparison visibility, staleness and waiting behavior. Other sections were not re-read."
+  details: "Documents selected-run metrics and reports, source access, private follow-up reports and pre-launch comparison waits."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T20:50:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed comparison, prompt context, worker wait and metric paragraphs against the reviewed code. Checked retained vo-t02 rubric artifacts and ran both shared formula fixtures. Other architecture sections were not re-read; hosted launch remains unverified."
+  details: "Records review fixes, source and size limits, comparison history, automatic trace bounds and judge quality formulas."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:10:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged Where run files live paragraph against plugin_exec result_name, trace_name, report_file_limit and comparison staging; preserved the new trace retention description and the metrics manifest description. Other sections were not re-read in this merge check."
+  details: "Mechanical resolution with main PR 883 keeps trace retention and saved comparison inputs together."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:29:00Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Analyze staging, indexed projection, criterion extraction and Prompts context paragraphs against the six PR 887 feedback fixes; unrelated note sections and hosted execution not reverified."
+  details: "Document prior recommendation admission validation, 32 MiB comparison input budget and two worker slots, shared-job attribution, saved criterion scores and Use recommendations navigation."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:29:00Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Analyze staging, indexed projection, criterion extraction and Prompts context paragraphs against the six PR 887 feedback fixes; unrelated note sections and hosted execution not reverified."
+  details: "Document prior recommendation admission validation, 32 MiB comparison input budget and two worker slots, shared-job attribution, saved criterion scores and Use recommendations navigation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:29:00Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of Analyze staging, indexed projection, criterion extraction and Prompts context paragraphs against the six PR 887 feedback fixes; unrelated note sections and hosted execution not reverified."
+  details: "Document prior recommendation admission validation, 32 MiB comparison input budget and two worker slots, shared-job attribution, saved criterion scores and Use recommendations navigation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T21:48:39Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of the implementation note against same-file workspace extraction and the large-metrics publication assertion; unrelated sections and hosted execution not reverified."
+  details: "Document focused renderers and proof that the large metrics artifact reaches storage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:03:08Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of public round and comparison paragraphs against file listing/content guards, source authorization, shared byte limits and admission dedup; unrelated note sections and hosted behavior not reverified."
+  details: "Document private round metrics with public summaries, preserved group access, API comparison budget/two slots and authorized duplicate reuse."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:03:08Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of public round and comparison paragraphs against file listing/content guards, source authorization, shared byte limits and admission dedup; unrelated note sections and hosted behavior not reverified."
+  details: "Document private round metrics with public summaries, preserved group access, API comparison budget/two slots and authorized duplicate reuse."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:08:24Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against off-thread JSON decode, finite-range numeric guards, tighter fixture precision and existing TM-30 acceptance; unrelated sections and hosted behavior not reverified."
+  details: "Document bounded off-thread admission parsing and invalid numeric evidence; preserve the accepted recommendation trust policy."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:08:24Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against off-thread JSON decode, finite-range numeric guards, tighter fixture precision and existing TM-30 acceptance; unrelated sections and hosted behavior not reverified."
+  details: "Document bounded off-thread admission parsing and invalid numeric evidence; preserve the accepted recommendation trust policy."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:27:09Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against indexed model identity, RewardKit component normalization, comparison CSV rendering and retained evidence validation; unrelated sections and hosted behavior not reverified."
+  details: "Record provider and resolved model identity, production component-list support, comparison table columns and evidence-file checks."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:39:11Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against trace AbortSignal propagation, event-synchronized staging tests and off-thread recommendation decoding; unrelated sections and hosted behavior not reverified."
+  details: "Document cancellation propagation and bounded reader validation behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:51:41Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against launch dependency ordering, terminal source refusal, indexed no-trial policy, denominator tooltip and comparison breadcrumbs; unrelated sections and hosted behavior not reverified."
+  details: "Document pre-SQL comparison admission, terminal source refusals and no-trial execution denominator parity."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T22:51:41Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against launch dependency ordering, terminal source refusal, indexed no-trial policy, denominator tooltip and comparison breadcrumbs; unrelated sections and hosted behavior not reverified."
+  details: "Document pre-SQL comparison admission, terminal source refusals and no-trial execution denominator parity."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:13:53Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread against criterion identity projection/aggregation, hosted report selection, standard/private copy and staged predecessor bundle regression; unrelated sections and hosted behavior not reverified."
+  details: "Document stable criterion identities, hosted report selection and private-first trace scope with predecessor publication coverage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:31:19Z"
+  kind: reread
+  status: pass
+  method: "Read affected comparison staging/publication and measurement parity paragraphs against plugin_exec, ra_compare, ra_report, ra_fetch, trial_projection and web measurement projections; verified focused exploit and shared-outcome tests. Other paragraphs were not re-read."
+  details: "Host-held original snapshot digest gates numerical publication; 32 MiB serialized snapshot cap; trial effort projection, shared outcome rules, ungraded counts, full reward histogram and unavailable capability metadata."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:31:19Z"
+  kind: reread
+  status: pass
+  method: "Read affected comparison staging/publication and measurement parity paragraphs against plugin_exec, ra_compare, ra_report, ra_fetch, trial_projection and web measurement projections; verified focused exploit and shared-outcome tests. Other paragraphs were not re-read."
+  details: "Host-held original snapshot digest gates numerical publication; 32 MiB serialized snapshot cap; trial effort projection, shared outcome rules, ungraded counts, full reward histogram and unavailable capability metadata."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:32:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for trial, reasoning and client.ts. The wire diff only adds nullable trial reasoning_effort; endpoint routing, authoring and existing model effort selection are unchanged. Other note content was not re-read."
+  details: "Shared client.ts trial response projection only; no relay or Skill2Env behavior change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:32:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for trial, reasoning and client.ts. The wire diff only adds nullable trial reasoning_effort; endpoint routing, authoring and existing model effort selection are unchanged. Other note content was not re-read."
+  details: "Shared client.ts trial response projection only; no relay or Skill2Env behavior change."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:33:23Z"
+  kind: reread
+  status: pass
+  method: "Read authentication admission paragraph against get_current_user, API-key/OIDC identity and comparison dependency ordering; ran 401 slot-release and held-SQL-session regressions. Other paragraphs not re-read in this addition."
+  details: "Documented why authentication remains inside comparison admission and that authentication refusals release slots without launching."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:53:33Z"
+  kind: reread
+  status: pass
+  method: "Read the conflicted plugin dispatch and launch identity sections against both merge parents and the combined code; reviewed both additive analysis migrations and their no-op merge. Other note sections were not re-read."
+  details: "Retain deployment ownership and comparison source/baseline/predecessor deduplication together; join existing migration heads without changing their history."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-12T23:53:33Z"
+  kind: reread
+  status: pass
+  method: "Read the conflicted plugin dispatch and launch identity sections against both merge parents and the combined code; reviewed both additive analysis migrations and their no-op merge. Other note sections were not re-read."
+  details: "Retain deployment ownership and comparison source/baseline/predecessor deduplication together; join existing migration heads without changing their history."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:15:44Z"
+  kind: reread
+  status: pass
+  method: "Read changed comparison admission/staging, public-round artifact permission and recommendation follow-up paragraphs against analyses.py, plugin_runs.py, plugin_inputs.py and router tests. Other paragraphs not re-read in this pass."
+  details: "Exact encoded snapshot budget checked off-thread; public round shares narrative files only; prior recommendation context requires distinct run groups at launch and staging."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:15:44Z"
+  kind: reread
+  status: pass
+  method: "Read changed comparison admission/staging, public-round artifact permission and recommendation follow-up paragraphs against analyses.py, plugin_runs.py, plugin_inputs.py and router tests. Other paragraphs not re-read in this pass."
+  details: "Exact encoded snapshot budget checked off-thread; public round shares narrative files only; prior recommendation context requires distinct run groups at launch and staging."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:21:49Z"
+  kind: reread
+  status: pass
+  method: "Read trusted final-validation changes in plugin_exec.py, ReportSpec.prepare_check, run-analysis plugin.toml and ra_restore.py against storage and analysis-integrity paragraphs. Checked bounded report copying, original CAS input restoration, shared check deadline and cleanup. Other paragraphs not re-read."
+  details: "Run-analysis recomputes deterministic evidence and metrics in isolated final-check HOME; only checked output is published. Optional preparation hook leaves other plugins unchanged."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:21:49Z"
+  kind: reread
+  status: pass
+  method: "Read trusted final-validation changes in plugin_exec.py, ReportSpec.prepare_check, run-analysis plugin.toml and ra_restore.py against storage and analysis-integrity paragraphs. Checked bounded report copying, original CAS input restoration, shared check deadline and cleanup. Other paragraphs not re-read."
+  details: "Run-analysis recomputes deterministic evidence and metrics in isolated final-check HOME; only checked output is published. Optional preparation hook leaves other plugins unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:25:41Z"
+  kind: reread
+  status: pass
+  method: "Read benchmark-deletion cascade/refusal logic, saved configuration fallback, signed scatter range and comparison expansion limits against changed source and focused regressions. Other note sections not re-read."
+  details: "Benchmark preview/confirm/final cascade preserve pinned reports; artifact-free effort retained; negative scatter points visible; bounded comparison matrix and output."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:25:41Z"
+  kind: reread
+  status: pass
+  method: "Read benchmark-deletion cascade/refusal logic, saved configuration fallback, signed scatter range and comparison expansion limits against changed source and focused regressions. Other note sections not re-read."
+  details: "Benchmark preview/confirm/final cascade preserve pinned reports; artifact-free effort retained; negative scatter points visible; bounded comparison matrix and output."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:34:28Z"
+  kind: reread
+  status: pass
+  method: "Inspected ordinary CSV_COLUMNS/csv_text and write_ledger: existing result/classification/state fields do not contain new cost/cache/configuration metadata. Re-ran legacy public-round read and privacy tests; other note sections not re-read."
+  details: "Preserved existing public CSV and ledger access; enriched run.json/metrics and raw/facts remain restricted."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T00:34:28Z"
+  kind: reread
+  status: pass
+  method: "Inspected ordinary CSV_COLUMNS/csv_text and write_ledger: existing result/classification/state fields do not contain new cost/cache/configuration metadata. Re-ran legacy public-round read and privacy tests; other note sections not re-read."
+  details: "Preserved existing public CSV and ledger access; enriched run.json/metrics and raw/facts remain restricted."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:53:39Z"
+  kind: reread
+  status: pass
+  method: "Read the integrity handoff and observability paragraphs against InputIntegritySpec, run_plugin/final_check and both browser grouping loops; verified the two focused test modules reuse existing setup. Other note sections were not re-read."
+  details: "Declare bounded input digest handoff in plugin metadata, remove Map.groupBy browser dependency, and separate trusted-finalization and comparison-launch tests."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:53:39Z"
+  kind: reread
+  status: pass
+  method: "Read the integrity handoff and observability paragraphs against InputIntegritySpec, run_plugin/final_check and both browser grouping loops; verified the two focused test modules reuse existing setup. Other note sections were not re-read."
+  details: "Declare bounded input digest handoff in plugin metadata, remove Map.groupBy browser dependency, and separate trusted-finalization and comparison-launch tests."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:58:33Z"
+  kind: reread
+  status: pass
+  method: "Read ra_restore and ra_plan regeneration paths, the real-runner facts citation regression, and Scatter/Trend/Bars signed range code against the changed note paragraphs. Other note sections were not re-read."
+  details: "Rebuild deterministic facts and transcript outlines before final checks; preserve negative reward visibility in trends and both reward bar panels."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T00:58:33Z"
+  kind: reread
+  status: pass
+  method: "Read ra_restore and ra_plan regeneration paths, the real-runner facts citation regression, and Scatter/Trend/Bars signed range code against the changed note paragraphs. Other note sections were not re-read."
+  details: "Rebuild deterministic facts and transcript outlines before final checks; preserve negative reward visibility in trends and both reward bar panels."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:16:52Z"
+  kind: reread
+  status: pass
+  method: "Read the two cited chronology passages against current dashboard and comparison behavior; removed update/review narration while retaining implementation and evidence statements. Other note sections were not re-read."
+  details: "Use current-state wording in the prototype foundation and comparison implementation paragraphs; no behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:41:03Z"
+  kind: reread
+  status: pass
+  method: "Read indexed configuration projection, paired configuration selection, recommendation admission and predecessor migration/deletion guards against the changed paragraphs. Serial focused validation: 30 launch tests, 76 migration/deletion tests, 35 dashboard/projection tests; Python AST types checked. Other note sections were not re-read."
+  details: "Preserve verifier configuration identity, avoid cross-configuration paired deltas, refuse malformed suggestion lists, and retain surviving predecessor references while allowing atomic internal-chain deletion."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:41:03Z"
+  kind: reread
+  status: pass
+  method: "Read indexed configuration projection, paired configuration selection, recommendation admission and predecessor migration/deletion guards against the changed paragraphs. Serial focused validation: 30 launch tests, 76 migration/deletion tests, 35 dashboard/projection tests; Python AST types checked. Other note sections were not re-read."
+  details: "Preserve verifier configuration identity, avoid cross-configuration paired deltas, refuse malformed suggestion lists, and retain surviving predecessor references while allowing atomic internal-chain deletion."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:45:56Z"
+  kind: reread
+  status: pass
+  method: "Read PluginRunWorkflow source deadline and polling constants against both lifecycle descriptions; read final benchmark conflict handling and focused real-purge tests against kept-outcome documentation. Other sections were not re-read."
+  details: "Document existing 24-hour source expiry and preserve completed purge results when a new saved-report reference prevents final benchmark deletion."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:45:56Z"
+  kind: reread
+  status: pass
+  method: "Read PluginRunWorkflow source deadline and polling constants against both lifecycle descriptions; read final benchmark conflict handling and focused real-purge tests against kept-outcome documentation. Other sections were not re-read."
+  details: "Document existing 24-hour source expiry and preserve completed purge results when a new saved-report reference prevents final benchmark deletion."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/ge-analyze-observability"
+  at: "2026-10-13T01:55:59Z"
+  kind: reread
+  status: pass
+  method: "Read indexed and saved configuration projections, job response schema, comparator canonicalization and shared fixture; verified the documented available-field boundary."

@@ -580,3 +580,233 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
     await asyncio.sleep(0.3)
 
     assert late == []
+
+
+@pytest.mark.parametrize("budget", [None, 1, 1500])
+async def test_comparison_stages_exact_source_reports_and_rechecks_access(
+    session, users, api_app, monkeypatch, budget
+) -> None:
+    """Synthesis reads immutable reports under the launcher's permissions."""
+    from uuid import uuid4
+
+    from test_analyses_api import OWNER, STRANGER, _custom_run_group
+
+    from ge_api.db.tables import Analysis
+    from ge_api.plugin_inputs import comparison_inputs
+    from ge_api.services.analyses import AnalysisTargetMissing
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    storage = api_app.state.services.storage
+    entries = []
+    for name, content in {
+        "SUMMARY.md": '"' * 300 if budget == 1500 else "# Master report\n",
+        "metrics.json": '{"schema":1,"extractor_version":1,"executions":[]}',
+        "recommendations.json": '{"schema":1,"suggestions":[],"verdicts":[]}',
+    }.items():
+        raw = content.encode()
+        stored = await storage.put_bytes(raw)
+        entries.append(LayerEntry(name, stored.digest, len(raw)))
+    manifest = await storage.put_bytes(encode_layer_manifest(entries))
+    ids = [uuid4(), uuid4()]
+    session.add_all(
+        Analysis(
+            analysis_id=identifier,
+            target_kind="run_group",
+            group_id=group_id,
+            submitted_by=OWNER,
+            producer="run-analysis@0.4.0",
+            agent="codex",
+            status="ready",
+            manifest_digest=manifest.digest,
+            file_count=3,
+            unpacked_bytes=sum(entry.size for entry in entries),
+        )
+        for identifier in ids
+    )
+    await session.flush()
+    spec = AnalysisTargetSpec(
+        kind=AnalysisTarget.COMPARISON,
+        analysis_ids=tuple(ids),
+        baseline_analysis_id=ids[0],
+    )
+    reads = _reads(api_app, None)
+    if budget is not None:
+        from unittest.mock import AsyncMock
+
+        from ge_api import plugin_inputs
+
+        monkeypatch.setattr(
+            plugin_inputs, "MAX_COMPARISON_INPUT_BYTES", budget, raising=False
+        )
+        read = AsyncMock(wraps=plugin_inputs.read_analysis_file)
+        monkeypatch.setattr(plugin_inputs, "read_analysis_file", read)
+        with pytest.raises(ValueError, match="comparison inputs exceed"):
+            await comparison_inputs(
+                session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
+            )
+        if budget == 1:
+            read.assert_not_awaited()
+        else:
+            assert 2 * sum(entry.size for entry in entries) < budget
+            assert read.await_count > 0
+        return
+    staged = await comparison_inputs(
+        session, reads, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), spec
+    )
+    assert len(staged) == 1 and staged[0].path == "comparison.json"
+    snapshot = json.loads(await storage.get_bytes(staged[0].digest))
+    assert snapshot["baseline_analysis_id"] == str(ids[0])
+    assert {s["manifest_digest"] for s in snapshot["sources"]} == {manifest.digest}
+    assert snapshot["sources"][0]["files"]["SUMMARY.md"] == "# Master report\n"
+    with pytest.raises(AnalysisTargetMissing):
+        await comparison_inputs(
+            session, reads, Principal(user_id=STRANGER, role=Role.CONTRIBUTOR), spec
+        )
+
+
+async def test_comparison_staging_slots_bound_parallel_materialization(
+    api_app, monkeypatch
+) -> None:
+    """Concurrent launches share two staging slots and cancellation releases them."""
+    import asyncio
+
+    from ge_api import plugin_inputs
+
+    reads = _reads(api_app, None)
+    started = 0
+    entered = asyncio.Queue()
+    release = asyncio.Event()
+
+    async def materialize(*args):
+        """Hold a source snapshot in memory until released."""
+        nonlocal started
+        started += 1
+        entered.put_nowait(started)
+        await release.wait()
+        return []
+
+    monkeypatch.setattr(plugin_inputs, "_comparison_inputs", materialize)
+    tasks = [
+        asyncio.create_task(plugin_inputs.comparison_inputs(None, reads, None, None))
+        for _ in range(4)
+    ]
+    try:
+        async with asyncio.timeout(5):
+            assert await entered.get() == 1
+            assert await entered.get() == 2
+        assert started == 2
+        tasks[0].cancel()
+        await asyncio.gather(tasks[0], return_exceptions=True)
+        async with asyncio.timeout(5):
+            assert await entered.get() == 3
+        assert started == 3
+    finally:
+        release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("target_kind", ["run_group", "jobs", "round", "comparison"])
+async def test_previous_recommendations_reach_published_skill_input(
+    session, users, api_app, tmp_path, monkeypatch, target_kind
+) -> None:
+    """The staged skill contains prior suggestions and their exact report identity."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_analyses_api import OWNER, _custom_run_group
+
+    from ge_api import plugin_inputs
+    from ge_api.db.tables import Analysis
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    storage = api_app.state.services.storage
+    recommendations = {
+        "schema": 1,
+        "suggestions": [
+            {
+                "id": "s1",
+                "change": "Check the invariant first",
+                "expect": "Catch the missing guard",
+            }
+        ],
+        "verdicts": [],
+        "source_analysis_id": "untrusted previous value",
+    }
+    raw = json.dumps(recommendations).encode()
+    blob = await storage.put_bytes(raw)
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(
+            [LayerEntry("recommendations.json", blob.digest, len(raw))]
+        )
+    )
+    prior = Analysis(
+        analysis_id=uuid4(),
+        target_kind="run_group",
+        group_id=(await _custom_run_group(session, OWNER)).group_id,
+        producer="run-analysis@0.4.0",
+        submitted_by=OWNER,
+        status="ready",
+        manifest_digest=manifest.digest,
+        file_count=1,
+        unpacked_bytes=len(raw),
+    )
+    session.add(prior)
+    await session.flush()
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    target = plugin_inputs.StagingTarget(
+        AnalysisTargetSpec(
+            kind=AnalysisTarget(target_kind),
+            group_id=uuid4() if target_kind == "run_group" else None,
+        ),
+        principal,
+        prior.analysis_id,
+    )
+    monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=[]))
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    if target_kind != "run_group":
+        with pytest.raises(ValueError, match="distinct run groups"):
+            await plugin_inputs.stage_plugin_run(
+                target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
+            )
+        return
+    reference, _ = await plugin_inputs.stage_plugin_run(
+        target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
+    )
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    folder = await materialise_bundle(storage, parts[0], tmp_path / "staged")
+    staged = (
+        folder / parts[1] / RUN_ANALYSIS.inputs.folder / "previous-recommendations.json"
+    )
+    assert json.loads(staged.read_text()) == {
+        **recommendations,
+        "source_analysis_id": str(prior.analysis_id),
+    }
+
+
+def test_comparison_encoding_budget_includes_escaping_and_metadata():
+    """Admission and staging share the exact serialized-byte boundary."""
+    from ge_api.comparison_limits import encode_comparison_snapshot
+
+    sources = [
+        {
+            "analysis_id": "source",
+            "manifest_digest": "sha256:abc",
+            "round_revision": 1,
+            "membership_digest": "sha256:def",
+            "files": {"SUMMARY.md": '"\n\t漢' * 20},
+        }
+    ]
+    body = encode_comparison_snapshot("baseline", sources)
+    assert json.loads(body)["sources"] == sources
+    assert len(body) > len(sources[0]["files"]["SUMMARY.md"].encode())
+    assert encode_comparison_snapshot("baseline", sources, max_bytes=len(body)) == body
+    with pytest.raises(ValueError, match="comparison inputs exceed"):
+        encode_comparison_snapshot("baseline", sources, max_bytes=len(body) - 1)

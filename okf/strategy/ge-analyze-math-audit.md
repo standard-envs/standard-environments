@@ -1,0 +1,55 @@
+---
+type: concept
+title: "GE Analyze private-run arithmetic audit"
+description: "Recorded cost and token reconciliation, calculation checks, and billing limitations."
+status: draft
+tags: [observability, evaluation]
+sources:
+  - resource: "web/src/data/observability.ts"
+  - resource: "web/src/data/run-observability.ts"
+related:
+  - "okf/strategy/ge-analyze-implementation.md"
+depends_on: []
+---
+
+# GE Analyze private-run arithmetic audit
+
+2026-10-12. Read-only API audit of Public Code Review. Each group has 12 jobs and 12 unique trials; no duplicated trial IDs. Amounts below are USD, with no cents/dollars conversion.
+
+| Run | Indexed cost USD | Input | Output | Cached input | Wall seconds | Median seconds | p95 seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 5414046e | 9.714900500 | 43798863 | 999364 | 0 | 9918.352 | 806.141 | 1910.133 |
+| 7bc32c0b | 0.018589452 | 383169 | 5594 | 350592 | 3140.577 | 260.379 | 412.666 |
+
+Each measured field above has 12/12 indexed-trial coverage. Input includes cached input; cached tokens are never added a second time. Wall duration includes setup and grading, not just model response latency. The browser uses millisecond timestamp precision; this audit uses Python microseconds, explaining sub-millisecond differences.
+
+Haiku costs come from model_gateway_snapshot and range from $0.0146011 to $2.2251122 per trial. DeepSeek costs come from harbor_context and range from $0.000352896 to $0.002845608. The small numbers are present in the API records, not produced by a dashboard unit conversion. This does not verify the underlying provider price or invoice. A sampled DeepSeek result.json was unavailable through the artifact endpoint, and retained Haiku traces lack final cost; independent billing reconciliation remains unverified.
+
+Both groups have six scored-zero attempts and six execution failures. Failed or ungraded attempts are excluded from mean reward. Paired rewards compare the six shared immutable scored task IDs. Resources include failed attempts and must not be interpreted as successful-task efficiency.
+
+Reviewed formulas: per-run measured subtotals; scored-only reward mean; per-task mean across scored repeats; criterion means over recorded scores; linearly interpolated duration quantiles; input/output/cache separation; trace tool-call counts excluding copied context; per-turn means with changing sample sizes; per-run peak normalization; token shares by outcome; exact-label analysis counts once per execution.
+
+Fixed: total-token cards now sum input + output only on the same attempts with both measurements, rather than combining differently covered cohorts. Cost source tables show the recorded numerical value. Missing metrics stay unknown; zero remains a measurement.
+
+GE Analyze is separate: the referenced report contains 240 execution rows, 184 recorded passes, 52 agent_wrong_output classifications, three infra_error classifications and one task_authoring_issue. Those are saved analyst/report facts, not live execution failure counts. Its model/producer/date identifies the analysis, and its token usage must not enter benchmark-execution costs.
+
+
+## Answer-key rates
+
+Read the retained `rubric-codex-luna/vo-t02__25SC4BU/verifier/reward.json` and
+`reward-details.json` in the private code-review workspace. The rubric's recall
+criteria use numeric `value`, under the `rubric.recall` wrapper. Four criteria score
+1 out of 13; `findings` is 6 and recorded weighted recall is 0.3529. The new extractor
+reproduces precision 4/6, count recall 4/13, conventional key F1 8/19, and the
+weighted-recall harmonic score 0.461503253. These figures do not describe the broken
+prototype runs. No new judge call or evaluation was launched for this audit.
+
+Configuration cohorts now include the frozen job fields exposed by the existing
+API, separating execution lane from observed Harbor environment. Saved and indexed
+projections share field-difference tests; nested map ordering does not create a
+new cohort, while array order remains significant. The recorded cost and token
+arithmetic above is unchanged; these checks do not establish provider billing.
+
+Outcome parity uses the API's effective exception field: admitted timeout grades
+have that field cleared by ingestion. An uncleared exception excludes the execution
+from scored means while retaining its recorded reward and resource measurements.

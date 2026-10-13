@@ -354,7 +354,11 @@ A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 20
 only its owner or an admin publishes, lists or reads them, and anyone else gets the run
 group's own 404, so a private benchmark's reports stay private. Since 2026-10-12 the
 benchmark card launches no analysis: GE analyze runs from an opened run group on the benchmark's Runs
-view, so an analysis reads a run someone picked (`okf/architectures/run-submission.md`).
+view or selected groups in the shared Analyze tab, so an analysis reads a run someone
+picked (`okf/architectures/run-submission.md`). Analyze keeps selection and baseline in
+the URL, displays frozen per-configuration metrics, and can queue individual master
+reports followed by a comparison of their saved outputs. Reports without structured
+metrics remain readable; their dashboards can use current authorized group, job and trial records without another analysis. Automatic primary trace enrichment adds turn-level token charts with explicit coverage.
 
 A launch may name `task_drafts`, a map from member task id to the caller's draft of
 that task and its expected current revision (`with_task_drafts` in
