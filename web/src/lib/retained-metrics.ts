@@ -49,14 +49,31 @@ export function retainedTokenLabel(total: number | null, metrics: RetainedMetric
   return known == null ? "—" : `${known.toLocaleString()} · partial (${covered}/${metrics?.total_trajectories} trajectories${metrics?.missing_trajectory_inventory ? " + unreported usage" : ""})`;
 }
 
+type RetainedRunCost = { costUsd: number | null; retainedMetrics?: RetainedMetrics | null };
+
+/** Identify partial inventory or cost coverage after recorded-cost authority is checked. */
+function hasPartialCostCoverage(run: RetainedRunCost): boolean {
+  const metrics = run.retainedMetrics;
+  if (!metrics) return false;
+
+  const hasRecordedJobCost = run.costUsd !== null && metrics.recorded_cost_scope === "job";
+  const hasMissingInventory = Boolean(metrics.missing_trajectory_inventory) && !hasRecordedJobCost;
+  const coveredTrajectories = metrics.estimated_cost_usd != null
+    ? metrics.estimated_trajectories
+    : metrics.cost_usd_covered_trajectories;
+  const hasIncompleteCostCoverage = run.costUsd === null && coveredTrajectories < metrics.total_trajectories;
+  return hasMissingInventory || hasIncompleteCostCoverage;
+}
+
 /** Sum known run costs while preserving missing usage and estimated provenance. */
-export function retainedRunCostsLabel(runs: readonly { costUsd: number | null; retainedMetrics?: RetainedMetrics | null }[]): string {
+export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string {
   const coveredRuns = runs.map((run) => ({ ...run, costUsd: hasRecordedCost(run.costUsd, run.retainedMetrics) ? run.costUsd : null }));
   const values = coveredRuns.map((run) => run.costUsd ?? run.retainedMetrics?.estimated_cost_usd ?? run.retainedMetrics?.known_cost_usd);
   const known = values.filter((value): value is number => value != null);
   if (!known.length) return "Not recorded";
   const estimated = coveredRuns.some((run) => run.costUsd === null && run.retainedMetrics?.estimated_cost_usd != null);
-  const partial = known.length < runs.length || coveredRuns.some((run) => run.retainedMetrics && ((run.retainedMetrics.missing_trajectory_inventory && !(run.costUsd !== null && run.retainedMetrics.recorded_cost_scope === "job")) || (run.costUsd === null && (run.retainedMetrics.estimated_cost_usd != null ? run.retainedMetrics.estimated_trajectories : run.retainedMetrics.cost_usd_covered_trajectories) < run.retainedMetrics.total_trajectories)));
+  const hasMissingRuns = known.length < runs.length;
+  const partial = hasMissingRuns || coveredRuns.some(hasPartialCostCoverage);
   const sum = known.reduce((total, value) => total + value, 0);
   return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : " recorded"}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
 }
