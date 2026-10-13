@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read 'Moving this repo's pin' and the finish paragraph against _pin and open_pull_request at this head and their tests (56 passing)."
   details: "Moving this repo's pin says a commit with no history in common with the current pin is refused before any file changes; finish counts only an open or merged PR as already opened."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/feat-harbor-update-command"
+  at: "2026-10-13T21:03:53Z"
+  kind: reread
+  status: pass
+  method: "Read the update row against begin, _initial_state and _update at this head and their tests (59 passing)."
+  details: "The update row says a tag with --at is refused, a run refuses an existing worktree path, and a run that cannot record itself removes what it made."

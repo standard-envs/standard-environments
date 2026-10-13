@@ -295,6 +295,13 @@ def begin(
         raise UpdateError(
             f"sync/{name} already exists here; delete it or finish its run first"
         )
+    if worktree.exists():
+        # Never remove a path this run did not create; another worktree may live there.
+        raise UpdateError(
+            f"{worktree} already exists; remove it or finish its run first"
+        )
+    state = _initial_state(name, tag, target, previous, fork_url, worktree, push, queue)
+    made: list[str] = []
     try:
         _out(
             repo,
@@ -306,13 +313,33 @@ def begin(
             str(worktree),
             target,
         )
+        made.append("worktree")
         _out(repo, "branch", f"patched/{name}", target)
-    except UpdateError:
-        # Git refuses to remove a directory that is not its own worktree.
-        _run(repo, "worktree", "remove", "--force", str(worktree))
+        made.append("patched")
+        _save(repo, state)
+    except (UpdateError, OSError):
+        # Undo only what this run made, so a rerun starts clean.
+        if "worktree" in made:
+            _run(repo, "worktree", "remove", "--force", str(worktree))
+        if "patched" in made:
+            _run(repo, "branch", "--quiet", "-D", f"patched/{name}")
         _run(repo, "branch", "--quiet", "-D", f"sync/{name}")
         raise
-    state = {
+    return state
+
+
+def _initial_state(
+    name: str,
+    tag: str | None,
+    target: str,
+    previous: dict[str, str] | None,
+    fork_url: str,
+    worktree: Path,
+    push: bool,
+    queue: list,
+) -> dict:
+    """The record a new run starts from, in replay with nothing yet decided."""
+    return {
         "name": name,
         "tag": tag,
         "target": target,
@@ -326,8 +353,6 @@ def begin(
         "rewritten": [],
         "dropped": [],
     }
-    _save(repo, state)
-    return state
 
 
 def _picking(worktree: Path) -> bool:
@@ -755,6 +780,8 @@ def checkout(
                 f"{branch} is ahead of {tracked}; push or drop those commits"
             )
     else:
+        # Covered: test_checkout_moves_an_editable_checkout_to_the_newest_patched_branch
+        # starts on patched/v1.0.0, so patched/v1.1.0 is created here.
         _out(path, "switch", "--quiet", "-c", branch, "--track", tracked)
     sync(path)
     return branch
@@ -763,6 +790,8 @@ def checkout(
 def _update(args: argparse.Namespace, fork_url: str) -> int:
     """`update`: start, resume, drop from or abort a run, then finish it."""
     fork = args.fork
+    if args.tag and args.at:
+        raise UpdateError("name an upstream tag or --at <sha>, not both")
     if args.abort:
         abort(fork)
         return 0

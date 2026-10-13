@@ -1343,3 +1343,56 @@ def test_a_pin_on_unrelated_history_is_refused_before_any_file_changes(
 
     assert locked == []
     assert [path.read_text() for path in manifests] == before
+
+
+def test_an_occupied_worktree_path_is_refused_and_left_alone(world: World) -> None:
+    """Another worktree at the run's path keeps its files; the run refuses to start."""
+    mod = _load()
+    occupied = world.clone.parent / f"{world.clone.name}-worktrees" / "sync-v1.1.0"
+    _git(
+        world.clone,
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "other",
+        str(occupied),
+        "v1.0.0",
+    )
+    (occupied / "notes.txt").write_text("uncommitted work\n")
+
+    with pytest.raises(mod.UpdateError, match="already exists"):
+        _begin(mod, world)
+
+    assert (occupied / "notes.txt").read_text() == "uncommitted work\n"
+    assert _git(world.clone, "branch", "--list", "sync/v1.1.0") == ""
+
+
+def test_a_failed_state_write_leaves_no_worktree_or_branch(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that cannot record itself removes what it made, so a rerun can start."""
+    mod = _load()
+
+    def full_disk(repo: Path, state: dict) -> None:
+        """Fail the first state write like a full disk."""
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(mod, "_save", full_disk)
+    with pytest.raises(OSError):
+        _begin(mod, world)
+
+    worktree = world.clone.parent / f"{world.clone.name}-worktrees" / "sync-v1.1.0"
+    assert not worktree.exists()
+    assert _git(world.clone, "branch", "--list", "sync/v1.1.0", "patched/v1.1.0") == ""
+
+
+def test_a_tag_and_at_together_are_refused(cli, world: World, capsys) -> None:
+    """Naming both a release and a commit is contradictory, so neither runs."""
+    code = cli.main(
+        ["update", "v1.1.0", "--at", world.v110, "--fork", str(world.clone)]
+    )
+
+    assert code == 1
+    assert "not both" in capsys.readouterr().err
+    assert cli.load_state(world.clone) is None

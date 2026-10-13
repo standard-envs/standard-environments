@@ -60,7 +60,7 @@ unless `--fork <dir>` is given.
 | Task | What it does |
 |---|---|
 | `mise run harbor:status` | Prints the newest upstream tag, the fork's newest `patched/*` and our pin. Exits 3 when the newest `patched/*` is not based on that tag or a later upstream commit, or when our pin is not its tip. |
-| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets a commit on an upstream branch instead; `--no-push` rehearses, and the run stays a rehearsal through every later `--continue` and `--drop`. |
+| `mise run harbor:update [<tag>]` | Re-patches onto the newest upstream tag, or the one named. `--at <sha>` targets a commit on an upstream branch instead (a tag and `--at` together are refused); `--no-push` rehearses, and the run stays a rehearsal through every later `--continue` and `--drop`. A run refuses to start when its worktree path already exists, and one that cannot record itself removes the worktree and branches it made. |
 | `mise run harbor:update --continue` | Resumes after a conflict has been re-patched and staged. |
 | `mise run harbor:update --drop <slug> --reason "..."` | Leaves every queued commit of a patch out of the new stack, recording why. Commits of that patch already replayed earlier in the stack stay, and the pull request says so. |
 | `mise run harbor:update --abort` | Removes the worktree and the two local branches of a run that has not been pushed; refuses once the refs are on the fork. |
