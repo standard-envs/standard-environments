@@ -4,6 +4,8 @@ import json
 from pathlib import PurePosixPath
 from uuid import uuid4
 
+import pytest
+
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
@@ -94,3 +96,60 @@ async def test_stored_step_artifacts_and_playback(tmp_path):
         StoredTree(storage, {entry.path: entry for entry in entries}),
     )
     _assert_playback(resolved)
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_mixed_inventory_keeps_original_root_artifact(tmp_path, stored):
+    """Raw root evidence remains accessible beside synthetic step playback."""
+    root = tmp_path / "source"
+    _trial(root)
+    agent = root / "trial/agent"
+    agent.mkdir()
+    original = {
+        "session_id": "root-session",
+        "steps": [],
+        "final_metrics": {"total_prompt_tokens": 999},
+    }
+    (agent / "trajectory.json").write_text(json.dumps(original))
+    resolved = ResolvedTrialArtifacts(uuid4(), root / "trial", root, "codex")
+    if stored:
+        storage = LocalFileStorage(tmp_path / "cas")
+        layer = await storage.put_dir_layered(root)
+        entries = decode_layer_manifest(
+            await read_layer_manifest(storage, layer.digest)
+        )
+        resolved = ResolvedTrialArtifacts(
+            uuid4(),
+            PurePosixPath("trial"),
+            PurePosixPath("."),
+            "codex",
+            StoredTree(storage, {entry.path: entry for entry in entries}),
+        )
+    assert "agent/root-trajectory.json" in {
+        item.name for item in list_artifacts(resolved)
+    }
+    content = read_artifact(resolved, "agent/root-trajectory.json")
+    assert json.loads(content.text) == original
+    download = open_artifact_download(resolved, "agent/root-trajectory.json")
+    assert json.loads("".join(download.chunks)) == original
+    _assert_playback(resolved)
+
+
+def test_catalog_enumerates_agent_steps_once(tmp_path, monkeypatch):
+    """Transcript and trajectory discovery share one request-local inventory."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    original = trial_artifacts._agent_trajectory_entries
+    calls = 0
+
+    def counted(value):
+        """Count inventory reads without replacing production discovery."""
+        nonlocal calls
+        calls += 1
+        return original(value)
+
+    monkeypatch.setattr(trial_artifacts, "_agent_trajectory_entries", counted)
+    assert list_artifacts(resolved)
+    assert calls == 1

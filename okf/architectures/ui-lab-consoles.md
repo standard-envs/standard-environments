@@ -118,6 +118,9 @@ as zero. Both task inspectors preserve these labels, and the hero inspector's
 known-cost summary marks missing runs as partial. Retained playback names each
 source trajectory and excludes cross-source timestamps from duration and stall
 calculations, so parallel steps do not imply one sequential execution.
+When root and step trajectories coexist, `agent/root-trajectory.json` exposes the
+original root alongside the combined playback. Each artifact catalog enumerates
+agent trajectories once per request.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
 estimate while missing token coverage remains partial. Superseded run rows retain
 execution usage without restoring their grades. Currency from complete recorded

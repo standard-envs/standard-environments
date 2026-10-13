@@ -1446,6 +1446,10 @@ agent evidence cannot identify a grader job's aggregate as that copy. Positive j
 gateway receipts remain at job scope when multiple trials prevent allocation.
 Re-ingestion preserves recorded trial costs over absent or weaker evidence and keeps
 CostAttribution consistent when an explicitly identified old estimate is cleared.
+Harbor totals containing a zero without retained cost evidence remain partial across
+steps and job trials. Exact legacy copies are cleared from Trial, CostAttribution and
+Job totals; independently recorded aggregates, provider receipts, explicit ATIF zeros
+and complete positive Harbor contexts remain recorded.
 All step trajectories share a parsing byte limit; an exceeded limit leaves complete totals unknown.
 Multi-step usage includes every expected step directory, preferring step trajectories
 when a root summary also exists. Complete totals require every step to report the

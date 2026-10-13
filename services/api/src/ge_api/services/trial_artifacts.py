@@ -673,8 +673,9 @@ def _agent_trajectory_entries(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
 
 def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     """Every name this module will resolve, for this trial. Nothing else."""
+    trajectories = _agent_trajectory_entries(resolved)
     entries = [
-        *_agent_trajectory_entries(resolved),
+        *trajectories,
         _Entry(
             name="harbor.log",
             kind="harbor-log",
@@ -684,6 +685,17 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             tree=resolved.tree,
         ),
     ]
+    if any(entry.segments != ("agent",) for entry in trajectories):
+        entries.append(
+            _Entry(
+                name="agent/root-trajectory.json",
+                kind="agent-trajectory",
+                root=resolved.trial_dir,
+                segments=("agent",),
+                filename="trajectory.json",
+                tree=resolved.tree,
+            )
+        )
     directories = {"verifier"}
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/steps/"
@@ -742,7 +754,7 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
         ]
     )
     if _AGENT_NAME.fullmatch(resolved.agent_name):
-        for trajectory in _agent_trajectory_entries(resolved):
+        for trajectory in trajectories:
             filename = agent_log_name(resolved.agent_name)
             entries.insert(
                 0,

@@ -60,6 +60,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1388,13 +1389,29 @@ async def ingest_job_result(
         if stats.get(column) is not None:
             values[column] = stats[column]
 
-    previous_cost = atif_number(
-        {
-            "cost": await session.scalar(
-                sa.select(Job.cost_usd).where(Job.job_id == job_id)
-            )
-        },
-        "cost",
+    previous_job = (
+        await session.execute(
+            sa.select(
+                Job.cost_usd,
+                Job.harbor_payload["stats"]["cost_usd"].label("reported_cost"),
+                Job.harbor_payload[GATEWAY_USAGE_KEY]["spend_usd"].label(
+                    "gateway_cost"
+                ),
+            ).where(Job.job_id == job_id)
+        )
+    ).one_or_none()
+    previous_cost = (
+        atif_number({"cost": previous_job.cost_usd}, "cost") if previous_job else None
+    )
+    previous_reported_cost = (
+        atif_number({"cost": previous_job.reported_cost}, "cost")
+        if previous_job
+        else None
+    )
+    previous_gateway_cost = (
+        atif_number({"cost": previous_job.gateway_cost}, "cost")
+        if previous_job
+        else None
     )
     reported_cost = atif_number(values, "cost_usd")
     if (
@@ -1538,6 +1555,7 @@ async def ingest_job_result(
         )
     if catalog_cache is None:
         catalog_cache = {}
+    harbor_replay_costs: dict[UUID, tuple[float, bool] | None] = {}
     for candidate in trial_candidates:
         trial_result = candidate.result
         trial_id = (
@@ -1567,6 +1585,7 @@ async def ingest_job_result(
                     _evidence=candidate.evidence,
                     _model_catalogs=model_catalogs,
                     _catalog_cache=catalog_cache,
+                    _harbor_replay_costs=harbor_replay_costs,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
@@ -1668,6 +1687,65 @@ async def ingest_job_result(
                         abs_tol=1e-12,
                     )
                 )
+                placeholder_contexts = [
+                    _harbor_cost_evidence(
+                        candidate.result, candidate.evidence.retained_metrics
+                    )[1]
+                    for candidate in trial_candidates
+                    if isinstance(candidate.result, dict)
+                ]
+                copied_partial = (
+                    reported_cost is not None
+                    and len(copied_costs) == n_trials
+                    and not any(
+                        candidate.evidence.agent_record is not None
+                        for candidate in trial_candidates
+                    )
+                    and any(placeholder_contexts)
+                    and all(value is not None for value in copied_costs)
+                    and math.isclose(
+                        reported_cost,
+                        sum(value for value in copied_costs if value is not None),
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                previous_partial_copy = (
+                    previous_cost is not None
+                    and previous_reported_cost is not None
+                    and not previous_gateway_cost
+                    and len(harbor_replay_costs) == n_trials
+                    and all(value is not None for value in harbor_replay_costs.values())
+                    and any(
+                        value[1]
+                        for value in harbor_replay_costs.values()
+                        if value is not None
+                    )
+                    and math.isclose(
+                        previous_cost,
+                        previous_reported_cost,
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                    and math.isclose(
+                        previous_cost,
+                        sum(
+                            value[0]
+                            for value in harbor_replay_costs.values()
+                            if value is not None
+                        ),
+                        rel_tol=1e-12,
+                        abs_tol=1e-12,
+                    )
+                )
+                if copied_partial or (previous_partial_copy and not reported_cost):
+                    recorded_cost = (
+                        previous_cost
+                        if previous_cost is not None
+                        and previous_cost > 0
+                        and not previous_partial_copy
+                        else None
+                    )
                 if copied_estimate and reported_cost is not None:
                     recorded_cost = (
                         previous_cost
@@ -1770,6 +1848,7 @@ async def ingest_trial_result(
     _evidence: _TrialEvidence | None = None,
     _model_catalogs: ModelCatalogService | None = None,
     _catalog_cache: dict[str, Any] | None = None,
+    _harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
@@ -1980,6 +2059,9 @@ async def ingest_trial_result(
         cost,
         evidence.atif_final_metrics,
     )
+    _, placeholder_zero = _harbor_cost_evidence(usage_record, evidence.retained_metrics)
+    if cost_source is CostMeasurementSource.HARBOR_CONTEXT and placeholder_zero:
+        cost, cost_source = None, None
     if (
         cost_source is CostMeasurementSource.HARBOR_CONTEXT
         and evidence.retained_metrics is not None
@@ -2337,6 +2419,43 @@ async def ingest_trial_result(
                 Trial.credential_source,
                 Trial.cost_usd,
                 Trial.cost_measurement_source,
+                sa.case(
+                    (
+                        Trial.cost_measurement_source
+                        == CostMeasurementSource.HARBOR_CONTEXT,
+                        sa.func.jsonb_path_query_array(
+                            Trial.harbor_payload,
+                            sa.cast(
+                                sa.literal(
+                                    f"$.step_results[0 to {_MAX_RETAINED_STEP_ENTRIES}]"
+                                    '.agent_result.cost_usd ? (@.type() == "number")'
+                                ),
+                                JSONPATH,
+                            ),
+                        ),
+                    ),
+                    else_=None,
+                ).label("harbor_step_costs"),
+                sa.case(
+                    (
+                        sa.func.jsonb_typeof(Trial.harbor_payload["step_results"])
+                        == "array",
+                        sa.func.jsonb_array_length(
+                            Trial.harbor_payload["step_results"]
+                        ),
+                    ),
+                    else_=0,
+                ).label("harbor_step_count"),
+                sa.case(
+                    (
+                        sa.func.jsonb_typeof(
+                            Trial.harbor_payload["agent_result"]["cost_usd"]
+                        )
+                        == "number",
+                        Trial.harbor_payload["agent_result"]["cost_usd"],
+                    ),
+                    else_=None,
+                ).label("harbor_root_cost"),
                 CostAttribution.trial_id.label("ledger_trial_id"),
             )
             .outerjoin(CostAttribution, CostAttribution.trial_id == Trial.trial_id)
@@ -2382,6 +2501,8 @@ async def ingest_trial_result(
         and not retained.get("cost_usd_covered_trajectories")
     ):
         cost, cost_source = None, None
+    if _harbor_replay_costs is not None:
+        _harbor_replay_costs[trial_id] = None
     if previous_trial is not None:
         previous_trial_cost = atif_number({"cost": previous_trial.cost_usd}, "cost")
         previous_trial_source = previous_trial.cost_measurement_source
@@ -2394,8 +2515,42 @@ async def ingest_trial_result(
                 previous_trial_cost, previous_estimate, rel_tol=1e-12, abs_tol=1e-12
             )
         )
+        previous_harbor: float | None = None
+        previous_placeholder = False
+        previous_steps = previous_trial.harbor_step_costs
+        if (
+            previous_trial_source == CostMeasurementSource.HARBOR_CONTEXT
+            and isinstance(previous_steps, list)
+            and previous_trial.harbor_step_count == len(previous_steps)
+            and len(previous_steps) <= _MAX_RETAINED_STEP_ENTRIES
+        ):
+            previous_harbor, previous_placeholder = _harbor_cost_evidence(
+                {
+                    "step_results": [
+                        {"agent_result": {"cost_usd": value}}
+                        for value in previous_steps
+                    ],
+                    "agent_result": {"cost_usd": previous_trial.harbor_root_cost},
+                },
+                retained,
+            )
+        copied_previous_harbor = (
+            previous_trial_cost is not None
+            and previous_harbor is not None
+            and math.isclose(
+                previous_trial_cost, previous_harbor, rel_tol=1e-12, abs_tol=1e-12
+            )
+        )
+        copied_previous_partial = copied_previous_harbor and previous_placeholder
+        if (
+            _harbor_replay_costs is not None
+            and copied_previous_harbor
+            and previous_trial_cost is not None
+        ):
+            _harbor_replay_costs[trial_id] = (previous_trial_cost, previous_placeholder)
         preserve_previous_cost = (
-            not copied_previous_estimate
+            not copied_previous_partial
+            and not copied_previous_estimate
             and previous_trial_cost is not None
             and (
                 previous_trial_cost > 0
@@ -2983,6 +3138,47 @@ def _token_cost_totals(
         _int_or_none(totals[2]),
         totals[3],
     )
+
+
+def _harbor_cost_evidence(
+    record: Mapping[str, Any], retained: Mapping[str, Any] | None
+) -> tuple[float | None, bool]:
+    """Read Harbor cost and identify zeros without retained currency evidence."""
+    steps = record.get("step_results")
+    contexts = (
+        [
+            step.get("agent_result") if isinstance(step, Mapping) else None
+            for step in steps
+        ]
+        if isinstance(steps, list) and steps
+        else [record.get("agent_result")]
+    )
+    costs = [
+        atif_number(context, "cost_usd") if isinstance(context, Mapping) else None
+        for context in contexts
+    ]
+    if any(value is None for value in costs):
+        return None, False
+    total = atif_number(
+        {"cost": sum(value for value in costs if value is not None)}, "cost"
+    )
+    if retained is None:
+        return total, False
+    expected = retained.get("total_trajectories", 0)
+    if (
+        expected <= 0
+        or len(contexts) != expected
+        or retained.get("cost_usd_covered_trajectories", 0) >= expected
+    ):
+        return total, False
+    zeros = sum(value == 0 for value in costs)
+    confirmed_zeros = sum(
+        atif_number(trajectory.get("metrics", {}), "total_cost_usd") == 0
+        for trajectory in retained.get("trajectories", [])
+        if isinstance(trajectory, Mapping)
+        and isinstance(trajectory.get("metrics"), Mapping)
+    )
+    return total, zeros > confirmed_zeros
 
 
 def atif_number(metrics: Mapping[str, Any], field: str) -> float | None:
