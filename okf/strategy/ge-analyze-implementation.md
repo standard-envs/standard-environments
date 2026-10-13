@@ -133,8 +133,7 @@ Research and the original implementation plan are retained in
 
 ## Bespoke observability: evidence and implementation order
 
-Updated 2026-10-12 against the actual private benchmark. The standard foundation is
-confirmed by [LangSmith dashboards](https://docs.langchain.com/langsmith/dashboards)
+The private-benchmark prototype uses the standard observability foundation described by [LangSmith dashboards](https://docs.langchain.com/langsmith/dashboards)
 and [Langfuse metrics](https://langfuse.com/docs/metrics/features/metrics-api): token
 usage, cost, latency and scores. GE's useful extension connects resource consumption
 to exact task versions, rubric outcomes, trace behavior and prompt changes.
@@ -249,10 +248,9 @@ count-based key F1 0.4210526, and weighted-recall harmonic score 0.4615033. This
 separate evidence from the broken Public Code Review prototype runs; their missing
 or errored grading is not filled with these values.
 
-The first-push review covered commit `404f67868`. Follow-up fixes cache telemetry
-independently of status polling, restrict comparison sources to supported hosted
-reports, retain comparison history and source IDs, bound source waits, align file
-limits, preserve coverage in charts, and use a shared paired-score fixture. Trace
+Telemetry is cached independently of status polling. Comparisons use supported hosted
+reports, retain history and source IDs, bound source waits, align file limits, preserve
+coverage in charts, and use a shared paired-score fixture. Trace
 loading remains automatic as requested; four trial reads run at once across all
 selected runs, and cancellation stops queued reads after the bounded in-flight work.
 

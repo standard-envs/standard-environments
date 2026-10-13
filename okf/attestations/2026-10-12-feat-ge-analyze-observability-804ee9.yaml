@@ -397,3 +397,10 @@
   status: pass
   method: "Read ra_restore and ra_plan regeneration paths, the real-runner facts citation regression, and Scatter/Trend/Bars signed range code against the changed note paragraphs. Other note sections were not re-read."
   details: "Rebuild deterministic facts and transcript outlines before final checks; preserve negative reward visibility in trends and both reward bar panels."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-ge-analyze-observability"
+  at: "2026-10-13T01:16:52Z"
+  kind: reread
+  status: pass
+  method: "Read the two cited chronology passages against current dashboard and comparison behavior; removed update/review narration while retaining implementation and evidence statements. Other note sections were not re-read."
+  details: "Use current-state wording in the prototype foundation and comparison implementation paragraphs; no behavior changed."

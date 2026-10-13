@@ -11,7 +11,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     Analysis,
@@ -21,7 +20,6 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
-    Trial,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -31,6 +29,7 @@ from ge_api.services.owned_run_deletion import (
     TERMINAL_STATUSES,
     delete_owned_runs,
     freeze_deletable_runs,
+    regrade_lineage,
 )
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
@@ -81,21 +80,7 @@ def _job_ids(benchmark_id: UUID) -> sa.Select[tuple[UUID]]:
             RunGroupAttemptExecution.group_id.in_(groups)
         ),
     ).subquery()
-    lineage = sa.select(launched.c.job_id).cte("lineage", recursive=True)
-    child = aliased(JobSubmission)
-    lineage = lineage.union(
-        sa.select(child.job_id)
-        .select_from(lineage)
-        .outerjoin(Trial, Trial.job_id == lineage.c.job_id)
-        .join(
-            child,
-            sa.or_(
-                child.source_agent_job_id == lineage.c.job_id,
-                child.retry_of_trial_id == Trial.trial_id,
-            ),
-        )
-    )
-    return sa.select(lineage.c.job_id)
+    return regrade_lineage(sa.select(launched.c.job_id))
 
 
 async def last_activity(session: AsyncSession, benchmark: CustomBenchmark) -> datetime:

@@ -1140,6 +1140,55 @@ and asks for a fresh preview, which the page fetches itself. Removing the import
 means the next import reads the folder again and makes a fresh version. Tests:
 `services/api/tests/test_task_deletion.py`.
 
+## Deleting a draft with everything it alone holds (2026-10-12)
+
+`POST /drafts/{id}/delete/preview` and `POST /drafts/{id}/delete`
+(`services/draft_deletion.py`) let a draft's owner delete it. Another user's draft
+answers 404. The delete works in rounds like a benchmark delete:
+- **Runs:** each confirmation deletes up to 200 of the draft's finished harbor runs
+  through `delete_owned_runs`, bound to the draft's lineage by `within_job_ids`. The
+  lineage (`regrade_lineage`, shared with the benchmark delete) is the runs of its
+  revisions (`draft_revision_runs`), the runs of task versions published from it, and
+  every regrade and retry of those.
+- **What stays for later:** a run still queued or running, a gate or quality check
+  still queued or running, or a run past the cap keeps the draft (outcome `kept`,
+  `remaining` > 0).
+
+With no run left, one transaction removes, children first:
+1. its submissions;
+2. draft gate results;
+3. validity gate results;
+4. quality check runs;
+5. gate history trials, rungs and history rows;
+6. validity gate runs;
+7. `draft_revision_runs`;
+8. `run_group_task_revisions`;
+9. the draft row (its `prompt_workspace_drafts` links cascade; the workspaces stay);
+10. each private task version published from a revision, through task delete's own
+    `remove_version`;
+11. its revisions.
+
+**Refusals** (409):
+- a submission in review (submitted, in review, changes requested or accepted);
+- a published version that is not private;
+- a published version some other reference still holds (`_blockers` with the tables
+  this delete clears, plus `_others`);
+- a run of a published version that also ran another task, since run deletion purges
+  whole jobs (`task_deletion.jobs_with_other_tasks`, the check task delete uses).
+
+**What made it possible** (migration `d7e1a9c3b502`):
+- The three draft keys (draft to current revision, revision to draft, revision to
+  parent) are now `NO ACTION DEFERRABLE INITIALLY DEFERRED`. They were `RESTRICT`,
+  which Postgres checks per row even when the key is deferrable, so the draft and its
+  revisions could not go in any order.
+- The append-only triggers on `draft_revisions`, `gate_history`, `gate_history_rungs`
+  and `gate_history_trials`, and the sealed quality-run trigger on
+  `draft_quality_check_runs`, still refuse every UPDATE. They also refuse every DELETE,
+  except inside a transaction that ran `set_config('ge.draft_delete', 'on', true)`,
+  which only `draft_deletion._remove` does.
+
+The removal takes `task_deletion.lock_versions` first: identities, then benchmarks by id, then the task rows and their run groups, the order a version save and a launch also use. Only then does it lock the draft row, re-check the refusals (reading each published version fresh) and count the runs, gates and quality checks still live, so one launched just before the locks keeps the draft. A conflict during the removal answers 409 "preview again". Tests: `services/api/tests/test_draft_delete_api.py`.
+
 ## Admission reads the small files, never the bundle (2026-09-29)
 
 A 40-task apex-agents run group once made the API copy every task's whole bundle

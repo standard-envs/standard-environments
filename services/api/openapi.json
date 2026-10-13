@@ -6962,6 +6962,116 @@
         "title": "DraftCriterionUpdate",
         "type": "object"
       },
+      "DraftDeletionConfirm": {
+        "description": "The preview token one confirmation consumes.",
+        "properties": {
+          "preview_token": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token"
+        ],
+        "title": "DraftDeletionConfirm",
+        "type": "object"
+      },
+      "DraftDeletionPreviewRead": {
+        "description": "What one delete confirmation removes, and what waits for a later one.",
+        "properties": {
+          "deletable": {
+            "title": "Deletable",
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "held_back": {
+            "title": "Held Back",
+            "type": "integer"
+          },
+          "later": {
+            "title": "Later",
+            "type": "integer"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          },
+          "published_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Published Versions",
+            "type": "array"
+          },
+          "revisions": {
+            "title": "Revisions",
+            "type": "integer"
+          },
+          "still_running": {
+            "title": "Still Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "preview_token",
+          "expires_at",
+          "deletable",
+          "later",
+          "still_running",
+          "held_back",
+          "revisions",
+          "published_versions"
+        ],
+        "title": "DraftDeletionPreviewRead",
+        "type": "object"
+      },
+      "DraftDeletionRead": {
+        "description": "One round's outcome: `deleted`, or `kept` until its remaining runs go.",
+        "properties": {
+          "deleted_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Job Ids",
+            "type": "array"
+          },
+          "failed_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Failed Job Ids",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "deleted",
+              "kept"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_job_ids",
+          "failed_job_ids",
+          "remaining",
+          "outcome"
+        ],
+        "title": "DraftDeletionRead",
+        "type": "object"
+      },
       "DraftEnvironmentPatch": {
         "additionalProperties": false,
         "description": "Structured [environment] fields the authoring form may set.\n\nDeliberately narrower than Harbor's EnvironmentConfig: identity fields\n(org/name) and infrastructure wiring (verifier images, canary) are not\npatchable here -- the form edits what an author owns, nothing else.",
@@ -13828,6 +13938,17 @@
               }
             ],
             "title": "Manifest"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           },
           "reason": {
             "anyOf": [
@@ -26925,6 +27046,104 @@
           }
         },
         "summary": "Append a revision updating one RewardKit criterion",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/delete": {
+      "post": {
+        "description": "Delete the previewed runs, then the draft once none of its runs is left.",
+        "operationId": "confirmDraftDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftDeletionConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftDeletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Draft Delete",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/delete/preview": {
+      "post": {
+        "description": "Count what deleting this draft removes, changing nothing.",
+        "operationId": "previewDraftDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftDeletionPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Draft Delete",
         "tags": [
           "authoring"
         ]

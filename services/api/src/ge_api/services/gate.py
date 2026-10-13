@@ -113,7 +113,7 @@ from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
-from ge_core.models.review import ReviewState
+from ge_core.models.review import SEALED_STATES
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
 from ge_core.models.trial import RewardStatus
@@ -265,14 +265,7 @@ async def enqueue_draft_gate_run_idempotent(
     if await session.scalar(
         sa.select(Submission.submission_id).where(
             Submission.draft_revision_id == revision.revision_id,
-            Submission.state.in_(
-                [
-                    ReviewState.SUBMITTED,
-                    ReviewState.IN_REVIEW,
-                    ReviewState.CHANGES_REQUESTED,
-                    ReviewState.ACCEPTED,
-                ]
-            ),
+            Submission.state.in_(SEALED_STATES),
         )
     ):
         raise GateRunRefused("submitted draft revisions are sealed from gating")

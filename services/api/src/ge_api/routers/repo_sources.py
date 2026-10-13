@@ -276,6 +276,7 @@ async def read_source_manifest(
         commit=report.commit,
         reason=report.reason,
         manifest=report.manifest.model_dump(by_alias=True) if report.manifest else None,
+        path=report.path,
         full_name=source.full_name,
         default_branch=source.default_branch,
     )

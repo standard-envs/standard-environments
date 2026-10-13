@@ -5834,7 +5834,7 @@ class TestCommittedPrelaunchSuspension:
         from ge_worker.service import _OWNER_INACTIVE_ERROR
 
         # The owner row is committed outside the test transaction so an "admin"
-        # session can suspend it mid-launch, the way the API would (Codex, PR 273).
+        # session can suspend it mid-launch, the way the API would.
         factory = async_sessionmaker(engine, expire_on_commit=False)
         user_id = f"suspended-prelaunch-{uuid4()}"
         async with factory() as setup:

@@ -57,6 +57,8 @@ _KEY_FILE = ".plugin-api-key"
 MAX_REPORT_FILES = 5_000
 MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_REPORT_FILE_BYTES = 2 * 1024 * 1024
+# Artifact limits also govern uploaded and retained reports without a plugin manifest;
+# keep their reader/publication contract independent of the currently installed plugin.
 REPORT_FILE_LIMITS = {"metrics.json": 16 * 1024 * 1024}
 #: Exports the key file as the row's env name, then runs the CLI.
 _WITH_KEY = 'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"'
@@ -614,6 +616,8 @@ def staged_input_digest(path: Path, max_bytes: int) -> str:
     return digest.hexdigest()
 
 
+# These helpers share report filtering and the executor’s sandbox cleanup lifecycle;
+# keeping them together avoids a second owner for publication and cancellation rules.
 def copy_check_report(
     found: Plugin, source: Path, destination: Path, material: Sequence[str]
 ) -> None:

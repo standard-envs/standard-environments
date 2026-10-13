@@ -1040,6 +1040,8 @@ class RepoManifestRead(BaseModel):
     commit: str | None = None
     reason: str | None = None
     manifest: dict[str, Any] | None = None
+    #: Where a found manifest was read: the source's path, or the one its tree holds.
+    path: str | None = None
     #: The source's name and branch as now stored, refreshed when GitHub moved them.
     full_name: str
     default_branch: str

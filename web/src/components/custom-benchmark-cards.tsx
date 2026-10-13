@@ -1,10 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
+import {
+  BenchmarkDeleteConfirm,
+  canDeleteBenchmark,
+  useBenchmarkDeletion,
+} from "@/components/benchmark-delete";
 import { Chip } from "@/components/ui/chip";
+import { RowMenu } from "@/components/ui/row-menu";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
+import { useIdentity } from "@/lib/identity";
 
 /** Registry labels by key, so a card shows words rather than keys. */
 export function useTaxonomyLabels(): (key: string) => string {
@@ -15,36 +23,117 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to the caller's custom benchmarks, each with its task count and primary taxonomy. */
+/** Links to the caller's custom benchmarks, each with its task count, primary taxonomy and,
+    for a writer, a ⋯ menu holding Delete. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {
   benchmarks: readonly CustomBenchmark[];
 }) {
+  // A delete that leaves runs archives the benchmark, and the list drops archived ones,
+  // so its note is kept here, beside a link back to the page that can delete again.
+  const [leftovers, setLeftovers] = useState<
+    ReadonlyMap<string, { readonly name: string; readonly note: string }>
+  >(new Map());
+  const listed = new Set(benchmarks.map((benchmark) => benchmark.benchmarkId));
   const label = useTaxonomyLabels();
   return (
-    <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
-      {benchmarks.map((benchmark) => (
-        <li key={benchmark.benchmarkId} className="flex flex-col gap-1">
-          <Link
-            href={`/benchmarks/custom/${benchmark.benchmarkId}`}
-            className="flex flex-col gap-1 rounded-xl border border-border-soft bg-panel px-3 py-2.5 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
-          >
-            <span className="flex items-center gap-2">
-              <span className="text-[13px] font-medium">{benchmark.name}</span>
-              <Chip>private</Chip>
-            </span>
-            <span className="font-mono text-[11px] text-muted">
-              {benchmark.taskCount} {benchmark.taskCount === 1 ? "task" : "tasks"}
-              {benchmark.domainKeys[0] ? ` · ${label(benchmark.domainKeys[0])}` : ""}
-              {benchmark.capabilityKeys[0] ? ` · ${label(benchmark.capabilityKeys[0])}` : ""}
-            </span>
-            {benchmark.description ? (
-              <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
-            ) : null}
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <>
+      {benchmarks.length > 0 ? (
+      <ul className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
+        {benchmarks.map((benchmark) => (
+          <BenchmarkCard
+            key={benchmark.benchmarkId}
+            benchmark={benchmark}
+            label={label}
+            onLeftover={(note) =>
+              setLeftovers((current) =>
+                new Map(current).set(benchmark.benchmarkId, { name: benchmark.name, note }),
+              )
+            }
+          />
+        ))}
+      </ul>
+      ) : null}
+      {[...leftovers]
+        .filter(([id]) => !listed.has(id))
+        .map(([id, { name, note }]) => (
+          <p key={id} role="status" className="px-4 pb-3 font-mono text-[11px] text-muted">
+            {name}: {note}{" "}
+            <Link href={`/benchmarks/custom/${id}`} className="underline">
+              Open it to delete again
+            </Link>
+          </p>
+        ))}
+    </>
+  );
+}
+
+/** One benchmark's card; its menu previews a delete in place, and a deleted card leaves the list. */
+function BenchmarkCard({
+  benchmark,
+  label,
+  onLeftover,
+}: {
+  benchmark: CustomBenchmark;
+  label: (key: string) => string;
+  onLeftover: (note: string) => void;
+}) {
+  const { identity, capabilities } = useIdentity();
+  const removal = useBenchmarkDeletion(identity.userId, benchmark.benchmarkId);
+  return (
+    <li className="relative flex flex-col gap-1">
+      <Link
+        href={`/benchmarks/custom/${benchmark.benchmarkId}`}
+        className="flex flex-col gap-1 rounded-xl border border-border-soft bg-panel px-3 py-2.5 pr-10 transition-all hover:-translate-y-px hover:border-accent/45 hover:bg-elev"
+      >
+        <span className="flex items-center gap-2">
+          <span className="text-[13px] font-medium">{benchmark.name}</span>
+          <Chip>private</Chip>
+        </span>
+        <span className="font-mono text-[11px] text-muted">
+          {benchmark.taskCount} {benchmark.taskCount === 1 ? "task" : "tasks"}
+          {benchmark.domainKeys[0] ? ` · ${label(benchmark.domainKeys[0])}` : ""}
+          {benchmark.capabilityKeys[0] ? ` · ${label(benchmark.capabilityKeys[0])}` : ""}
+        </span>
+        {benchmark.description ? (
+          <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
+        ) : null}
+      </Link>
+      {capabilities.canWrite && canDeleteBenchmark(benchmark, capabilities.isAdmin) ? (
+        <span className="absolute right-1.5 top-1.5">
+          <RowMenu
+            label={`Actions for ${benchmark.name}`}
+            disabled={removal.busy || removal.preview !== null}
+            items={[{ label: "Delete…", tone: "danger", onSelect: () => void removal.start() }]}
+          />
+        </span>
+      ) : null}
+      {removal.preview ? (
+        <BenchmarkDeleteConfirm
+          preview={removal.preview}
+          busy={removal.busy}
+          onDelete={() =>
+            void removal.confirm().then((note) => {
+              if (note) onLeftover(note);
+            })
+          }
+          onKeep={removal.keep}
+        />
+      ) : null}
+      {/* Review note (PR 890): this note and the list's leftover never show together: the list
+          renders a leftover only for an id no longer listed, and this card renders only while
+          listed, so an archived benchmark's note moves from here to the list when it drops out. */}
+      {removal.note ? (
+        <span role="status" className="font-mono text-[11px] text-muted">
+          {removal.note}
+        </span>
+      ) : null}
+      {removal.error ? (
+        <span role="alert" className="font-mono text-[11px] text-err">
+          {removal.error}
+        </span>
+      ) : null}
+    </li>
   );
 }
