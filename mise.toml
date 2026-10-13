@@ -301,3 +301,19 @@ run = "infra/control-plane/tests/test_database_transfer_integration.sh"
 [tasks."dev:workos"]
 description = "Configure this checkout's local WorkOS auth safely (--check validates without writing)"
 run = "uv run python scripts/setup_local_workos.py"
+
+[tasks."harbor:status"]
+description = "Is a newer upstream Harbor release out than the fork's patched branch and our pin? (exit 3 when behind)"
+run = "uv run python scripts/harbor_update.py status"
+
+[tasks."harbor:update"]
+description = "Re-patch the Harbor fork onto an upstream release: [<tag>] [--at <sha>] [--no-push] | --continue | --drop <slug> --reason .. | --abort"
+run = "uv run python scripts/harbor_update.py update"
+
+[tasks."harbor:pin"]
+description = "Move this checkout's Harbor pin to a fork commit (default: newest patched/* tip) and relock"
+run = "uv run python scripts/harbor_update.py pin"
+
+[tasks."harbor:checkout"]
+description = "Move an editable Harbor checkout to the newest patched/* branch: <path>"
+run = "uv run python scripts/harbor_update.py checkout"

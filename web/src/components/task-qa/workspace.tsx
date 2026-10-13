@@ -17,13 +17,14 @@ const emptyContext: QaContext = {
 
 /** Tabs share the selected conversation without owning its lifetime. */
 export function TaskQaWorkspace({
+  inline = false,
   benchmarkId,
   taskIds = [],
   availableTasks = [],
   onOpen,
 }: TaskQaProps) {
   const { capabilities, identity } = useIdentity();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
   const [width, setWidth] = useState(520);
   const [sessionId, setSessionId] = useState<string | null>(() => {
@@ -95,21 +96,25 @@ export function TaskQaWorkspace({
   if (!capabilities.isAdmin) return null;
   return (
     <>
-      <button
-        type="button"
-        className="button-primary fixed bottom-5 right-5 z-30 shadow-lg"
-        onClick={() => {
-          setOpen(true);
-          onOpen?.();
-        }}
-      >
-        Task QA
-      </button>
+      {!inline ? (
+        <button
+          type="button"
+          className="button-primary fixed bottom-5 right-5 z-30 shadow-lg"
+          onClick={() => {
+            setOpen(true);
+            onOpen?.();
+          }}
+        >
+          Task QA
+        </button>
+      ) : null}
       {open ? (
         <aside
           aria-label="Task QA"
-          className="fixed bottom-0 right-0 top-14 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl"
-          style={{
+          className={inline
+            ? "flex h-[calc(100dvh-16rem)] min-h-[32rem] w-full flex-col bg-panel"
+            : "fixed bottom-0 right-0 top-14 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl"}
+          style={inline ? undefined : {
             width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
           }}
         >
@@ -117,32 +122,36 @@ export function TaskQaWorkspace({
             <strong className="mr-auto text-sm">
               Task QA <span className="font-normal text-muted">· private</span>
             </strong>
-            <button
-              className="button-secondary"
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? "Collapse" : "Expand"}
-            </button>
-            <button
-              className="button-secondary"
-              aria-label="Close Task QA"
-              onClick={() => setOpen(false)}
-            >
-              Close
-            </button>
-            <label className="flex w-full items-center gap-2 text-xs">
-              Panel width
-              <input
-                aria-label="Panel width"
-                type="range"
-                min={360}
-                max={1000}
-                step={20}
-                value={width}
-                onChange={(event) => setWidth(Number(event.target.value))}
-                disabled={expanded}
-              />
-            </label>
+            {!inline ? (
+              <>
+                <button
+                  className="button-secondary"
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? "Collapse" : "Expand"}
+                </button>
+                <button
+                  className="button-secondary"
+                  aria-label="Close Task QA"
+                  onClick={() => setOpen(false)}
+                >
+                  Close
+                </button>
+                <label className="flex w-full items-center gap-2 text-xs">
+                  Panel width
+                  <input
+                    aria-label="Panel width"
+                    type="range"
+                    min={360}
+                    max={1000}
+                    step={20}
+                    value={width}
+                    onChange={(event) => setWidth(Number(event.target.value))}
+                    disabled={expanded}
+                  />
+                </label>
+              </>
+            ) : null}
             <select
               aria-label="Conversation history"
               className="min-w-0 flex-1 rounded border border-border-soft bg-panel p-2 text-sm"

@@ -179,3 +179,23 @@ def test_universal_projectors_name_their_agent() -> None:
         projector = incremental_projector_for(name)
         assert projector is not None
         assert projector.snapshot([]).agent["name"] == name
+
+
+def test_every_live_log_name_is_the_file_the_harbor_agent_writes() -> None:
+    """An agent that declares its output file (`_OUTPUT_FILENAME` or `_EVENTS_FILENAME`)
+    is tailed from that file; muse-code, fx, fx-dev, strands and eve once were not."""
+    from harbor.agents.factory import AgentFactory
+
+    from ge_core.harbor.launch_options import _agent_class
+    from ge_core.native_projection_registry import agent_log_name
+
+    wrong = {}
+    for name in AgentFactory._AGENT_MAP:
+        harness = getattr(name, "value", name)
+        agent = _agent_class(harness)
+        declared = getattr(agent, "_OUTPUT_FILENAME", None)
+        if not isinstance(declared, str):
+            declared = getattr(agent, "_EVENTS_FILENAME", None)
+        if isinstance(declared, str) and declared != agent_log_name(harness):
+            wrong[harness] = (declared, agent_log_name(harness))
+    assert wrong == {}

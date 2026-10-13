@@ -11029,7 +11029,8 @@
           "source": {
             "enum": [
               "cli_flag",
-              "env_var"
+              "env_var",
+              "agent_option"
             ],
             "title": "Source",
             "type": "string"

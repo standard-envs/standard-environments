@@ -50,6 +50,7 @@ from ge_api.services.authoring import (
 from ge_api.services.review import (
     AuthoredRunRequired,
     IllegalTransition,
+    PrivateWorkNotReviewed,
     ReviewForbidden,
     RevisionAlreadyMinted,
     claim,
@@ -135,7 +136,7 @@ async def create_submission(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
-    except RevisionAlreadyMinted as exc:
+    except (RevisionAlreadyMinted, PrivateWorkNotReviewed) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc

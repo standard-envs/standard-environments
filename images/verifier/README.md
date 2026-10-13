@@ -12,7 +12,7 @@ instead.
 ## Build
 
 ```bash
-uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.2
+uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.3
 uv run python scripts/build_verifier_image.py --print    # resolve only, build nothing
 ```
 
@@ -27,8 +27,9 @@ hand the job to a container that had never heard of `agy`. That cost a real run
 (job 3990fc52), which failed at grading with `LLM Provider NOT provided`.
 
 The build also asserts parity: the container's `rewardkit.agents.known_agents()`
-must equal `JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]` exactly, every registered
-judge must have its CLI on `PATH`, and the staged wheel's commit must be the one
+must equal `JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]` plus
+`UNOFFERED_REWARDKIT_JUDGES` (judges RewardKit registers that GE does not offer: `fx`),
+every offered judge must have its CLI on `PATH`, and the staged wheel's commit must be the one
 ge-core declares. It records the answers in labels
 (`com.generalenvironments.verifier.*`) so the worker can check the same thing at
 startup without starting a container — see
@@ -64,7 +65,7 @@ context** (SPEC §5.3). So the image is selected by `tests/Dockerfile`:
 
 ```dockerfile
 # tests/Dockerfile
-FROM ge-verifier:0.4.2
+FROM ge-verifier:0.4.3
 COPY . /tests
 ```
 
@@ -125,12 +126,12 @@ grade can be traced to exactly what produced it without the registry still
 holding the tag:
 
 ```bash
-docker run --rm --entrypoint cat ge-verifier:0.4.2 /etc/ge-verifier.json
+docker run --rm --entrypoint cat ge-verifier:0.4.3 /etc/ge-verifier.json
 ```
 
 Bump `DEFAULT_VERIFIER_IMAGE` when any pin changes; the build script takes its tag from it.
 
-`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.2`, the tag a
+`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) is `ge-verifier:0.4.3`, the tag a
 scaffolded task writes; a task keeps the tag its `tests/Dockerfile` pins until it is rebuilt.
 
 ## Self-check
@@ -152,7 +153,7 @@ mkdir -p ~/.cache/ge-verifier-example
 docker run --rm --network none \
   -v $PWD/images/verifier/example:/tests:ro \
   -v ~/.cache/ge-verifier-example:/logs/verifier \
-  ge-verifier:0.4.2
+  ge-verifier:0.4.3
 ```
 
 `example/tests/` exercises built-in and ge-criteria programmatic dimensions,

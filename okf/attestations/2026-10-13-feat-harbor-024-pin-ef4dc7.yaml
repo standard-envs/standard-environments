@@ -1,0 +1,175 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against provider_support.py, harness_hosts.py, launch_options.py, evaluation_config.py, pin.py, agent_roster.py and quality.py in this diff; older dated sections not re-read."
+  details: "Adds 'Harbor 0.24 pin (2026-10-13)': options_model kwargs, ultracode removed, four new agents' rows, _TOKENS redaction compatibility, HARBOR_PINNED_VERSION in pin.py, renamed fallback names, quality output digest."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read Changing the pin and the manifest example against pyproject pins and uv.lock in this diff."
+  details: "Changing the pin step 1 names the 2026-10-13 move to bbc54537 (patched/v0.24.0); the manifest example wheel is harbor-0.24.0."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:26Z"
+  kind: reread
+  status: pass
+  method: "Read both sentences against HARBOR_PINNED_NATIVE_AGENT_NAMES and test_agents_roster.py; the rest of the note was searched for 0.22 and ultracode only."
+  details: "Contract overview counts the pinned Harbor's native harnesses (45 at 0.24); claude-code reasoning_effort choices end at max, ultracode removed."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:27Z"
+  kind: reread
+  status: pass
+  method: "Read the section against scaffold.py, upstream CHANGELOG v0.24.0 entries, verifier_mode.py at the pin, and the beast scan output (.notes/scratch/2026-10-13-harbor-update)."
+  details: "Adds 'RewardKit 0.2 and separate verifiers at Harbor 0.24': per-file scoring, judge TOML validation, verifier image precedence, the beast corpus scan, and the scaffold's version stamp source."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T18:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 0.22, ultracode, _TOKENS, redaction, compaction and the changed symbols; no passage states a fact this diff changes. Not re-read otherwise."
+  details: "Named by the impact check for provider_support.py rows, the scaffold version constant, test_local_runner, evaluation_config redaction, test_jobs_api effort literal and uv.lock pin lines."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:28:38Z"
+  kind: reread
+  status: pass
+  method: "Counted HARBOR_PINNED_NATIVE_AGENT_NAMES (45) and CUSTOM_AGENT_BINDINGS (12); test_roster_page_is_bounded_and_reports_the_unpaged_total asserts the sum."
+  details: "Contract overview's roster total is 57 rows (45 native harnesses at 0.24 plus 12 direct policies)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:28Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against launch_options.py (_option_from_field, user_facing_launch_options), schemas.py, web client.ts and contracts/index.ts, and the 0.22-vs-0.24 option diff (74 added)."
+  details: "Launch options offer every scalar options_model field (source agent_option for plain fields), principal's Q12 call; compaction-row kwargs stay platform-owned; the roster contract names the new source value."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:28Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against launch_options.py (_option_from_field, user_facing_launch_options), schemas.py, web client.ts and contracts/index.ts, and the 0.22-vs-0.24 option diff (74 added)."
+  details: "Launch options offer every scalar options_model field (source agent_option for plain fields), principal's Q12 call; compaction-row kwargs stay platform-owned; the roster contract names the new source value."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T20:55:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for launch option, LaunchOption, cli_flag, env_var and source; no passage names the source values. Not re-read otherwise."
+  details: "Named because schemas.py changed: LaunchOptionResponse.source gains agent_option."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T21:01:41Z"
+  kind: reread
+  status: pass
+  method: "Read the section against reward_details._detail_items and rewardkit 0.2.1 runner._evaluate_node, and the fixture written by rewardkit.run."
+  details: "reward-details.json section describes RewardKit 0.2's group objects (components[].detail) and that _detail_items walks them; names the real-output fixture."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T21:01:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for ge-verifier, 0.4.2, known_agents and judge parity; its hits are attestation history and reward-errors.json, which this diff does not change. Not re-read otherwise."
+  details: "Named because images/verifier/README.md changed: the judge parity check expects UNOFFERED_REWARDKIT_JUDGES (fx) and the tag is 0.4.3."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T21:01:51Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet against authoring_criteria._overall_aggregation and its three tests at this head."
+  details: "The RewardKit 0.2 bullet says the authoring editor reads [[reward]] and per-file [scoring.<file>] and refuses the removed directory-wide [scoring] table."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against scaffold.DEFAULT_VERIFIER_IMAGE, reward_details.detail_leaves, attempt_outcome.classify_score_reason and ra_metrics.criterion_scores at this head and their tests."
+  details: "Verifier tag line dated 2026-10-13 with RewardKit 0.2.1; the reward-details section names detail_leaves and its three readers (ingest, attempt-outcome score reason, run-analysis metrics)."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against scaffold.DEFAULT_VERIFIER_IMAGE, reward_details.detail_leaves, attempt_outcome.classify_score_reason and ra_metrics.criterion_scores at this head and their tests."
+  details: "Verifier tag line dated 2026-10-13 with RewardKit 0.2.1; the reward-details section names detail_leaves and its three readers (ingest, attempt-outcome score reason, run-analysis metrics)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:20:00Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against ra_metrics.criterion_scores.visit and test_rewardkit_0_2_group_components_keep_their_dimension; the rest of the note not re-read."
+  details: "Criterion charts paragraph says criterion_scores walks RewardKit 0.2 group components and keeps the dimension."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/feat-harbor-024-pin"
+  at: "2026-10-13T22:47:15Z"
+  kind: reread
+  status: pass
+  method: "Read the three sections against verifier._layout_output_state and run, and the three real-folder tests in test_judge_hardening.py (scaffold shape, grouped plus [[reward]], broken file)."
+  details: "reward.json, reward-details.json and reward-errors.json sections say ge-rewardkit scores through RewardKit 0.2's layout (root-only tasks write reward), lists one detail per file for an unfinished dimension, and names the failing file in its error."

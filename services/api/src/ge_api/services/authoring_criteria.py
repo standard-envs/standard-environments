@@ -341,6 +341,10 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
         return ()
     if not isinstance(judge_table, Mapping) or not isinstance(criterion_tables, list):
         raise ValueError("judge rubric is invalid")
+    # The pinned RewardKit refuses unknown keys at discovery; refuse them here first.
+    from rewardkit.models import JudgeTomlConfig
+
+    JudgeTomlConfig.model_validate(raw)
     judge = judge_table.get("judge", "anthropic/claude-sonnet-4-6")
     model = judge_table.get("model", judge)
     mode = judge_table.get("mode", "batched")
@@ -351,9 +355,7 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     scoring = raw.get("scoring", {})
     if not isinstance(scoring, Mapping):
         raise ValueError("judge rubric is invalid")
-    aggregation = scoring.get("aggregation", "weighted_mean")
-    if aggregation not in _AGGREGATIONS:
-        raise ValueError("judge rubric is invalid")
+    aggregation = _aggregation(scoring.get("aggregation", "weighted_mean"))
     # The dimension is the rubric's folder, as RewardKit names it.
     dimension = _dimension(path, PurePosixPath(path).parent.name)
     projected: list[CriterionProjection] = []
@@ -434,16 +436,26 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
     if source is None:
         return "weighted_mean"
     raw = tomllib.loads(source)
+    # The pinned RewardKit refuses removed or unknown keys (`weight`, `$checks`) here.
+    from rewardkit.models import RewardTomlConfig
+
+    RewardTomlConfig.model_validate(raw)
     rewards = raw.get("reward")
+    scoring = raw.get("scoring", {})
+    # RewardKit 0.2 keys `[scoring]` by criteria file; a directory-wide table fails.
+    if not isinstance(scoring, Mapping) or not all(
+        isinstance(table, Mapping) for table in scoring.values()
+    ):
+        raise ValueError("reward aggregation is invalid")
     if rewards is None:
-        scoring = raw.get("scoring", {})
-        if not isinstance(scoring, Mapping):
-            raise ValueError("reward aggregation is invalid")
-        return _aggregation(scoring.get("aggregation", "weighted_mean"))
+        return "weighted_mean"
     if not isinstance(rewards, list) or any(
         not isinstance(item, Mapping) for item in rewards
     ):
         raise ValueError("reward aggregation is invalid")
+    if len(rewards) == 1 and "name" not in rewards[0]:
+        # A nested folder's one unnamed aggregation.
+        return _aggregation(rewards[0].get("aggregation", "weighted_mean"))
     projected: dict[str, Aggregation] = {}
     for item in rewards:
         assert isinstance(item, Mapping)
@@ -457,6 +469,9 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
 
 
 def _aggregation(value: object) -> Aggregation:
+    # RewardKit 0.2 spells aggregations in kebab case and still accepts snake case.
+    if isinstance(value, str):
+        value = value.replace("-", "_")
     if value not in _AGGREGATIONS:
         raise ValueError("reward aggregation is invalid")
     return cast(Aggregation, value)

@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-concise-estimated-cost"
+  at: "2026-10-13T18:35:29Z"
+  kind: reread
+  status: pass
+  method: "Read retained metrics and cost presentation section against retained-metrics.ts and completed-runs-table.tsx; unrelated architecture sections not re-read."
+  details: "Completed graded-run tables use a compact estimated cost label and retain coverage and pricing in the tooltip."

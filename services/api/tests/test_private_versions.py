@@ -6,7 +6,12 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import CustomBenchmarkTask, Task, TaskTaxonomyTerm
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    Submission,
+    Task,
+    TaskTaxonomyTerm,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -183,20 +188,109 @@ async def test_only_an_owned_private_task_saves_without_review(
     draft = await _edit(client, forked["task"]["task_id"], "Shared edit.\n")
     refused = await _save(client, draft)
     assert refused.status_code == 409
-    assert "private" in refused.json()["detail"]
+    assert "fork" in refused.json()["detail"]
 
 
-async def test_a_new_task_draft_still_goes_through_review(client, users) -> None:
-    """A draft with no base task is refused; new tasks go through review."""
+async def test_a_new_task_draft_saves_as_its_first_private_version(
+    session, client, users
+) -> None:
+    """A draft with no base task mints version 1, private and unreviewed."""
     created = await client.post(
         "/drafts",
         json={"org": OWNER, "name": "brand-new", "description": ""},
         headers=as_user(OWNER),
     )
     assert created.status_code in (200, 201), created.text
-    refused = await _save(client, created.json())
-    assert refused.status_code == 409
-    assert "review" in refused.json()["detail"]
+    saved = await _save(client, created.json())
+    assert saved.status_code == 201, saved.text
+    task = await session.get(Task, saved.json()["task_id"])
+    assert task is not None
+    assert (task.org, task.name, task.version) == (OWNER, "brand-new", 1)
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert task.contributor_id == OWNER
+    assert task.state is ReviewState.DRAFT
+    # Nothing on the review path: no submission was opened for the saved revision.
+    assert not await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Submission)
+        .where(Submission.draft_revision_id == task.source_draft_revision_id)
+    )
+
+    # The draft now edits that task, so the next save is version 2.
+    edited = await _write(client, created.json(), "instruction.md", "v2\n")
+    assert edited.status_code == 200, edited.text
+    again = await _save(client, edited.json())
+    assert again.status_code == 201, again.text
+    assert again.json()["version"] == 2
+
+
+async def test_a_new_task_draft_refused_by_its_org_is_told_why(
+    client, users, monkeypatch
+) -> None:
+    """Review (#908): a new draft whose org now refuses its author gets the org's
+    reason, not a taken name."""
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "left-org", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+
+    async def refused(*_args, **_kwargs) -> str:
+        """The org's answer once the author has left it."""
+        return "you are no longer a member of this org"
+
+    # Only the mint's own check: the save reports the reason the mint refused with.
+    monkeypatch.setattr("ge_api.services.review.org_refusal", refused)
+    saved = await _save(client, created.json())
+    assert saved.status_code == 409
+    assert saved.json()["detail"] == "you are no longer a member of this org"
+
+
+async def test_a_fork_draft_saves_as_a_private_fork_of_its_parent(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork draft's save keeps the parent lineage; the parent's own archive is
+    inherited, so it does not refuse the save."""
+    bundle = write_bundle(tmp_path / "parent")
+    (bundle / "environment" / "repo.tar.gz").write_bytes(b"\x1f\x8b-fixture")
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            bundle,
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+    forked = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        json={"name": "forked-widget"},
+        headers=as_user(OWNER),
+    )
+    assert forked.status_code == 201, forked.text
+
+    saved = await _save(client, forked.json())
+    assert saved.status_code == 201, saved.text
+    task = await session.get(Task, saved.json()["task_id"])
+    assert task is not None
+    assert task.forked_from_digest == parent.digest
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert task.version == 1
+
+    # Review (#920): the fork draft cannot follow the saved task (its lineage is
+    # immutable), so a further save points at that task's own Edit instead.
+    edited = await _write(client, forked.json(), "instruction.md", "Again.\n")
+    assert edited.status_code == 200, edited.text
+    again = await _save(client, edited.json())
+    assert again.status_code == 409
+    assert "edit the saved task" in again.json()["detail"]
+    opened = await client.post(f"/tasks/{task.task_id}/drafts", headers=as_user(OWNER))
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["base_task_id"] == str(task.task_id)
 
 
 async def test_the_same_draft_saves_again_as_the_next_version(
@@ -304,6 +398,58 @@ async def test_a_saved_version_keeps_only_the_images_it_still_references(
     assert missing == ["acme/dropped:1"]
 
 
+async def test_a_saved_fork_draft_keeps_its_parents_image_bindings(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Review (#920): a fork draft's save binds the parent's pinned images it still
+    names, as a one-step fork does, so it runs the parent's digests."""
+    from ge_api.db.tables import EnvironmentImage, TaskEnvironmentImage
+    from ge_api.services.sandbox import registry_image_bindings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    assert parent.runtime_image_references
+    pinned = parent.runtime_image_references[0]
+    image = EnvironmentImage(
+        reference=pinned,
+        repository=f"us-docker.pkg.dev/ge/central/{pinned.split(':')[0]}",
+        registry_host="us-docker.pkg.dev",
+        tag="1",
+        resolved_digest="sha256:" + "e" * 64,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        image_origin=ImageOrigin.IMPORTED,
+    )
+    session.add(image)
+    await session.flush()
+    session.add(TaskEnvironmentImage(task_id=parent.task_id, image_id=image.image_id))
+    await session.flush()
+    forked = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        json={"name": "pinned-widget"},
+        headers=as_user(OWNER),
+    )
+    assert forked.status_code == 201, forked.text
+
+    saved = await _save(client, forked.json())
+    assert saved.status_code == 201, saved.text
+
+    mapping, missing, _ = await registry_image_bindings(
+        session, [pinned], task_id=saved.json()["task_id"]
+    )
+    assert pinned in mapping
+    assert missing == []
+
+
 async def test_a_saved_version_resolves_its_declared_domain(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -392,8 +538,32 @@ async def test_a_saved_revision_cannot_then_be_submitted_for_review(
         },
         headers=as_user(OWNER),
     )
+    # #908 review: only a private base saves, and review refuses private work first,
+    # so a draft never reaches the already-minted check; this refusal is what stands.
     assert submitted.status_code == 409, submitted.text
-    assert "already saved as a version" in submitted.text
+    assert "only a public task" in submitted.text
+
+
+async def test_a_new_task_draft_cannot_be_submitted_for_review(client, users) -> None:
+    """#908: a new task saves privately; review-only review is for public tasks."""
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "never-reviewed", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+
+    submitted = await client.post(
+        "/review/submissions",
+        json={
+            "draft_id": created.json()["draft_id"],
+            "expected_revision_id": created.json()["current"]["revision_id"],
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert submitted.status_code == 409, submitted.text
+    assert "only a public task" in submitted.json()["detail"]
 
 
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8" * 2
@@ -457,6 +627,34 @@ async def test_a_save_checks_every_file_its_revision_changed(
     with monkeypatch.context() as patched:
         patched.setattr(authoring, "check_written_files", unchecked)
         written = await _write(client, draft, "tests/notes.txt", TOKEN)
+    assert written.status_code == 200, written.text
+
+    refused = await _save(client, written.json())
+
+    assert refused.status_code == 422, refused.text
+    assert "tests/notes.txt: looks like a credential" in (refused.json()["detail"])
+
+
+async def test_a_new_task_save_checks_every_file_it_holds(
+    client, users, monkeypatch
+) -> None:
+    """Review (#908): a new task has no base, so the save checks all of its files,
+    including one that reached the draft without a checked write."""
+    from ge_api.services import authoring
+
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "leaky", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+
+    async def unchecked(*_args: object) -> None:
+        """A write path that runs no check of its own."""
+
+    with monkeypatch.context() as patched:
+        patched.setattr(authoring, "check_written_files", unchecked)
+        written = await _write(client, created.json(), "tests/notes.txt", TOKEN)
     assert written.status_code == 200, written.text
 
     refused = await _save(client, written.json())

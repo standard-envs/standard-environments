@@ -267,7 +267,7 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2"><RunTokens metrics={run.retainedMetrics} /></td>
                 <td className="px-3 py-2">
-                  <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics)}</span>
+                  <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}</span>
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap gap-2">

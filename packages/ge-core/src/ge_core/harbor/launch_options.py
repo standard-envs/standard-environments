@@ -1,14 +1,15 @@
-"""Launch options read from the pinned Harbor agents' ``CLI_FLAGS`` / ``ENV_VARS``,
-filtered by one user-facing policy, and admitted as ``agents[].kwargs`` (2026-09-14)."""
+"""Launch options read from pinned Harbor agents' ``options_model`` (or legacy
+``CLI_FLAGS``/``ENV_VARS``), filtered by one policy, admitted as agent kwargs."""
 
 from __future__ import annotations
 
 import inspect
 import re
+import types
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Any, Literal, cast
+from typing import Any, Literal, Union, cast, get_args, get_origin
 
 from ge_core.harbor.custom_agents import custom_agent_binding, load_custom_agent_class
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
@@ -48,7 +49,8 @@ class LaunchOption:
     kind: LaunchOptionKind
     choices: tuple[str, ...] = ()
     default: Scalar | None = None
-    source: Literal["cli_flag", "env_var"] = "cli_flag"
+    #: `agent_option`: an `options_model` field the adapter reads itself.
+    source: Literal["cli_flag", "env_var", "agent_option"] = "cli_flag"
     #: Set when the provider row binds the option to a catalog field (`efforts`).
     catalog_field: str | None = None
     #: The row runs a tiered model only with a value (agy's base takes `--effort`).
@@ -111,7 +113,8 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
             "workflow_package",
         }
     ),
-    denied_prefixes=("continue_",),
+    # `dangerously_*` disables an agent safeguard (codex hook trust in 0.24).
+    denied_prefixes=("continue_", "dangerously_"),
 )
 
 
@@ -138,9 +141,47 @@ def _scalar(value: Any) -> Scalar | None:
     return value if isinstance(value, str | int | bool) else None
 
 
+def _option_from_field(name: str, field: Any) -> LaunchOption | None:
+    """A launch option for one scalar options-model field (flag, env or one the
+    adapter reads itself), or ``None`` for a field that is not a scalar."""
+    from harbor.agents.options import cli_annotation, env_annotation
+
+    if cli_annotation(field) is not None:
+        source = "cli_flag"
+    elif env_annotation(field) is not None:
+        source = "env_var"
+    else:
+        source = "agent_option"
+    annotation = field.annotation
+    if get_origin(annotation) in (Union, types.UnionType):
+        members = [a for a in get_args(annotation) if a is not type(None)]
+        annotation = members[0] if len(members) == 1 else None
+    choices: tuple[str, ...] = ()
+    if get_origin(annotation) is Literal:
+        kind, choices = "enum", tuple(str(c) for c in get_args(annotation))
+    elif annotation in (bool, int, str):
+        kind = annotation.__name__
+    else:
+        return None
+    default = None if field.is_required() else _scalar(field.default)
+    return LaunchOption(
+        name=name,
+        kind=cast(LaunchOptionKind, kind),
+        choices=choices,
+        default=default,
+        source=source,  # type: ignore[arg-type]
+    )
+
+
 def declared_launch_options(agent_class: type[Any]) -> tuple[LaunchOption, ...]:
-    """Harbor's ``CLI_FLAGS`` then ``ENV_VARS`` of one agent class, first name wins."""
+    """The agent's ``options_model`` fields bound to a flag or variable, then its
+    legacy ``CLI_FLAGS`` and ``ENV_VARS``; first name wins."""
     options: dict[str, LaunchOption] = {}
+    model = getattr(agent_class, "options_model", None)
+    for name, field in (getattr(model, "model_fields", None) or {}).items():
+        option = _option_from_field(name, field)
+        if option is not None:
+            options[name] = option
     for source, attr in (("cli_flag", "CLI_FLAGS"), ("env_var", "ENV_VARS")):
         for descriptor in getattr(agent_class, attr, None) or ():
             name = getattr(descriptor, "kwarg", None)
@@ -170,7 +211,10 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
     names = {option.name for option in declared}
-    accepted = inspect.signature(agent_class.__init__).parameters
+    accepted = set(inspect.signature(agent_class.__init__).parameters)
+    accepted |= set(
+        getattr(getattr(agent_class, "options_model", None), "model_fields", {})
+    )
     for name in bindings:
         if name not in names and name in accepted:
             # A constructor kwarg Harbor renders as a flag itself (agy's
@@ -200,8 +244,17 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
 def user_facing_launch_options(
     harness: str, policy: LaunchOptionPolicy = LAUNCH_OPTION_POLICY
 ) -> tuple[LaunchOption, ...]:
-    """The options a caller may set: declared by the agent and admitted by policy."""
-    return tuple(o for o in launch_options_for(harness) if policy.admits(o))
+    """The options a caller may set: declared, admitted by policy, and not a kwarg
+    the agent's compaction setting fills (that one stays platform-owned)."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    owned = set(row.compaction.kwargs) if row and row.compaction else set()
+    return tuple(
+        o
+        for o in launch_options_for(harness)
+        if policy.admits(o) and o.name not in owned
+    )
 
 
 def spelled_scalar(value: Any) -> Any:
@@ -239,6 +292,30 @@ def _coerce(
     raise LaunchOptionRefused(f"launch option {option.name} does not accept this value")
 
 
+def _options_model_refuses(harness: str, name: str, value: Scalar) -> bool:
+    """Whether the agent's own `options_model` field rejects this value, so Harbor's
+    bounds (pi `max_turns` >= 1) refuse at admission rather than at preflight."""
+    from typing import Annotated
+
+    from pydantic import TypeAdapter, ValidationError
+
+    model = getattr(_agent_class(harness), "options_model", None)
+    field = (getattr(model, "model_fields", None) or {}).get(name)
+    if field is None:
+        return False
+    # `Annotated` needs at least one annotation; a plain field validates its type alone.
+    annotated = (
+        Annotated[field.annotation, *field.metadata]
+        if field.metadata
+        else field.annotation
+    )
+    try:
+        TypeAdapter(annotated).validate_python(value)
+    except ValidationError:
+        return True
+    return False
+
+
 def admit_launch_options(
     harness: str,
     values: Mapping[str, Any],
@@ -266,6 +343,13 @@ def admit_launch_options(
                     f"launch option {name} is not offered for the picked model"
                 )
         coerced = _coerce(option, value, policy)
+        # A catalog-bound option's values come from the model catalog, not Harbor's.
+        if option.catalog_field is None and _options_model_refuses(
+            harness, name, coerced
+        ):
+            raise LaunchOptionRefused(
+                f"launch option {name} does not accept this value"
+            )
         if (
             option.catalog_field is not None
             and catalog_choices is not None

@@ -1,0 +1,98 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:29:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Private saves section against private_versions.save_private_version and _changed_files and review.mint_task_from_revision at this branch's head; test_a_new_task_draft_saves_as_its_first_private_version and test_only_an_owned_private_task_saves_without_review fail on origin/main and pass, and test_a_fork_draft_saves_as_a_private_fork_of_its_parent passes. The rest of the note was not re-read."
+  details: "#908: the Private saves section says new-task and fork drafts save as version 1 with no review, a fork draft keeps its lineage and stays a fork draft, a new task's files are all scanned, and a shared or collaborative base is edited through a fork."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:29:44Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench paragraph against DraftWorkbench (savesPrivately, reviewed, PUBLIC_VISIBILITIES) in workbench.tsx; the workbench tests for shared, collaborative and someone else's bases and for a fork draft fail on origin/main's workbench and pass. The rest of the note was not re-read."
+  details: "#908: the workbench paragraph says new-task and fork drafts show Save version, a shared, collaborative or someone else's base shows a disabled Fork to edit, and only a public base keeps Submit."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:07Z"
+  kind: reread
+  status: pass
+  method: "Read the draft-approval sentence against review._seal_draft_submission and private_versions.save_private_version; test_approving_a_new_task_draft_locks_its_identity_before_the_draft fails on the previous order (17 < 13) and passes after. The rest of the note was not re-read."
+  details: "#908 review: approving a new-task draft takes the identity lock before the draft row, the order its private save uses."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:08Z"
+  kind: reread
+  status: pass
+  method: "Read the Private saves section against private_versions._new_task_refusal; test_a_new_task_draft_refused_by_its_org_is_told_why fails before the change and passes after. The rest of the note was not re-read."
+  details: "#908 review: a refused new-task save names its cause (taken name, org refusal, or a task.toml that no longer describes the task)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
+  details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
+  details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:39:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed (one sentence on draft-approval lock order). Searched this note for approval, identity lock and lock_task_identity; its approval mentions are Task QA proposal approvals or the runtime image policy copy, none about lock order. The note was not re-read."
+  details: "No change: #908 adds a lock-order sentence to run-submission.md that this note does not restate."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T20:53:26Z"
+  kind: reread
+  status: pass
+  method: "Read the image-binding sentence against private_versions.save_private_version (inherit_image_bindings from fork_parent) and forks.fork_task; test_a_saved_fork_draft_keeps_its_parents_image_bindings fails before the change and passes after. The rest of the note was not re-read."
+  details: "#920 review: a fork draft's save binds its parent's pinned images it still names."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:11:32Z"
+  kind: reread
+  status: pass
+  method: "Read the repeat-save sentence against save_private_version (base_task_id moves only when fork_parent is None) and test_a_fork_draft_saves_as_a_private_fork_of_its_parent, which asserts the second save's 409. The rest of the note was not re-read."
+  details: "#920 review: a fork draft's next save answers 409; the next version is edited from the saved task's draft."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:11:32Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench sentence against ownDraft in workbench.tsx; the workbench test for someone else's draft fails before the change and passes after. The rest of the note was not re-read."
+  details: "#920 review: Save version is disabled on another user's draft."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:26:31Z"
+  kind: reread
+  status: pass
+  method: "Read the credential-check sentence against private_versions._changed_files (base None inherits nothing, so every entry is checked); test_a_new_task_save_checks_every_file_it_holds covers it. The rest of the note was not re-read."
+  details: "#920 review: the note says a new task inherits nothing, so all its files are checked."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:33:35Z"
+  kind: reread
+  status: pass
+  method: "Read the task-page sentence against offersSubmit in tasks/[id]/workbench.tsx; the 'offers no Submit on' cases in workbench-run-setup.test.tsx fail before the change and pass after. The rest of the note was not re-read."
+  details: "#920 review: the task page offers Submit only on a public task's version."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:34:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because tasks/[id]/workbench.tsx changed (Submit now shown only on a public task's version). Searched this note for submit, Submit and review; its hits are run outcome classification or skill2env's upstream submit.py, none about the task page's Submit button. The note was not re-read."
+  details: "No change: #920's task-page Submit gate is described in ui-lab-consoles.md, not here."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/908-no-review-private"
+  at: "2026-10-13T21:34:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because tasks/[id]/workbench.tsx changed (Submit now shown only on a public task's version). Searched this note for submit, Submit and review; its hits are run outcome classification or skill2env's upstream submit.py, none about the task page's Submit button. The note was not re-read."
+  details: "No change: #920's task-page Submit gate is described in ui-lab-consoles.md, not here."

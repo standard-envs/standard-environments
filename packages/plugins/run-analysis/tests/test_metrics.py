@@ -450,3 +450,41 @@ def test_known_bug_description_is_retained_for_display():
             "description": "The /health check is hard-coded.",
         }
     ]
+
+
+def test_rewardkit_0_2_group_components_keep_their_dimension():
+    """RewardKit 0.2 nests a dimension's criteria files under components[].detail."""
+    # Shape written by rewardkit.run 0.2.1 for two files in `quality/`.
+    found = ra_metrics.criterion_scores(
+        {
+            "quality": {
+                "kind": "group",
+                "score": 0.75,
+                "aggregation": "weighted-mean",
+                "components": [
+                    {
+                        "name": "content",
+                        "weight": 1.0,
+                        "detail": {
+                            "score": 1.0,
+                            "kind": "programmatic",
+                            "criteria": [{"name": "file_contains:a.txt", "value": 1.0}],
+                        },
+                    },
+                    {
+                        "name": "files",
+                        "weight": 1.0,
+                        "detail": {
+                            "score": 0.5,
+                            "kind": "programmatic",
+                            "criteria": [{"name": "file_exists:missing.txt", "value": 0.0}],
+                        },
+                    },
+                ],
+            }
+        }
+    )
+    assert [(row["dimension"], row["criterion_id"], row["score"]) for row in found] == [
+        ("quality", "file_contains:a.txt", 1.0),
+        ("quality", "file_exists:missing.txt", 0.0),
+    ]

@@ -144,6 +144,10 @@ JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
 
 JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(JOB_ENV_SELECTOR_VALUES)
 
+#: Judges the pinned RewardKit registers that GE does not offer: `fx` (RewardKit 0.2)
+#: needs Vercel AI Gateway credentials GE does not hold. The verifier build checks it.
+UNOFFERED_REWARDKIT_JUDGES: frozenset[str] = frozenset({"fx"})
+
 
 def effort_selector(judge: str | None) -> str | None:
     """The selector carrying *judge*'s reasoning effort, or None if it takes none."""

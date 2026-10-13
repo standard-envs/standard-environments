@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-tab"
+  at: "2026-10-13T22:01:59Z"
+  kind: reread
+  status: pass
+  method: "Read the private Task QA navigation passages against benchmark tabs, URL selection and the shared workspace inline mode; unrelated sections not reverified."
+  details: "Private benchmarks use an inline Task QA tab after Prompts; My Tasks keeps the floating panel."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-qa-tab"
+  at: "2026-10-13T22:01:59Z"
+  kind: reread
+  status: pass
+  method: "Read the private Task QA navigation passages against benchmark tabs, URL selection and the shared workspace inline mode; unrelated sections not reverified."
+  details: "Private benchmarks use an inline Task QA tab after Prompts; My Tasks keeps the floating panel."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-tab"
+  at: "2026-10-13T22:02:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA section against private benchmark tab routing and mounted inline workspace; other sections not reverified."
+  details: "Task QA is an inline tab with a direct URL and conversation retention across tab switches."

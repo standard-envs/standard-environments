@@ -501,9 +501,14 @@ def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | Non
     """Label a trial only when every detail proves an unjudged zero."""
     if not reward_details:
         return None
+    from ge_core.harbor.reward_details import InvalidRewardDetails, detail_leaves
+
     found = False
     for detail in reward_details.values():
-        items = detail if isinstance(detail, list) else [detail]
+        try:
+            items = detail_leaves(detail)
+        except InvalidRewardDetails:
+            return None
         if not items:
             return None
         for item in items:

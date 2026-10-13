@@ -12,6 +12,7 @@ from ge_core.harbor.launch_options import (
     LaunchOption,
     LaunchOptionPolicy,
     LaunchOptionRefused,
+    _options_model_refuses,
     admit_launch_options,
     declared_launch_options,
     launch_options_for,
@@ -108,7 +109,9 @@ def test_a_later_continuation_option_stays_hidden() -> None:
 def test_claude_code_options_come_straight_from_harbor() -> None:
     options = {o.name: o for o in user_facing_launch_options("claude-code")}
 
-    assert "ultracode" in options["reasoning_effort"].choices
+    # Upstream #3073 dropped "ultracode": Claude Code never accepted it.
+    assert "max" in options["reasoning_effort"].choices
+    assert "ultracode" not in options["reasoning_effort"].choices
     assert options["reasoning_effort"].catalog_field is None
     assert options["max_turns"].kind == "int"
     assert "allowed_tools" not in options  # denied by name
@@ -130,8 +133,8 @@ def test_admission_coerces_kinds_and_refuses_everything_else() -> None:
         "reasoning_effort": "xhigh"
     }
     assert admit_launch_options(
-        "claude-code", {"max_turns": "12", "reasoning_effort": "ultracode"}
-    ) == {"max_turns": 12, "reasoning_effort": "ultracode"}
+        "claude-code", {"max_turns": "12", "reasoning_effort": "max"}
+    ) == {"max_turns": 12, "reasoning_effort": "max"}
     assert admit_launch_options("aider", {"stream": "false"}) == {"stream": False}
     with pytest.raises(
         LaunchOptionRefused, match="does not accept launch option test_cmd"
@@ -240,3 +243,42 @@ def test_gateway_effort_is_admitted_against_provider_and_harness() -> None:
                 catalog_choices={"efforts": efforts},
                 gateway_provider=provider,
             )
+
+
+def test_a_dangerously_named_option_is_never_user_facing() -> None:
+    """codex's `dangerously_bypass_hook_trust`, new in 0.24, stays hidden."""
+    names = {option.name for option in user_facing_launch_options("codex")}
+
+    assert "dangerously_bypass_hook_trust" not in names
+
+
+def test_a_plain_options_model_field_is_user_facing() -> None:
+    """Harbor 0.24 fields an adapter reads itself (pi `max_turns`) are offered too."""
+    options = {o.name: o for o in user_facing_launch_options("pi")}
+
+    assert options["max_turns"].kind == "int"
+    assert options["max_turns"].source == "agent_option"
+
+
+def test_a_kwarg_the_compaction_row_fills_stays_platform_owned() -> None:
+    """terminus-2's summarization threshold is set by its compaction row, not users."""
+    names = {o.name for o in user_facing_launch_options("terminus-2")}
+
+    assert "max_turns" in names
+    assert "proactive_summarization_threshold" not in names
+
+
+def test_harbor_field_bounds_refuse_at_admission() -> None:
+    """pi's `max_turns` is `Field(ge=1)` in Harbor: 0 is refused here, not at
+    Harbor's preflight."""
+    assert admit_launch_options("pi", {"max_turns": 5}) == {"max_turns": 5}
+    with pytest.raises(LaunchOptionRefused):
+        admit_launch_options("pi", {"max_turns": 0})
+
+
+def test_a_field_without_bounds_is_admitted_not_crashed() -> None:
+    """A plain options_model field carries no metadata; admission validates its
+    type and refuses a wrong one instead of raising TypeError."""
+    assert admit_launch_options("terminus-2", {"max_turns": 7}) == {"max_turns": 7}
+    assert not _options_model_refuses("terminus-2", "max_turns", 7)
+    assert _options_model_refuses("terminus-2", "max_turns", "lots")

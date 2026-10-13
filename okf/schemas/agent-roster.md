@@ -56,11 +56,11 @@ covers:
 
 ## Contract Overview
 
-`GET /agents` resolves every native Harbor 0.22 harness and twelve maintained
+`GET /agents` resolves every native harness of the pinned Harbor (45 at 0.24) and twelve maintained
 direct policies against the caller's credential metadata and the retained
 harness registry. It returns availability, an actionable refusal reason, a
 model catalog, and source-backed routing facts. The default page size is 100,
-which includes all 53 current roster rows; explicit `limit` and `offset` remain
+which includes all 57 current roster rows; explicit `limit` and `offset` remain
 bounded pagination controls.
 
 Direct policies use the OpenRouter API-key credential path. Their binding,
@@ -229,12 +229,13 @@ default, the roster no longer hides the native path. Each item carries:
   from the picked choice's catalog rather than the empty agent-level one.
 
 - `launch_options` (2026-09-14, launch-options layer 2): the pinned Harbor
-  agent's user-facing tunables, read from its own `CLI_FLAGS` / `ENV_VARS`
-  declarations and filtered by `LAUNCH_OPTION_POLICY`, each as `{name, kind
-  (str|int|bool|enum), choices, default, source, catalog_field, gateway_providers}`. A row with
+  agent's user-facing tunables, read from its `options_model` fields (since Harbor
+  0.24) and `CLI_FLAGS` / `ENV_VARS` declarations and filtered by
+  `LAUNCH_OPTION_POLICY`, each as `{name, kind (str|int|bool|enum), choices, default,
+  source (cli_flag|env_var|agent_option), catalog_field, gateway_providers}`. A row with
   `catalog_field: "efforts"` takes its choices from the picked catalog model's
   `efforts` (codex `reasoning_effort`); every other row carries Harbor's
-  declared choices (claude-code `reasoning_effort` incl. `ultracode`,
+  declared choices (claude-code `reasoning_effort` up to `max`; Harbor 0.24 dropped `ultracode`,
   `max_turns`). `gateway_providers` lists providers accepting the option on a
   gateway route: OpenRouter reasoning effort is intersected with catalog efforts.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)

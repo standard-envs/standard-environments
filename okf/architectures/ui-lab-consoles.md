@@ -260,11 +260,22 @@ version that passed the schema check builds its images on demand with no trust s
 (run-submission.md), which the task tables render. On the task workbench the owner's current private version (the
 workspace's `can_edit`) shows Edit in place of Submit, which opens its successor draft; that draft's
 run controls show "Save version" in place of Submit, with no gate or authored-run
-precondition, and save the task's next private version. Until the base task has
+precondition, and save the task's next private version. A new-task draft and a fork
+draft (no base task) show "Save version" too, and their save mints version 1, private
+and the author's (#908); on another user's draft, which an admin may open, Save version is
+disabled, since only the author saves. A draft whose base is shared, collaborative or someone else's
+shows "Fork to edit": such a task is edited through a fork, which is the
+editor's own private copy. Only a draft of a public task (`rfq_submitted`, `benchmark`,
+`listed`) keeps Submit, since review is the way to public. Until the base task has
 loaded the slot shows a disabled "Checking…", so Submit never flashes on private
 work. The saved version is `draft`, and no version of the owner's private task
 offers Submit, superseded ones included, since private work is saved, not
-reviewed; only the current one offers Edit.
+reviewed; only the current one offers Edit. The task page offers Submit only on a
+public task's version (`REVIEWED_VISIBILITIES`); a shared, collaborative or someone
+else's private task shows "Fork to edit" instead (#908). That button, also on a draft
+whose base is such a task, forks it with the one-step `POST /forks` the benchmark
+table's Fork uses, opens a draft on the private copy and goes there; edits not yet
+saved in the old draft stay behind.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 
@@ -347,9 +358,9 @@ remains a benchmark tab.
 
 ## Private Task QA
 
-Admins can open the resizable Task QA panel in My Tasks and private benchmarks.
-Opening the panel loads benchmark member choices even from Runs or Prompts;
-those tabs keep member fetching disabled until the panel opens.
+Admins open Task QA from a tab after Prompts on private benchmarks. The inline
+workspace stays mounted when switching tabs, and opening it loads member choices.
+My Tasks keeps the floating, resizable panel.
 Task evidence, terminal runs, saved analyses and editable prompts require explicit
 selection; closing the panel leaves an active turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages

@@ -440,7 +440,14 @@ silently picks different tasks when resumed.
 API services check access, credentials, harness/model eligibility, sandbox
 configuration, and lane readiness before accepting work. Draft approval copies
 the bundle's parsed `runtime_image_policy` into the accepted immutable Task,
-alongside its other runtime requirements. An on-demand source task can have an
+alongside its other runtime requirements. Approving a new-task draft takes the
+task-identity lock before the draft row, as that draft's private save does (#908), so
+the two never deadlock. `POST /review/submissions` refuses (409) a `review_only`
+submission unless the task, or a draft's base, is `rfq_submitted`, `benchmark` or
+`listed` (`NOT_USER_SETTABLE`): private, shared and collaborative work saves without
+review, and a new-task or fork draft has no base to review. `rfq` and `catalog`
+submissions are not refused by this, since they are how private work leaves private
+(#908). An on-demand source task can have an
 empty image-reference list while retaining its `on_demand` policy. Each persisted submission
 is driven by its own Temporal `JobWorkflow` in the worker. A queued or provider-scheduled
 job is not evidence that an agent has started or a model has answered.
@@ -1582,6 +1589,8 @@ validate numeric bounds before casting and retain other known metrics on overflo
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, both task inspectors and group views preserve estimate and partial labels.
+Completed graded-run tables show estimated costs as amount plus “estimated”;
+trajectory coverage and pricing basis remain in the cost tooltip.
 Rendering never turns missing cost into zero. Groups without a completed Job summary
 aggregate retained Trial evidence in one batch, preserve unknown sibling inventory
 and deduplicate source-agent receipts. Individual and summed token counts must fit

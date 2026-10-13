@@ -78,7 +78,7 @@ async def save_private_version(
     *,
     expected_revision_id: UUID,
 ) -> Task:
-    """Mints the draft's revision as the next private version.
+    """Mints the draft's revision as the next private version, or a new draft's first.
     The owner's benchmarks holding the old version move to it."""
     owned = sa.select(TaskDraft).where(
         TaskDraft.draft_id == draft_id,
@@ -88,32 +88,48 @@ async def save_private_version(
     if draft is None:
         raise AuthoringNotFound(f"no draft {draft_id}")
     base_task_id = draft.base_task_id
-    if base_task_id is None:
-        raise AuthoringConflict("a new task is published through review")
+    forked_from_digest = draft.forked_from_digest if base_task_id is None else None
     # Scanned before the locks, since a revision and a task version never change; the
     # locked rechecks below refuse unless these are still the ones this save mints.
-    unlocked_base = await session.get(Task, base_task_id)
+    unlocked_source = (
+        await session.get(Task, base_task_id)
+        if base_task_id is not None
+        else await session.scalar(
+            sa.select(Task).where(Task.digest == forked_from_digest)
+        )
+        if forked_from_digest is not None
+        else None
+    )
     scanned = await session.get(DraftRevision, expected_revision_id)
-    if (
-        unlocked_base is not None
-        and scanned is not None
-        and scanned.draft_id == draft_id
-    ):
+    if scanned is not None and scanned.draft_id == draft_id:
         try:
             await check_written_files(
-                storage, await _changed_files(storage, unlocked_base, scanned)
+                storage, await _changed_files(storage, unlocked_source, scanned)
             )
         except UploadRefused as exc:
             raise AuthoringValidationError(str(exc)) from exc
+    base: Task | None = None
+    fork_parent: Task | None = None
+    if forked_from_digest is not None:
+        # A fork draft locks its parent, then the identity, as resume and approval do.
+        fork_parent = await session.scalar(
+            sa.select(Task)
+            .where(Task.digest == forked_from_digest)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if fork_parent is None:
+            raise AuthoringConflict("the task this draft forks is gone")
     # Lock order (approval follows it): identity, task, draft, benchmarks by id. The
     # task lock is NO KEY UPDATE, so a launch's job-row key check never waits on it.
     await lock_task_identity(session, draft.org, draft.name)
-    base = await session.scalar(
-        sa.select(Task)
-        .where(Task.task_id == base_task_id)
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    )
+    if base_task_id is not None:
+        base = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == base_task_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
     draft = await session.scalar(
         owned.with_for_update().execution_options(populate_existing=True)
     )
@@ -130,12 +146,14 @@ async def save_private_version(
         )
     # A revision under review belongs to that review; its approval mints it.
     await _require_editable_revision(session, draft.current_revision_id)
-    if (
+    if base_task_id is not None and (
         base is None
         or base.contributor_id != principal.user_id
         or base.visibility is not TaskVisibility.PRIVATE
     ):
-        raise AuthoringConflict("only your own private task saves without review")
+        raise AuthoringConflict(
+            "only your own private task saves here; fork a shared task to edit it"
+        )
     revision = await session.get(DraftRevision, draft.current_revision_id)
     if revision is None:
         raise AuthoringNotFound(f"no current revision for draft {draft_id}")
@@ -158,30 +176,46 @@ async def save_private_version(
             draft,
             revision,
             base_task=base,
-            fork_parent=None,
+            fork_parent=fork_parent,
             # Edited bytes are unreviewed, so source builds stay closed.
             state=ReviewState.DRAFT,
             refused_from=ReviewState.DRAFT,
         )
     except IllegalTransition as exc:
-        raise AuthoringConflict("the draft no longer matches its task") from exc
+        raise AuthoringConflict(
+            "the draft no longer matches its task"
+            if base is not None
+            else exc.reason
+            or f"task.toml must describe {draft.org}/{draft.name} as a valid task"
+        ) from exc
     await _write_gate(session, task, metadata)
-    await _follow(session, principal, base, task)
-    # The draft follows its newest version, so a further save mints the one after.
-    draft.base_task_id = task.task_id
+    if base is not None:
+        await _follow(session, principal, base, task)
+    elif fork_parent is not None:
+        # As a one-step fork does: the fork runs the parent's pinned images it names.
+        await inherit_image_bindings(
+            session,
+            fork_parent.task_id,
+            task.task_id,
+            references=task.runtime_image_references or [],
+        )
+    # The draft follows its newest version, so a further save mints the one after. A
+    # fork draft's lineage is immutable, so its next edit starts from the saved task.
+    if fork_parent is None:
+        draft.base_task_id = task.task_id
     await session.flush()
     return task
 
 
 async def _changed_files(
-    storage: ObjectStorage, base: Task, revision: DraftRevision
+    storage: ObjectStorage, base: Task | None, revision: DraftRevision
 ) -> list[LayerEntry]:
     """The revision's files whose bytes *base* does not hold at that path: what the
     author introduced, since an inherited file passed its own upload's check."""
     entries = await _manifest_entries(storage, revision)
     inherited = (
         {}
-        if base.archive_digest is None
+        if base is None or base.archive_digest is None
         else {
             entry.path: entry.digest
             for entry in await manifest_entries_at(storage, base.archive_digest)

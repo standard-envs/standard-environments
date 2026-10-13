@@ -105,6 +105,15 @@ QUALITY_CRITERIA = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _review_opened_before_908(monkeypatch) -> None:
+    """These flows approve new, fork and private-successor drafts, which review no
+    longer opens (#908); one opened before then is approved exactly like this."""
+    monkeypatch.setattr(
+        "ge_api.services.review.refuse_private_review", lambda _visibility: None
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _DraftGateContract:
     result_type: type[Any]

@@ -948,3 +948,11 @@ describe("draft deletion", () => {
     await expect(authoringApi.deleteDraft(DRAFT_ID, "token-1")).rejects.toThrow();
   });
 });
+
+describe("REVIEWED_VISIBILITIES", () => {
+  it("is keyed by TaskVisibility, so an unknown visibility is a type error", () => {
+    // @ts-expect-error "publik" is not a TaskVisibility.
+    expect(authoringApi.REVIEWED_VISIBILITIES.has("publik")).toBe(false);
+    expect(authoringApi.REVIEWED_VISIBILITIES.has("benchmark")).toBe(true);
+  });
+});

@@ -21,6 +21,7 @@ from ge_core.harbor.custom_agents import (
     custom_agent_source_sha256,
     load_custom_agent_class,
 )
+from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -49,10 +50,6 @@ __all__ = [
     "rederive_harness_provider_support",
 ]
 
-
-#: The Harbor release this table was measured against; row facts are re-derived
-#: from the installed source and its digest is runtime provenance.
-HARBOR_PINNED_VERSION = "0.22.0"
 
 #: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
 #: only shape our immutable model routes mint.
@@ -1154,7 +1151,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 "if provider in self._PROVIDERS and rest:",
-                "self._deep_merge(config, self._grok_config)",
+                "self._deep_merge(config, self.options.grok_config or {})",
                 '"env_key": "OPENAI_API_KEY",',
             ),
             gateway_channel=_openai_channel(
@@ -1330,7 +1327,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
             gateway_evidence=(
                 "val = self._get_env(key)",
-                "base_url = self._base_url or access.configured_base_url "
+                "self.options.base_url or access.configured_base_url "
                 'or pcfg["base_url"]',
                 '"type": "openai_legacy"',
             ),
@@ -1573,7 +1570,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'prov["baseUrl"] = base',
                 'f"--model {shlex.quote(self.model_name)} "',
-                'CliFlag("thinking", cli="--thinking", type="str", default="high")',
+                'thinking: Annotated[str | None, Cli("--thinking")]',
             ),
             # OpenClaw defaults --thinking high, which it refuses for a model
             # it does not know; the gateway route runs with thinking off.
@@ -1790,6 +1787,84 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_blocker=(
                 "eve hands HARBOR_MODEL to a task-supplied Eve project, which "
                 "chooses its own provider and endpoint."
+            ),
+        ),
+        _row(
+            "code-puppy",
+            "harbor.agents.installed.code_puppy",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset({"anthropic", "openai", "openai-responses", "google"}),
+            (
+                "New in 0.24. Providers in _NATIVE_PROVIDERS use Code Puppy's own "
+                "model types; any other provider needs a custom endpoint base URL, "
+                "so only the mapped providers are offered."
+            ),
+            gate_symbol="_NATIVE_PROVIDERS",
+            evidence=("_NATIVE_PROVIDERS: dict[str, tuple[str, str]] = {",),
+            key_symbol="_build_model_definition",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_class=HarnessRoutingClass.SHARED_ROUTING,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+            gateway_evidence=(
+                "endpoint = self.options.base_url or connection.configured_base_url",
+            ),
+            gateway_blocker=(
+                "code-puppy reaches a custom endpoint through its own base_url "
+                "option; no retained smoke run proves the platform gateway yet."
+            ),
+        ),
+        _row(
+            "fx-dev",
+            "harbor.agents.installed.fx",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"vercel_ai_gateway"}),
+            (
+                "New in 0.24: fx from the dev channel. FxDev subclasses Fx and "
+                "inherits its MODEL_CONNECTION, so the row reads fx's source."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_class=HarnessRoutingClass.SHARED_ROUTING,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+            gateway_evidence=('prefix = "vercel_ai_gateway/"',),
+            gateway_blocker=(
+                "fx-dev pins provider vercel_ai_gateway, whose pinned Harbor "
+                "access declares no base-URL variable."
+            ),
+        ),
+        _row(
+            "muse-code",
+            "harbor.agents.installed.muse_code",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"meta"}),
+            (
+                "New in 0.24. MODEL_CONNECTION pins provider meta, so the "
+                "model-name prefix never selects one."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_class=HarnessRoutingClass.SHARED_ROUTING,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+            gateway_evidence=('base_url_envs=("MUSE_CODE_BASE_URL",)',),
+            gateway_blocker=(
+                "muse-code speaks Meta's API through MUSE_CODE_BASE_URL; no "
+                "retained smoke run proves the platform gateway yet."
+            ),
+        ),
+        _row(
+            "strands",
+            "harbor.agents.installed.strands",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            _UNDETERMINED_NOTE,
+            gateway_evidence=(
+                "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
+            ),
+            gateway_blocker=(
+                "strands runs a task-supplied Strands factory, which chooses its "
+                "own model provider and endpoint."
             ),
         ),
         _row(

@@ -5,7 +5,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import * as forkApi from "@/data/custom-benchmarks-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
@@ -173,6 +175,13 @@ function privateForkServer(
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
+}
+
+/** The base task of a draft that edits a public task, which keeps Submit. */
+function publicBase(url: string): Response | null {
+  return url === apiUrl(`/tasks/${BASE_TASK_ID}`)
+    ? taskResponse(BASE_TASK_ID, { visibility: "benchmark" })
+    : null;
 }
 
 afterEach(() => {
@@ -419,14 +428,96 @@ describe("DraftWorkbench saving a private fork", () => {
 
   it.each([
     ["a shared base", { visibility: "shared" }],
+    ["a collaborative base", { visibility: "collaborative" }],
     ["someone else's base", { contributor_id: "dev-reviewer" }],
-  ])("keeps Submit for %s", async (_label, base) => {
+  ])("offers no Submit for %s, only a fork", async (_label, base) => {
     privateForkServer(base);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByRole("button", { name: "Fork to edit" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
+  });
+
+  it("retries only the draft open after a fork succeeded, never forking twice", async () => {
+    privateForkServer({ visibility: "shared" });
+    const fork = vi.spyOn(forkApi, "forkTasks").mockResolvedValue({
+      forks: [{ id: SAVED_TASK_ID } as forkApi.ForkResult["forks"][number]],
+      benchmark: null,
+    });
+    const open = vi
+      .spyOn(authoringApi, "openTaskDraft")
+      .mockRejectedValueOnce(new Error("draft unavailable"))
+      .mockResolvedValue(DRAFT_ID);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "Fork to edit" }));
+    expect(
+      await screen.findByText(/Forked, but its draft did not open: draft unavailable/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+
+    await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/drafts/${DRAFT_ID}`));
+    expect(fork).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("forks a shared base into a private copy and opens a draft on it", async () => {
+    privateForkServer({ visibility: "shared" });
+    const fork = vi.spyOn(forkApi, "forkTasks").mockResolvedValue({
+      forks: [{ id: SAVED_TASK_ID } as forkApi.ForkResult["forks"][number]],
+      benchmark: null,
+    });
+    const open = vi.spyOn(authoringApi, "openTaskDraft").mockResolvedValue(DRAFT_ID);
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+    fireEvent.click(await screen.findByRole("button", { name: "Fork to edit" }));
+
+    await waitFor(() => expect(pushRoute).toHaveBeenCalledWith(`/tasks/drafts/${DRAFT_ID}`));
+    expect(fork).toHaveBeenCalledWith([BASE_TASK_ID], { kind: "none" });
+    expect(open).toHaveBeenCalledWith(SAVED_TASK_ID);
+  });
+
+  it.each(["rfq_submitted", "benchmark", "listed"])(
+    "keeps Submit for an edit of a %s task",
+    async (visibility) => {
+    privateForkServer({ visibility });
 
     render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
     expect(await screen.findByRole("button", { name: "Submit" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("disables Save version on someone else's draft, which only its author saves", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const body = await workspaceResponse().json();
+        body.draft.contributor_id = "dev-reviewer";
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const save = await screen.findByRole("button", { name: "Save version" });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAttribute("title", "Only this draft's author can save it");
+  });
+
+  it("saves a fork draft, which has no base task, without review", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByRole("button", { name: "Save version" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
   });
 });
 
@@ -492,7 +583,10 @@ describe("DraftWorkbench", () => {
   );
 
   it("treats a cloned draft as authored and blocks submission until its exact revision runs", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => publicBase(url) ?? workspaceResponse(undefined, undefined, undefined, false)),
+    );
 
     render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
 
@@ -500,7 +594,7 @@ describe("DraftWorkbench", () => {
       await screen.findByText("authored revision: not run"),
     ).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Harness" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Submit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Submit" })).toHaveAttribute(
       "title",
       "Run this exact authored revision before submitting",
@@ -510,12 +604,13 @@ describe("DraftWorkbench", () => {
   it("keeps submission blocked after an authored run until the validity gate passes", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
+      vi.fn(async (url: string) =>
+        publicBase(url) ??
         workspaceResponse(
           "Edit this exact fork instruction.",
           undefined,
           undefined,
-          undefined,
+          false,
           undefined,
           undefined,
           "completed",
@@ -528,7 +623,7 @@ describe("DraftWorkbench", () => {
     expect(
       await screen.findByText("authored revision: run completed"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Submit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Submit" })).toHaveAttribute(
       "title",
       "Validity gate must pass first",
@@ -623,13 +718,15 @@ describe("DraftWorkbench", () => {
       .mockResolvedValue(completedJob);
     let workspaceReads = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const base = publicBase(String(input));
+      if (base) return base;
       if (String(input).endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
         workspaceReads += 1;
         return workspaceResponse(
           undefined,
           undefined,
           undefined,
-          undefined,
+          false,
           undefined,
           undefined,
           workspaceReads > 2 ? "completed" : "running",
@@ -661,7 +758,7 @@ describe("DraftWorkbench", () => {
 
     expect(await screen.findByText("authored revision: run completed"))
       .toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Submit" })).toBeEnabled();
   });
 
   it("refetches a successful submission and disables repeat submission", async () => {
@@ -690,13 +787,15 @@ describe("DraftWorkbench", () => {
           headers: { "content-type": "application/json" },
         });
       }
+      const base = publicBase(url);
+      if (base) return base;
       if (url.endsWith(`/drafts/${DRAFT_ID}/workspace`)) {
         workspaceReads += 1;
         return workspaceResponse(
           undefined,
           undefined,
           undefined,
-          undefined,
+          false,
           undefined,
           undefined,
           "completed",

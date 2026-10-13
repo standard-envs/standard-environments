@@ -72,7 +72,7 @@ Harbor requires the directory even when `[environment].docker_image` selects a p
 Holds `solve.sh`, which onboarding runs to prove the task is solvable and that the verifier scores it.
 
 ### 5. `tests/`
-Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.2` from 2026-10-12, which pins LiteLLM) and copies `tests/` to `/tests`.
+Holds the verifier. `test.sh` runs `ge-rewardkit /tests`, which runs `criteria.py` and writes the reward files. `tests/Dockerfile` builds the separate verifier container from the pinned verifier image (the scaffold writes `DEFAULT_VERIFIER_IMAGE`, `ge-verifier:0.4.3` from 2026-10-13, which carries RewardKit 0.2.1 and pins LiteLLM) and copies `tests/` to `/tests`.
 
 ## Artifact Boundary Hand-off
 
@@ -113,6 +113,35 @@ compatibility is still checked where it is measurable: the scaffold tests valida
 the generated TOML against the installed Harbor's `TaskConfig`, and they run in the
 pre-push gate of every pin bump. The pin moved from `104d81c8` to `92832cdd`, which
 changes only the codex and antigravity-cli agents; task models are unchanged.
+
+## RewardKit 0.2 and separate verifiers at Harbor 0.24 (2026-10-13)
+
+The 0.24 pin changes three things task authors rely on. The principal approved each
+before the pin moved.
+
+- **Each criteria Python file is its own scoring component.** RewardKit 0.2 groups
+  criteria by file. The directory-wide `weight`, `[scoring]` and `$checks` keys in
+  `reward.toml` are removed. GE's scaffold writes one `criteria.py`, so its tasks score
+  as before. The authoring editor reads 0.2's `[[reward]]` and per-file
+  `[scoring.<file>]` tables and refuses the removed directory-wide `[scoring]` table.
+- **Judge TOMLs are validated at discovery.** An unknown key or value fails the task
+  before the agent runs, instead of being ignored.
+- **A separate verifier's own image wins.** A `docker_image` under
+  `[verifier.environment]`, or a `Dockerfile` / `docker-compose.yaml` in `tests/`, now
+  takes precedence over the inherited agent image; such a verifier must carry its tests.
+  Without either, Harbor reuses the agent environment's definition and uploads
+  `tests/`.
+
+A scan of beast's 224,993 corpus tasks found no `reward.toml` using the removed keys,
+and no real judge TOML refused by RewardKit 0.2's loader. The 16 refusals were broken
+TOML fixtures inside shipped source trees (swe-gen-rust toml-rs, devopsgym tidb,
+frontier-swe-v2 flash-fs), which no task grades with. In a 3,000-task sample, 96% build
+the verifier from `tests/Dockerfile` (unchanged). dacode and frontier-swe-v2 name their
+own grader image and bring their tests, and about 0.3% (metrollm, ainsteinbench) have no
+verifier definition and now reuse the agent image.
+
+The scaffold stamps `harbor_version` from `HARBOR_PINNED_VERSION` in
+`ge_core/harbor/pin.py`.
 
 ## A new task is stored from memory (2026-10-01)
 

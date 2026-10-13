@@ -355,13 +355,26 @@ describe("editing a private fork", () => {
   });
 
   it.each([
+    ["an rfq_submitted task", { visibility: "rfq_submitted" as const }],
     ["a benchmark task", { visibility: "benchmark" as const }],
-    ["someone else's private task", { contributorId: "dev-reviewer" }],
+    ["a listed task", { visibility: "listed" as const }],
   ])("offers Submit and no Edit on %s", async (_label, overrides) => {
     renderTask(forkTask(overrides));
 
     expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+  });
+
+  // #908: review is the way to public, so only a public task's version is submitted.
+  it.each([
+    ["a shared task", { visibility: "shared" as const, contributorId: "dev-reviewer" }],
+    ["a collaborative task", { visibility: "collaborative" as const, contributorId: "dev-reviewer" }],
+    ["someone else's private task", { contributorId: "dev-reviewer" }],
+  ])("offers no Submit on %s, only a fork", async (_label, overrides) => {
+    renderTask(forkTask(overrides));
+
+    expect(await screen.findByRole("button", { name: "Fork to edit" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
   });
 });
 

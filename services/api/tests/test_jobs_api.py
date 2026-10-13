@@ -5759,8 +5759,8 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
         kwargs(None, "nop", model_effort="high")
     # Declared kinds coerce JSON strings; policy-denied names never admit.
     assert kwargs(
-        claude, "claude-code", {"max_turns": "12", "reasoning_effort": "ultracode"}
-    ) == {"max_turns": 12, "reasoning_effort": "ultracode"}
+        claude, "claude-code", {"max_turns": "12", "reasoning_effort": "max"}
+    ) == {"max_turns": 12, "reasoning_effort": "max"}
     assert kwargs(None, "aider", {"cache_prompts": "true"}) == {"cache_prompts": True}
     with pytest.raises(JobSubmissionRefused, match="launch option max_budget_usd"):
         kwargs(claude, "claude-code", {"max_budget_usd": 3})
