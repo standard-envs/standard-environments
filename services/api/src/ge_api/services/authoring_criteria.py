@@ -424,11 +424,13 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
 
 
 def _validate_reward_toml(source: str) -> None:
-    """Refuse a reward.toml the pinned RewardKit would refuse at discovery: removed
-    directory-wide keys (`weight`, `$checks`, `[scoring]`) or any unknown key."""
+    """Refuse a reward.toml RewardKit would refuse at discovery (removed `weight`,
+    `$checks`, `[scoring]` or unknown keys); one holding a judge is a judge TOML."""
     from rewardkit.models import RewardTomlConfig
 
-    RewardTomlConfig.model_validate(tomllib.loads(source))
+    raw = tomllib.loads(source)
+    if "judge" not in raw and "criterion" not in raw:
+        RewardTomlConfig.model_validate(raw)
 
 
 def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:

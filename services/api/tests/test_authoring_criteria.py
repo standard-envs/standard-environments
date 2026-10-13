@@ -1111,6 +1111,20 @@ def test_a_judge_toml_kebab_case_aggregation_is_read() -> None:
     assert [item.config["aggregation"] for item in projection.criteria] == ["all_pass"]
 
 
+def test_a_reward_toml_holding_a_judge_is_read_as_a_judge() -> None:
+    """RewardKit validates a TOML with `[judge]` or `[[criterion]]` as a judge first,
+    whatever its name, so a judge saved as reward.toml is not refused as a reward."""
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    rubric = (
+        '[judge]\ntimeout = 600\n\n[[criterion]]\nname = "g01"\n'
+        'description = "Finds the bug"\ntype = "binary"\n'
+    )
+    projection = project_criteria_sources([("tests/quality/reward.toml", rubric)])
+
+    assert [item.id for item in projection.criteria] == ["g01"]
+
+
 def test_a_nested_reward_toml_is_validated_too() -> None:
     """RewardKit reads every folder's reward.toml, so a removed key in a nested one
     is refused even when the root reward.toml is valid."""
