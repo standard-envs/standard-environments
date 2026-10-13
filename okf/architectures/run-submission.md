@@ -1419,7 +1419,9 @@ it does not relabel those independently known agent fields as unresolved.
 
 Ingest reads root or `steps/*/agent` trajectories and preserves explicit ATIF
 reasoning effort or Codex session `turn_context.effort` as a public-safe retained
-projection. Run tables prefer those recorded efforts over omitted launch options;
+projection. Collection and run projection validate explicit efforts against the same
+harness launch-option registry, including harness-specific choices.
+Run tables prefer those recorded efforts over omitted launch options;
 an unspecified effort is labeled `Not recorded`, not a claim of provider behavior.
 Session byte limits, the 1,024-file ingestion cap, and malformed events keep already
 observed effort; the
@@ -1427,6 +1429,8 @@ projection records available evidence without claiming every turn was readable.
 The session-file and byte budgets span all trials; exhaustion preserves each trial’s
 ATIF metrics and explicit effort.
 Ingest streams each trajectory once for its metric and effort projections.
+Manifest step and session discovery traverses the existing parent-to-child index
+lazily, without per-trial full-phase scans or eager descendant sorting.
 Local and manifest-backed trials enumerate at most 1,025 immediate step entries
 before sorting; more than 1,024 leaves retained metadata unknown, including a root
 summary that cannot establish the oversized inventory’s completeness.

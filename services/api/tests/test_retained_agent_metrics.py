@@ -328,15 +328,98 @@ def test_manifest_step_inventory_stops_before_materializing_all_entries(tmp_path
     tree = ManifestTree(entries, {})
     consumed = 0
 
-    def counted_entries():
-        """Track step entries reached by the ingestion reader."""
-        nonlocal consumed
-        for entry in entries:
-            if entry.path.startswith("steps/"):
+    class CountedChildren:
+        """Track indexed children and fail before an oversized inventory is consumed."""
+
+        def __iter__(self):
+            """Stop the test if discovery reads past its overflow sentinel."""
+            nonlocal consumed
+            for path in children:
                 consumed += 1
                 assert consumed <= 1025, "unbounded step inventory consumed"
-            yield entry
+                yield path
 
-    tree.entries = counted_entries()
+    class ForbiddenEntries:
+        """Reject any repeated scan of the phase-wide manifest."""
+
+        def __iter__(self):
+            """Index construction already consumed the phase manifest once."""
+            raise AssertionError("phase manifest rescanned")
+
+    children = tree._children["steps"]
+    tree._children["steps"] = CountedChildren()
+    tree.entries = ForbiddenEntries()
     assert results.collect_retained_agent_metadata(tree.root) == (None, ())
     assert consumed == 1025
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_manifest_sessions_use_lazy_indexed_subtree(tmp_path, overflow):
+    """Session discovery ignores unrelated phase entries and stops at file overflow."""
+    from ge_core.layer_manifest import tree_entries
+    from ge_core.task_tree import ManifestTree
+
+    payload = {
+        "agent": {"name": "codex", "extra": {"reasoning_effort": "high"}},
+        "final_metrics": {"total_cost_usd": 0.5},
+    }
+    _write(tmp_path / "trial/agent/trajectory.json", payload)
+    count = 1026 if overflow else 1
+    for index in range(count):
+        _write(
+            tmp_path / "trial/agent/sessions/nested" / f"{index}.jsonl",
+            {"type": "turn_context", "payload": {"effort": "low"}},
+        )
+    _write(tmp_path / "other/agent/sessions/irrelevant.jsonl", {})
+    files = {
+        path.relative_to(tmp_path).as_posix(): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    tree = ManifestTree(tuple(tree_entries(tmp_path)), files)
+    consumed = 0
+    children = tree._children["trial/agent/sessions/nested"]
+
+    class CountedChildren:
+        """Count only the selected trial's indexed session files."""
+
+        def __iter__(self):
+            """Refuse eager enumeration beyond the overflow sentinel."""
+            nonlocal consumed
+            for path in children:
+                consumed += 1
+                assert consumed <= 1025, "unbounded session inventory consumed"
+                yield path
+
+    class ForbiddenEntries:
+        """Reject session globbing or step scans across the whole phase."""
+
+        def __iter__(self):
+            """The existing parent index must satisfy all reader traversal."""
+            raise AssertionError("phase manifest rescanned")
+
+    tree._children["trial/agent/sessions/nested"] = CountedChildren()
+    tree.entries = ForbiddenEntries()
+    expected = ("high",) if overflow else ("high", "low")
+    assert results.collect_retained_agent_metadata(tree.root / "trial") == (
+        {"total_cost_usd": 0.5},
+        expected,
+    )
+    assert consumed == (1025 if overflow else 1)
+
+
+@pytest.mark.parametrize(
+    "harness,effort,expected",
+    [
+        ("claude-code", "ultracode", ("ultracode",)),
+        ("codex", "ultracode", ()),
+        ("claude-code", "private-value", ()),
+    ],
+)
+def test_retained_effort_uses_harness_registry(tmp_path, harness, effort, expected):
+    """Harness choices survive while arbitrary metadata stays private."""
+    _write(
+        tmp_path / "agent/trajectory.json",
+        {"agent": {"name": harness, "extra": {"reasoning_effort": effort}}},
+    )
+    assert results.collect_reasoning_efforts(tmp_path) == expected

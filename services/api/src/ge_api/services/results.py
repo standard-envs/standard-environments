@@ -81,9 +81,9 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
-    PUBLIC_REASONING_EFFORTS,
     RETAINED_REASONING_EFFORTS_KEY,
     evaluation_config,
+    explicit_reasoning_effort,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
 )
@@ -742,12 +742,8 @@ def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
     """Stream immediate step entries without glob's unbounded sorting."""
     steps = trial_dir / "steps"
     if isinstance(steps, ManifestPath):
-        prefix = steps.as_posix().lstrip("/") + "/"
-        for entry in steps.tree.entries:
-            if entry.path.startswith(prefix):
-                name = entry.path[len(prefix) :]
-                if name and "/" not in name:
-                    yield steps / name
+        if steps.is_dir():
+            yield from steps.iterdir_unordered()
         return
     assert isinstance(steps, Path)
     try:
@@ -767,6 +763,25 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     if (root / "trajectory.json").is_file():
         return [root]
     return [path / "agent" for path in sorted(entries) if path.is_dir()]
+
+
+def _retained_session_paths(agent_dir: TaskPath) -> Iterator[TaskPath]:
+    """Traverse only indexed session children, yielding before collecting matches."""
+    if not isinstance(agent_dir, ManifestPath):
+        yield from agent_dir.glob("sessions/**/*.jsonl")
+        return
+    sessions = agent_dir / "sessions"
+    if not sessions.is_dir():
+        return
+    pending = [sessions.iterdir_unordered()]
+    while pending:
+        child = next(pending[-1], None)
+        if child is None:
+            pending.pop()
+        elif child.is_dir():
+            pending.append(child.iterdir_unordered())
+        elif child.name.endswith(".jsonl"):
+            yield child
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
@@ -880,14 +895,15 @@ def _collect_reasoning_efforts(
             continue
         extra = agent.get("extra")
         effort = extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
-        if isinstance(effort, str) and effort in PUBLIC_REASONING_EFFORTS:
-            efforts.add(effort)
+        accepted = explicit_reasoning_effort(harness=agent.get("name"), value=effort)
+        if accepted is not None:
+            efforts.add(accepted)
         if agent.get("name") != "codex":
             continue
         if budget.remaining_files == 0 or budget.remaining_bytes == 0:
             continue
         paths = list(
-            islice(agent_dir.glob("sessions/**/*.jsonl"), budget.remaining_files + 1)
+            islice(_retained_session_paths(agent_dir), budget.remaining_files + 1)
         )
         if len(paths) > budget.remaining_files:
             budget.remaining_files = 0
@@ -917,8 +933,11 @@ def _collect_reasoning_efforts(
                             if isinstance(payload, Mapping)
                             else None
                         )
-                        if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS:
-                            efforts.add(value)
+                        accepted = explicit_reasoning_effort(
+                            harness="codex", value=value
+                        )
+                        if accepted is not None:
+                            efforts.add(accepted)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
                 continue
     return tuple(sorted(efforts))

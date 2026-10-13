@@ -69,8 +69,8 @@ from ge_api.schemas import (
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
-    PUBLIC_REASONING_EFFORTS,
     RETAINED_REASONING_EFFORTS_KEY,
+    explicit_reasoning_effort,
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
@@ -1024,9 +1024,14 @@ async def _trial_evidence_by_job(
             trials.setdefault(job_id, []).append(trial_id)
             if isinstance(trajectory_efforts, list):
                 retained = [
-                    value
+                    accepted
                     for value in trajectory_efforts
-                    if isinstance(value, str) and value in PUBLIC_REASONING_EFFORTS
+                    if (
+                        accepted := explicit_reasoning_effort(
+                            harness=observed_harness, value=value
+                        )
+                    )
+                    is not None
                 ]
                 if retained:
                     for value in retained:
