@@ -142,3 +142,17 @@
   status: pass
   method: "Read rollout verification paragraph against infra/litellm/gcp/main.tf config-secret resource and gateway volume version pin. Reviewed the added gcloud traffic and revision-volume inspection commands and Terraform console reference. No live rollout or command execution was performed; other sections were not reread."
   details: "Operators identify every serving revision and compare its numeric mounted config version with applied Terraform state before response checks."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T04:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read OpenRouter launch-effort and retained-run metadata paragraphs against direct_openrouter_gateway.py, schemas.py, launch-options.ts, runs.py and run_groups.py. Verified StepFun supported_efforts from the live OpenRouter model catalog. Other sections were not reread."
+  details: "Per-model supported effort lists and refreshed selection metadata now bound admission. Schemas derive option names from the registry. Runs and groups share complete authoritative measured trial-cost fallback. Eight Python and two web regressions failed before fixes; 176 Python and 25 web tests passed afterward, with touched static checks clean."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T04:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read OpenRouter launch-effort and retained-run metadata paragraphs against direct_openrouter_gateway.py, schemas.py, launch-options.ts, runs.py and run_groups.py. Verified StepFun supported_efforts from the live OpenRouter model catalog. Other sections were not reread."
+  details: "Per-model supported effort lists and refreshed selection metadata now bound admission. Schemas derive option names from the registry. Runs and groups share complete authoritative measured trial-cost fallback. Eight Python and two web regressions failed before fixes; 176 Python and 25 web tests passed afterward, with touched static checks clean."

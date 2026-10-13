@@ -949,6 +949,36 @@ async def _self_hosted_models_by_job(
     }
 
 
+async def retained_trial_cost_totals(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, float]:
+    """Measured trial sums only for jobs with a complete authoritative inventory."""
+    if not job_ids:
+        return {}
+    measured = sa.case(
+        (
+            sa.or_(
+                Trial.cost_usd > 0,
+                Trial.cost_measurement_source
+                == CostMeasurementSource.ATIF_FINAL_METRICS,
+            ),
+            Trial.cost_usd,
+        ),
+        else_=None,
+    )
+    rows = await session.execute(
+        sa.select(Trial.job_id, sa.func.sum(measured))
+        .join(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(job_ids), authoritative_trial(Trial))
+        .group_by(Trial.job_id, Job.n_total_trials)
+        .having(
+            sa.func.count(Trial.trial_id) == Job.n_total_trials,
+            sa.func.count(measured) == sa.func.count(Trial.trial_id),
+        )
+    )
+    return {job_id: float(cost) for job_id, cost in rows.all()}
+
+
 async def _trial_evidence_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> tuple[
@@ -972,8 +1002,6 @@ async def _trial_evidence_by_job(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
-            Trial.cost_usd,
-            Trial.cost_measurement_source,
             Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label(
                 "trajectory_efforts"
@@ -990,27 +1018,15 @@ async def _trial_evidence_by_job(
     )
     trials: dict[UUID, list[UUID]] = {}
     observed_efforts: dict[UUID, list[str]] = {}
-    costs: dict[UUID, list[float | None]] = {}
     for (
         job_id,
         trial_id,
-        trial_cost,
-        cost_source,
         observed_harness,
         trajectory_efforts,
         observed_agent_kwargs,
     ) in trial_rows.all():
         if job_id is not None:
             trials.setdefault(job_id, []).append(trial_id)
-            costs.setdefault(job_id, []).append(
-                trial_cost
-                if trial_cost is not None
-                and (
-                    trial_cost > 0
-                    or cost_source == CostMeasurementSource.ATIF_FINAL_METRICS
-                )
-                else None
-            )
             if isinstance(trajectory_efforts, list):
                 retained = [
                     value
@@ -1091,11 +1107,7 @@ async def _trial_evidence_by_job(
             for job_id, efforts in observed_efforts.items()
             if efforts
         },
-        {
-            job_id: sum(value for value in values if value is not None)
-            for job_id, values in costs.items()
-            if values and all(value is not None for value in values)
-        },
+        await retained_trial_cost_totals(session, job_ids),
     )
 
 

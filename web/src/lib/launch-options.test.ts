@@ -353,6 +353,21 @@ describe("OpenRouter reasoning", () => {
     expect(launchOptionRefusal(agent, { ...pick, options: { web_search: "live" } }, model)).not.toBeNull();
   });
 
+  it("uses refreshed metadata and drops an effort the model no longer offers", () => {
+    const previous = { ...pick, gatewayCatalogModel: model, options: { reasoning_effort: "high" } };
+    const fresh = { ...model, efforts: ["low"] };
+    const rebuilt = carryLaunchOptions(agent, previous, { ...pick, gatewayCatalogModel: fresh });
+    expect(rebuilt.gatewayCatalogModel).toEqual(fresh);
+    expect(rebuilt.options).toBeUndefined();
+  });
+
+  it("keeps valid effort while retaining newly advertised choices", () => {
+    const previous = { ...pick, gatewayCatalogModel: { ...model, efforts: ["high"] }, options: { reasoning_effort: "high" } };
+    const rebuilt = carryLaunchOptions(agent, previous, { ...pick, gatewayCatalogModel: model });
+    expect(rebuilt.gatewayCatalogModel).toEqual(model);
+    expect(rebuilt.options).toEqual(previous.options);
+  });
+
   it("keeps an unchanged gateway selection but resets effort across model or route changes", () => {
     const chosen = { ...pick, options: { reasoning_effort: "high" } };
     expect(carryLaunchOptions(agent, chosen, pick).options).toEqual(chosen.options);

@@ -904,10 +904,20 @@ def test_openrouter_efforts_require_an_advertised_effort_parameter(parameters) -
 
     row = _minimal_row("anthropic/claude-haiku-5.5")
     row["supported_parameters"] = parameters
+    row["reasoning"] = {"supported_efforts": ["high", "medium", "low", "max"]}
     model = _catalog_model(row, datetime.now(UTC))
     assert model.efforts == (
-        ("none", "minimal", "low", "medium", "high", "xhigh")
-        if "reasoning_effort" in parameters
-        else ()
+        ("high", "medium", "low") if "reasoning_effort" in parameters else ()
     )
     assert model.default_effort is None
+
+
+@pytest.mark.parametrize("reasoning", [None, {}, {"supported_efforts": []}])
+def test_openrouter_missing_effort_list_does_not_invent_choices(reasoning):
+    """An advertised parameter alone does not prove which effort values work."""
+    from ge_core.adapters.direct_openrouter_gateway import _catalog_model
+
+    row = _minimal_row("stepfun/step-5-preview")
+    row["supported_parameters"] = ["reasoning_effort"]
+    row["reasoning"] = reasoning
+    assert _catalog_model(row, datetime.now(UTC)).efforts == ()

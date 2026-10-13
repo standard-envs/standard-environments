@@ -1425,10 +1425,13 @@ Session byte limits and malformed events keep already observed effort; the
 projection records available evidence without claiming every turn was readable.
 All step trajectories share one parsing byte limit. A multi-step ATIF cost is
 summed only when every retained step directory supplies a valid dollar total;
-a missing agent directory or an exceeded byte limit leaves the total unknown. Missing job cost can fall back to retained trial costs only when
+a missing agent directory or an exceeded byte limit leaves the total unknown.
+Missing job cost can fall back to retained trial costs only when
 the expected trial count is complete and every trial has a measured cost; zero
 is accepted only from explicit ATIF totals, not default Harbor or gateway counters.
-The table labels missing cost `Not recorded`; it does not price historical tokens using
+Run and run-group tables share this trial-cost fallback; an existing job total
+takes precedence. The table labels missing cost `Not recorded`; it does not price
+historical tokens using
 today's catalog or treat a missing measurement as free usage.
 
 
