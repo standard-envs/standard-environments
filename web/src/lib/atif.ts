@@ -1,3 +1,4 @@
+import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * ATIF → view model. Pure, synchronous, and the only place trajectory shape
  * is interpreted (SPEC §8.4i, D21).
@@ -259,6 +260,7 @@ export interface DerivedStep {
   readonly timestamp: string | null;
   readonly message: string;
   readonly modelName: string | null;
+  readonly trajectoryName?: string | null;
   readonly toolCalls: readonly DerivedToolCall[];
   /** Observations that named no call — free-text or unkeyed results. */
   readonly looseResults: readonly string[];
@@ -326,6 +328,7 @@ export interface RunSummary {
   readonly completionTokens: number | null;
   readonly cachedTokens: number | null;
   readonly costUsd: number | null;
+  readonly retainedMetrics?: RetainedMetrics | null;
   /**
    * Whether cost can be attributed to individual steps. False for agents that
    * only report a run total — the live meter still works, the per-step column
@@ -372,14 +375,16 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
   const raw = [...(trajectory.steps ?? [])].sort((a, b) => a.step_id - b.step_id);
 
   const times = raw.map((s) => ms(s.timestamp));
-  const firstTime = times.find((t) => t !== null) ?? null;
+  const timedStarts = times.filter((time): time is number => time !== null);
+  const firstTime = timedStarts.length ? timedStarts.reduce((earliest, time) => Math.min(earliest, time)) : null;
+  const lastTime = timedStarts.length ? timedStarts.reduce((latest, time) => Math.max(latest, time)) : null;
 
   // Gaps between consecutive *timed* steps, used only to size the threshold.
   const gaps: number[] = [];
   for (let i = 1; i < times.length; i += 1) {
     const previous = times[i - 1];
     const current = times[i];
-    if (previous !== null && current !== null) gaps.push(current - previous);
+    if (raw[i - 1]?.extra?.trajectory_name === raw[i]?.extra?.trajectory_name && previous !== null && current !== null) gaps.push(current - previous);
   }
   const medianGap = median(gaps);
   const stallThresholdMs =
@@ -459,8 +464,9 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     }
 
     const time = times[index];
-    const next = times[index + 1] ?? null;
-    const previous = index > 0 ? times[index - 1] : null;
+    const trajectoryName = step.extra?.trajectory_name;
+    const next = raw[index + 1]?.extra?.trajectory_name === trajectoryName ? times[index + 1] ?? null : null;
+    const previous = index > 0 && raw[index - 1]?.extra?.trajectory_name === trajectoryName ? times[index - 1] : null;
     const gap = previous !== null && time !== null ? time - previous : null;
 
     const rawMessage = step.message ?? "";
@@ -473,6 +479,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       timestamp: step.timestamp ?? null,
       message,
       modelName: step.model_name ?? null,
+      trajectoryName: typeof step.extra?.trajectory_name === "string" ? step.extra.trajectory_name : null,
       toolCalls,
       // Do not pass `redactSecrets` directly: Array.map's index would become
       // its optional exact-secret collection.
@@ -506,9 +513,10 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     if (streak > longestRepeatStreak) longestRepeatStreak = streak;
   }
 
-  const timed = times.filter((t): t is number => t !== null);
   const lastTimestamp = [...raw].reverse().find((s) => s.timestamp)?.timestamp ?? null;
   const metrics = trajectory.final_metrics ?? null;
+  const retained = retainedMetricsSchema.safeParse(trajectory.extra?._ge_retained_metrics);
+  const retainedMetrics = retained.success ? retained.data : null;
 
   return {
     summary: {
@@ -519,7 +527,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       sessionId: trajectory.session_id ?? null,
       stepCount: steps.length,
       toolCallCount: steps.reduce((n, s) => n + s.toolCalls.length, 0),
-      wallMs: timed.length > 1 ? Math.max(...timed) - Math.min(...timed) : null,
+      wallMs: timedStarts.length > 1 && firstTime !== null && lastTime !== null ? lastTime - firstTime : null,
       startedAt: raw.find((s) => s.timestamp)?.timestamp ?? null,
       finishedAt: lastTimestamp,
       promptTokens: metrics?.total_prompt_tokens ?? null,
@@ -527,7 +535,8 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       cachedTokens: metrics?.total_cached_tokens ?? null,
       // Prefer the agent's own total; fall back to the per-step sum so a
       // still-running trial shows a meter instead of a dash.
-      costUsd: metrics?.total_cost_usd ?? (anyStepCost ? running : null),
+      retainedMetrics,
+      costUsd: metrics?.total_cost_usd ?? (retainedMetrics ? null : (anyStepCost ? running : null)),
       costKnownPerStep: anyStepCost,
       complete: metrics !== null,
     },

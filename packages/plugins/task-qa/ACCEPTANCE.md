@@ -84,3 +84,11 @@ missing-file refusals and ordinary step paths that share an injected skill name.
 83 cases; deployment-template checks passed 29. The benchmark picker loads members
 when QA opens from Runs or Prompts, and the worker API URL belongs to the worker's
 control-plane environment section.
+
+
+Integration with main at `84f1941ee` passed 344 API/worker cases and 121 web cases,
+including the shared trial projection, retained artifacts, worker lease handling,
+draft cleanup, benchmark entry points and task inspector. API/worker mypy checked
+293 sources; TypeScript, Ruff, OpenAPI, single-head schema and OKF impact checks
+passed. Blocked-storage regressions reproduce the pre-fix creation error and
+uncaught selection exception; all eight chat/client tests pass after the guard.

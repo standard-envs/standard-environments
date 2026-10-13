@@ -1,5 +1,7 @@
 "use client";
 
+import { retainedCostLabel } from "@/lib/retained-metrics";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -17,7 +19,7 @@ import {
   type RunSortOrder,
   type RunStatus,
 } from "@/data/runs-client";
-import { cn, formatUsd, formatViewerTimestamp } from "@/lib/utils";
+import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
 
@@ -454,7 +456,7 @@ function RunRow({
               : run.reward.toFixed(2)}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-          {run.costUsd === null ? "—" : formatUsd(run.costUsd)}
+          <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</span>
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
           <time dateTime={run.submittedAt} suppressHydrationWarning>

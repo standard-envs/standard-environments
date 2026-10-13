@@ -1,3 +1,4 @@
+import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
 import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contracts";
 
@@ -131,6 +132,7 @@ const groupWireSchema = z.object({
     total_count: z.number().int().nonnegative(),
   }),
   elapsed_seconds: z.number().nonnegative().nullable(),
+  retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nonnegative().nullable(),
   harbor_aggregates: z.array(
     z.object({
@@ -401,6 +403,7 @@ export interface RunGroup {
     readonly totalCount: number;
   };
   readonly elapsedSeconds: number | null;
+  readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
   readonly harborAggregates: readonly {
     readonly taskId: string;
@@ -651,6 +654,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       totalCount: wire.attempts.total_count,
     },
     elapsedSeconds: wire.elapsed_seconds,
+    retainedMetrics: wire.retained_metrics,
     costUsd: wire.cost_usd,
     harborAggregates: wire.harbor_aggregates.map((aggregate) => ({
       taskId: aggregate.task_id,

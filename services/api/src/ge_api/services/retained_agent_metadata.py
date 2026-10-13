@@ -1,0 +1,459 @@
+"""Bounded retained trajectory and session readers for ingestion metadata."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from collections.abc import Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from itertools import islice
+from pathlib import Path
+from typing import Any, TextIO, cast
+
+from ge_api.services.evaluation_config import explicit_reasoning_effort
+from ge_core.harbor.trajectory_metrics import (
+    complete_metrics,
+    metric_number,
+    metric_sum,
+    summarize_trajectories,
+    trajectory_metrics,
+)
+from ge_core.scrubber import scrub as shape_scrub
+from ge_core.task_tree import ManifestPath, TaskPath
+
+_MAX_ATIF_BYTES = 64 * 1024 * 1024
+_MAX_RETAINED_SESSION_FILES = 1024
+_MAX_RETAINED_SESSION_ENTRIES = 4096
+_MAX_RETAINED_STEP_ENTRIES = 1024
+_RESOLVED_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}")
+
+
+def atif_number(metrics: Mapping[str, Any], field: str) -> float | None:
+    """Read a finite nonnegative measurement from one retained metrics mapping."""
+    value = metric_number(metrics.get(field))
+    return float(value) if value is not None else None
+
+
+def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
+    """Read a nonnegative count within the database's signed integer range."""
+    value = metric_number(metrics.get(field), count=True)
+    return value if isinstance(value, int) else None
+
+
+@dataclass(slots=True)
+class _RetainedSessionBudget:
+    """Session-object reads remaining across one ingestion's metadata projection."""
+
+    remaining_files: int
+    remaining_bytes: int
+    remaining_entries: int = _MAX_RETAINED_SESSION_ENTRIES
+
+    @classmethod
+    def create(cls) -> _RetainedSessionBudget:
+        """Start one shared ingestion budget from the current reader limits."""
+        return cls(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
+
+
+def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
+    """Stream immediate step entries without glob's unbounded sorting."""
+    steps = trial_dir / "steps"
+    if isinstance(steps, ManifestPath):
+        if steps.is_dir():
+            yield from steps.iterdir_unordered()
+        return
+    assert isinstance(steps, Path)
+    try:
+        with os.scandir(steps) as entries:
+            for disk_entry in entries:
+                yield steps / disk_entry.name
+    except (FileNotFoundError, NotADirectoryError):
+        return
+
+
+def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
+    """Bound expected step agents before choosing a single root fallback."""
+    try:
+        entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
+    except OSError:
+        return []
+    if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
+        return []
+    steps = [path for path in sorted(entries) if path.is_dir()]
+    if steps:
+        return [step / "agent" for step in steps]
+    root = trial_dir / "agent"
+    return [root] if root.is_dir() else []
+
+
+def _session_children(directory: TaskPath) -> Generator[TaskPath, None, None]:
+    """Stream indexed or local children without following local directory symlinks."""
+    if isinstance(directory, ManifestPath):
+        if directory.is_dir():
+            yield from directory.iterdir_unordered()
+        return
+    assert isinstance(directory, Path)
+    if directory.is_symlink():
+        return
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                yield directory / entry.name
+    except OSError:
+        return
+
+
+def _retained_session_paths(
+    agent_dir: TaskPath, budget: _RetainedSessionBudget
+) -> Iterator[TaskPath]:
+    """Charge every visited session entry against the shared ingestion budget."""
+    pending = [_session_children(agent_dir / "sessions")]
+    try:
+        while pending and budget.remaining_entries:
+            child = next(pending[-1], None)
+            if child is None:
+                pending.pop()
+                continue
+            budget.remaining_entries -= 1
+            if isinstance(child, Path) and child.is_symlink():
+                continue
+            if child.is_dir():
+                pending.append(_session_children(child))
+            elif child.name.endswith(".jsonl"):
+                yield child
+    finally:
+        for entries in pending:
+            entries.close()
+
+
+@contextmanager
+def _open_retained_session(path: TaskPath) -> Iterator[TextIO]:
+    """Reject local special files and symlinks without blocking on a raced FIFO."""
+    if isinstance(path, ManifestPath):
+        with path.open(encoding="utf-8") as stream:
+            yield stream
+        return
+    assert isinstance(path, Path)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("retained session is not a regular file")
+        yield stream
+
+
+def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
+    """Read one bounded retained trajectory without trusting its shape."""
+    path = agent_dir / "trajectory.json"
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return None
+    return document if isinstance(document, Mapping) else None
+
+
+def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None]:
+    """Bound all retained step trajectories before parsing any of their payloads."""
+    remaining = _MAX_ATIF_BYTES
+    for agent in agents:
+        path = agent / "trajectory.json"
+        try:
+            if path.is_file():
+                remaining -= path.stat().st_size
+        except OSError:
+            continue
+        if remaining < 0:
+            yield from (None for _agent in agents)
+            return
+    for agent in agents:
+        yield _atif_document(agent)
+
+
+def _session_metrics(
+    agent_dir: TaskPath,
+    paths: list[TaskPath] | None = None,
+    *,
+    session_budget: _RetainedSessionBudget | None = None,
+    efforts: set[str] | None = None,
+) -> dict[str, Any]:
+    """Read cumulative usage and explicit effort within the shared budget."""
+    budget = (
+        session_budget
+        if session_budget is not None
+        else _RetainedSessionBudget.create()
+    )
+    if budget.remaining_files <= 0 or budget.remaining_bytes <= 0:
+        return {}
+    if paths is None:
+        paths = list(
+            islice(
+                _retained_session_paths(agent_dir, budget), budget.remaining_files + 1
+            )
+        )
+    if len(paths) > budget.remaining_files:
+        budget.remaining_files = 0
+        return {}
+    budget.remaining_files -= len(paths)
+    sessions: dict[str, dict[str, Any]] = {}
+    invalid_usage = budget.remaining_entries == 0
+    for path in sorted(paths):
+        latest = None
+        session_id = path.name
+        try:
+            size = path.stat().st_size
+            if size > budget.remaining_bytes:
+                budget.remaining_bytes = 0
+                invalid_usage = True
+                break
+            budget.remaining_bytes -= size
+            with _open_retained_session(path) as session:
+                for line in session:
+                    try:
+                        event = json.loads(line)
+                    except (ValueError, RecursionError):
+                        invalid_usage = True
+                        continue
+                    payload = (
+                        event.get("payload") if isinstance(event, Mapping) else None
+                    )
+                    if not isinstance(payload, Mapping):
+                        continue
+                    if event.get("type") == "session_meta" and isinstance(
+                        payload.get("id"), str
+                    ):
+                        session_id = payload["id"]
+                    if efforts is not None and event.get("type") == "turn_context":
+                        value = payload.get("effort")
+                        accepted = explicit_reasoning_effort(
+                            harness="codex", value=value
+                        )
+                        if accepted is not None:
+                            efforts.add(accepted)
+                    info = (
+                        payload.get("info")
+                        if payload.get("type") == "token_count"
+                        else None
+                    )
+                    usage = (
+                        info.get("total_token_usage")
+                        if isinstance(info, Mapping)
+                        else None
+                    )
+                    if isinstance(usage, Mapping):
+                        latest = dict(usage)
+        except (OSError, UnicodeDecodeError):
+            invalid_usage = True
+            continue
+        if latest is not None:
+            previous = sessions.get(session_id)
+            if previous is None or (atif_count(latest, "input_tokens") or 0) >= (
+                atif_count(previous, "input_tokens") or 0
+            ):
+                sessions[session_id] = latest
+    if invalid_usage:
+        return {}
+    totals = list(sessions.values())
+    result: dict[str, Any] = {}
+    for output, source in (
+        ("total_prompt_tokens", "input_tokens"),
+        ("total_cached_tokens", "cached_input_tokens"),
+        ("total_completion_tokens", "output_tokens"),
+    ):
+        values = [atif_count(usage, source) for usage in totals]
+        if values and all(value is not None for value in values):
+            result[output] = metric_sum(
+                [value for value in values if value is not None], count=True
+            )
+    writes = [atif_count(usage, "cache_write_input_tokens") for usage in totals]
+    if writes and all(value is not None for value in writes):
+        result["extra"] = {
+            "total_cache_write_input_tokens": metric_sum(
+                [value for value in writes if value is not None], count=True
+            )
+        }
+    return result
+
+
+def _collect_agent_metadata(
+    agents: list[TaskPath],
+    documents: Iterable[Mapping[str, Any] | None],
+    *,
+    session_budget: _RetainedSessionBudget | None = None,
+) -> tuple[dict[str, Any] | None, tuple[str, ...], Mapping[str, Any] | None]:
+    """Stream bounded files into usage, effort and agent projections."""
+    budget = (
+        session_budget
+        if session_budget is not None
+        else _RetainedSessionBudget.create()
+    )
+    efforts: set[str] = set()
+    projections: list[Mapping[str, Any] | None] = []
+    metrics: list[dict[str, Any]] = []
+    for path, document in zip(agents, documents, strict=True):
+        measured = trajectory_metrics(document)
+        agent = document.get("agent") if document is not None else None
+        identity = (
+            {
+                **{
+                    field: agent[field]
+                    for field, maximum in (
+                        ("name", 200),
+                        ("version", 64),
+                        ("provider", 200),
+                    )
+                    if isinstance(agent.get(field), str)
+                    and 0 < len(agent[field]) <= maximum
+                },
+                "model_name": _resolved_model_name(agent),
+            }
+            if isinstance(agent, Mapping)
+            else None
+        )
+        projections.append({"agent": identity} if document is not None else None)
+        if isinstance(agent, Mapping):
+            extra = agent.get("extra")
+            effort = (
+                extra.get("reasoning_effort") if isinstance(extra, Mapping) else None
+            )
+            accepted = explicit_reasoning_effort(
+                harness=agent.get("name"), value=effort
+            )
+            if accepted is not None:
+                efforts.add(accepted)
+            if agent.get("name") == "codex":
+                usage = _session_metrics(path, session_budget=budget, efforts=efforts)
+                for field, value in usage.items():
+                    if field == "extra":
+                        measured["extra"] = {
+                            **value,
+                            **(
+                                measured["extra"]
+                                if isinstance(measured.get("extra"), Mapping)
+                                else {}
+                            ),
+                        }
+                    elif atif_count(measured, field) is None:
+                        measured[field] = value
+        metrics.append(measured)
+    if not agents:
+        return None, (), None
+    summary = summarize_trajectories(projections, metrics)
+    summary["trajectories"] = [
+        {
+            "name": path.parent.name,
+            "model_name": agent.get("model_name")
+            if isinstance(agent := (projection or {}).get("agent"), Mapping)
+            else None,
+            **(
+                {"model_provider": agent["provider"]}
+                if isinstance(agent, Mapping) and isinstance(agent.get("provider"), str)
+                else {}
+            ),
+            "metrics": measured,
+        }
+        for path, projection, measured in zip(agents, projections, metrics, strict=True)
+    ]
+    return (
+        summary,
+        tuple(sorted(efforts)),
+        _consistent_trajectory_agent(
+            [(projection or {}).get("agent") for projection in projections]
+        ),
+    )
+
+
+def _collect_retained_agent_evidence(
+    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
+) -> tuple[dict[str, Any] | None, tuple[str, ...], Mapping[str, Any] | None]:
+    """Enumerate each expected agent once for ingestion's retained projections."""
+    agents = _agent_directories(trial_dir)
+    return _collect_agent_metadata(
+        agents, _atif_documents(agents), session_budget=session_budget
+    )
+
+
+def collect_retained_agent_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
+    """Collect all expected trajectories with honest per-field coverage."""
+    return _collect_retained_agent_evidence(trial_dir)[0]
+
+
+def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
+    """Sum a metric only when every expected agent trajectory supplies it."""
+    summary = collect_retained_agent_metrics(trial_dir)
+    return complete_metrics(summary) or None if summary else None
+
+
+def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
+    """Read explicit ATIF effort or Codex turn-context effort, never a default."""
+    return _collect_retained_agent_evidence(trial_dir)[1]
+
+
+def collect_retained_agent_metadata(
+    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
+) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
+    """Read each bounded trajectory once for ingestion's metrics and effort."""
+    summary, efforts, _agent = _collect_retained_agent_evidence(
+        trial_dir, session_budget=session_budget
+    )
+    return (complete_metrics(summary) or None if summary else None), efforts
+
+
+def _collect_reasoning_efforts(
+    agents: list[TaskPath],
+    documents: Iterable[Mapping[str, Any] | None],
+    *,
+    session_budget: _RetainedSessionBudget | None = None,
+) -> tuple[str, ...]:
+    """Read explicit effort from parsed trajectories and bounded Codex sessions."""
+    return _collect_agent_metadata(agents, documents, session_budget=session_budget)[1]
+
+
+def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:
+    """The trajectory's `agent` object, or None when absent, oversized or unreadable."""
+    agents = [
+        (document or {}).get("agent")
+        for document in _atif_documents(_agent_directories(trial_dir))
+    ]
+    return _consistent_trajectory_agent(agents)
+
+
+def _consistent_trajectory_agent(agents: list[Any]) -> Mapping[str, Any] | None:
+    """Return agent identity only when every expected trajectory agrees."""
+    if not agents or not all(isinstance(agent, Mapping) for agent in agents):
+        return None
+    first = cast(Mapping[str, Any], agents[0])
+    return (
+        first
+        if all(
+            all(
+                cast(Mapping[str, Any], agent).get(field) == first.get(field)
+                for field in ("name", "version", "model_name")
+            )
+            for agent in agents
+        )
+        else None
+    )
+
+
+def _reported_agent(agent: Mapping[str, Any] | None) -> tuple[str, str] | None:
+    """The trajectory's ``(agent.name, agent.version)``; ingest binds the name."""
+    if agent is None:
+        return None
+    name, version = agent.get("name"), agent.get("version")
+    if not isinstance(name, str) or not isinstance(version, str) or len(version) > 64:
+        return None
+    return name, version
+
+
+def _resolved_model_name(agent: Mapping[str, Any] | None) -> str | None:
+    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
+    model it actually ran, distinct from the requested alias in `ModelInfo`."""
+    if agent is None:
+        return None
+    name = agent.get("model_name")
+    if not isinstance(name, str) or not _RESOLVED_MODEL_NAME.fullmatch(name):
+        return None
+    return name if shape_scrub(name) == name else None

@@ -14,6 +14,7 @@ import sqlalchemy as sa
 import ge_api.db.tables as db_tables
 from ge_api.db.tables import Base, GtGrade, Trial, TrialReward
 from ge_api.services import results
+from ge_api.services import retained_agent_metadata as retained_readers
 from ge_api.services.results import (
     _read_trial_results,
     _TrialCandidate,
@@ -807,14 +808,15 @@ def test_a_trials_trajectory_is_parsed_once(tmp_path, monkeypatch) -> None:
         json.dumps({"agent": {"name": "codex", "version": "0.156.1"}}),
         encoding="utf-8",
     )
-    parse = results._trajectory_agent
+    parse = retained_readers._atif_document
     calls: list[Path] = []
 
-    def counted(trial_dir: Path):
-        calls.append(trial_dir)
-        return parse(trial_dir)
+    def counted(agent_path: Path):
+        """Count retained trajectory parses without changing evidence."""
+        calls.append(agent_path)
+        return parse(agent_path)
 
-    monkeypatch.setattr(results, "_trajectory_agent", counted)
+    monkeypatch.setattr(retained_readers, "_atif_document", counted)
 
     candidate = _terminal_candidate(tmp_path)
 
@@ -1299,3 +1301,44 @@ def test_a_bundle_symlinked_out_of_our_root_is_not_the_task(tmp_path) -> None:
     details = candidate.evidence.reward_details
     assert details is not None
     assert details["reward"]["criteria"][0]["description"] is None
+
+
+def test_incomplete_batch_grader_retains_source_agent_usage(tmp_path, monkeypatch):
+    """Agent receipts survive grader failure without admitting verifier sidecars."""
+    grader = tmp_path / "grader"
+    payload = _trial_payload(reward=None)
+    _write_terminal_trial(grader, payload, details={"mean_score": {"score": 1.0}})
+    source = tmp_path / "agent-phase"
+    for name in ("first", "second"):
+        path = source / "steps" / name / "agent/trajectory.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "agent": {"name": "codex", "model_name": "gpt-5.5"},
+                    "final_metrics": {
+                        "total_prompt_tokens": 100,
+                        "total_cost_usd": 0.5,
+                    },
+                }
+            )
+        )
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: tmp_path)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: {"agent_result": {}})
+    monkeypatch.setattr(results, "agent_phase_trial_dir", lambda _: source)
+    monkeypatch.setattr(
+        results,
+        "inspect_batch_runs",
+        lambda *a, **kw: {
+            TRIAL_ID: FilesystemEvidence("invalid", "batch_grader_incomplete", False)
+        },
+    )
+    evidence = _terminal_candidate(grader).evidence
+    assert evidence.authority == "invalid"
+    assert evidence.reward_details is None
+    assert evidence.reward_errors is None
+    assert evidence.retained_metrics is not None
+    assert evidence.retained_metrics["total_trajectories"] == 2
+    assert evidence.retained_metrics["known_prompt_tokens"] == 200
+    assert evidence.atif_final_metrics["total_cost_usd"] == 1.0

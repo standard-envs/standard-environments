@@ -33,6 +33,10 @@ from ge_api.schemas import (
     DatasetLeaderboardRow,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.retained_metrics import (
+    retained_metric_columns,
+    retained_metrics_from_row,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
 from ge_api.services.trial_policy import (
@@ -46,6 +50,7 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -290,6 +295,75 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             parent_job.retry_of_job_id,
         ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
     )
+    receipt_root = sa.orm.aliased(Trial, name="receipt_root")
+    receipt = sa.orm.aliased(Trial, name="agent_receipt")
+    receipt_jobs = (
+        sa.select(agent_lineage.c.root_trial_id, agent_lineage.c.lineage_job_id)
+        .distinct()
+        .cte("distinct_agent_receipt_jobs")
+    )
+    task_trial_counts = (
+        sa.select(Trial.job_id, Trial.task_id, sa.func.count().label("trial_count"))
+        .where(Trial.job_id.in_(sa.select(receipt_jobs.c.lineage_job_id)))
+        .group_by(Trial.job_id, Trial.task_id)
+        .cte("receipt_task_trial_counts")
+    )
+    root_count = task_trial_counts.alias("root_task_trial_count")
+    receipt_count = task_trial_counts.alias("receipt_task_trial_count")
+    receipts = (
+        sa.select(
+            receipt_jobs.c.root_trial_id,
+            receipt.cost_usd,
+            receipt.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
+        )
+        .join(receipt_root, receipt_root.trial_id == receipt_jobs.c.root_trial_id)
+        .join(
+            root_count,
+            sa.and_(
+                root_count.c.job_id == receipt_root.job_id,
+                root_count.c.task_id == receipt_root.task_id,
+            ),
+        )
+        .outerjoin(
+            receipt_count,
+            sa.and_(
+                receipt_count.c.job_id == receipt_jobs.c.lineage_job_id,
+                receipt_count.c.task_id == receipt_root.task_id,
+            ),
+        )
+        .outerjoin(
+            receipt,
+            sa.and_(
+                receipt.job_id == receipt_jobs.c.lineage_job_id,
+                receipt.task_id == receipt_root.task_id,
+                sa.or_(
+                    receipt.trial_id == receipt_root.trial_id,
+                    sa.and_(
+                        receipt.job_id != receipt_root.job_id,
+                        root_count.c.trial_count == 1,
+                        receipt_count.c.trial_count == 1,
+                    ),
+                ),
+            ),
+        )
+        .cte("task_agent_receipts")
+    )
+    retained_columns = retained_metric_columns(receipts)
+    lineage_metrics = (
+        sa.select(
+            receipts.c.root_trial_id,
+            sa.func.jsonb_build_object(
+                *[
+                    item
+                    for column in retained_columns
+                    for item in (column.name.removeprefix("retained_"), column)
+                ],
+                type_=JSONB,
+            ).label("retained_metrics"),
+        )
+        .group_by(receipts.c.root_trial_id)
+        .cte("agent_lineage_metrics")
+    )
     agent_roots = (
         sa.select(
             agent_lineage.c.root_trial_id,
@@ -490,6 +564,7 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             numbered.c.is_outdated,
             Trial.finished_at.label("finished_at"),
             Trial.cost_usd.label("cost_usd"),
+            lineage_metrics.c.retained_metrics,
             Trial.n_input_tokens.label("n_input_tokens"),
             Trial.n_cache_tokens.label("n_cache_tokens"),
             Trial.n_output_tokens.label("n_output_tokens"),
@@ -504,6 +579,9 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         )
         .select_from(numbered)
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
+        .join(
+            lineage_metrics, lineage_metrics.c.root_trial_id == numbered.c.root_trial_id
+        )
         .join(
             attempt_counts,
             attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
@@ -531,6 +609,7 @@ def round_score_columns(eligible: sa.CTE) -> list[sa.ColumnElement[Any]]:
         sa.func.avg(eligible.c.reward).label("score"),
         sa.func.max(eligible.c.finished_at).label("completed_at"),
         sa.func.count().label("covered_tasks"),
+        *retained_metric_columns(eligible),
         sa.func.sum(eligible.c.cost_usd).label("cost_usd"),
         sa.func.count(eligible.c.cost_usd).label("cost_covered_tasks"),
         sa.func.sum(eligible.c.runtime_seconds).label("runtime_seconds"),
@@ -905,6 +984,7 @@ async def dataset_leaderboard(
                 score=float(row["score"]),
                 completed_at=row["completed_at"],
                 task_count=task_count,
+                retained_metrics=retained_metrics_from_row(row),
                 cost_usd=(
                     float(row["cost_usd"]) if row["cost_covered_tasks"] else None
                 ),

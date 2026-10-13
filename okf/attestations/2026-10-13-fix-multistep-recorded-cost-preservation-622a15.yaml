@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T06:18:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read retained usage and recorded-cost sections against ingestion, retained summary SQL and cost labels; unrelated launch and console sections were not re-read."
+  details: "Positive job aggregates survive missing or smaller trial stats; Trial and CostAttribution retain recorded cost/source on replay and clear only proven copied harness estimates; aggregate cost scope preserves partial token coverage."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T06:18:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read retained usage and recorded-cost sections against ingestion, retained summary SQL and cost labels; unrelated launch and console sections were not re-read."
+  details: "Positive job aggregates survive missing or smaller trial stats; Trial and CostAttribution retain recorded cost/source on replay and clear only proven copied harness estimates; aggregate cost scope preserves partial token coverage."

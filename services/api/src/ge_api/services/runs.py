@@ -74,6 +74,10 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
+from ge_api.services.retained_metrics import (
+    combine_trial_summaries,
+    retained_metrics_read,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
@@ -85,6 +89,7 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -155,6 +160,7 @@ class RunRow:
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
     retained_cost_usd: float | None = None
+    retained_metrics: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -448,6 +454,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         replaced_by_job_id=row.replaced_by_job_id,
         replaced_by_job_status=row.replaced_by_job_status,
         estimated_usd=job.estimated_usd,
+        retained_metrics=retained_metrics_read(row.retained_metrics),
         cost_usd=(
             row.stats.cost_usd
             if row.stats and row.stats.cost_usd is not None
@@ -859,6 +866,7 @@ async def _hydrate_run_rows(
         unresolved_configs,
         observed_efforts,
         retained_costs,
+        retained_summaries,
     ) = await _trial_evidence_by_job(session, job_ids)
     replacements = await _replacements_by_job(session, job_ids)
     self_hosted = await _self_hosted_models_by_job(session, job_ids)
@@ -873,6 +881,13 @@ async def _hydrate_run_rows(
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0
+            ),
+            retained_metrics=(
+                row.stats.harbor_payload[RETAINED_METRICS_KEY]
+                if row.stats is not None
+                and isinstance(row.stats.harbor_payload, dict)
+                and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
+                else retained_summaries.get(row.job.job_id)
             ),
             retained_cost_usd=retained_costs.get(row.job.job_id),
             reasoning_efforts=(
@@ -982,21 +997,17 @@ async def _trial_evidence_by_job(
     dict[UUID, int],
     dict[UUID, tuple[str, ...]],
     dict[UUID, float],
+    dict[UUID, dict[str, Any]],
 ]:
-    """Ingested trial ids and public configuration identities for a run page.
-
-    One `IN` over the page rather than the per-row work `routers/jobs.py::_read`
-    does: that helper also scans the filesystem for live streams
-    (`list_live_streams`), which is correct for one job and unaffordable for
-    fifty. A list row therefore carries the ids that exist in the database and
-    nothing that requires touching a disk.
-    """
+    """Batch authoritative grade/config IDs separately from all-receipt usage.
+    Listing a page performs no per-row disk, network or pricing work."""
     if not job_ids:
-        return {}, {}, {}, {}, {}
+        return {}, {}, {}, {}, {}, {}
     trial_rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
+            Trial.harbor_payload[RETAINED_METRICS_KEY],
             Trial.harbor_payload["agent_info"]["name"].astext.label("observed_harness"),
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label(
                 "trajectory_efforts"
@@ -1004,23 +1015,36 @@ async def _trial_evidence_by_job(
             Trial.harbor_payload["config"]["agent"]["kwargs"].label(
                 "observed_agent_kwargs"
             ),
+            authoritative_trial(Trial).label("is_authoritative"),
+            Job.n_total_trials,
         )
-        .where(
-            Trial.job_id.in_(list(job_ids)),
-            authoritative_trial(Trial),
-        )
+        .outerjoin(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(list(job_ids)))
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )
     trials: dict[UUID, list[UUID]] = {}
     observed_efforts: dict[UUID, list[str]] = {}
+    summaries: dict[UUID, list[dict[str, Any]]] = {}
+    expected_counts: dict[UUID, int | None] = {}
     for (
         job_id,
         trial_id,
+        summary,
         observed_harness,
         trajectory_efforts,
         observed_agent_kwargs,
+        is_authoritative,
+        expected_count,
     ) in trial_rows.all():
         if job_id is not None:
+            expected_counts[job_id] = expected_count
+            summaries.setdefault(job_id, []).append(
+                summary
+                if isinstance(summary, dict)
+                else {"missing_trajectory_inventory": True}
+            )
+            if not is_authoritative:
+                continue
             trials.setdefault(job_id, []).append(trial_id)
             if isinstance(trajectory_efforts, list):
                 retained = [
@@ -1108,6 +1132,12 @@ async def _trial_evidence_by_job(
             if efforts
         },
         await retained_trial_cost_totals(session, job_ids),
+        {
+            job_id: combined
+            for job_id, values in summaries.items()
+            if (combined := combine_trial_summaries(values, expected_counts[job_id]))
+            is not None
+        },
     )
 
 

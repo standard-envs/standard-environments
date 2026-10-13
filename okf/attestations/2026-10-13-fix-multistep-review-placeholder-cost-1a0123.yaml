@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T10:10:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read retained cost replay, expected step coverage and artifact playback sections against results.py and trial_artifacts.py; unrelated submission and console sections were not re-read."
+  details: "Unproven zero Harbor components cannot promote a complete step or Job cost; exact legacy copies clear both mirrors while independent positive receipts and explicit ATIF zeros remain. Original roots coexist with combined playback and artifact inventory is reused. Eight cost and three artifact baseline assertions fail; all 261 focused tests pass, Ruff format/check, mypy2 and OpenAPI check pass."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T10:10:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read retained cost replay, expected step coverage and artifact playback sections against results.py and trial_artifacts.py; unrelated submission and console sections were not re-read."
+  details: "Unproven zero Harbor components cannot promote a complete step or Job cost; exact legacy copies clear both mirrors while independent positive receipts and explicit ATIF zeros remain. Original roots coexist with combined playback and artifact inventory is reused. Eight cost and three artifact baseline assertions fail; all 261 focused tests pass, Ruff format/check, mypy2 and OpenAPI check pass."

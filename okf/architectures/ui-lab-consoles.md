@@ -111,6 +111,59 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 - **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
 - **Logs tab**: `GET /jobs/{id}/logs` is read every five seconds while the job runs and a log marked `streaming` shows a pulse; a batch lane answers `agent: pending` until the VM has pushed its first tail to the bucket, which is where the API reads it.
 
+Retained run, trial, transcript and trajectory views label token subtotals and cost
+estimates with their trajectory coverage. The API retains the pricing basis,
+including frozen or current advertised catalog rates; missing cost never renders
+as zero. Both task inspectors preserve these labels, and the hero inspector's
+known-cost summary marks missing runs as partial. A job cost is used only when
+its recorded scope or retained coverage establishes authority; a placeholder zero
+cannot replace a known partial estimate. Retained playback names each
+source trajectory and excludes cross-source timestamps from duration and stall
+calculations, so parallel steps do not imply one sequential execution.
+Trajectory timestamp extrema use reductions, so retained files with many timed
+steps remain renderable without exceeding JavaScript's function argument limit.
+When root and step trajectories coexist, `agent/root-trajectory.json` exposes the
+original root alongside the combined playback. Each artifact catalog enumerates
+agent trajectories once per request. Local and stored step inventories stop before
+allocating or sorting an oversized set; overflow stays unknown. Finished step
+playback takes precedence over an incomplete `.ge-live` root snapshot.
+Combined playback budgets repeated source labels and call IDs before allocating
+rewritten steps, then enforces the 64 MiB encoded-document limit. Oversized
+combined aliases are unavailable; individual step artifacts remain downloadable.
+All trajectory downloads, including direct step and original-root paths, scrub
+complete JSON values before serialization, preserving
+credential and sensitive-key context across output chunks. Preview tails keep at
+most 4 MiB of UTF-8 bytes on both local and stored-artifact lanes. Before parsing,
+retained combination caps containers and member separators at 100,000 across
+all sources and nesting at 64 levels. Two process-local admission slots bound
+concurrent retained parsing and combination. Encoded observations consume the
+same structural budget before nested parsing. Direct downloads also enforce the
+64 MiB source limit and structural/depth bounds; malformed, busy or oversized
+JSON reads are refused. Safe individual steps remain available when only their
+combined projection exceeds its limits. JSON whitespace can change on download.
+Two separate process-wide download slots remain held from before parsing until
+the trajectory iterator closes. HTTP downloads have a 60-second response deadline,
+including blocked sends; completion, disconnect and timeout release the document
+and bucket client. Closing waits for an in-flight chunk before releasing its slot.
+The shared client contract preserves cached-token subtotals and their coverage.
+Custom benchmark rounds accept legacy token totals only with complete task
+coverage; otherwise the retained subtotal shows its trajectory coverage. Aggregate
+job-cost scope requires every constituent cost to be authoritative. Transcript
+headers use the same input/output subtotal labels, including unreported inventory.
+Recorded job cost is labeled as an aggregate; it takes precedence over a competing
+estimate while missing token coverage remains partial. Superseded run rows retain
+execution usage without restoring their grades. Currency from complete recorded
+receipts stays separate from missing token inventory; another unpriced execution
+keeps the group's known money subtotal partial.
+
+Completed-run tables show input, output, cached input, and input-plus-output totals
+from the run response, with an expandable breakdown and no per-trajectory fetches.
+Each category keeps its own coverage; cached input and reasoning tokens are not added twice.
+Shared token labels use fixed en-US formatting so server and browser locale defaults agree.
+Run elapsed measures job start to completion, including setup, waits, and grading;
+queue time is submission to job start. Long durations show hours and days, and
+missing or reversed timestamps remain unknown rather than becoming zero.
+
 ### 5. Published Task Bundle Inspector
 
 The task inspector presents a collapsible manifest tree beside an on-demand text

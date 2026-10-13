@@ -1,5 +1,7 @@
 "use client";
 
+import { retainedMetricsSchema } from "@/lib/retained-metrics";
+
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 /**
@@ -1381,7 +1383,7 @@ interface LiveTranscriptSnapshot extends LiveTranscriptResult {
 const LIVE_STEP_PREVIEW_BYTES = 16 * 1024;
 const livePreviewEncoder = new TextEncoder();
 
-/** A streamed transcript carries no version fields; keep the recorded ones. */
+/** Keep recorded CLI versions and retained usage when playback replaces the transcript. */
 function withRecordedVersion(
   live: Transcript | undefined,
   recorded: Transcript | undefined,
@@ -1389,6 +1391,7 @@ function withRecordedVersion(
   if (!live || !recorded) return live;
   return {
     ...live,
+    ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
     agentVersionCheck: recorded.agentVersionCheck,
@@ -1841,6 +1844,7 @@ function transcriptFromAtifView(
   const model = trajectory.agent.model_name ?? "unknown";
   const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
   const atifCost = trajectory.final_metrics?.total_cost_usd ?? null;
+  const retained = retainedMetricsSchema.safeParse(trajectory.extra?._ge_retained_metrics);
   // Sorted by `step_id`, never trusted in arrival order: a late batch cannot
   // land above an earlier one (414).
   const ordered = [...trajectory.steps].sort((a, b) => a.step_id - b.step_id);
@@ -1881,7 +1885,7 @@ function transcriptFromAtifView(
   const converted: TranscriptStep[] = [];
   ordered.forEach((step, index) => {
     const started = at[index] ?? Number.NaN;
-    const next = at[index + 1] ?? Number.NaN;
+    const next = ordered[index + 1]?.extra?.trajectory_name === step.extra?.trajectory_name ? at[index + 1] ?? Number.NaN : Number.NaN;
     const durationMs =
       Number.isFinite(started) && Number.isFinite(next) ? Math.max(next - started, 0) : 0;
     const id = String(step.step_id);
@@ -2079,6 +2083,7 @@ function transcriptFromAtifView(
         : "1970-01-01T00:00:00.000Z",
     durationMs: Math.max(last - first, 0),
     costUsd: atifCost ?? estimatedCost ?? null,
+    retainedMetrics: retained.success ? retained.data : null,
     costMeasurementSource:
       atifCost !== null
         ? "atif_final_metrics"

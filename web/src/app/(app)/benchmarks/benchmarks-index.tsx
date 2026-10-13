@@ -1,5 +1,7 @@
 "use client";
 
+import { retainedCostLabel } from "@/lib/retained-metrics";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -332,8 +334,8 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
                       {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
                     </td>
-                    <td className="px-2 py-2" title={`${costCoverage} tasks reported cost`}>
-                      {row.costUsd === null ? "—" : `$${row.costUsd.toFixed(2)}`} · {costCoverage}
+                    <td className="px-2 py-2" title={row.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
+                      {retainedCostLabel(row.costUsd, row.retainedMetrics, "—")} · {costCoverage}
                     </td>
                     <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
                       {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}

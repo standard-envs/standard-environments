@@ -1024,3 +1024,42 @@ def test_protected_projection_keeps_the_mapped_log_name(tmp_path: Path) -> None:
     )
 
     assert (staging / "task-a__trial/agent/cline.txt").read_text() == "completed\n"
+
+
+@pytest.mark.parametrize("role", ["real_agent", "analysis"])
+def test_protected_projection_keeps_step_agent_evidence_only(tmp_path, role):
+    """Only real-agent protected snapshots retain step trajectories and mapped logs."""
+    source = tmp_path / "source"
+    trial = source / "trial"
+    for name in ("first", "second"):
+        agent = trial / "steps" / name / "agent"
+        agent.mkdir(parents=True)
+        (agent / "trajectory.json").write_text('{"steps": []}')
+        (agent / "cline.txt").write_text(name)
+        verifier = agent.parent / "verifier"
+        verifier.mkdir()
+        (verifier / "test-stdout.txt").write_text("private judge text")
+    (trial / "result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"reward": 0.5}}})
+    )
+    staging = tmp_path / "public"
+    staging.mkdir()
+    artifact_storage._protected_projection(
+        staging,
+        "trial",
+        role,
+        "cline-cli",
+        {
+            "checks": {
+                name: {"outcome": "pass"}
+                for name in ("reward_hacking", "task_specification")
+            }
+        },
+        source,
+    )
+    for name in ("first", "second"):
+        agent = staging / "trial/steps" / name / "agent"
+        assert (agent / "trajectory.json").exists() is (role == "real_agent")
+        if role == "real_agent":
+            assert (agent / "cline.txt").read_text() == name
+        assert not (agent.parent / "verifier/test-stdout.txt").exists()

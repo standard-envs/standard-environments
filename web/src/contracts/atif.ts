@@ -87,6 +87,7 @@ export interface AtifFinalMetrics {
 }
 
 export interface AtifTrajectory {
+  readonly extra?: Readonly<Record<string, unknown>> | null;
   readonly schema_version: string;
   readonly session_id?: string | null;
   readonly agent: AtifAgent;

@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/multistep-trajectory-costs"
+  at: "2026-10-13T11:53:51Z"
+  kind: reread
+  status: pass
+  method: "Read only Run-group read batching against the joined page-scoped Trial summaries and one/three-group query-budget regression. Both still use one target-metadata statement, preserve initial-child settings, avoid full Job Harbor payload reads and change no credential selection or retry authority. No other ADR section was re-read."
+  details: "The same nine-query ceiling and target-metadata statement assertions pass across one and three groups;385 related Python tests pass. This scoped batching paragraph remains correct; the rest of the ADR is not claimed verified."

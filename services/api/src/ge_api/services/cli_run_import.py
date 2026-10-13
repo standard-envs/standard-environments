@@ -53,6 +53,7 @@ from ge_api.services.results import (
     ingest_job_result,
     prelock_trial_identities,
 )
+from ge_api.services.retained_metrics import RetainedPricingCache
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.services.trial_artifacts import (
@@ -60,6 +61,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
 from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
@@ -68,10 +70,12 @@ from ge_core.harbor.attempt_outcome import (
     scored_agent_timeout,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
+from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
@@ -930,6 +934,7 @@ def _submission(
 async def _set_one_trial_stats(
     session: AsyncSession, job_id: UUID, status: RunStatus, trial_id: UUID
 ) -> None:
+    """Copy one imported trial's counters, cost and retained coverage to its job."""
     job = await session.get(Job, job_id)
     trial = await session.get(Trial, trial_id)
     if job is None or trial is None:
@@ -945,14 +950,24 @@ async def _set_one_trial_stats(
     job.n_cache_tokens = trial.n_cache_tokens
     job.n_output_tokens = trial.n_output_tokens
     job.cost_usd = trial.cost_usd
+    if trial.retained_metrics is not None:
+        job.harbor_payload = {
+            **job.harbor_payload,
+            RETAINED_METRICS_KEY: trial.retained_metrics,
+        }
     job.started_at = trial.started_at
     job.finished_at = trial.finished_at
     job.updated_at = trial.finished_at
 
 
 async def _create_run(
-    session: AsyncSession, item: _PlannedTrial, principal: Principal
+    session: AsyncSession,
+    item: _PlannedTrial,
+    principal: Principal,
+    model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, ModelCatalog | None] | None = None,
 ) -> None:
+    """Import one planned run, sharing catalog pricing and its per-import cache."""
     artifact = item.artifact
     payload = _candidate_payload(artifact)
     status = _status(payload, evidence=artifact.trial_candidate.evidence)
@@ -967,7 +982,7 @@ async def _create_run(
         )
     )
     await session.flush()
-    await _ingest_run(session, item)
+    await _ingest_run(session, item, model_catalogs, catalog_cache)
     session.add(
         CliJobImport(
             job_id=item.run_job_id, **_expected_run_record(artifact, item.target)
@@ -977,6 +992,7 @@ async def _create_run(
 
 
 def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole):
+    """Apply the evidence policy and role while preserving retained usage coverage."""
     if policy == "full":
         return candidate
     payload = candidate.result
@@ -1056,6 +1072,9 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
         agent_model_calls=None
         if role == "analysis"
         else candidate.evidence.agent_model_calls,
+        retained_metrics=None
+        if role == "analysis"
+        else candidate.evidence.retained_metrics,
         atif_final_metrics=None
         if role == "analysis"
         else candidate.evidence.atif_final_metrics,
@@ -1081,7 +1100,12 @@ def _admin_projection_candidate(candidate, policy: EvidencePolicy, role: Evidenc
     )
 
 
-async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
+async def _ingest_run(
+    session: AsyncSession,
+    item: _PlannedTrial,
+    model_catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, ModelCatalog | None] | None = None,
+) -> None:
     """Project the retained real-agent trial and repair graded timeout failures."""
     artifact = item.artifact
     payload = _candidate_payload(artifact)
@@ -1107,6 +1131,8 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
         _trial_candidates=[candidate],
+        model_catalogs=model_catalogs,
+        catalog_cache=catalog_cache,
         _record_harbor_job_id=False,
         _task_id_overrides={artifact.source_trial_id: item.target.task.task_id},
     )
@@ -1470,6 +1496,7 @@ async def apply_cli_run_import(
     private_storage: ObjectStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    model_catalogs: ModelCatalogService | None = None,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
     evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
@@ -1490,12 +1517,15 @@ async def apply_cli_run_import(
             if not exists
         ]
         await prelock_trial_identities(session, pending_payloads)
+        catalog_cache = RetainedPricingCache()
         for item in planned:
             if not item.run_exists:
-                await _create_run(session, item, principal)
+                await _create_run(
+                    session, item, principal, model_catalogs, catalog_cache
+                )
                 created_runs += 1
             else:
-                await _ingest_run(session, item)
+                await _ingest_run(session, item, model_catalogs, catalog_cache)
             artifact_snapshots_attached += int(
                 await _preserve_artifacts(
                     session,

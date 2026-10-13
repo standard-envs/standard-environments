@@ -141,3 +141,17 @@ it("keeps rereading while a run group works, so the first score appears", async 
     vi.useRealTimers();
   }
 });
+
+
+it("uses retained token coverage when legacy task totals are incomplete", async () => {
+  const table = await renderRounds([roundWire({
+    input_tokens: 100, output_tokens: 10, token_covered_tasks: 1,
+    retained_metrics: {
+      total_trajectories: 3, observed_trajectories: 2,
+      known_prompt_tokens: 250, prompt_tokens_covered_trajectories: 2,
+      known_completion_tokens: 25, completion_tokens_covered_trajectories: 2,
+    },
+  })]);
+  expect(table).toHaveTextContent("250 · partial (2/3 trajectories)");
+  expect(table).toHaveTextContent("25 · partial (2/3 trajectories)");
+});

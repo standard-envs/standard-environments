@@ -1,3 +1,4 @@
+import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import type {
@@ -98,15 +99,11 @@ export function runHarnessLabel(run: Run): string {
   ) ?? "—";
 }
 
-/** Every reasoning effort the run's configurations and config name, each once. */
+/** Prefer retained efforts; use evaluated configuration when no effort was recorded. */
 export function runReasoningLabel(run: Run): string {
-  const efforts = [
-    ...(run.evaluationConfigurations ?? []).map((configuration) =>
-      effortLabel(configuration.reasoningEffort, run),
-    ),
-    ...(run.reasoningEfforts ?? []).map((value) => effortLabel(value, run)),
-  ];
-  return [...new Set(efforts)].join(" + ") || "—";
+  const retained = run.reasoningEfforts ?? [];
+  const efforts = retained.length > 0 ? retained : (run.evaluationConfigurations ?? []).map((configuration) => configuration.reasoningEffort);
+  return [...new Set(efforts.map((value) => effortLabel(value, run)))].join(" + ") || "—";
 }
 
 /** "continuation", or which harnesses asked for it and could not (single-turn). */
@@ -127,6 +124,50 @@ export function runSkillOverlayLabel(run: Run): string | null {
   return run.skillOverlay ? `prompts: ${skillOverlayName(run.skillOverlay)}` : null;
 }
 
+/** Missing or reversed timestamps have no trustworthy elapsed duration. */
+function elapsedLabel(start: string | null, finish: string | null): string | null {
+  if (!start || !finish) return null;
+  const ms = Date.parse(finish) - Date.parse(start);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 3600) return formatDuration(ms);
+  const hours = Math.floor(seconds / 3600);
+  const days = Math.floor(hours / 24);
+  return `${days ? `${days}d ` : ""}${hours % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
+}
+
+/** A count is complete only when every expected trajectory supplied that category.
+ * Recorded aggregate costs can be known independently of token inventory. */
+function completeTokens(covered: number, metrics: RetainedMetrics): boolean {
+  return metrics.total_trajectories > 0 && covered === metrics.total_trajectories
+    && !metrics.missing_trajectory_inventory;
+}
+
+/** Each subtotal keeps its own coverage; cache and reasoning are not added again. */
+function RunTokens({ metrics }: { metrics?: RetainedMetrics | null }) {
+  if (!metrics) return <span aria-label="Token usage not recorded">—</span>;
+  const input = metrics.known_prompt_tokens;
+  const output = metrics.known_completion_tokens;
+  const total = input !== null && output !== null ? input + output : null;
+  const complete = completeTokens(metrics.prompt_tokens_covered_trajectories, metrics)
+    && completeTokens(metrics.completion_tokens_covered_trajectories, metrics);
+  const counts = [
+    ["Input", "prompt", input, metrics.prompt_tokens_covered_trajectories],
+    ["Output", "completion", output, metrics.completion_tokens_covered_trajectories],
+    ["Cached input", "cached", metrics.known_cached_tokens, metrics.cached_tokens_covered_trajectories],
+  ] as const;
+  return (
+    <details className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
+      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${complete ? "" : " · partial"}`}</summary>
+      {counts.map(([label, kind, value, covered]) => (
+        <div key={label} className="text-muted">
+          {label}: {retainedTokenLabel(completeTokens(covered, metrics) ? value : null, metrics, kind)}
+        </div>
+      ))}
+    </details>
+  );
+}
+
 /** Completed runs as a table; with `showVersion`, a Version column names each run's version. */
 export function CompletedRunsTable({
   runs,
@@ -144,13 +185,14 @@ export function CompletedRunsTable({
     "Date ran",
     ...(showTask ? ["Task"] : []),
     ...(showVersion ? ["Version"] : []),
-    "Runtime",
+    "Run elapsed",
     "Model",
     "Harness",
     "Reasoning",
     "Configuration",
     "Best grade",
     "Trials",
+    "Tokens",
     "Cost",
     "Details",
   ];
@@ -169,14 +211,8 @@ export function CompletedRunsTable({
         <tbody>
           {runs.map((run) => {
             const date = run.startedAt ?? run.submittedAt;
-            const runtime = run.startedAt && run.finishedAt
-              ? formatDuration(
-                  Math.max(
-                    0,
-                    Date.parse(run.finishedAt) - Date.parse(run.startedAt),
-                  ),
-                )
-              : "—";
+            const runtime = elapsedLabel(run.startedAt, run.finishedAt);
+            const queued = elapsedLabel(run.submittedAt, run.startedAt);
             return (
               <tr key={run.jobId} className="border-b border-border-soft align-top">
                 <td className="whitespace-nowrap px-3 py-2">
@@ -201,7 +237,10 @@ export function CompletedRunsTable({
                     {run.taskVersion === null ? "—" : `v${run.taskVersion}`}
                   </td>
                 ) : null}
-                <td className="whitespace-nowrap px-3 py-2">{runtime}</td>
+                <td className="whitespace-nowrap px-3 py-2">
+                  <span title="Run start to completion, including setup, waits, and grading." aria-label={runtime === null ? "Run elapsed not recorded" : undefined}>{runtime ?? "—"}</span>
+                  {queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
+                </td>
                 <td className="px-3 py-2 text-muted">
                   {runModelLabel(run)}
                   {runSamplingLabel(run) ? <div>{runSamplingLabel(run)}</div> : null}
@@ -225,8 +264,9 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
+                <td className="px-3 py-2"><RunTokens metrics={run.retainedMetrics} /></td>
                 <td className="px-3 py-2">
-                  {run.costUsd === null ? "Not recorded" : `$${run.costUsd.toFixed(2)}`}
+                  <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics)}</span>
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap gap-2">
