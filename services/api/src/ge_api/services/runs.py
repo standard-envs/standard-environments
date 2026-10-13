@@ -880,17 +880,13 @@ async def _hydrate_run_rows(
                 row.job.job_id, 0
             ),
             retained_metrics=(
-                retained_summaries.get(row.job.job_id)
-                if row.stats
-                and row.stats.n_total_trials == len(trials.get(row.job.job_id, ()))
-                else None
+                row.stats.harbor_payload[RETAINED_METRICS_KEY]
+                if row.stats is not None
+                and isinstance(row.stats.harbor_payload, dict)
+                and isinstance(row.stats.harbor_payload.get(RETAINED_METRICS_KEY), dict)
+                else retained_summaries.get(row.job.job_id)
             ),
-            retained_cost_usd=(
-                retained_costs.get(row.job.job_id)
-                if row.stats
-                and row.stats.n_total_trials == len(trials.get(row.job.job_id, ()))
-                else None
-            ),
+            retained_cost_usd=retained_costs.get(row.job.job_id),
             reasoning_efforts=(
                 observed_efforts[row.job.job_id]
                 if row.job.job_id in observed_efforts
@@ -963,7 +959,7 @@ async def _self_hosted_models_by_job(
 async def retained_trial_cost_totals(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, float]:
-    """Measured trial sums only for jobs with a complete authoritative inventory."""
+    """Measured spend from every trial in a complete per-job execution inventory."""
     if not job_ids:
         return {}
     measured = sa.case(
@@ -980,7 +976,7 @@ async def retained_trial_cost_totals(
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.sum(measured))
         .join(Job, Job.job_id == Trial.job_id)
-        .where(Trial.job_id.in_(job_ids), authoritative_trial(Trial))
+        .where(Trial.job_id.in_(job_ids))
         .group_by(Trial.job_id, Job.n_total_trials)
         .having(
             sa.func.count(Trial.trial_id) == Job.n_total_trials,
@@ -1000,14 +996,8 @@ async def _trial_evidence_by_job(
     dict[UUID, float],
     dict[UUID, dict[str, Any]],
 ]:
-    """Ingested trial ids and public configuration identities for a run page.
-
-    One `IN` over the page rather than the per-row work `routers/jobs.py::_read`
-    does: that helper also scans the filesystem for live streams
-    (`list_live_streams`), which is correct for one job and unaffordable for
-    fifty. A list row therefore carries the ids that exist in the database and
-    nothing that requires touching a disk.
-    """
+    """Batch authoritative grade/config IDs separately from all-receipt usage.
+    Listing a page performs no per-row disk, network or pricing work."""
     if not job_ids:
         return {}, {}, {}, {}, {}, {}
     trial_rows = await session.execute(
@@ -1022,16 +1012,18 @@ async def _trial_evidence_by_job(
             Trial.harbor_payload["config"]["agent"]["kwargs"].label(
                 "observed_agent_kwargs"
             ),
+            authoritative_trial(Trial).label("is_authoritative"),
+            Job.n_total_trials,
         )
-        .where(
-            Trial.job_id.in_(list(job_ids)),
-            authoritative_trial(Trial),
-        )
+        .outerjoin(Job, Job.job_id == Trial.job_id)
+        .where(Trial.job_id.in_(list(job_ids)))
         .order_by(Trial.started_at.asc().nullslast(), Trial.trial_id.asc())
     )
     trials: dict[UUID, list[UUID]] = {}
     observed_efforts: dict[UUID, list[str]] = {}
     summaries: dict[UUID, list[dict[str, Any]]] = {}
+    receipt_counts: dict[UUID, int] = {}
+    expected_counts: dict[UUID, int | None] = {}
     for (
         job_id,
         trial_id,
@@ -1039,11 +1031,20 @@ async def _trial_evidence_by_job(
         observed_harness,
         trajectory_efforts,
         observed_agent_kwargs,
+        is_authoritative,
+        expected_count,
     ) in trial_rows.all():
         if job_id is not None:
+            receipt_counts[job_id] = receipt_counts.get(job_id, 0) + 1
+            expected_counts[job_id] = expected_count
+            summaries.setdefault(job_id, []).append(
+                summary
+                if isinstance(summary, dict)
+                else {"missing_trajectory_inventory": True}
+            )
+            if not is_authoritative:
+                continue
             trials.setdefault(job_id, []).append(trial_id)
-            if isinstance(summary, dict):
-                summaries.setdefault(job_id, []).append(summary)
             if isinstance(trajectory_efforts, list):
                 retained = [
                     value
@@ -1063,6 +1064,10 @@ async def _trial_evidence_by_job(
                 job_id, []
             ):
                 observed_efforts[job_id].append(effort)
+
+    for job_id, values in summaries.items():
+        if receipt_counts[job_id] != expected_counts[job_id]:
+            values.append({"missing_trajectory_inventory": True})
 
     configuration_rows = await session.execute(
         sa.select(
@@ -1128,8 +1133,7 @@ async def _trial_evidence_by_job(
         {
             job_id: combined
             for job_id, values in summaries.items()
-            if len(values) == len(trials.get(job_id, ()))
-            and (combined := combine_summaries(values)) is not None
+            if (combined := combine_summaries(values)) is not None
         },
     )
 

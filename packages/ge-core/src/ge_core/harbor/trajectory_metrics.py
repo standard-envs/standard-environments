@@ -164,6 +164,26 @@ def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
     return metric_number(sum(costs)) if estimated else None
 
 
+def with_recorded_job_cost(
+    summary: Mapping[str, Any] | None, cost: int | float | None
+) -> dict[str, Any] | None:
+    """Keep recorded aggregate currency separate from per-trajectory usage."""
+    if summary is None:
+        return None
+    result = dict(summary)
+    measured = metric_number(cost)
+    if measured is not None:
+        result.update(
+            known_cost_usd=measured,
+            cost_usd_covered_trajectories=result.get("total_trajectories", 0),
+            recorded_cost_scope="job",
+            estimated_cost_usd=None,
+            estimated_trajectories=0,
+            pricing_basis=None,
+        )
+    return result
+
+
 def combine_summaries(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """Combine trial coverage and estimates without upgrading partial measurements."""
     if not summaries:

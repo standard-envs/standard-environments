@@ -76,6 +76,7 @@ from ge_api.services.custom_benchmarks import (
     member_rows_query,
     require_live,
 )
+from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import retained_metrics_read
 from ge_api.services.runs import retained_trial_cost_totals, skill_overlay_read
@@ -119,7 +120,11 @@ from ge_core.harbor.provider_support import (
     harness_takes_compaction,
 )
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY, combine_summaries
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    combine_summaries,
+    with_recorded_job_cost,
+)
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
@@ -2026,7 +2031,7 @@ async def _run_group_reads(
             ),
             attempts=_attempts(group, attempts_by_group[group.group_id]),
             elapsed_seconds=_elapsed_seconds(jobs_by_group[group.group_id]),
-            cost_usd=_cost_usd(_agent_metric_jobs(jobs_by_group[group.group_id])),
+            cost_usd=_cost_usd(jobs_by_group[group.group_id]),
             retained_metrics=retained_metrics_read(
                 combine_summaries(
                     [
@@ -2093,22 +2098,35 @@ def _agent_metric_jobs(
 ) -> list[RetainedJobProjection]:
     """A grader-only retry shares its original agent's cost and usage once."""
     by_agent: dict[UUID, RetainedJobProjection] = {}
+    receipts: dict[UUID, list[RetainedJobProjection]] = {}
     for row in jobs:
         source = row.source_agent_job_id or row.job_id
+        receipts.setdefault(source, []).append(row)
         previous = by_agent.get(source)
-        if (
-            previous is None
-            or (row.retained_metrics is not None and previous.retained_metrics is None)
-            or (previous.cost_usd is None and row.cost_usd is not None)
+        if previous is None or (
+            row.retained_metrics is not None and previous.retained_metrics is None
         ):
             by_agent[source] = row
-    return list(by_agent.values())
+    return [
+        replace(
+            row,
+            cost_usd=(recorded := _cost_usd(receipts[source])),
+            retained_metrics=with_recorded_job_cost(row.retained_metrics, recorded),
+        )
+        for source, row in by_agent.items()
+    ]
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
-    if not jobs or any(row.cost_usd is None for row in jobs):
+    """Count each agent execution's measured spend once across grading retries."""
+    by_agent: dict[UUID, float | None] = {}
+    for row in jobs:
+        source = row.source_agent_job_id or row.job_id
+        if source not in by_agent or by_agent[source] is None:
+            by_agent[source] = row.cost_usd
+    if not by_agent or any(cost is None for cost in by_agent.values()):
         return None
-    return sum(row.cost_usd for row in jobs if row.cost_usd is not None)
+    return sum(cost for cost in by_agent.values() if cost is not None)
 
 
 def _harbor_aggregates(
@@ -2149,13 +2167,7 @@ def _target_reasoning_effort(
     entry = entries[index]
     if entry.get("name") != harness:
         return None
-    row = provider_row_for_harness(harness)
-    # Subscription agents use their registry key; gateway agents use Harbor's
-    # reasoning_effort kwarg, also read by public_reasoning_effort.
-    effort_key = (
-        row.effort_agent_kwarg if row is not None else None
-    ) or "reasoning_effort"
-    value = (entry.get("kwargs") or {}).get(effort_key)
+    value = (entry.get("kwargs") or {}).get(reasoning_effort_kwarg(harness))
     return str(value) if value is not None else None
 
 

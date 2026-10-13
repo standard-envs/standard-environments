@@ -2267,3 +2267,172 @@ async def test_run_trial_cost_fallback_requires_measured_zero(
     trial.cost_measurement_source = source
     row = _row(await _page(client, RUNNER), job)
     assert row["cost_usd"] == expected
+
+
+async def test_superseded_attempt_keeps_its_measured_spend(client, session, corpus):
+    """A replacement changes result authority without erasing the original bill."""
+    source = corpus["private_succeeded"]
+    source_trial = corpus["succeeded_trial"]
+    source_stats = await session.get(Job, source.job_id)
+    source_stats.cost_usd = None
+    source_trial.cost_usd = 0.7
+    source_trial.cost_measurement_source = "atif_final_metrics"
+    task = corpus["private_task"]
+    replacement = await _run(
+        session,
+        task=task,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await _stats(session, replacement, cost_usd=None)
+    replacement_trial = await _trial(
+        session,
+        job=replacement,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.3},
+    )
+    replacement_trial.cost_usd = 0.2
+    replacement_trial.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    page = await _page(client, RUNNER)
+    source_row = _row(page, source)
+    assert source_row["cost_usd"] == 0.7
+    assert source_row["best_reward"] is None
+    assert source_row["trial_ids"] == []
+    assert _row(page, replacement)["cost_usd"] == 0.2
+
+
+@pytest.mark.parametrize("storage", ["trial", "job"])
+async def test_superseded_run_keeps_retained_usage_without_restoring_grade_authority(
+    client, session, corpus, storage
+):
+    """A replacement changes grade authority, never the original execution's usage."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    source = corpus["private_succeeded"]
+    original = corpus["succeeded_trial"]
+    task = corpus["private_task"]
+    summary = summarize_trajectories(
+        [{}] * 8,
+        [
+            {
+                "total_prompt_tokens": 10,
+                "total_cached_tokens": 0,
+                "total_completion_tokens": 1,
+            }
+        ]
+        * 6
+        + [{}, {}],
+    )
+    summary.update(
+        estimated_cost_usd=0.5,
+        estimated_trajectories=6,
+        pricing_basis="Recorded fixture price snapshot",
+    )
+    stats = await session.get(Job, source.job_id)
+    stats.cost_usd = None
+    if storage == "trial":
+        original.harbor_payload = {"_ge_retained_metrics": summary}
+    else:
+        stats.harbor_payload = {"_ge_retained_metrics": summary}
+    replacement = await _run(
+        session,
+        task=task,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    replacement.retry_of_trial_id = original.trial_id
+    await _stats(session, replacement, cost_usd=0.1)
+    replacement_trial = await _trial(
+        session,
+        job=replacement,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.3},
+    )
+    await session.flush()
+
+    page = await _page(client, RUNNER)
+    source_row = _row(page, source)
+    replacement_row = _row(page, replacement)
+    assert source_row["best_reward"] is None
+    assert source_row["trial_ids"] == []
+    assert source_row["evaluation_configurations"] == []
+    assert replacement_row["best_reward"] == 0.3
+    assert replacement_row["trial_ids"] == [str(replacement_trial.trial_id)]
+    retained = source_row["retained_metrics"]
+    assert retained is not None
+    assert retained["known_prompt_tokens"] == 60
+    assert retained["prompt_tokens_covered_trajectories"] == 6
+    assert retained["total_trajectories"] == 8
+    assert retained["estimated_cost_usd"] == 0.5
+    assert retained["estimated_trajectories"] == 6
+    assert source_row["cost_usd"] is None
+
+
+@pytest.mark.parametrize("missing", ["receipt", "projection"])
+async def test_run_keeps_known_usage_when_sibling_inventory_is_missing(
+    client, session, corpus, missing
+):
+    """Missing sibling receipts or metadata leave known usage visible and partial."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    source = corpus["private_succeeded"]
+    stats = await session.get(Job, source.job_id)
+    stats.n_total_trials = 2
+    stats.cost_usd = None
+    summary = summarize_trajectories(
+        [{}], [{"total_prompt_tokens": 10, "total_completion_tokens": 2}]
+    )
+    summary.update(estimated_cost_usd=0.1, estimated_trajectories=1)
+    corpus["succeeded_trial"].harbor_payload = {"_ge_retained_metrics": summary}
+    if missing == "projection":
+        await _trial(
+            session, job=source, task=corpus["private_task"], submitted_by=RUNNER
+        )
+    row = _row(await _page(client, RUNNER), source)
+    retained = row["retained_metrics"]
+    assert retained is not None
+    assert retained["known_prompt_tokens"] == 10
+    assert retained["total_trajectories"] == 1
+    assert retained["estimated_cost_usd"] == 0.1
+    assert retained.get("missing_trajectory_inventory") is True
+    assert row["cost_usd"] is None
+    assert row["best_reward"] == 0.8
+
+
+async def test_run_prefers_job_scoped_retained_receipt_without_allocating_trials(
+    client, session, corpus
+):
+    """A recorded job aggregate keeps its scope and leaves per-trial usage partial."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    source = corpus["private_succeeded"]
+    trial = corpus["succeeded_trial"]
+    summary = summarize_trajectories(
+        [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
+    )
+    trial.harbor_payload = {"_ge_retained_metrics": summary}
+    stats = await session.get(Job, source.job_id)
+    stats.cost_usd = 1.5
+    stats.harbor_payload = {
+        "_ge_retained_metrics": {
+            **summary,
+            "recorded_cost_scope": "job",
+            "known_cost_usd": 1.5,
+            "cost_usd_covered_trajectories": 8,
+        }
+    }
+    row = _row(await _page(client, RUNNER), source)
+    assert row["cost_usd"] == 1.5
+    assert row["retained_metrics"].get("recorded_cost_scope") == "job"
+    assert row["retained_metrics"]["known_cost_usd"] == 1.5
+    assert row["retained_metrics"]["known_prompt_tokens"] == 60
+    assert row["retained_metrics"]["prompt_tokens_covered_trajectories"] == 6
+    assert trial.cost_usd is None
+    assert trial.n_input_tokens is None
+    assert row["best_reward"] == 0.8

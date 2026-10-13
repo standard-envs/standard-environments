@@ -177,3 +177,17 @@
   status: pass
   method: "Read retained projection paragraph against the reader-scoped session file and byte budget. Other sections were not reread. Both count and byte regressions failed at three session opens versus two on the baseline; all 15 retained-metadata tests passed after the fix, with scoped Ruff and mypy clean."
   details: "Session limits now span the whole ingestion. Exhaustion preserves earlier session effort and every trial's ATIF metrics and explicit effort; ATIF trajectory bounds and dollar-cost policy do not change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T08:02:00Z"
+  kind: reread
+  status: pass
+  method: "Read the retained-cost paragraph against the all-trial measured-cost query and source-agent group deduplication. Other sections were not reread. Two cost regressions and one empty-capability UI regression failed before fixes; 257 Python and 161 web tests passed afterward, with scoped Ruff, mypy, ESLint and tsc clean."
+  details: "Spend survives result supersession while grader-only retries share one agent cost. Grade/configuration authority and incomplete-cost refusal are unchanged. Refreshed empty effort lists replace stale picker metadata; effort-key lookup is shared with group projection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-openrouter-reasoning"
+  at: "2026-10-13T08:12:15Z"
+  kind: reread
+  status: pass
+  method: "Read the retained projection paragraph against local and manifest step enumeration and root-summary precedence; other sections were not reread. Two overflow regressions failed before the fix; all 18 retained-metadata tests passed afterward, including a sentinel proving enumeration stops at 1,025 entries. Scoped Ruff and mypy passed."
+  details: "Cap step inventory before sorting or allocating agent paths. Overflow leaves retained metadata unknown and cannot revive a root total; bounded inventories preserve existing root precedence and all expected step directories."

@@ -126,6 +126,42 @@ def test_grader_only_retries_do_not_duplicate_agent_cost():
     assert _cost_usd(_agent_metric_jobs(rows)) == 0.75
 
 
+@pytest.mark.parametrize("original_first", [False, True])
+def test_group_usage_and_recorded_money_have_independent_receipt_precedence(
+    original_first,
+):
+    """A metadata-only regrade and original cost survive either receipt order."""
+    from ge_api.services.run_groups import RetainedJobProjection, _agent_metric_jobs
+
+    group, task, source, alias = (uuid4() for _ in range(4))
+    summary = summarize_trajectories(
+        [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
+    )
+    summary.update(estimated_cost_usd=0.5, estimated_trajectories=6)
+    original = RetainedJobProjection(group, task, source, 0.7, None, None, None)
+    retry = RetainedJobProjection(
+        group,
+        task,
+        alias,
+        None,
+        None,
+        None,
+        None,
+        retained_metrics=summary,
+        source_agent_job_id=source,
+    )
+    [combined] = _agent_metric_jobs(
+        [original, retry] if original_first else [retry, original]
+    )
+    assert combined.cost_usd == 0.7
+    assert combined.retained_metrics is not None
+    assert combined.retained_metrics["known_prompt_tokens"] == 60
+    assert combined.retained_metrics["prompt_tokens_covered_trajectories"] == 6
+    assert combined.retained_metrics["known_cost_usd"] == 0.7
+    assert combined.retained_metrics["recorded_cost_scope"] == "job"
+    assert combined.retained_metrics["estimated_cost_usd"] is None
+
+
 async def test_current_advertised_catalog_fills_missing_frozen_prices():
     """Historical estimates retain the current API price and observation."""
     from datetime import UTC, datetime

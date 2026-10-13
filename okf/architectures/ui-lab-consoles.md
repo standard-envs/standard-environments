@@ -119,7 +119,10 @@ known-cost summary marks missing runs as partial. Retained playback names each
 source trajectory and excludes cross-source timestamps from duration and stall
 calculations, so parallel steps do not imply one sequential execution.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
-estimate while missing token coverage remains partial.
+estimate while missing token coverage remains partial. Superseded run rows retain
+execution usage without restoring their grades. Currency from complete recorded
+receipts stays separate from missing token inventory; another unpriced execution
+keeps the group's known money subtotal partial.
 
 ### 5. Published Task Bundle Inspector
 

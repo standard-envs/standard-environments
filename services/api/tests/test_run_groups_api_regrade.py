@@ -545,3 +545,92 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 2, response.text
+
+
+@pytest.mark.parametrize(("action", "expected"), [("regrade", 0.7), ("rerun", 0.9)])
+async def test_group_spend_keeps_retries_but_counts_reused_agent_once(
+    client, session, users, tmp_path, stored_bundle, action, expected
+):
+    """Fresh agent work adds spend; grading the same retained output does not."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key=f"spend-{action}", archive=stored_bundle
+    )
+    source = jobs[0]
+    _fail(source, stage="grader", reason="grader_transport")
+    original = _keep_trial(session, source, tasks[0], tmp_path)
+    original.cost_usd = 0.7
+    original.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    response = await _regrade(client, group_id, f"spend-{action}-retry", action=action)
+    assert response.status_code == 202, response.text
+    replacement = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert (replacement.source_agent_job_id == source.job_id) == (action == "regrade")
+    replacement.status = replacement.terminal_status = RunStatus.SUCCEEDED
+    retried = _keep_trial(session, replacement, tasks[0], tmp_path)
+    retried.cost_usd = 0.7 if action == "regrade" else 0.2
+    retried.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["cost_usd"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("unknown_sibling", [False, True])
+async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
+    client, session, users, tmp_path, stored_bundle, unknown_sibling
+):
+    """Newer alias usage retains original money without pricing an unknown execution."""
+    from ge_core.harbor.trajectory_metrics import summarize_trajectories
+
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2 if unknown_sibling else 1,
+        key=f"regrade-retained-cost-{unknown_sibling}",
+        archive=stored_bundle,
+    )
+    source = jobs[0]
+    _fail(source, stage="grader", reason="grader_transport")
+    original = _keep_trial(session, source, tasks[0], tmp_path)
+    original.cost_usd = 0.7
+    original.cost_measurement_source = "atif_final_metrics"
+    if unknown_sibling:
+        _fail(jobs[1], stage="agent", reason="agent_transport")
+        _keep_trial(session, jobs[1], tasks[1], tmp_path, agent_result=False)
+    await session.flush()
+    response = await _regrade(
+        client, group_id, f"regrade-retained-cost-retry-{unknown_sibling}"
+    )
+    assert response.status_code == 202, response.text
+    replacement = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert replacement.source_agent_job_id == source.job_id
+    replacement.status = replacement.terminal_status = RunStatus.SUCCEEDED
+    retried = _keep_trial(session, replacement, tasks[0], tmp_path)
+    summary = summarize_trajectories(
+        [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
+    )
+    summary.update(estimated_cost_usd=0.5, estimated_trajectories=6)
+    retried.harbor_payload = {**retried.harbor_payload, "_ge_retained_metrics": summary}
+    await session.flush()
+    stats = await session.get(Job, replacement.job_id)
+    stats.harbor_payload = {"_ge_retained_metrics": summary}
+    await session.flush()
+
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["cost_usd"] == (None if unknown_sibling else 0.7)
+    retained = body["retained_metrics"]
+    assert retained["known_cost_usd"] == 0.7
+    assert retained["recorded_cost_scope"] == "job"
+    assert retained["estimated_cost_usd"] is None
+    assert retained["known_prompt_tokens"] == 60
+    assert retained["prompt_tokens_covered_trajectories"] == 6
+    assert retained["total_trajectories"] == 8
+    assert retained.get("missing_trajectory_inventory", False) is unknown_sibling
+    assert retried.cost_usd is None
+    assert original.cost_usd == 0.7

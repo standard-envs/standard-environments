@@ -1433,6 +1433,10 @@ count is complete and every trial has a measured cost. A zero fallback requires
 explicit ATIF totals; default Harbor and gateway counters do not prove free usage.
 Run and run-group readers share the same bounded trial-cost query; existing job
 totals take precedence.
+Run rows retain token usage, recorded spend and separate estimates from every
+execution receipt, including superseded attempts. Grade, configuration and visible trial authority
+still use the successful replacement. Stored job receipts retain aggregate scope;
+missing sibling receipts or metadata leave known usage visible with partial inventory.
 Retained ingestion preserves a positive recorded job aggregate when trial amounts
 are missing or smaller, including on re-ingestion without fresh job cost stats.
 Its cost projection identifies the job scope without assigning dollars to individual
@@ -1475,6 +1479,9 @@ Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
 review, both task inspectors and group views preserve estimate and partial labels.
 Rendering never turns missing cost into zero.
+Local and manifest-backed trials enumerate at most 1,025 immediate step entries
+before sorting; more than 1,024 leaves retained metadata unknown, including a root
+summary that cannot establish the oversized inventory’s completeness.
 
 
 A task row tracks its task across versions (2026-10-12): the graded-run count

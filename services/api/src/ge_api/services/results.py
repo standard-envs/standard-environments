@@ -49,6 +49,7 @@ import hmac
 import json
 import logging
 import math
+import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
@@ -166,6 +167,7 @@ from ge_core.harbor.trajectory_metrics import (
     harness_estimate_total,
     summarize_trajectories,
     trajectory_metrics,
+    with_recorded_job_cost,
 )
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
@@ -192,6 +194,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_ATIF_BYTES = 64 * 1024 * 1024
 _MAX_RETAINED_SESSION_FILES = 1024
+_MAX_RETAINED_STEP_ENTRIES = 1024
 _AGENT_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
@@ -750,11 +753,32 @@ def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None
     return trial_dir, None
 
 
+def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
+    """Stream immediate step entries without glob's unbounded sorting."""
+    steps = trial_dir / "steps"
+    if isinstance(steps, ManifestPath):
+        prefix = steps.as_posix().lstrip("/") + "/"
+        for entry in steps.tree.entries:
+            if entry.path.startswith(prefix):
+                name = entry.path[len(prefix) :]
+                if name and "/" not in name:
+                    yield steps / name
+        return
+    assert isinstance(steps, Path)
+    try:
+        with os.scandir(steps) as entries:
+            for disk_entry in entries:
+                yield steps / disk_entry.name
+    except (FileNotFoundError, NotADirectoryError):
+        return
+
+
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
-    """Each expected step agent, otherwise the single root agent; never both."""
-    steps = sorted(path for path in trial_dir.glob("steps/*") if path.is_dir())
-    if len(steps) > 1_000:
+    """Bound expected step agents before choosing a single root fallback."""
+    entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
+    if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
         return []
+    steps = [path for path in sorted(entries) if path.is_dir()]
     if steps:
         return [step / "agent" for step in steps]
     root = trial_dir / "agent"
@@ -1670,14 +1694,8 @@ async def ingest_job_result(
                 ):
                     recorded_cost = gateway_cost
                 if recorded_cost is not None and recorded_cost > 0:
-                    summary.update(
-                        known_cost_usd=recorded_cost,
-                        cost_usd_covered_trajectories=summary["total_trajectories"],
-                        recorded_cost_scope="job",
-                        estimated_cost_usd=None,
-                        estimated_trajectories=0,
-                        pricing_basis=None,
-                    )
+                    summary = with_recorded_job_cost(summary, recorded_cost)
+                    assert summary is not None
                 aggregate_values: dict[str, Any] = {
                     "harbor_payload": {**payload, RETAINED_METRICS_KEY: summary}
                 }
