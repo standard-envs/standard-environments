@@ -61,10 +61,57 @@ def _token_cost_totals(
     )
 
 
+def harbor_inventory_matches(
+    record: Mapping[str, Any], retained: Mapping[str, Any]
+) -> bool:
+    """A Harbor aggregate covers retained inventory only when context counts agree."""
+    steps = record.get("step_results")
+    contexts = len(steps) if isinstance(steps, list) and steps else 1
+    return contexts == retained.get("total_trajectories") and not retained.get(
+        "missing_trajectory_inventory", False
+    )
+
+
+def copied_harness_estimate_cost(
+    cost: float | None, candidates: Sequence[_TrialCandidate], expected: int
+) -> bool:
+    """Prove a reported total copies candidate costs containing explicit estimates."""
+    if cost is None or any(
+        candidate.evidence.agent_record is not None for candidate in candidates
+    ):
+        return False
+    pairs = [
+        (
+            _token_cost_totals(candidate.result)[3],
+            harness_estimate_total(candidate.evidence.retained_metrics)
+            if candidate.evidence.retained_metrics is not None
+            else None,
+        )
+        for candidate in candidates
+        if isinstance(candidate.result, dict)
+    ]
+    return (
+        len(pairs) == expected
+        and any(
+            value is not None
+            and estimate is not None
+            and math.isclose(value, estimate, rel_tol=1e-12, abs_tol=1e-12)
+            for value, estimate in pairs
+        )
+        and all(value is not None for value, _ in pairs)
+        and math.isclose(
+            cost,
+            sum(value for value, _ in pairs if value is not None),
+            rel_tol=1e-12,
+            abs_tol=1e-12,
+        )
+    )
+
+
 def _harbor_cost_evidence(
     record: Mapping[str, Any], retained: Mapping[str, Any] | None
 ) -> tuple[float | None, bool]:
-    """Read Harbor cost and identify zeros without retained currency evidence."""
+    """Identify copied Harbor subtotals with incomplete inventory or zero coverage."""
     steps = record.get("step_results")
     contexts = (
         [
@@ -86,12 +133,10 @@ def _harbor_cost_evidence(
     if retained is None:
         return total, False
     expected = retained.get("total_trajectories", 0)
-    if (
-        expected <= 0
-        or len(contexts) != expected
-        or retained.get("cost_usd_covered_trajectories", 0) >= expected
-    ):
+    if expected <= 0 or retained.get("cost_usd_covered_trajectories", 0) >= expected:
         return total, False
+    if not harbor_inventory_matches(record, retained):
+        return total, True
     zeros = sum(value == 0 for value in costs)
     confirmed_zeros = sum(
         atif_number(trajectory.get("metrics", {}), "total_cost_usd") == 0
@@ -156,13 +201,6 @@ async def project_retained_job_metrics(
                     },
                     "cost",
                 )
-                copied_estimates = [
-                    harness_estimate_total(candidate.evidence.retained_metrics)
-                    if candidate.evidence.retained_metrics is not None
-                    else None
-                    for candidate in trial_candidates
-                    if isinstance(candidate.result, dict)
-                ]
                 copied_costs = [
                     _token_cost_totals(
                         dict(candidate.evidence.agent_record)
@@ -173,27 +211,9 @@ async def project_retained_job_metrics(
                     if isinstance(candidate.result, dict)
                 ]
                 copied_estimate = (
-                    reported_cost is not None
-                    and recorded_cost is not None
-                    and len(copied_costs) == n_trials
-                    and not any(
-                        candidate.evidence.agent_record is not None
-                        for candidate in trial_candidates
-                    )
-                    and any(
-                        estimate is not None
-                        and cost is not None
-                        and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
-                        for estimate, cost in zip(
-                            copied_estimates, copied_costs, strict=True
-                        )
-                    )
-                    and all(value is not None for value in copied_costs)
-                    and math.isclose(
-                        reported_cost,
-                        sum(value for value in copied_costs if value is not None),
-                        rel_tol=1e-12,
-                        abs_tol=1e-12,
+                    recorded_cost is not None
+                    and copied_harness_estimate_cost(
+                        reported_cost, trial_candidates, n_trials
                     )
                 )
                 placeholder_contexts = [

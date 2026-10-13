@@ -141,10 +141,15 @@ same structural budget before nested parsing. Direct downloads also enforce the
 64 MiB source limit and structural/depth bounds; malformed, busy or oversized
 JSON reads are refused. Safe individual steps remain available when only their
 combined projection exceeds its limits. JSON whitespace can change on download.
+Two separate process-wide download slots remain held from before parsing until
+the trajectory iterator closes. HTTP downloads have a 60-second response deadline,
+including blocked sends; completion, disconnect and timeout release the document
+and bucket client. Closing waits for an in-flight chunk before releasing its slot.
 The shared client contract preserves cached-token subtotals and their coverage.
 Custom benchmark rounds accept legacy token totals only with complete task
 coverage; otherwise the retained subtotal shows its trajectory coverage. Aggregate
-job-cost scope requires every constituent cost to be authoritative.
+job-cost scope requires every constituent cost to be authoritative. Transcript
+headers use the same input/output subtotal labels, including unreported inventory.
 Recorded job cost is labeled as an aggregate; it takes precedence over a competing
 estimate while missing token coverage remains partial. Superseded run rows retain
 execution usage without restoring their grades. Currency from complete recorded

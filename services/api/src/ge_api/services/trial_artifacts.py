@@ -46,7 +46,7 @@ import stat
 import tarfile
 import threading
 import zlib
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -132,6 +132,7 @@ _MAX_BUFFER_CHARS = 16 * 1024 * 1024
 _MAX_TRAJECTORY_STRUCTURE = 100_000
 _MAX_TRAJECTORY_DEPTH = 64
 _TRAJECTORY_READ_SLOTS = threading.BoundedSemaphore(2)
+_TRAJECTORY_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
 _JSON_STRUCTURE = re.compile(rb'"(?:[^"\\]++|\\.)*+(?:"|$)|[{}\[\],:]|[^"{}\[\],:]++')
 
 #: `bearer` whose `\s+` may have swallowed the newline we want to cut at.
@@ -1627,33 +1628,15 @@ def open_artifact_download(
     if name == "agent/trajectory.json" and any(
         entry.segments != ("agent",) for entry in _agent_trajectory_entries(resolved)
     ):
-        document = read_sealed_trajectory(resolved)
-        if document is None:
-            return None
-        return ArtifactDownload(
-            name=name,
-            kind="agent-trajectory",
-            media_type="application/json",
-            filename=download_filename(resolved.trial_id, name),
-            chunks=_scrubbed_json_chunks(document),
-        )
+        return _open_trajectory_download(resolved, name)
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None
+    if entry.kind == "agent-trajectory":
+        return _open_trajectory_download(resolved, name, entry)
     opened = _open_entry(entry)
     if opened is None:
         return None
-    if entry.kind == "agent-trajectory":
-        document = _read_download_trajectory(opened)
-        if document is None:
-            return None
-        return ArtifactDownload(
-            name=entry.name,
-            kind=entry.kind,
-            media_type="application/json",
-            filename=download_filename(resolved.trial_id, entry.name),
-            chunks=_scrubbed_json_chunks(document),
-        )
     if entry.kind == "output-file":
         with opened:
             if opened.size > MAX_OUTPUT_MEMBER_BYTES:
@@ -1680,6 +1663,72 @@ def open_artifact_download(
         filename=download_filename(resolved.trial_id, entry.name),
         chunks=_scrubbed_chunks(opened),
     )
+
+
+class _TrajectoryDownloadChunks(Iterator[str]):
+    """Own one parsed trajectory and its admission slot until closed or exhausted."""
+
+    def __init__(self, document: dict[str, Any]) -> None:
+        """Transfer an already acquired download slot to this iterator."""
+        self._chunks: Generator[str, None, None] | None = _scrubbed_json_chunks(
+            document
+        )
+        self._slots = _TRAJECTORY_DOWNLOAD_SLOTS
+        self._lock = threading.RLock()
+
+    def __next__(self) -> str:
+        """Release the document and slot on completion or a serialization failure."""
+        with self._lock:
+            if self._chunks is None:
+                raise StopIteration
+            try:
+                return next(self._chunks)
+            except BaseException:
+                self.close()
+                raise
+
+    def close(self) -> None:
+        """Release an unstarted or suspended stream exactly once."""
+        with self._lock:
+            chunks, self._chunks = self._chunks, None
+            if chunks is not None:
+                try:
+                    chunks.close()
+                finally:
+                    self._slots.release()
+
+    def __del__(self) -> None:
+        """Release streams abandoned by non-HTTP readers."""
+        self.close()
+
+
+def _open_trajectory_download(
+    resolved: ResolvedTrialArtifacts, name: str, entry: _Entry | None = None
+) -> ArtifactDownload | None:
+    """Reserve response memory before reading either a combined or direct trace."""
+    if not _TRAJECTORY_DOWNLOAD_SLOTS.acquire(blocking=False):
+        return None
+    transferred = False
+    try:
+        if entry is None:
+            document = read_sealed_trajectory(resolved)
+        else:
+            opened = _open_entry(entry)
+            document = _read_download_trajectory(opened) if opened is not None else None
+        if document is None:
+            return None
+        chunks = _TrajectoryDownloadChunks(document)
+        transferred = True
+        return ArtifactDownload(
+            name=name,
+            kind="agent-trajectory",
+            media_type="application/json",
+            filename=download_filename(resolved.trial_id, name),
+            chunks=chunks,
+        )
+    finally:
+        if not transferred:
+            _TRAJECTORY_DOWNLOAD_SLOTS.release()
 
 
 def _read_download_trajectory(
@@ -2401,7 +2450,7 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
         opened.close()
 
 
-def _scrubbed_json_chunks(document: dict[str, Any]) -> Iterator[str]:
+def _scrubbed_json_chunks(document: dict[str, Any]) -> Generator[str, None, None]:
     """Scrub complete values before serialization to preserve credential boundaries."""
     yield from _scrubbed_json_value(document)
 

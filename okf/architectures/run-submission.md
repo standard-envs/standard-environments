@@ -1455,6 +1455,8 @@ agent evidence cannot identify a grader job's aggregate as that copy. Positive j
 gateway receipts remain at job scope when multiple trials prevent allocation.
 Re-ingestion preserves recorded trial costs over absent or weaker evidence and keeps
 CostAttribution consistent when an explicitly identified old estimate is cleared.
+Harbor context counts must match retained trajectory inventory before their token
+or cost aggregates can establish complete coverage, including nonzero subtotals.
 Harbor totals containing a zero without retained cost evidence remain partial across
 steps and job trials. Exact legacy copies are cleared from Trial, CostAttribution and
 Job totals; independently recorded aggregates, provider receipts, explicit ATIF zeros
@@ -1502,6 +1504,8 @@ have one trial for that task; ambiguous ancestors remain unknown instead of
 charging sibling usage to every round. Historical rows require retained
 artifact re-ingestion or a scoped retained-metrics backfill to gain this projection.
 Matching protected receipts can add a missing retained-usage projection during replay.
+Replay uses the ordinary ingestion proof for copied harness estimates before
+labeling a positive stored job cost as recorded spend.
 This backfill preserves receipt identity, grades, scalar costs and ingest timestamps;
 conflicting receipts do not gain usage. Persisted trajectory metadata contains only
 supported bounded metrics and model identity. Malformed optional identity stays unknown.

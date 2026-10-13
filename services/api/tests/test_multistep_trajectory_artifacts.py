@@ -551,3 +551,129 @@ async def test_direct_trajectory_download_masks_boundary_credentials(
     assert secret not in rendered
     assert "opaque credential" not in rendered
     assert json.loads(rendered) == scrub_structure(document, scrub)
+
+
+@pytest.mark.parametrize(
+    "name", ["agent/trajectory.json", "steps/first/agent/trajectory.json"]
+)
+def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch, name):
+    """Unstarted and suspended responses hold admission until explicit close."""
+    import threading
+
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(
+        trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots, raising=False
+    )
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, name)
+    assert download is not None
+    try:
+        assert not slots.acquire(blocking=False), "parsed response released admission"
+        assert open_artifact_download(resolved, name) is None
+        next(download.chunks)
+        assert open_artifact_download(resolved, name) is None
+    finally:
+        download.chunks.close()
+    replacement = open_artifact_download(resolved, name)
+    assert replacement is not None
+    replacement.chunks.close()
+    replacement.chunks.close()
+    assert slots.acquire(blocking=False)
+    slots.release()
+
+
+@pytest.mark.parametrize("block_at", ["http.response.start", "http.response.body"])
+@pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
+async def test_trajectory_download_deadline_closes_blocked_response(
+    tmp_path, monkeypatch, block_at, asgi_version
+):
+    """The HTTP deadline cancels stalled sends and releases either body state."""
+    import asyncio
+    import threading
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import trials
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(
+        trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots, raising=False
+    )
+    monkeypatch.setattr(trials, "_TRAJECTORY_DOWNLOAD_SECONDS", 0.01, raising=False)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    closed = AsyncMock()
+    monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", closed)
+    download = open_artifact_download(resolved, "agent/trajectory.json")
+    assert download is not None
+    response = trials._attachment(download, resolved)
+
+    async def receive():
+        """Keep the client connected until the response's own deadline fires."""
+        await asyncio.Event().wait()
+
+    async def send(message):
+        """Simulate backpressure at the selected ASGI send boundary."""
+        if message["type"] == block_at:
+            await asyncio.Event().wait()
+
+    try:
+        await asyncio.wait_for(
+            response(
+                {"type": "http", "asgi": {"spec_version": asgi_version}}, receive, send
+            ),
+            timeout=0.5,
+        )
+        closed.assert_awaited_once()
+        assert slots.acquire(blocking=False)
+        slots.release()
+    finally:
+        download.chunks.close()
+
+
+async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
+    """Cancellation cannot release admission while a worker still owns the document."""
+    import asyncio
+    import threading
+
+    from ge_api.services import trial_artifacts
+
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots)
+    entered, release, closing = threading.Event(), threading.Event(), threading.Event()
+
+    def delayed_chunks(document):
+        """Hold a parsed document while simulating in-flight scalar scrubbing."""
+        entered.set()
+        assert release.wait(timeout=2)
+        yield str(document)
+
+    monkeypatch.setattr(trial_artifacts, "_scrubbed_json_chunks", delayed_chunks)
+    slots.acquire()
+    chunks = trial_artifacts._TrajectoryDownloadChunks({"message": "held"})
+
+    def close_chunks():
+        """Signal that response cleanup has started in another worker."""
+        closing.set()
+        chunks.close()
+
+    reading = asyncio.create_task(asyncio.to_thread(next, chunks))
+    cleanup = None
+    try:
+        assert await asyncio.to_thread(entered.wait, 1)
+        cleanup = asyncio.create_task(asyncio.to_thread(close_chunks))
+        assert await asyncio.to_thread(closing.wait, 1)
+        await asyncio.sleep(0.01)
+        assert not cleanup.done()
+        assert not slots.acquire(blocking=False)
+    finally:
+        release.set()
+        await reading
+        if cleanup is not None:
+            await cleanup
+        chunks.close()
+    assert slots.acquire(blocking=False)
+    slots.release()

@@ -1,6 +1,6 @@
 "use client";
 
-import { retainedCostLabel } from "@/lib/retained-metrics";
+import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -32,7 +32,12 @@ const TIER_LABEL = {
   raw: "raw floor",
 } as const;
 
-function formatTokens(value: number | null, label: string) {
+/** Preserve known input and output subtotals when their complete scalar is absent. */
+function formatTokens(value: number | null, label: string, retainedMetrics: Transcript["retainedMetrics"]) {
+  if (label === "input" || label === "output") {
+    const display = retainedTokenLabel(value, retainedMetrics, label === "input" ? "prompt" : "completion");
+    return display === "—" ? null : `${display} ${label}`;
+  }
   return value === null ? null : `${value.toLocaleString()} ${label}`;
 }
 
@@ -329,11 +334,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             <span>{formatWall(transcript.durationMs)}</span>
           </>
         ) : null}
-        {transcript.retainedMetrics && transcript.retainedMetrics.prompt_tokens_covered_trajectories < transcript.retainedMetrics.total_trajectories ? (
-          <span className="text-faint">{transcript.retainedMetrics.known_prompt_tokens?.toLocaleString() ?? "—"} input · partial ({transcript.retainedMetrics.prompt_tokens_covered_trajectories}/{transcript.retainedMetrics.total_trajectories} trajectories)</span>
-        ) : null}
         {Object.entries(transcript.tokens).map(([label, value]) => {
-          const display = formatTokens(value, label);
+          const display = formatTokens(value, label, transcript.retainedMetrics);
           return display ? (
             <span key={label} className="text-faint">
               {display}
