@@ -106,9 +106,30 @@ it("keeps the draft and says what is left when runs remain", async () => {
   await user.click(await screen.findByRole("button", { name: "Delete draft" }));
 
   expect(await screen.findByRole("status")).toHaveTextContent(
-    "1 run still to remove; the draft stays until then. Delete again once they finish.",
+    // Review (PR 895): the count includes live gates and quality checks, not only runs.
+    "1 run or check still to remove; the draft stays until then. Delete again once they finish.",
   );
   // A kept draft keeps its published versions, so the selection keeps them too.
+  expect(deleted).not.toHaveBeenCalled();
+});
+
+it("asks for a fresh preview when a confirm keeps a draft that changed meanwhile", async () => {
+  vi.spyOn(authoringApi, "previewDraftDeletion").mockResolvedValueOnce(preview());
+  vi.spyOn(authoringApi, "deleteDraft").mockResolvedValueOnce({
+    deleted_job_ids: ["a", "b", "c"],
+    failed_job_ids: [],
+    remaining: 0,
+    outcome: "kept",
+  });
+  const user = userEvent.setup();
+  const { deleted } = renderCard();
+
+  await openDelete(user);
+  await user.click(await screen.findByRole("button", { name: "Delete draft" }));
+
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "The draft changed meanwhile and was kept; Delete again to preview it afresh.",
+  );
   expect(deleted).not.toHaveBeenCalled();
 });
 

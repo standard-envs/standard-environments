@@ -61,6 +61,8 @@ export function useDraftDeletion(draftId: string, onDeleted?: (taskIds: readonly
                 result.remaining,
                 result.failed_job_ids.length,
                 "the draft stays until then",
+                // The count includes live validity gates and quality checks.
+                ["run or check", "runs or checks"],
               )
             : "The draft changed meanwhile and was kept; Delete again to preview it afresh.",
         );

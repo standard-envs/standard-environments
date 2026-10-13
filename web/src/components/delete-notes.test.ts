@@ -19,3 +19,10 @@ it("asks for a fresh preview when more runs remain than the preview left", () =>
     "3 runs still to remove; the benchmark is archived until then. Runs started after the preview; Delete again once they finish.",
   );
 });
+
+it("counts with the caller's noun, as a draft counts gates and checks beside runs", () => {
+  const noun = ["run or check", "runs or checks"] as const;
+  expect(remainingNote(nothingLeft, 2, 0, "the draft stays until then", noun)).toBe(
+    "2 runs or checks still to remove; the draft stays until then. Runs or checks started after the preview; Delete again once they finish.",
+  );
+});
