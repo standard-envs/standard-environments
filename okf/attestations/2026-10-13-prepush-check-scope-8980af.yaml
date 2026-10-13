@@ -24,3 +24,17 @@
   kind: reread
   status: pass
   method: "Re-read only the updated gate-selection paragraphs against the review fixes in production_gate and touched_surfaces: web dependency readers, retired docs-directory guard, and Python tool/interpreter inputs. Verified their regression tests fail before the fixes."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T12:19:38Z"
+  kind: reread
+  status: pass
+  method: "Read Makefile lint-py/type-py/lint-web inputs, selector mapping and fallback, and both gate-selection passages; unrelated note sections were not re-read. Direct fallback regression fails before anchored rule recognition."
+  details: "Document existing static-language exclusions and reader coverage; comments no longer masquerade as scoped contract targets."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T12:19:38Z"
+  kind: reread
+  status: pass
+  method: "Read Makefile lint-py/type-py/lint-web inputs, selector mapping and fallback, and both gate-selection passages; unrelated note sections were not re-read. Direct fallback regression fails before anchored rule recognition."
+  details: "Document existing static-language exclusions and reader coverage; comments no longer masquerade as scoped contract targets."

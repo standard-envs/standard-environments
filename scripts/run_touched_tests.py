@@ -7,6 +7,7 @@ import argparse
 import functools
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -251,6 +252,8 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
     shared = any(
         path in {"Makefile", "scripts/run_touched_tests.py"} for path in production
     )
+    # Ruff/mypy check Python; lint-web checks web/, neither shell nor workflows.
+    # Shared tooling keeps its reader tests without selecting unrelated linters.
     python = shared or any(
         path.endswith(".py")
         or Path(path).name in PYTHON_RUNTIME_INPUTS | PYTHON_LINT_CONFIGS
@@ -523,9 +526,10 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
         return
     targets, label = production_gate(paths)
     local_makefile = Path("Makefile")
-    if local_makefile.is_file() and any(
+    makefile_text = local_makefile.read_text() if local_makefile.is_file() else None
+    if makefile_text is not None and any(
         target.startswith("contracts-")
-        and f"{target}:" not in local_makefile.read_text()
+        and not re.search(rf"^{re.escape(target)}:", makefile_text, re.MULTILINE)
         for target in targets.split()
     ):
         targets = " ".join(

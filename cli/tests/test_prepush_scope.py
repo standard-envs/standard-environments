@@ -134,3 +134,46 @@ def test_interpreter_pin_retains_every_python_suite() -> None:
         False,
         [],
     )
+
+
+@pytest.mark.parametrize(
+    "path,extra",
+    [
+        ("mise.toml", ["contracts-policy", "contracts-terraform"]),
+        ("mise.lock", ["contracts-policy", "contracts-terraform"]),
+        (".github/workflows/build.yml", []),
+        ("images/web/Dockerfile", ["contracts-policy"]),
+        ("ruff.toml", []),
+    ],
+)
+def test_contract_input_matrix(path: str, extra: list[str]) -> None:
+    """Pins, workflow data, images and lint settings select their own contracts."""
+    assert gate.contract_targets([path]) == ["contracts-okf", "contracts-temp", *extra]
+
+
+@pytest.mark.parametrize(
+    "makefile,expected",
+    [
+        ("contracts:\n", ["contracts"]),
+        (
+            "# contracts-okf:\n# contracts-temp:\ncontracts:\n",
+            ["contracts"],
+        ),
+        (
+            "contracts-okf:\ncontracts-temp:\n",
+            ["contracts-okf", "contracts-temp"],
+        ),
+    ],
+)
+def test_execute_gate_detects_real_contract_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, makefile: str, expected: list[str]
+) -> None:
+    """Comments cannot suppress compatibility with an older Makefile."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "Makefile").write_text(makefile)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(gate, "_run_shared_contracts", lambda: None)
+    monkeypatch.setattr(gate, "execute", lambda *args, **kwargs: None)
+    gate.execute_gate(["okf/attestations/change.yaml"])
+    assert commands == [["make", *expected]]

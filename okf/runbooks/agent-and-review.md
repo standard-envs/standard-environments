@@ -119,3 +119,6 @@ The gate selects `contracts-*` targets by their inputs: knowledge and temp-folde
 - [ ] `make test-py` for the Python suites, and the per-surface `make test-*` targets.
 - [ ] `make lint-py` (`ruff check`, `ruff format --check`) and `make type-py` (mypy).
 - [ ] `make lint-web` and `make test-web` for web changes.
+
+Shell scripts, workflow YAML and JavaScript outside `web/` have no dedicated static linter in the existing gate; Python/web linters do not inspect those files. Mapped tooling retains its reader tests and affected contracts, while unmapped code retains the full gate.
+Scoped-contract fallback recognizes actual Makefile rule heads, so comments mentioning a target do not suppress compatibility with an older tree.
