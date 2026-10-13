@@ -122,10 +122,16 @@ export function executionTokens(e: ExecutionMetrics): number | null {
   return input != null && output != null ? input + output : null;
 }
 
+/** Input and cached counts that agree: both recorded and cached within input, which already includes it. */
+function cacheConsistent(e: ExecutionMetrics): boolean {
+  const input = e.metrics.input_tokens?.value, cached = e.metrics.cached_tokens?.value;
+  return input != null && cached != null && cached <= input;
+}
+
 /** Mean token mix per execution; cached input is split out only on executions that report it. */
 export function tokenMix(executions: readonly ExecutionMetrics[]) {
   const cohort = executions.filter((e) => executionTokens(e) != null);
-  const cached = cohort.filter((e) => e.metrics.cached_tokens?.value != null && e.metrics.cached_tokens.value <= e.metrics.input_tokens.value!);
+  const cached = cohort.filter(cacheConsistent);
   /** Mean of a per-execution value over the chosen cohort. */
   const mean = (rows: readonly ExecutionMetrics[], read: (e: ExecutionMetrics) => number) => rows.length ? rows.reduce((sum, e) => sum + read(e), 0) / rows.length : null;
   const split = cached.length === cohort.length;
@@ -139,7 +145,7 @@ export function tokenMix(executions: readonly ExecutionMetrics[]) {
 
 /** Cached share of input, pooled over executions that recorded both counts. */
 export function cacheHitRate(executions: readonly ExecutionMetrics[]) {
-  const rows = executions.filter((e) => e.metrics.input_tokens?.value != null && e.metrics.cached_tokens?.value != null);
+  const rows = executions.filter(cacheConsistent);
   const input = rows.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0);
   return { value: input ? rows.reduce((sum, e) => sum + e.metrics.cached_tokens.value!, 0) / input : null, covered: rows.length, eligible: executions.length };
 }

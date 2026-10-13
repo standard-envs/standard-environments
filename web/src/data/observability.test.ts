@@ -81,6 +81,10 @@ describe("per-task resource summaries", () => {
     expect(cacheHitRate([tokens(null, 5, 1)]).value).toBeNull();
   });
 
+  it("leaves out executions whose cached count exceeds input, as the token split does", () => {
+    expect(cacheHitRate([tokens(1000, 1200, 1), tokens(1000, 500, 1)])).toEqual({ value: .5, covered: 1, eligible: 2 });
+  });
+
   it("counts a recorded zero-input execution as measured without dividing by zero", () => {
     expect(cacheHitRate([tokens(1000, 500, 1), tokens(0, 0, 1)])).toEqual({ value: .5, covered: 2, eligible: 2 });
     expect(cacheHitRate([tokens(0, 0, 1)])).toEqual({ value: null, covered: 1, eligible: 1 });
