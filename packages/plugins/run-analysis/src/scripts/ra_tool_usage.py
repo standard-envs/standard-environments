@@ -27,26 +27,29 @@ INNER_CALL = re.compile(r"\btools\.([A-Za-z_]\w*)\s*\(")
 
 
 def literal(source: str, start: int) -> tuple[str | list[str], int] | None:
-    """Read a JS string or array literal at `start`, returning its value and the index after it."""
-    if start >= len(source):
+    """Read a JS string, or an array of strings, at `start`; no recursion, so nesting cannot exhaust the stack."""
+    if start >= len(source) or source[start] != "[":
+        return string_literal(source, start)
+    items: list[str] = []
+    i = start + 1
+    while i < len(source):
+        while i < len(source) and source[i] in " \t\r\n,":
+            i += 1
+        if i < len(source) and source[i] == "]":
+            return items, i + 1
+        item = string_literal(source, i)
+        if item is None:
+            return None
+        items.append(item[0])
+        i = item[1]
+    return None
+
+
+def string_literal(source: str, start: int) -> tuple[str, int] | None:
+    """Read one quoted JS string at `start`, returning its unescaped value and the index after it."""
+    if start >= len(source) or source[start] not in "\"'`":
         return None
     opening = source[start]
-    if opening == "[":
-        items: list[str] = []
-        i = start + 1
-        while i < len(source):
-            while i < len(source) and source[i] in " \t\r\n,":
-                i += 1
-            if i < len(source) and source[i] == "]":
-                return items, i + 1
-            item = literal(source, i)
-            if item is None or not isinstance(item[0], str):
-                return None
-            items.append(item[0])
-            i = item[1]
-        return None
-    if opening not in "\"'`":
-        return None
     text = []
     i = start + 1
     while i < len(source):

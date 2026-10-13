@@ -16,6 +16,12 @@ def test_tool_usage_contract(case):
     assert ra_tool_usage.usage(case["calls"]) == case["expected"]
 
 
+def test_deeply_nested_command_array_cannot_abort_the_report():
+    """A trace cannot exhaust the stack: a command array holds strings only, never nested arrays."""
+    call = {"function_name": "exec", "arguments": {"input": "tools.exec_command({cmd:" + "[" * 50000 + "})"}}
+    assert ra_tool_usage.usage([call]) == {"tools": {"exec_command": 1}, "commands": {}}
+
+
 def test_extract_reports_unwrapped_tools_and_shell_programs():
     """A Codex trace reports exec_command and its programs instead of one opaque exec tool."""
     case = CASES[0]

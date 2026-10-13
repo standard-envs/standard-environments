@@ -18,22 +18,25 @@ const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", 
 
 interface RecordedCall { function_name?: unknown; arguments?: unknown }
 
-/** Read a JS string or array literal at `start`, returning its value and the index after it. */
+/** Read a JS string literal, or an array of string literals, at `start`; no recursion, so nesting cannot exhaust the stack. */
 function literal(source: string, start: number): { value: string | string[]; end: number } | null {
-  const open = source[start];
-  if (open === "[") {
-    const items: string[] = [];
-    let i = start + 1;
-    while (i < source.length) {
-      while (/[\s,]/.test(source[i] ?? "")) i++;
-      if (source[i] === "]") return { value: items, end: i + 1 };
-      const item = literal(source, i);
-      if (!item || typeof item.value !== "string") return null;
-      items.push(item.value);
-      i = item.end;
-    }
-    return null;
+  if (source[start] !== "[") return stringLiteral(source, start);
+  const items: string[] = [];
+  let i = start + 1;
+  while (i < source.length) {
+    while (/[\s,]/.test(source[i] ?? "")) i++;
+    if (source[i] === "]") return { value: items, end: i + 1 };
+    const item = stringLiteral(source, i);
+    if (!item) return null;
+    items.push(item.value);
+    i = item.end;
   }
+  return null;
+}
+
+/** Read one quoted JS string at `start`, returning its unescaped value and the index after it. */
+function stringLiteral(source: string, start: number): { value: string; end: number } | null {
+  const open = source[start];
   if (open !== "\"" && open !== "'" && open !== "`") return null;
   let text = "";
   for (let i = start + 1; i < source.length; i++) {

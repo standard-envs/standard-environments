@@ -6,6 +6,11 @@ it.each(cases)("shares the extractor tool contract: $name", (example) => {
   expect(toolUsage(example.calls)).toEqual(example.expected);
 });
 
+it("cannot exhaust the stack on a deeply nested command array", () => {
+  const call = { function_name: "exec", arguments: { input: `tools.exec_command({cmd:${"[".repeat(50000)}})` } };
+  expect(toolUsage([call])).toEqual({ tools: { exec_command: 1 }, commands: {} });
+});
+
 it.each([
   ["cd repo && git status", "git"],
   ["cd repo; cd src", "cd"],
