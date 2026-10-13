@@ -186,3 +186,70 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         assert any(event[0] == "completed" for event in events)
     assert rotations == [refreshed]
     assert events[-1][0] == "idle"
+
+
+async def test_real_stdout_disconnect_records_failed_turn_and_checkpoint(
+    tmp_path, monkeypatch
+):
+    """A real server disconnect records a failed turn and retains its partial trace."""
+    import sys
+
+    from test_conversation import DISCONNECT_SERVER
+
+    events = []
+    clients = []
+
+    class Broker:
+        """Record the durable API events while using the real native subprocess."""
+
+        def __init__(self, *args):
+            """Keep a closeable client so runtime cleanup remains observable."""
+            self.client = httpx.AsyncClient()
+            clients.append(self.client)
+
+        async def post(self, path):
+            """Issue the interrupted-by-EOF turn to the native app server."""
+            return {
+                "command": "turn",
+                "turn_id": "turn",
+                "context": {},
+                "message": "question",
+            }
+
+        async def event(self, kind, payload, turn_id=None):
+            """Capture the broker protocol in delivery order."""
+            events.append((kind, payload, turn_id))
+
+    monkeypatch.setattr(runtime, "Broker", Broker)
+    monkeypatch.setattr(runtime, "_converter", lambda *args: None)
+    monkeypatch.setattr(
+        runtime,
+        "sandboxed",
+        lambda *args, **kwargs: [sys.executable, "-u", "-c", DISCONNECT_SERVER],
+    )
+    storage = LocalFileStorage(tmp_path / "cas")
+    with pytest.raises(RuntimeError, match="disconnected during a turn"):
+        async with asyncio.timeout(3):
+            await runtime.run_session(
+                order(),
+                secret=json.dumps(
+                    {"credential": "{}", "capability": "private-capability"}
+                ),
+                storage=storage,
+                work=tmp_path,
+                binary=Path("codex"),
+            )
+    assert [event[0] for event in events] == ["checkpoint", "failed", "idle"]
+    assert events[1][2] == "turn"
+    saved = events[0][1]
+    assert saved["thread_id"] == "disconnected-thread"
+    assert saved["artifacts"][0]["path"] == ".codex/sessions/disconnect.jsonl"
+    restored = tmp_path / "retained"
+    await storage.materialise_dir(saved["digest"], restored)
+    assert (
+        "retained partial answer"
+        in (restored / saved["artifacts"][0]["path"]).read_text()
+    )
+    assert all(client.is_closed for client in clients)
+    assert not list(tmp_path.glob("ge-cli-*"))
+    assert not list(tmp_path.glob("qa-*"))

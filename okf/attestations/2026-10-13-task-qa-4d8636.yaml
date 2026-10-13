@@ -202,3 +202,17 @@
   status: pass
   method: "Read the conversation section against workspace selection and its blocked-storage regressions; other sections were not reverified in this follow-up."
   details: "Conversation creation and selection work when browser storage is blocked; restoring selection remains best-effort."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:47:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA integration section and shared workspace_errors mapper against both router imports; the rest of the note was not reverified."
+  details: "Both APIs share workspace refusal and sanitized transport error translation without sibling-router imports."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T17:50:08Z"
+  kind: reread
+  status: pass
+  method: "Read shared HTTP mapping and native runtime sections against workspace_errors, both router imports, plugin_session helper extraction and real stdout-disconnect tests; other sections were not reverified in this follow-up."
+  details: "Shared error mapping removes sibling-router imports; named native lifecycle helpers preserve checkpoint and failure cleanup behavior."

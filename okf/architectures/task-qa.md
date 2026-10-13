@@ -43,6 +43,7 @@ covers:
   - "services/api/src/ge_api/services/task_qa_tools.py"
   - "services/api/src/ge_api/services/trial_projection.py"
   - "services/api/src/ge_api/task_qa_schemas.py"
+  - "services/api/src/ge_api/workspace_errors.py"
   - "services/worker/src/ge_worker/main.py"
   - "services/worker/src/ge_worker/settings.py"
   - "services/worker/src/ge_worker/task_qa.py"
@@ -108,6 +109,7 @@ retain their existing authority, separate from execution errors and rubric detai
 
 The trial API and QA tools share `services/trial_projection.py` for authorized
 trial detail, including reward authority, redaction and grading-retry eligibility.
+QA and prompt-workspace routes share HTTP error translation in `workspace_errors.py`.
 Tools list files separately from reading them. Each read records its source IDs,
 path, digest and available step/session identity. Trial outcome pages record each
 trial URL and a digest of its returned projection. Task-file citations retain their
@@ -137,6 +139,10 @@ has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
 for the native interrupt before failing the stalled turn. Evidence reads release
 the session lock during storage I/O and check the lease and Stop state again
 before returning. Refreshed credentials are retained on idle and error exits.
+Command setup, restoration, streaming and checkpoint publication have named helpers;
+the session loop retains ownership of cancellation and cleanup. A native stdout
+disconnect raises through failure cleanup, which retains available traces and
+records the failed turn before the generation exits.
 
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore

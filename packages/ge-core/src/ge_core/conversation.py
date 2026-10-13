@@ -14,6 +14,8 @@ ToolHandler = Callable[[str, dict[str, Any]], Awaitable[Any]]
 class ConversationHarness(Protocol):
     """The session operations a conversational plugin requires from its harness."""
 
+    usage: dict[str, Any]
+
     async def open(
         self,
         *,

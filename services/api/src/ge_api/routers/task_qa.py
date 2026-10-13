@@ -32,7 +32,6 @@ from ge_api.deps import (
     Storage,
 )
 from ge_api.plugin_inputs import run_reads
-from ge_api.routers.prompt_workspaces import _WORKSPACE_FAILURES, workspace_error
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -55,6 +54,7 @@ from ge_api.task_qa_schemas import (
     QaRuntimeEvent,
     QaToolCall,
 )
+from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.conversation_tools import PROMPT_TOOLS
 
 
@@ -69,7 +69,7 @@ class QaRoute(APIRoute):
             """Expose only the existing workspace error contract to the caller."""
             try:
                 return await handler(request)
-            except _WORKSPACE_FAILURES as exc:
+            except WORKSPACE_FAILURES as exc:
                 raise workspace_error(exc) from exc
 
         return handle

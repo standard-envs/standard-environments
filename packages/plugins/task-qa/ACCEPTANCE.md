@@ -92,3 +92,16 @@ draft cleanup, benchmark entry points and task inspector. API/worker mypy checke
 293 sources; TypeScript, Ruff, OpenAPI, single-head schema and OKF impact checks
 passed. Blocked-storage regressions reproduce the pre-fix creation error and
 uncaught selection exception; all eight chat/client tests pass after the guard.
+
+
+The final lifecycle review passed 78 API cases and 13 native conversation/session
+cases. Shared workspace errors preserve status codes and scrub upstream details
+without importing sibling routers. A fake-server subprocess exits mid-turn;
+the tests verify prompt failure, retained partial trace and session cleanup. Removing
+the transport-close exception makes both cases time out. Runtime setup, checkpoint
+restore/publication, interruption and turn streaming now have focused helpers.
+Mypy checked 264 sources; scoped Ruff and OKF impact checks passed.
+
+After these changes, the local native runtime resumed the private Code Review
+conversation, read its selected `task.toml`, and answered that it defines eight
+steps with the exact task-inspector source link. The browser returned to ready.

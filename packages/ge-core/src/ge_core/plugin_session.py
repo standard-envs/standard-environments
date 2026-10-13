@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.conversation import CONVERSATION_HARNESSES, ConversationHarness
 from ge_core.conversation_tools import TOOL_SPEC, TOOLS
-from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
+from ge_core.pinned_clis import PinnedCli, child_env, make_home, pinned_cli, plain_file
 from ge_core.plugin_exec import (
     SANDBOX,
     SANDBOX_PATH,
@@ -248,6 +248,134 @@ async def watched_turn(
         await asyncio.gather(next_event, return_exceptions=True)
 
 
+def _session_command(
+    order: SessionOrder,
+    credential: str,
+    row: PinnedCli,
+    home: Path,
+    binary: Path,
+    launcher: Path,
+) -> list[str]:
+    """Build the isolated command, exposing API keys only through its private home."""
+    assert row.run is not None
+    env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+    command = [str(binary), *row.run.session_argv]
+    if order.credential is CredentialKind.API_KEY:
+        if not row.run.api_key_env:
+            raise ValueError("This harness does not accept API keys")
+        key = home / ".plugin-api-key"
+        key.write_text(credential)
+        key.chmod(0o600)
+        command = [
+            "/bin/sh",
+            "-c",
+            'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"',
+            row.run.api_key_env,
+            *command,
+        ]
+    return sandboxed(command, home=home, env=env, launcher=launcher)
+
+
+async def _restore_checkpoint(
+    storage: ObjectStorage,
+    checkpoint_digest: str | None,
+    home: Path,
+    scratch: Path,
+    traces: tuple[str, ...],
+) -> None:
+    """Restore only native trace patterns allowed by the pinned harness registry."""
+    if checkpoint_digest:
+        restored = scratch / "restore"
+        await storage.materialise_dir(checkpoint_digest, restored)
+        for pattern in traces:
+            for source in restored.glob(pattern):
+                if plain_file(restored.resolve(), source.absolute()):
+                    target = home / source.relative_to(restored)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
+
+
+async def _watch_interrupt(harness: ConversationHarness, broker: Broker) -> None:
+    """Poll the durable cancellation signal while the native turn is active."""
+    while True:
+        await asyncio.sleep(2)
+        state = await broker.post("next")
+        if state["command"] == "interrupt":
+            await asyncio.wait_for(harness.interrupt(), timeout=10)
+            return
+
+
+async def _stream_turn(
+    harness: ConversationHarness,
+    broker: Broker,
+    next_turn: dict[str, Any],
+    watcher: asyncio.Task[None],
+    material: tuple[str, ...],
+    *,
+    effort: str | None,
+    timeout: float,
+    refresh_material: Callable[[], tuple[str, ...]],
+) -> dict[str, Any]:
+    """Stream scrubbed turn events and return its terminal event for checkpointing."""
+    turn_id = str(next_turn["turn_id"])
+    buffer = ""
+    terminal: dict[str, Any] = {
+        "kind": "failed",
+        "payload": {"error": "Harness ended without completion"},
+    }
+    message = (
+        f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n"
+        f"{next_turn['message']}"
+    )
+    async for event in watched_turn(
+        harness,
+        message,
+        effort,
+        watcher,
+        timeout=timeout,
+    ):
+        material = refresh_material()
+        if event["kind"] == "text":
+            buffer += event["payload"]["text"]
+            prefix, buffer = masked_prefix(buffer, material)
+            if prefix:
+                await broker.event("text", {"text": prefix}, turn_id)
+        elif event["kind"] in ("completed", "failed", "interrupted"):
+            terminal = event
+        else:
+            await broker.event(event["kind"], event["payload"], turn_id)
+    if buffer:
+        await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
+    return terminal
+
+
+async def _publish_checkpoint(
+    storage: ObjectStorage,
+    home: Path,
+    scratch: Path,
+    order: SessionOrder,
+    harness: ConversationHarness,
+    broker: Broker,
+    material: tuple[str, ...],
+    *,
+    thread_id: str | None,
+) -> None:
+    """Retain artifacts before publishing the native thread and cumulative usage."""
+    saved, artifacts = await checkpoint(
+        storage, home, scratch, order.cli, order.model, material
+    )
+    if thread_id:
+        await broker.event(
+            "checkpoint",
+            {
+                "thread_id": thread_id,
+                "digest": saved,
+                "artifacts": artifacts,
+                "token_totals": harness.usage,
+            },
+        )
+
+
 async def run_session(
     order: SessionOrder,
     *,
@@ -286,7 +414,7 @@ async def run_session(
     rotation: str | None = None
     published_rotation: str | None = None
 
-    def refresh_material() -> None:
+    def refresh_material() -> tuple[str, ...]:
         """Mask tokens the CLI refreshes as well as the credential it started with."""
         nonlocal material, rotation
         if order.credential is CredentialKind.SIGNIN and listing is not None:
@@ -294,6 +422,7 @@ async def run_session(
             if updated and updated != rotation:
                 rotation = updated
                 material = (*material, *credential_material(updated, signin=True))
+        return material
 
     async def publish_rotation() -> None:
         """Retain refreshed sign-in on every exit without hiding a runtime failure."""
@@ -321,34 +450,15 @@ async def run_session(
             },
         )
 
-    env = {**child_env(row, home), "PATH": SANDBOX_PATH}
-    command = [str(binary), *row.run.session_argv]
-    if order.credential is CredentialKind.API_KEY:
-        if not row.run.api_key_env:
-            raise ValueError("This harness does not accept API keys")
-        key = home / ".plugin-api-key"
-        key.write_text(credential)
-        key.chmod(0o600)
-        command = [
-            "/bin/sh",
-            "-c",
-            'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"',
-            row.run.api_key_env,
-            *command,
-        ]
     harness = CONVERSATION_HARNESSES[order.cli](
-        sandboxed(command, home=home, env=env, launcher=launcher), tool, cwd=str(home)
+        _session_command(order, credential, row, home, binary, launcher),
+        tool,
+        cwd=str(home),
     )
     try:
-        if order.checkpoint_digest:
-            restored = scratch / "restore"
-            await storage.materialise_dir(order.checkpoint_digest, restored)
-            for pattern in row.run.traces:
-                for source in restored.glob(pattern):
-                    if plain_file(restored.resolve(), source.absolute()):
-                        target = home / source.relative_to(restored)
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(source, target)
+        await _restore_checkpoint(
+            storage, order.checkpoint_digest, home, scratch, row.run.traces
+        )
         thread = await harness.open(
             thread_id=order.thread_id,
             model=order.model,
@@ -373,63 +483,31 @@ async def run_session(
                 current = None
                 continue
 
-            async def watch_interrupt() -> None:
-                """A browser cancellation reaches the active native
-                turn while it works."""
-                while True:
-                    await asyncio.sleep(2)
-                    state = await broker.post("next")
-                    if state["command"] == "interrupt":
-                        await asyncio.wait_for(harness.interrupt(), timeout=10)
-                        return
-
-            watcher = asyncio.create_task(watch_interrupt())
-            buffer = ""
-            terminal: dict[str, Any] = {
-                "kind": "failed",
-                "payload": {"error": "Harness ended without completion"},
-            }
+            watcher = asyncio.create_task(_watch_interrupt(harness, broker))
             try:
-                message = (
-                    f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n"
-                    f"{next_turn['message']}"
-                )
-                async for event in watched_turn(
+                terminal = await _stream_turn(
                     harness,
-                    message,
-                    order.effort,
+                    broker,
+                    next_turn,
                     watcher,
+                    material,
+                    effort=order.effort,
                     timeout=min(
                         found.manifest.agent_timeout_sec,
                         6600 - (time.monotonic() - started),
                     ),
-                ):
-                    refresh_material()
-                    if event["kind"] == "text":
-                        buffer += event["payload"]["text"]
-                        prefix, buffer = masked_prefix(buffer, material)
-                        if prefix:
-                            await broker.event("text", {"text": prefix}, current)
-                    elif event["kind"] in ("completed", "failed", "interrupted"):
-                        terminal = event
-                    else:
-                        await broker.event(event["kind"], event["payload"], current)
-                if buffer:
-                    await broker.event(
-                        "text", {"text": _masked(buffer, material)}, current
-                    )
-                await publish_rotation()
-                saved, artifacts = await checkpoint(
-                    storage, home, scratch, order.cli, order.model, material
+                    refresh_material=refresh_material,
                 )
-                await broker.event(
-                    "checkpoint",
-                    {
-                        "thread_id": thread,
-                        "digest": saved,
-                        "artifacts": artifacts,
-                        "token_totals": harness.usage,
-                    },
+                await publish_rotation()
+                await _publish_checkpoint(
+                    storage,
+                    home,
+                    scratch,
+                    order,
+                    harness,
+                    broker,
+                    material,
+                    thread_id=thread,
                 )
                 await broker.event(
                     terminal["kind"],
@@ -447,19 +525,16 @@ async def run_session(
         await harness.close()
         await publish_rotation()
         try:
-            saved, artifacts = await checkpoint(
-                storage, home, scratch, order.cli, order.model, material
+            await _publish_checkpoint(
+                storage,
+                home,
+                scratch,
+                order,
+                harness,
+                broker,
+                material,
+                thread_id=harness.thread_id,
             )
-            if harness.thread_id:
-                await broker.event(
-                    "checkpoint",
-                    {
-                        "thread_id": harness.thread_id,
-                        "digest": saved,
-                        "artifacts": artifacts,
-                        "token_totals": harness.usage,
-                    },
-                )
             if current:
                 await broker.event(
                     "failed",

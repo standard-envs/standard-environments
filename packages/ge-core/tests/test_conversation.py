@@ -236,3 +236,51 @@ async def test_checkpoint_retains_native_when_conversion_fails_and_roots_atif(
     assert len(artifacts) == (1 if conversion_fails else 2)
     if not conversion_fails:
         assert (restored / artifacts[1]["path"]).read_text() == '{"steps": []}'
+
+
+DISCONNECT_SERVER = r"""
+import json, pathlib, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if method == "initialized":
+        continue
+    result = {}
+    if method in ("thread/start", "thread/resume"):
+        result = {"thread": {"id": "disconnected-thread"}}
+    elif method == "turn/start":
+        result = {"turn": {"id": "disconnected-turn"}}
+    print(json.dumps({"id": request["id"], "result": result}), flush=True)
+    if method == "turn/start":
+        trace = pathlib.Path(".codex/sessions/disconnect.jsonl")
+        trace.parent.mkdir(parents=True, exist_ok=True)
+        trace.write_text('{"message":"retained partial answer"}\n')
+        print(json.dumps({"method": "item/agentMessage/delta", "params": {
+            "threadId": "disconnected-thread", "turnId": "disconnected-turn",
+            "delta": "partial answer"
+        }}), flush=True)
+        sys.exit(0)
+"""
+
+
+async def test_native_stdout_disconnect_fails_active_turn_promptly(tmp_path):
+    """Real stdout EOF after a turn starts cannot leave its event iterator waiting."""
+
+    async def tool(name, arguments):
+        """The disconnect fixture does not request any evidence."""
+        raise AssertionError("unexpected tool call")
+
+    harness = CodexConversation(
+        [sys.executable, "-u", "-c", DISCONNECT_SERVER], tool, cwd=str(tmp_path)
+    )
+    events = []
+    try:
+        await harness.open(thread_id=None, model="fixture", instructions="", tools=[])
+        with pytest.raises(RuntimeError, match="disconnected during a turn"):
+            async with asyncio.timeout(2):
+                async for event in harness.turn("question"):
+                    events.append(event)
+        assert events == [{"kind": "text", "payload": {"text": "partial answer"}}]
+        assert harness.turn_id is None
+    finally:
+        await harness.close()

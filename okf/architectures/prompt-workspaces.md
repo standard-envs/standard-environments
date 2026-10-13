@@ -27,6 +27,7 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/routers/prompt_workspaces.py"
+  - "services/api/src/ge_api/workspace_errors.py"
   - "services/api/src/ge_api/prompt_workspace_schemas.py"
   - "services/api/src/ge_api/db/tables/prompt_workspaces.py"
   - "services/api/migrations/versions/20261011_prompt_workspaces.py"
@@ -187,3 +188,5 @@ read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` 
 well as the root instruction. Resetting one path preserves the other step edits.
 Approved QA comparisons freeze the exact draft revisions and show every prompt
 delta in the arms; code, grading and unlisted changes refuse that comparison.
+Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals
+and sanitized 502 transport errors; neither router imports the other.
