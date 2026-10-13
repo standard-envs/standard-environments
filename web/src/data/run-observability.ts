@@ -46,8 +46,18 @@ const frozenJobSchema = z.object({
   model_load_settings: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
   model_parallel_slots: z.number().int().nullable().optional(),
 });
-const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
-  task_org: z.string().nullable().optional(), task_name: z.string().nullable().optional() }).extend(configurationSchema.shape).extend(frozenJobSchema.shape);
+const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() })
+  .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
+const taskSchema = z.object({ org: z.string(), name: z.string() });
+
+/** Name executions no trial named from their task read, once per task; a refused or deleted task stays unnamed. */
+async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal): Promise<void> {
+  const unnamed = [...new Set(executions.flatMap((e) => !e.task_name && e.task_id ? [e.task_id] : []))];
+  const names = new Map((await boundedMap(unnamed, async (id) => {
+    try { const task = taskSchema.parse(await read(`/tasks/${id}`, signal)); return [id, `${task.org}/${task.name}`] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
+  })));
+  for (const e of executions) if (!e.task_name && e.task_id) e.task_name = names.get(e.task_id) ?? null;
+}
 const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), harbor_payload: z.unknown().optional() });
 // Each phase parses on its own, so one step that never started stays uncovered instead of voiding the rest.
 const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
@@ -95,7 +105,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const frozenConfiguration = Object.fromEntries(Object.entries(frozenJobSchema.parse(job)).filter(([, value]) => value != null).map(([key, value]) => [key === "environment" ? "execution_lane" : key, value]));
     const jobConfiguration = { ...frozenConfiguration, ...Object.fromEntries(configurationFields.flatMap((key) => job[key] != null ? [[key, job[key]]] : [])) };
     const base: ExecutionMetrics = {
-      execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: job.task_name ? [job.task_org, job.task_name].filter(Boolean).join("/") : null,
+      execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: null,
       draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
@@ -127,6 +137,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       };
     });
   })).flat();
+  await nameFromTasks(executions, signal);
   return { schema: 1, extractor_version: 1, scope: "Current indexed trial observations", executions };
 }
 
@@ -160,7 +171,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
       const calls = modelSteps.flatMap((s) => s.llm_call_count != null ? [s.llm_call_count] : []);
       const metrics = { ...entry.metrics,
         trace_cost_usd: measured(trajectory.final_metrics?.total_cost_usd ?? null, "primary ATIF final_metrics.total_cost_usd"),
-        tool_calls: measured(Object.values(usage.tools).reduce((a, b) => a + b, 0), "primary ATIF trace; code-mode calls unwrapped"),
+        tool_calls: measured(derived.summary.toolCallCount, "primary ATIF trace"),
         steps: measured(derived.summary.stepCount, "primary ATIF trace"),
         llm_calls: { value: calls.length ? calls.reduce((a, b) => a + b, 0) : null, source: "ATIF steps", covered: calls.length, eligible: modelSteps.length },
       };
@@ -170,7 +181,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
         trace_metadata: { schema_version: trajectory.schema_version, agent: trajectory.agent.name,
           version: trajectory.agent.version ?? null, model: trajectory.agent.model_name ?? null },
         trace_status: "available" as const, metrics,
-        tools: usage.tools, commands: usage.commands,
+        tools: Object.fromEntries(derived.tools.map((t) => [t.name, t.calls])), inner_tools: usage.tools, commands: usage.commands,
       };
     } catch (error) { if (signal?.aborted) throw error; unreadable++; return entry; }
   });

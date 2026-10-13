@@ -144,10 +144,12 @@ function hasAnswerKey(executions: readonly ExecutionMetrics[]): boolean {
 
 /** The agent's review quality against the task's answer key, as code-review leaderboards report it. */
 function ReviewAccuracy({ executions }: { executions: ExecutionMetrics[] }) {
-  const matched = metricTotal(executions, "matched_bugs"), known = metricTotal(executions, "known_bugs"), submitted = metricTotal(executions, "submitted_findings");
+  // One cohort for all three totals: judgeMetrics can keep submitted findings where known and matched bugs are unavailable.
+  const graded = executions.filter((e) => ["known_bugs", "matched_bugs", "submitted_findings"].every((key) => completeValue(e, key) != null));
+  const matched = metricTotal(graded, "matched_bugs"), known = metricTotal(graded, "known_bugs"), submitted = metricTotal(graded, "submitted_findings");
   return <section className="rounded-xl border border-border-soft bg-panel p-5">
     <h3 className="text-sm font-semibold">Review accuracy · vs answer key<Method text="How well the agent under test found the task's known bugs. Rates are averaged per trial (macro), not pooled; an overall judge score alone cannot supply precision or recall." /></h3>
-    <p className="mb-4 mt-1 text-xs text-muted">Known bugs found {format(matched.value)} / {format(known.value)} · findings submitted {format(submitted.value)}, summed over {executions.filter((e) => e.metrics.known_bugs?.value != null).length} graded trials. Precision counts only answer-key matches, so a valid finding outside the key lowers it.</p>
+    <p className="mb-4 mt-1 text-xs text-muted">Known bugs found {format(matched.value)} / {format(known.value)} · findings submitted {format(submitted.value)}, summed over {graded.length} graded trials. Precision counts only answer-key matches, so a valid finding outside the key lowers it.</p>
     <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">{Object.entries(JUDGE_RATES).map(([key, spec]) => { const m = metricSummary(executions, key); return <div key={key} className="rounded-lg border border-border-soft p-3">
       <p className="text-xs text-muted">{spec.label}<Method text={`${spec.method} Run values are macro averages of per-trial rates.`} /></p>
       <p className="my-1 font-mono text-2xl tabular-nums">{m.value == null ? "—" : `${format(m.value * 100)}%`}</p><p className="text-xs text-muted">{executions.filter((e) => e.metrics[key]?.value != null).length}/{executions.length} executions measured</p>
@@ -203,7 +205,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const cost = metricMean(own, "cost_usd"), agentTime = metricMean(own, "agent_execution_seconds"), mix = tokenMix(own);
   /** Sum recorded counts across executions into one tally. */
   const tally = (pick: (e: ExecutionMetrics) => Record<string, number> | undefined) => Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(pick(e) ?? {}).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, {})).sort((a, b) => b[1] - a[1]);
-  const tools = tally((e) => e.tools), commands = tally((e) => e.commands);
+  const tools = tally((e) => e.inner_tools ?? e.tools), commands = tally((e) => e.commands);
   const outcomes = [...new Set(own.map((e) => e.outcome))].map((label) => ({ label, value: own.filter((e) => e.outcome === label).length, color: label === "scored" ? COLORS[0] : label === "failed" ? "var(--err)" : COLORS[1] }));
   const errors = [...new Set(own.flatMap((e) => e.findings.error_type ? [e.findings.error_type] : []))].map((label) => ({ label, value: own.filter((e) => e.findings.error_type === label).length, color: "var(--err)" }));
   const answerKey = hasAnswerKey(own);

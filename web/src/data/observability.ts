@@ -35,6 +35,8 @@ export const metricsReportSchema = z.object({
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
     tools: z.record(z.string(), z.number().int().nonnegative()),
+    /** Tool calls with code-mode wrappers unwrapped; `tools` keeps the recorded call objects (the version-1 unit). */
+    inner_tools: z.record(z.string(), z.number().int().nonnegative()).optional(),
     commands: z.record(z.string(), z.number().int().nonnegative()).optional(),
     findings: z.object({
       weaknesses: z.array(z.string()).optional(),

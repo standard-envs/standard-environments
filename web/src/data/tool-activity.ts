@@ -7,8 +7,16 @@ export const SHELL_TOOLS: Readonly<Record<string, string>> = {
 /** Code-mode wrappers whose argument is a script calling `tools.<name>({...})`, such as Codex `exec`. */
 export const CODE_MODE_TOOLS: Readonly<Record<string, string>> = { exec: "input" };
 
-/** Words that only prepare a command; the program they launch is what counts. */
-const PREFIXES = new Set(["sudo", "env", "time", "nice", "nohup", "command", "exec"]);
+/** Words that only launch another command: the options that take a separate value, and the positional words before the command. */
+export const WRAPPERS: Readonly<Record<string, { valued: readonly string[]; positional: number }>> = {
+  sudo: { valued: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"], positional: 0 },
+  timeout: { valued: ["-k", "-s", "--kill-after", "--signal"], positional: 1 },
+  env: { valued: ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"], positional: 0 },
+  nice: { valued: ["-n", "--adjustment"], positional: 0 },
+  exec: { valued: ["-a"], positional: 0 },
+  time: { valued: ["-f", "-o", "--format", "--output"], positional: 0 },
+  nohup: { valued: [], positional: 0 }, command: { valued: [], positional: 0 },
+};
 /** Shell built-ins that set context for the next command rather than doing work. */
 const CONTEXT = new Set(["cd", "export", "set", "source", "."]);
 /** Control words that open or close a clause holding no command; that clause is skipped. */
@@ -75,8 +83,13 @@ export function shellProgram(line: string): string | null {
     const words = segment.trim().split(/\s+/).filter(Boolean);
     if (CLAUSES.has(words[0])) return [];
     let i = 0;
-    while (i < words.length && (/^\w+=/.test(words[i]) || PREFIXES.has(words[i]) || KEYWORDS.has(words[i]))) i++;
-    if (words[i] === "timeout") i += 2;
+    while (i < words.length) {
+      if (/^\w+=/.test(words[i]) || KEYWORDS.has(words[i])) { i++; continue; }
+      const wrapper = Object.hasOwn(WRAPPERS, words[i]) ? WRAPPERS[words[i]] : undefined;
+      if (!wrapper) break;
+      for (i++; words[i]?.startsWith("-"); i++) if (wrapper.valued.includes(words[i])) i++;
+      i += wrapper.positional;
+    }
     const word = words[i]?.replace(/^["'(]+|["')]+$/g, "");
     return word ? [word.split("/").pop()!] : [];
   });

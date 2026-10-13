@@ -177,7 +177,7 @@ function teamRun(): ObservedRun {
   /** A scored team trial that found the bugs marked 1 in `found`. */
   const trial = (id: string, found: number[]): ExecutionMetrics => ({ ...row(id, found.reduce((a, b) => a + b, 0) / 2), task_id: "task-vo", task_name: "code-review-team/vo-t01",
     criteria: [bug(1, found[0]), bug(2, found[1]), { dimension: "architecture/findings", criterion_id: "style", name: "Style", score: .5 }],
-    tools: { exec_command: 4 }, commands: { git: 3, cat: 1 },
+    tools: { exec: 2 }, inner_tools: { exec_command: 4 }, commands: { git: 3, cat: 1 },
     metrics: { weighted_recall: measure(.5), key_recall: measure(found.reduce((a, b) => a + b, 0) / 2), key_precision: measure(.25), key_f1: measure(.3), weighted_key_f1: measure(.3),
       known_bugs: measure(2), matched_bugs: measure(found.reduce((a, b) => a + b, 0)), submitted_findings: measure(4),
       input_tokens: measure(1000), cached_tokens: measure(800), output_tokens: measure(100), cost_usd: measure(.4), agent_execution_seconds: measure(600) } });
@@ -197,6 +197,29 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.queryByRole("button", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "git 6" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
+});
+
+it("sums the review headline over trials with complete answer-key evidence only", () => {
+  const run = teamRun();
+  // judgeMetrics keeps `submitted_findings` when criterion evidence is missing, while known and matched stay unavailable.
+  const noEvidence = { ...run.report.executions[1], execution_id: "t3", trial_id: "t3", criteria: [],
+    metrics: { ...run.report.executions[1].metrics, known_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 }, matched_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 } } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ ...run, report: { ...run.report, executions: [...run.report.executions, noEvidence] } }]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
+});
+
+it("does not count a partial cost subtotal as measured in the total-cost coverage", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const run: ObservedRun = { id: "partialcost", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("partial-cost", 1), metrics: { cost_usd: { value: .2, source: "trajectory.steps", covered: 1, eligible: 3 } } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="partialcost" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Total cost" }));
+  const cost = within(screen.getByRole("tablist", { name: "Cost per task" }).closest("section")!);
+  expect(cost.getByText(/0\/1 measured/)).toBeInTheDocument();
+  expect(cost.queryByText(/1\/1 measured/)).not.toBeInTheDocument();
 });
 
 it("shows a bare placeholder, not '— s', for an execution with no agent time", async () => {

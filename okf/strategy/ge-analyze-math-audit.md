@@ -68,5 +68,8 @@ over executions recording both, so an execution with more input weighs more. Box
 use linearly interpolated p25/median/p75 (`fiveNumber`). Agent time is
 `agent_execution` finished − started, or the sum over `step_results` with per-step
 coverage; on run `2e58999a` it averages 1,700.52 s against a 2,015.15 s median trial
-time. Turns are model steps per readable trace. `tool_calls` counts Codex `exec`
-calls as the inner tools they invoke, so it can exceed the raw ATIF call count.
+time. Turns are model steps per readable trace. `tool_calls` counts recorded ATIF
+call objects (the version-1 unit); the unwrapped Codex `exec` count is `inner_tools`.
+Total cost coverage counts only executions whose cost is complete. The review
+headline sums known, matched and submitted counts over one cohort: trials with all
+three complete.

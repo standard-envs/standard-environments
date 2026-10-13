@@ -318,8 +318,10 @@ and the authoritative source report ID; removing that bundle entry fails the tes
 ## Review accuracy, known bugs, tool programs and per-task resources
 
 Run `2e58999a` of the private Code Review Evals benchmark exposed four gaps, fixed
-together. Failed launch slots have no trial, so the indexed projection now names them
-from the job read (`task_org/task_name`) instead of the task UUID. Team tasks record
+together. Failed launch slots have no trial, and `JobSubmissionRead` carries no task
+name, so the indexed projection names any execution still unnamed from `GET
+/tasks/{task_id}` (`org/name`), once per task; a refused or deleted task keeps its
+UUID. The saved report already named every execution from its task index. Team tasks record
 known-bug criteria under `validator/recall`; `answerKeyCriteria` takes the plain
 `recall` dimension, else exactly one `*/recall` namespace, else none. The Python
 extractor already found the nested block and has a team-shaped test.
@@ -336,11 +338,15 @@ when such criteria exist.
 Tool counts follow `web/src/data/tool-activity.ts` and
 `packages/plugins/run-analysis/src/scripts/ra_tool_usage.py`, checked by the shared
 `tests/fixtures/tool_usage.json`. Codex code-mode `exec` calls count as the tools they
-invoke (`tools.exec_command(...)`). Shell tools (`Bash`, `bash`, `bash_command`,
-`shell`, `exec_command`, `run_shell_command`) also count the program each call runs,
-skipping `cd`, environment assignments, `sudo`/`timeout` and shell control words. A
-new harness's shell tool is one table row in each file. `tool_calls` counts unwrapped
-calls.
+invoke (`tools.exec_command(...)`) in `inner_tools`, which Tool activity reads. Shell
+tools (`Bash`, `bash`, `bash_command`, `shell`, `exec_command`, `run_shell_command`)
+also count the program each call runs, skipping `cd`, environment assignments, shell
+control words and launch wrappers. The `WRAPPERS` table lists each wrapper (`sudo`,
+`timeout`, `env`, `nice`, …) with the options that take a value and its positional
+words, so `sudo -u postgres psql` counts `psql`. A new harness's shell tool, or a new
+wrapper, is one table row in each file. `tool_calls` and `tools` keep the version-1
+unit, recorded call objects, so reports saved before run-analysis 0.4.1 stay
+comparable without an extractor version bump.
 
 Summary cards and the new tabbed panels follow Artificial Analysis's coding-agent
 layout: Cost (cost to run, distribution, total), Time (execution time, turns) and

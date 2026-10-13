@@ -58,5 +58,18 @@
       "tools": {"Bash": 3},
       "commands": {"wc": 1, "rg": 1, "read": 1}
     }
+  },
+  {
+    "name": "wrapper-options",
+    "calls": [
+      {"function_name": "Bash", "arguments": {"command": "sudo -u postgres psql -c 'select 1'"}},
+      {"function_name": "Bash", "arguments": {"command": "timeout --preserve-status 30 npm test"}},
+      {"function_name": "Bash", "arguments": {"command": "timeout -s KILL 5m sudo -E -u app env -i PATH=/bin nice -n 5 make check"}},
+      {"function_name": "Bash", "arguments": {"command": "env -u HOME --chdir=/repo python3 run.py"}}
+    ],
+    "expected": {
+      "tools": {"Bash": 4},
+      "commands": {"psql": 1, "npm": 1, "make": 1, "python3": 1}
+    }
   }
 ]

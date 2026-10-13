@@ -17,7 +17,17 @@ SHELL_TOOLS = {
 }
 #: Code-mode wrappers whose argument is a script calling `tools.<name>({...})`, such as Codex `exec`.
 CODE_MODE_TOOLS = {"exec": "input"}
-PREFIXES = {"sudo", "env", "time", "nice", "nohup", "command", "exec"}
+#: Words that only launch another command: options taking a separate value, and positional words before it.
+WRAPPERS: dict[str, tuple[frozenset[str], int]] = {
+    "sudo": (frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}), 0),
+    "timeout": (frozenset({"-k", "-s", "--kill-after", "--signal"}), 1),
+    "env": (frozenset({"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}), 0),
+    "nice": (frozenset({"-n", "--adjustment"}), 0),
+    "exec": (frozenset({"-a"}), 0),
+    "time": (frozenset({"-f", "-o", "--format", "--output"}), 0),
+    "nohup": (frozenset(), 0),
+    "command": (frozenset(), 0),
+}
 CONTEXT = {"cd", "export", "set", "source", "."}
 #: Control words that open or close a clause holding no command; that clause is skipped.
 CLAUSES = {"for", "case", "select", "done", "fi", "esac", "}"}
@@ -105,10 +115,17 @@ def shell_program(line: str) -> str | None:
         if words and words[0] in CLAUSES:
             continue
         i = 0
-        while i < len(words) and (re.match(r"\w+=", words[i]) or words[i] in PREFIXES or words[i] in KEYWORDS):
+        while i < len(words):
+            if re.match(r"\w+=", words[i]) or words[i] in KEYWORDS:
+                i += 1
+                continue
+            if words[i] not in WRAPPERS:
+                break
+            valued, positional = WRAPPERS[words[i]]
             i += 1
-        if i < len(words) and words[i] == "timeout":
-            i += 2
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in valued else 1
+            i += positional
         word = re.sub(r"""^["'(]+|["')]+$""", "", words[i]) if i < len(words) else ""
         if word:
             programs.append(word.split("/")[-1])

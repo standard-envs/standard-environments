@@ -123,6 +123,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
             "trace_status": "unavailable",
             "metrics": metrics,
             "tools": {},
+            "inner_tools": {},
             "commands": {},
             "models": [],
             "child_sessions": [],
@@ -137,6 +138,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
     )
     calls = [call for step in steps for call in objects(step.get("tool_calls"))]
     usage = ra_tool_usage.usage(calls)
+    names = Counter(str(c.get("function_name") or "unknown") for c in calls)
     signatures = Counter(json.dumps([c.get("function_name"), c.get("arguments")], sort_keys=True) for c in calls)
     observations = [r for s in steps for r in objects(mapping(s.get("observation")).get("results"))]
     errors = [mapping(r.get("content")) for r in observations]
@@ -145,7 +147,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
         {
             "steps": measure(len(steps), "trajectory.steps"),
             "agent_steps": measure(len(model_steps), "trajectory.steps"),
-            "tool_calls": measure(sum(usage["tools"].values()), "trajectory.steps.tool_calls"),
+            "tool_calls": measure(len(calls), "trajectory.steps.tool_calls"),
             "repeated_tool_calls": measure(
                 sum(n - 1 for n in signatures.values()), "identical name and arguments; heuristic"
             ),
@@ -162,7 +164,8 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
     return {
         "trace_status": "available",
         "metrics": metrics,
-        "tools": dict(sorted(usage["tools"].items())),
+        "tools": dict(sorted(names.items())),
+        "inner_tools": dict(sorted(usage["tools"].items())),
         "commands": dict(sorted(usage["commands"].items())),
         "models": sorted({s["model_name"] for s in model_steps if isinstance(s.get("model_name"), str)}),
         "child_sessions": sorted(

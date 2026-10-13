@@ -232,19 +232,30 @@ const teamTrial = {
   ] },
 };
 
-it("names failed launch slots from the job, and reads namespaced answer keys and per-step agent time", async () => {
-  const failedJob = "55555555-5555-4555-8555-555555555555";
-  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [failedJob, JOB].map((jobId) => ({ jobId, taskId: TASK, targetOrdinal: 0 })), nextCursor: null } as never);
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes(`/jobs/${failedJob}`)
-    ? { trial_ids: [], status: "failed", task_org: "code-review-team", task_name: "vo-t01", task_title: "Voice overlay review" }
-    : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", task_org: "code-review-team", task_name: "vo-t01" } : teamTrial), { status: 200 })));
+it("names failed launch slots from their task read, and reads namespaced answer keys and per-step agent time", async () => {
+  const failedJob = "55555555-5555-4555-8555-555555555555", failedTask = "66666666-6666-4666-8666-666666666666";
+  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: failedJob, taskId: failedTask, targetOrdinal: 0 }, { jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null } as never);
+  // `JobSubmissionRead` carries no task name, so the failed slot's only source is `GET /tasks/{id}`.
+  const fetchMock = vi.fn(async (path: string) => new Response(JSON.stringify(path.includes(`/jobs/${failedJob}`) ? { trial_ids: [], status: "failed", task_id: failedTask }
+    : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", task_id: TASK }
+    : path.includes(`/tasks/${failedTask}`) ? { id: failedTask, org: "code-review-team", name: "vo-t02" } : teamTrial), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
   const [failed, scored] = (await fetchRunObservability("group", new AbortController().signal)).executions;
-  expect(failed).toMatchObject({ trial_id: null, outcome: "failed", task_name: "code-review-team/vo-t01" });
+  expect(failed).toMatchObject({ trial_id: null, outcome: "failed", task_name: "code-review-team/vo-t02" });
+  expect(fetchMock.mock.calls.filter(([path]) => String(path).includes("/tasks/"))).toHaveLength(1);
   expect(scored.metrics.key_recall.value).toBe(.5);
   expect(scored.metrics.key_precision.value).toBe(.5);
   expect(scored.metrics.agent_execution_seconds).toMatchObject({ value: 320 + 269, covered: 2, eligible: 2 });
   expect(metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [scored] }).executions[0].criteria[0])
     .toEqual({ dimension: "validator/recall", criterion_id: "vo-t01-k01", name: "vo-t01-k01", score: 0, description: "Known bug 1" });
+});
+
+it("keeps a failed slot's task unnamed when its task read is refused", async () => {
+  vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null } as never);
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.includes("/tasks/") ? new Response("{}", { status: 404 })
+    : new Response(JSON.stringify({ trial_ids: [], status: "failed", task_id: TASK }), { status: 200 })));
+  const [failed] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(failed).toMatchObject({ outcome: "failed", task_id: TASK, task_name: null });
 });
 
 it("keeps the timed steps when another step never started, matching the Python extractor", async () => {
@@ -270,7 +281,9 @@ it("unwraps Codex code-mode exec into its tools and shell programs", async () =>
     outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {},
   }] });
   const result = (await loadRunTraces(report)).executions[0];
-  expect(result.tools).toEqual(cases[0].expected.tools);
+  expect(result.inner_tools).toEqual(cases[0].expected.tools);
   expect(result.commands).toEqual(cases[0].expected.commands);
-  expect(result.metrics.tool_calls.value).toBe(5);
+  // Version-1 contract: `tool_calls` and `tools` count the recorded call objects, so older saved reports stay comparable.
+  expect(result.tools).toEqual({ exec: 4 });
+  expect(result.metrics.tool_calls.value).toBe(4);
 });

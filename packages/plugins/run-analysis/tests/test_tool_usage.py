@@ -23,9 +23,12 @@ def test_deeply_nested_command_array_cannot_abort_the_report():
 
 
 def test_extract_reports_unwrapped_tools_and_shell_programs():
-    """A Codex trace reports exec_command and its programs instead of one opaque exec tool."""
+    """A Codex trace reports exec_command and its programs in `inner_tools` and `commands`.
+
+    `tool_calls` and `tools` keep the version-1 unit: recorded call objects."""
     case = CASES[0]
     found = ra_metrics.extract({}, {"steps": [{"source": "agent", "tool_calls": case["calls"]}]})
-    assert found["tools"] == case["expected"]["tools"]
+    assert found["inner_tools"] == case["expected"]["tools"]
     assert found["commands"] == case["expected"]["commands"]
-    assert found["metrics"]["tool_calls"]["value"] == sum(case["expected"]["tools"].values())
+    assert found["tools"] == {"exec": len(case["calls"])}
+    assert found["metrics"]["tool_calls"]["value"] == len(case["calls"])
