@@ -196,7 +196,7 @@ async def run() -> None:
         loop.add_signal_handler(sig, stop.set)
 
     logger.info("worker starting queues=%s kinds=%s", queues, settings.kinds)
-    os.environ.pop("GE_WORKER_SCHEMA_RESTART_ATTEMPT", None)
+    os.environ.pop("GE_WORKER_RESTART_ATTEMPT", None)
     try:
         async with contextlib.AsyncExitStack() as stack:
             for worker in workers:
@@ -345,32 +345,32 @@ def main() -> None:
         ControlLeaseLost,
         ControlLeaseHeld,
     ) as exc:
-        _restart_after_schema_fault(exc)
+        _restart_after_fault(exc)
     except WorkerFailFast as exc:
         logger.critical("worker refused to poll: %s", exc)
         raise SystemExit(1) from None
 
 
-def _restart_after_schema_fault(exc: WorkerFailFast) -> None:
+def _restart_after_fault(exc: WorkerFailFast) -> None:
     """Carry bounded backoff across exec so a checkout update reloads every retry."""
     try:
-        attempt = max(0, int(os.environ.get("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")))
+        attempt = max(0, int(os.environ.get("GE_WORKER_RESTART_ATTEMPT", "0")))
     except ValueError:
         attempt = 0
     delay = min(30, 5 * 2 ** min(attempt, 3))
     logger.error("worker refused to poll: %s; restarting in %ss", exc, delay)
-    previous = signal.signal(signal.SIGTERM, _interrupt_schema_restart)
+    previous = signal.signal(signal.SIGTERM, _interrupt_restart)
     try:
         time.sleep(delay)
     except KeyboardInterrupt:
         return
     finally:
         signal.signal(signal.SIGTERM, previous)
-    os.environ["GE_WORKER_SCHEMA_RESTART_ATTEMPT"] = str(min(attempt + 1, 3))
+    os.environ["GE_WORKER_RESTART_ATTEMPT"] = str(min(attempt + 1, 3))
     os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
 
 
-def _interrupt_schema_restart(_signal: int, _frame: FrameType | None) -> None:
+def _interrupt_restart(_signal: int, _frame: FrameType | None) -> None:
     """Honor SIGTERM during backoff even when the worker is container PID 1."""
     raise KeyboardInterrupt
 

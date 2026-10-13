@@ -141,7 +141,7 @@ def test_schema_fault_restarts_the_interpreter_after_backoff(
         """Record process replacement without replacing the test runner."""
         executions.append((executable, argv))
 
-    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setenv("GE_WORKER_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr(sys, "orig_argv", [sys.executable, "-m", "ge_worker.main"])
     monkeypatch.setattr("time.sleep", sleeps.append)
@@ -167,7 +167,7 @@ def test_schema_backoff_can_be_interrupted_without_restart(monkeypatch) -> None:
         """Deliver the default SIGINT behavior during backoff."""
         raise KeyboardInterrupt
 
-    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setenv("GE_WORKER_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr("time.sleep", interrupt)
     monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
@@ -188,7 +188,7 @@ def test_sigterm_during_schema_backoff_stops_and_restores_handler(monkeypatch):
         assert callable(handler), "PID 1 drops the default SIGTERM action"
         handler(signal.SIGTERM, None)
 
-    monkeypatch.setenv("GE_WORKER_SCHEMA_RESTART_ATTEMPT", "0")
+    monkeypatch.setenv("GE_WORKER_RESTART_ATTEMPT", "0")
     monkeypatch.setattr(worker_main, "run", refuse)
     monkeypatch.setattr("time.sleep", terminate)
     monkeypatch.setattr(os, "execv", lambda *_args: pytest.fail("restarted"))
@@ -207,7 +207,7 @@ def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(
         "from pathlib import Path\n"
         "from ge_worker import main as worker\n"
         "from ge_worker.schema_gate import DatabaseSchemaMismatch\n"
-        "attempt = int(os.environ.get('GE_WORKER_SCHEMA_RESTART_ATTEMPT', '0'))\n"
+        "attempt = int(os.environ.get('GE_WORKER_RESTART_ATTEMPT', '0'))\n"
         "with Path(sys.argv[1]).open('a') as stream:\n"
         "    stream.write(f'{os.getpid()} {attempt}\\n')\n"
         "async def run():\n"
@@ -218,7 +218,7 @@ def test_schema_recovery_reexecutes_until_a_fresh_start_succeeds(
         "worker.main()\n"
     )
     env = dict(os.environ)
-    env.pop("GE_WORKER_SCHEMA_RESTART_ATTEMPT", None)
+    env.pop("GE_WORKER_RESTART_ATTEMPT", None)
     completed = subprocess.run(
         [sys.executable, str(probe), str(events)],
         env=env,
