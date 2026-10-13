@@ -874,12 +874,7 @@ async def _hydrate_run_rows(
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0
             ),
-            retained_cost_usd=(
-                retained_costs.get(row.job.job_id)
-                if row.stats
-                and row.stats.n_total_trials == len(trials.get(row.job.job_id, ()))
-                else None
-            ),
+            retained_cost_usd=retained_costs.get(row.job.job_id),
             reasoning_efforts=(
                 observed_efforts[row.job.job_id]
                 if row.job.job_id in observed_efforts
@@ -952,7 +947,7 @@ async def _self_hosted_models_by_job(
 async def retained_trial_cost_totals(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, float]:
-    """Measured trial sums only for jobs with a complete authoritative inventory."""
+    """Measured spend from every trial in a complete per-job execution inventory."""
     if not job_ids:
         return {}
     measured = sa.case(
@@ -969,7 +964,7 @@ async def retained_trial_cost_totals(
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.sum(measured))
         .join(Job, Job.job_id == Trial.job_id)
-        .where(Trial.job_id.in_(job_ids), authoritative_trial(Trial))
+        .where(Trial.job_id.in_(job_ids))
         .group_by(Trial.job_id, Job.n_total_trials)
         .having(
             sa.func.count(Trial.trial_id) == Job.n_total_trials,

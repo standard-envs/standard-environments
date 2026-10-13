@@ -76,6 +76,7 @@ from ge_api.services.custom_benchmarks import (
     member_rows_query,
     require_live,
 )
+from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.runs import retained_trial_cost_totals, skill_overlay_read
 from ge_api.services.sandbox_stage import (
@@ -220,6 +221,7 @@ class RetainedJobProjection:
     started_at: datetime | None
     finished_at: datetime | None
     harbor_evals: object
+    source_agent_job_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1762,12 +1764,14 @@ async def _run_group_reads(
             lineage_jobs.c.task_id,
             lineage_jobs.c.job_id,
             Job.cost_usd,
+            JobSubmission.source_agent_job_id,
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
             metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
+        .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
         .outerjoin(
             metric_jobs,
             sa.and_(
@@ -1960,6 +1964,7 @@ async def _run_group_reads(
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
+            source_agent_job_id=row.source_agent_job_id,
         )
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
@@ -2068,9 +2073,15 @@ def _elapsed_seconds(jobs: list[RetainedJobProjection]) -> float | None:
 
 
 def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
-    if not jobs or any(row.cost_usd is None for row in jobs):
+    """Count each agent execution's measured spend once across grading retries."""
+    by_agent: dict[UUID, float | None] = {}
+    for row in jobs:
+        source = row.source_agent_job_id or row.job_id
+        if source not in by_agent or by_agent[source] is None:
+            by_agent[source] = row.cost_usd
+    if not by_agent or any(cost is None for cost in by_agent.values()):
         return None
-    return sum(row.cost_usd for row in jobs if row.cost_usd is not None)
+    return sum(cost for cost in by_agent.values() if cost is not None)
 
 
 def _harbor_aggregates(
@@ -2111,13 +2122,7 @@ def _target_reasoning_effort(
     entry = entries[index]
     if entry.get("name") != harness:
         return None
-    row = provider_row_for_harness(harness)
-    # Subscription agents use their registry key; gateway agents use Harbor's
-    # reasoning_effort kwarg, also read by public_reasoning_effort.
-    effort_key = (
-        row.effort_agent_kwarg if row is not None else None
-    ) or "reasoning_effort"
-    value = (entry.get("kwargs") or {}).get(effort_key)
+    value = (entry.get("kwargs") or {}).get(reasoning_effort_kwarg(harness))
     return str(value) if value is not None else None
 
 

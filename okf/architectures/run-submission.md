@@ -1434,7 +1434,8 @@ Missing job cost can fall back to retained trial costs only when
 the expected trial count is complete and every trial has a measured cost; zero
 is accepted only from explicit ATIF totals, not default Harbor or gateway counters.
 Run and run-group tables share this trial-cost fallback; an existing job total
-takes precedence. The table labels missing cost `Not recorded`; it does not price
+takes precedence. Spend includes superseded execution attempts; run-group totals
+count an agent execution once when grader-only retries reuse its output. The table labels missing cost `Not recorded`; it does not price
 historical tokens using
 today's catalog or treat a missing measurement as free usage.
 

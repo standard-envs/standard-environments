@@ -2267,3 +2267,39 @@ async def test_run_trial_cost_fallback_requires_measured_zero(
     trial.cost_measurement_source = source
     row = _row(await _page(client, RUNNER), job)
     assert row["cost_usd"] == expected
+
+
+async def test_superseded_attempt_keeps_its_measured_spend(client, session, corpus):
+    """A replacement changes result authority without erasing the original bill."""
+    source = corpus["private_succeeded"]
+    source_trial = corpus["succeeded_trial"]
+    source_stats = await session.get(Job, source.job_id)
+    source_stats.cost_usd = None
+    source_trial.cost_usd = 0.7
+    source_trial.cost_measurement_source = "atif_final_metrics"
+    task = corpus["private_task"]
+    replacement = await _run(
+        session,
+        task=task,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await _stats(session, replacement, cost_usd=None)
+    replacement_trial = await _trial(
+        session,
+        job=replacement,
+        task=task,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.3},
+    )
+    replacement_trial.cost_usd = 0.2
+    replacement_trial.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    page = await _page(client, RUNNER)
+    source_row = _row(page, source)
+    assert source_row["cost_usd"] == 0.7
+    assert source_row["best_reward"] is None
+    assert source_row["trial_ids"] == []
+    assert _row(page, replacement)["cost_usd"] == 0.2

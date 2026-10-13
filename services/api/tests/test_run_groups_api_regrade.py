@@ -545,3 +545,33 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 2, response.text
+
+
+@pytest.mark.parametrize(("action", "expected"), [("regrade", 0.7), ("rerun", 0.9)])
+async def test_group_spend_keeps_retries_but_counts_reused_agent_once(
+    client, session, users, tmp_path, stored_bundle, action, expected
+):
+    """Fresh agent work adds spend; grading the same retained output does not."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key=f"spend-{action}", archive=stored_bundle
+    )
+    source = jobs[0]
+    _fail(source, stage="grader", reason="grader_transport")
+    original = _keep_trial(session, source, tasks[0], tmp_path)
+    original.cost_usd = 0.7
+    original.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    response = await _regrade(client, group_id, f"spend-{action}-retry", action=action)
+    assert response.status_code == 202, response.text
+    replacement = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert (replacement.source_agent_job_id == source.job_id) == (action == "regrade")
+    replacement.status = replacement.terminal_status = RunStatus.SUCCEEDED
+    retried = _keep_trial(session, replacement, tasks[0], tmp_path)
+    retried.cost_usd = 0.7 if action == "regrade" else 0.2
+    retried.cost_measurement_source = "atif_final_metrics"
+    await session.flush()
+    detail = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["cost_usd"] == pytest.approx(expected)

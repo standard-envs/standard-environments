@@ -3429,6 +3429,26 @@ describe("AgentSelector launch options (layer 3)", () => {
     expect(onTargetsChange).toHaveBeenLastCalledWith([expect.objectContaining({ gateway: "litellm", options: { reasoning_effort: "high" } })]);
   });
 
+  /** An empty refreshed capability list replaces the selected model's old effort. */
+  it("retains refreshed gateway metadata when effort choices become empty", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const previous: AgentCatalogModel = { ...astra, provider: "openrouter", efforts: ["high"], supportedParameters: ["reasoning_effort"] };
+    const fresh = { ...previous, efforts: [] };
+    const routedAgent: AgentRosterEntry = {
+      ...codex,
+      routing: { ...codex.routing!, gatewaySmokeProven: true, gatewaySmokeModel: previous.harborModelName },
+      launchOptions: codex.launchOptions!.map((option) => option.name === "reasoning_effort" ? { ...option, gatewayProviders: ["openrouter"] } : option),
+      modelCatalog: { state: "unknown", choices: [], models: [] },
+      gatewayModels: { state: "gateway_proven", freshness: "fresh", choices: [fresh.providerModelId], models: [fresh] },
+    };
+    render(<AgentSelector {...selectorRoster([routedAgent])} targets={[{ harness: "codex", providerModelId: previous.providerModelId, gateway: "litellm", gatewayCatalogModel: previous, options: { reasoning_effort: "high" } }]} onTargetsChange={onTargetsChange} />);
+    await user.click(screen.getByRole("option", { name: new RegExp(fresh.providerModelId) }));
+    const selected = onTargetsChange.mock.lastCall?.[0]?.[0];
+    expect(selected.gatewayCatalogModel.efforts).toEqual([]);
+    expect(selected.options).toBeUndefined();
+  });
+
   it("offers the picked model's effort tiers with the model default first", async () => {
     const user = userEvent.setup();
     const onTargetsChange = vi.fn();

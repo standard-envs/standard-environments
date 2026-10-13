@@ -494,7 +494,7 @@ function targetForSelectedOption(
       ? nativeCredential(agent, target, gatewayRouted)
       : {}),
     ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
-    ...(gatewayRouted && option.efforts?.length
+    ...(gatewayRouted && option.efforts !== undefined
       ? { gatewayCatalogModel: liveModelFromOption(option) } : {}),
   });
 }
