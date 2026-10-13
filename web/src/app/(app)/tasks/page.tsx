@@ -504,6 +504,7 @@ function IdentityTasksPage({
                 draft={draft}
                 canDelete={capabilities.canWrite}
                 onDeleted={(taskIds) => taskIds.forEach(unpick)}
+                held={selectionHeld}
               />
             ))}
           </ul>

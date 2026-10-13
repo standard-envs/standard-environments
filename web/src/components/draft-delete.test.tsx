@@ -40,14 +40,14 @@ function preview(overrides: Partial<DraftDeletionPreview> = {}): DraftDeletionPr
 }
 
 /** Renders one draft card under a query client the delete rereads through. */
-function renderCard(canDelete = true) {
+function renderCard(canDelete = true, held = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const reread = vi.spyOn(client, "invalidateQueries");
   const deleted = vi.fn();
   render(
     <QueryClientProvider client={client}>
       <ul>
-        <DraftCard draft={DRAFT} canDelete={canDelete} onDeleted={deleted} />
+        <DraftCard draft={DRAFT} canDelete={canDelete} onDeleted={deleted} held={held} />
       </ul>
     </QueryClientProvider>,
   );
@@ -173,4 +173,10 @@ it.each([
   // Review: a confirm purges runs before it re-admits the draft, so even a refusal changed them.
   expect(reread).toHaveBeenCalledWith({ queryKey: ["drafts"] });
   expect(reread).toHaveBeenCalledWith({ queryKey: ["runs"] });
+});
+
+it("holds the delete while a launch holds the selection, as task rows do", () => {
+  renderCard(true, true);
+
+  expect(screen.getByRole("button", { name: "Actions for acme/triage" })).toBeDisabled();
 });

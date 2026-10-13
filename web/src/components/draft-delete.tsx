@@ -118,15 +118,17 @@ function DraftDeleteConfirm({
 }
 
 /** One draft on My tasks: its link, and for a writer a ⋯ menu holding Delete draft…;
-    `onDeleted` gets the published versions that went with it. */
+    `onDeleted` gets the published versions that went with it; `held` pauses it during a launch. */
 export function DraftCard({
   draft,
   canDelete,
   onDeleted,
+  held = false,
 }: {
   draft: DraftListEntry;
   canDelete: boolean;
   onDeleted?: (taskIds: readonly string[]) => void;
+  held?: boolean;
 }) {
   const removal = useDraftDeletion(draft.draftId, onDeleted);
   return (
@@ -145,7 +147,7 @@ export function DraftCard({
         <span className="absolute right-1.5 top-1.5">
           <RowMenu
             label={`Actions for ${draft.org}/${draft.name}`}
-            disabled={removal.busy || removal.preview !== null}
+            disabled={removal.busy || removal.preview !== null || held}
             items={[{ label: "Delete draft…", tone: "danger", onSelect: () => void removal.start() }]}
           />
         </span>
@@ -154,7 +156,7 @@ export function DraftCard({
         <DraftDeleteConfirm
           draft={draft}
           preview={removal.preview}
-          busy={removal.busy}
+          busy={removal.busy || held}
           onDelete={() => void removal.confirm()}
           onKeep={removal.keep}
         />
