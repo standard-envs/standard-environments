@@ -26,9 +26,9 @@ Two other values travel the same way, for the same reason:
 
 * `HOST_JUDGES` -- `JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]`, the set of
   judges the API will *accept* from a user. The build asserts the container's
-  `rewardkit.agents.known_agents()` equals it exactly, so an image that cannot
-  honour a selector the platform accepts fails to build rather than failing a
-  paid run.
+  `rewardkit.agents.known_agents()` equals it plus `UNOFFERED_JUDGES` (the
+  reviewed `UNOFFERED_REWARDKIT_JUDGES`, fx), so an image that cannot honour a
+  selector the platform accepts fails to build rather than failing a paid run.
 * `IMAGE_VERSION` -- the tag, recorded inside the image so a stored grade can
   be traced without the registry still holding it.
 
@@ -57,7 +57,7 @@ from pathlib import Path
 
 from ge_core.harbor.pin import HarborPin
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
 
 #: This file lives at `<repo>/scripts/`, and the docker build context is the
 #: repo root -- the build copies `packages/ge-core` and `packages/ge-criteria`
@@ -96,6 +96,8 @@ class BuildInputs:
     rewardkit_wheel: str
     #: Sorted, comma-joined. The Dockerfile compares against this literally.
     host_judges: str
+    #: Registered by RewardKit but not offered; the build expects exactly these extra.
+    unoffered_judges: str
     #: The LiteLLM version `uv.lock` resolves, so the judges run the platform's pin.
     litellm_version: str
     image_version: str
@@ -106,6 +108,7 @@ class BuildInputs:
             "REWARDKIT_WHEEL": self.rewardkit_wheel,
             "REWARDKIT_COMMIT": self.rewardkit_commit,
             "HOST_JUDGES": self.host_judges,
+            "UNOFFERED_JUDGES": self.unoffered_judges,
             "LITELLM_VERSION": self.litellm_version,
             "IMAGE_VERSION": self.image_version,
         }
@@ -242,6 +245,7 @@ def resolve(image_version: str, repository: str, *, stage: bool = True) -> Build
         rewardkit_commit=pin.commit,
         rewardkit_wheel=wheel,
         host_judges=",".join(host_judges()),
+        unoffered_judges=",".join(sorted(UNOFFERED_REWARDKIT_JUDGES)),
         litellm_version=locked_litellm_version(),
         image_version=image_version,
         tag=f"{repository}:{image_version}",

@@ -376,11 +376,13 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     from rewardkit.models import AgentJudge, JudgeConfig
     from rewardkit.runner import _build_judge_from_toml
 
-    # Every CLI judge GE offers exists in the pinned registry; `fx` (RewardKit 0.2)
-    # needs Vercel AI Gateway credentials GE does not hold, so it is not offered.
+    # Every CLI judge GE offers exists in the pinned registry; the rest are the
+    # reviewed UNOFFERED_REWARDKIT_JUDGES (fx), which the verifier build also checks.
+    from ge_core.models.job_env import UNOFFERED_REWARDKIT_JUDGES
+
     offered = JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]
     assert offered <= known_agents()
-    assert known_agents() - offered == {"fx"}
+    assert known_agents() - offered == UNOFFERED_REWARDKIT_JUDGES
     # The enumerable model surface is the per-backend reviewed sets; codex
     # values are shape-admitted since 128 (the account catalog is queryable,
     # and the frozen gpt-5.2 rotted into an account-side 400). The value this

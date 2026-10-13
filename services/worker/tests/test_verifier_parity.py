@@ -277,6 +277,7 @@ def test_the_build_reads_the_commit_ge_core_declares() -> None:
     inputs = build_script.resolve("0.4.0", "ge-verifier", stage=False)
     assert inputs.rewardkit_commit == declared.commit
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
+    assert inputs.build_args()["UNOFFERED_JUDGES"] == "fx"
 
 
 def test_the_build_pins_the_litellm_uv_lock_resolves() -> None:
