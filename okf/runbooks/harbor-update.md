@@ -53,7 +53,7 @@ commits that share a slug into one, under the first commit's message.
 ## Commands
 
 All four run from this repo and work in a fork checkout, `~/Projects/harbor-patches`
-unless `--fork <dir>` comes before the subcommand.
+unless `--fork <dir>` is given.
 
 | Task | What it does |
 |---|---|
@@ -82,6 +82,10 @@ unless `--fork <dir>` comes before the subcommand.
 
 Merge that pull request by rebase, not squash, so one commit per patch
 survives. Then set the fork's default branch to `patched/<tag>`.
+
+Until it merges, `patched/<tag>` is bare upstream and the stack lives on
+`sync/<tag>`. `status`, `pin`, `checkout` and a later `update` all refuse that
+branch and name the pull request to merge.
 
 The command records the run in the fork checkout's git directory as
 `ge-harbor-update.json`, which is how `--continue` finds it in a new process.

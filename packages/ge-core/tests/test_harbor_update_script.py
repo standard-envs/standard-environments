@@ -518,3 +518,190 @@ def test_state_survives_between_invocations_in_the_git_directory(world: World) -
 
     assert recorded["name"] == "v1.1.0"
     assert [item["slug"] for item in recorded["queue"]] == ["alpha", "beta", "gamma"]
+
+
+def test_a_release_whose_stack_is_still_in_its_pull_request_is_not_current(
+    world: World, tmp_path: Path
+) -> None:
+    """Until `sync/<tag>` merges, `patched/<tag>` is bare upstream: nothing may
+    replay from it, pin it, switch to it or call the fork up to date."""
+    mod = _load()
+    checkout = _datasets_checkout(world, tmp_path)
+    _begin(mod, world)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+    mod.finish(world.clone, push=True, gate=lambda worktree, base: None, open_pr=None)
+    _commit(world.upstream, "upstream moves again", f__txt="f\n")
+    _git(world.upstream, "tag", "v1.2.0")
+
+    with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
+        _begin(mod, world)
+    with pytest.raises(mod.UpdateError, match="sync/v1.1.0"):
+        mod.checkout(checkout, fork_url=str(world.origin), sync=lambda path: None)
+    report = mod.status(
+        world.clone,
+        fork_url=str(world.origin),
+        upstream_url=str(world.upstream),
+        pin_commit=world.v110,
+    )
+
+    assert mod.load_state(world.clone) is None
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "patched/v1.0.0"
+    assert report["up_to_date"] is False
+    assert report["pin_current"] is False
+    assert "sync/v1.1.0" in report["waiting_on"]
+
+
+def test_a_fold_that_fails_midway_is_finished_on_the_next_run_not_dropped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed commit leaves the patch staged at its start; it must not then be
+    recorded as absorbed by upstream."""
+    mod = _load()
+    _begin(mod, world)
+    real = mod._out
+    failed: list[str] = []
+
+    def fail_first_commit(repo: Path, *args: str) -> str:
+        """Refuse the first `git commit`, as a missing signing agent would."""
+        if args[0] == "commit" and not failed:
+            failed.append(args[0])
+            raise mod.UpdateError("git commit failed: gpg failed to sign the data")
+        return real(repo, *args)
+
+    monkeypatch.setattr(mod, "_out", fail_first_commit)
+    with pytest.raises(mod.UpdateError, match="gpg failed"):
+        mod.advance(world.clone)
+
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+
+    state = mod.load_state(world.clone)
+    assert state["kept"] == ["alpha"]
+    assert state["dropped"] == []
+    worktree = _worktree(mod, world)
+    assert _git(worktree, "log", "--format=%s", "v1.1.0..HEAD") == "add c"
+    assert (worktree / "c.txt").read_text() == "c\nmore\n"
+
+
+def test_a_lock_that_fails_puts_the_pin_lines_back(tmp_path: Path) -> None:
+    """A moved pin with a stale lock would read as done on the next run."""
+    mod = _load()
+    root = _ge_root(tmp_path)
+
+    def failing_lock(path: Path) -> None:
+        """Stand in for a `uv lock` that cannot resolve."""
+        raise RuntimeError("resolver could not reach the index")
+
+    with pytest.raises(RuntimeError, match="resolver"):
+        mod.move_pin(root, url=_URL, old=_OLD, new=_NEW, lock=failing_lock)
+
+    assert (root / "packages/ge-core/pyproject.toml").read_text() == _CORE
+    assert (root / "packages/ge-criteria/pyproject.toml").read_text() == _CRITERIA
+
+
+def test_a_worktree_that_cannot_be_created_leaves_no_branch_behind(
+    world: World,
+) -> None:
+    """A failed start must be retryable without deleting anything by hand."""
+    mod = _load()
+    blocked = world.clone.parent / "harbor-patches-worktrees" / "sync-v1.1.0"
+    blocked.mkdir(parents=True)
+    (blocked / "leftover.txt").write_text("from an earlier run\n")
+
+    with pytest.raises(mod.UpdateError):
+        _begin(mod, world)
+
+    assert mod.load_state(world.clone) is None
+    assert _git(world.clone, "branch", "--list", "patched/v1.1.0", "sync/v1.1.0") == ""
+    (blocked / "leftover.txt").unlink()
+    blocked.rmdir()
+    assert _begin(mod, world)["name"] == "v1.1.0"
+
+
+def test_a_first_run_records_a_drop_that_was_never_queued(tmp_path: Path) -> None:
+    """The first stack is built by hand, so its drops have no queue entry."""
+    mod = _load()
+    upstream = _init(tmp_path / "upstream")
+    _commit(upstream, "base", a__txt="one\n")
+    _git(upstream, "tag", "v1.0.0")
+    origin = _init(tmp_path / "origin.git", bare=True)
+    clone = _init(tmp_path / "harbor-patches")
+    _git(clone, "remote", "add", "origin", str(origin))
+    mod.begin(clone, fork_url=str(origin), upstream_url=str(upstream))
+
+    mod.drop(clone, "docker-gpu", "upstream #3504 covers it")
+
+    assert mod.load_state(clone)["dropped"] == [
+        {"slug": "docker-gpu", "reason": "upstream #3504 covers it"}
+    ]
+
+
+def test_an_upstream_commit_target_names_the_branch_by_sha_and_pushes_no_tag(
+    world: World,
+) -> None:
+    """`--at` reaches a commit that has no release tag."""
+    mod = _load()
+    state = _begin(mod, world, at=world.v110[:12])
+    assert (state["name"], state["tag"]) == (f"at-{world.v110[:8]}", None)
+    with pytest.raises(mod.Conflict):
+        mod.advance(world.clone)
+    mod.drop(world.clone, "beta", "upstream #1 covers it")
+
+    mod.finish(world.clone, push=True, gate=lambda worktree, base: None, open_pr=None)
+
+    refs = _git(world.origin, "for-each-ref", "--format=%(refname)").split()
+    assert f"refs/heads/patched/at-{world.v110[:8]}" in refs
+    assert "refs/tags/v1.1.0" not in refs
+
+
+@pytest.fixture
+def cli(world: World, monkeypatch: pytest.MonkeyPatch):
+    """`main` wired to the fixture fork and upstream, with no real gate or `gh`."""
+    mod = _load()
+    pin = mod.harbor_fork_pin().__class__(
+        kind="git", version=None, url=str(world.origin), commit="0" * 40
+    )
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: pin)
+    monkeypatch.setattr(mod, "UPSTREAM_URL", str(world.upstream))
+    monkeypatch.setattr(mod, "run_gate", lambda worktree, base: None)
+    monkeypatch.setattr(mod, "open_pull_request", lambda fork_url: None)
+    return mod
+
+
+def test_the_command_line_exits_2_on_a_conflict_and_says_what_to_repatch(
+    cli, world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 2 is how a caller tells a conflict from a refusal."""
+    assert cli.main(["update", "--fork", str(world.clone)]) == 2
+    assert "patch `beta` conflicts on v1.1.0" in capsys.readouterr().err
+
+
+def test_the_command_line_refuses_a_drop_without_a_reason(
+    cli, world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dropped patch with no recorded reason cannot be explained later."""
+    assert cli.main(["update", "--fork", str(world.clone)]) == 2
+    assert cli.main(["update", "--fork", str(world.clone), "--drop", "beta"]) == 1
+    assert "--drop needs --reason" in capsys.readouterr().err
+    assert cli.load_state(world.clone)["queue"][0]["slug"] == "beta"
+
+
+def test_the_command_line_drops_and_rehearses_to_the_end(cli, world: World) -> None:
+    """`--drop` with `--no-push` finishes the run locally and pushes nothing."""
+    fork = ["--fork", str(world.clone)]
+    assert cli.main(["update", *fork]) == 2
+    drop = ["update", *fork, "--drop", "beta", "--reason", "x", "--no-push"]
+    assert cli.main(drop) == 0
+    assert cli.load_state(world.clone)["phase"] == "unpushed"
+    assert cli.main(["update", *fork, "--abort"]) == 0
+    assert cli.load_state(world.clone) is None
+
+
+def test_status_on_the_command_line_exits_3_while_behind(
+    cli, world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 3 lets a scheduled check start an update without parsing output."""
+    assert cli.main(["status", "--fork", str(world.clone)]) == 3
+    assert json.loads(capsys.readouterr().out)["upstream_tag"] == "v1.1.0"

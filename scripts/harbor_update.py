@@ -138,6 +138,24 @@ def patched_branches(repo: Path, remote: str) -> list[tuple[str, str]]:
     )
 
 
+def newest_patched(repo: Path, remote: str) -> tuple[str, str] | None:
+    """The newest `patched/<name>` as (name, ref), or `None`; refuses one that is
+    still bare upstream while its `sync/<name>` holds the stack."""
+    branches = patched_branches(repo, remote)
+    if not branches:
+        return None
+    name, ref = branches[-1]
+    if _out(repo, "rev-parse", ref) == base_of(repo, ref):
+        for sync in (f"refs/remotes/{remote}/sync/{name}", f"refs/heads/sync/{name}"):
+            known = _run(repo, "rev-parse", "-q", "--verify", sync).returncode == 0
+            if known and int(_out(repo, "rev-list", "--count", f"{ref}..{sync}")):
+                raise UpdateError(
+                    f"patched/{name} has no patches yet: merge its pull request "
+                    f"from sync/{name} first"
+                )
+    return name, ref
+
+
 def read_stack(repo: Path, base: str, tip: str) -> list[Patch]:
     """Our patches between `base` and `tip`, in first-appearance order; refuses a
     commit that lacks any of the three trailers."""
@@ -222,13 +240,13 @@ def begin(
         tag = tag or newest_release(repo)
         target = _out(repo, "rev-parse", f"refs/tags/{tag}^{{commit}}")
         name = tag
-    branches = patched_branches(repo, remote)
-    if name in dict(branches):
+    if name in dict(patched_branches(repo, remote)):
         raise UpdateError(f"patched/{name} exists; the fork already stands on {name}")
     queue: list[dict] = []
     previous = None
-    if branches:
-        old_name, old_ref = branches[-1]
+    newest = newest_patched(repo, remote)
+    if newest is not None:
+        old_name, old_ref = newest
         old_base = base_of(repo, old_ref)
         upstream_refs = (f"refs/remotes/{UPSTREAM}", "refs/tags")
         if not _out(repo, "for-each-ref", "--contains", old_base, *upstream_refs):
@@ -251,10 +269,23 @@ def begin(
             for patch in read_stack(repo, old_base, old_ref)
         ]
     worktree = repo.parent / f"{repo.name}-worktrees" / f"sync-{name}"
-    _out(repo, "branch", f"patched/{name}", target)
-    _out(
-        repo, "worktree", "add", "--quiet", "-b", f"sync/{name}", str(worktree), target
-    )
+    try:
+        _out(
+            repo,
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            f"sync/{name}",
+            str(worktree),
+            target,
+        )
+        _out(repo, "branch", f"patched/{name}", target)
+    except UpdateError:
+        # Git refuses to remove a directory that is not its own worktree.
+        _run(repo, "worktree", "remove", "--force", str(worktree))
+        _run(repo, "branch", "--quiet", "-D", f"sync/{name}")
+        raise
     state = {
         "name": name,
         "tag": tag,
@@ -307,17 +338,22 @@ def _conflict_report(repo: Path, state: dict, item: dict, files: list[str]) -> s
     )
 
 
-def _settle(state: dict, worktree: Path, item: dict) -> None:
-    """Fold a replayed patch into one commit and record what became of it."""
+def _settle(repo: Path, state: dict, worktree: Path, item: dict) -> None:
+    """Fold a replayed patch into one commit and record what became of it; a fold
+    that an earlier run started and could not commit is finished first."""
     applied = int(_out(worktree, "rev-list", "--count", f"{item['start']}..HEAD"))
-    if applied == 0:
+    if applied == 0 and not item.get("folding"):
         state["dropped"].append({"slug": item["slug"], "reason": ABSORBED})
         return
     if applied > 1:
         span = f"{item['start']}..HEAD"
-        first = _out(worktree, "rev-list", "--reverse", span).splitlines()[0]
+        item["folding"] = _out(worktree, "rev-list", "--reverse", span).splitlines()[0]
+        _save(repo, state)
         _out(worktree, "reset", "--quiet", "--soft", item["start"])
-        _out(worktree, "commit", "--quiet", "-C", first)
+    if item.get("folding"):
+        if not _nothing_staged(worktree):
+            _out(worktree, "commit", "--quiet", "-C", item["folding"])
+        item["folding"] = None
     state["rewritten" if item["conflicted"] else "kept"].append(item["slug"])
 
 
@@ -344,7 +380,7 @@ def advance(repo: Path) -> dict:
                 _out(worktree, "cherry-pick", "--skip")
             item["done"] += 1
             _save(repo, state)
-        _settle(state, worktree, item)
+        _settle(repo, state, worktree, item)
         state["queue"].pop(0)
         _save(repo, state)
     state["phase"] = "ready"
@@ -385,7 +421,11 @@ def drop(repo: Path, slug: str, reason: str) -> dict:
         (i for i, item in enumerate(state["queue"]) if item["slug"] == slug), None
     )
     if index is None:
-        raise UpdateError(f"no queued patch is named {slug}")
+        if state["previous"] is not None:
+            raise UpdateError(f"no queued patch is named {slug}")
+        state["dropped"].append({"slug": slug, "reason": reason})
+        _save(repo, state)
+        return state
     item = state["queue"].pop(index)
     if index == 0 and item["start"] is not None:
         if _picking(worktree):
@@ -509,16 +549,20 @@ def status(repo: Path, *, fork_url: str, upstream_url: str, pin_commit: str) -> 
     remote = fork_remote(repo, fork_url)
     _out(repo, "fetch", "--quiet", remote)
     tag = newest_release(repo)
-    branches = patched_branches(repo, remote)
-    name, tip = None, None
-    if branches:
-        name = branches[-1][0]
-        tip = _out(repo, "rev-parse", branches[-1][1])
+    name, tip, waiting_on = None, None, None
+    try:
+        newest = newest_patched(repo, remote)
+    except UpdateError as unmerged:
+        waiting_on = str(unmerged)
+    else:
+        if newest is not None:
+            name, tip = newest[0], _out(repo, "rev-parse", newest[1])
     return {
         "upstream_tag": tag,
         "patched": name,
         "patched_tip": tip,
         "pin": pin_commit,
+        "waiting_on": waiting_on,
         "up_to_date": name == tag,
         "pin_current": tip is not None and pin_commit == tip,
     }
@@ -561,6 +605,32 @@ def rewrite_pin(root: Path, *, url: str, old: str, new: str) -> list[Path]:
     return sorted(moved)
 
 
+def _uv_lock(root: Path) -> None:
+    """Relock the workspace after its pin lines moved."""
+    subprocess.run(["uv", "lock"], cwd=root, check=True)
+
+
+def move_pin(
+    root: Path,
+    *,
+    url: str,
+    old: str,
+    new: str,
+    lock: Callable[[Path], None] = _uv_lock,
+) -> list[Path]:
+    """Move the pin lines and relock; a lock that fails puts the lines back, so a
+    half-moved pin never reads as done."""
+    before = {path: path.read_text() for path in _pyprojects(root)}
+    moved = rewrite_pin(root, url=url, old=old, new=new)
+    try:
+        lock(root)
+    except BaseException:
+        for path in moved:
+            path.write_text(before[path])
+        raise
+    return moved
+
+
 def breaking_changes(repo: Path, old_base: str, new_base: str) -> list[str]:
     """The breaking entries upstream's changelog gained between two bases, each
     under the heading it was added to."""
@@ -597,10 +667,10 @@ def checkout(
         )
     remote = fork_remote(path, fork_url)
     _out(path, "fetch", "--quiet", remote)
-    branches = patched_branches(path, remote)
-    if not branches:
+    newest = newest_patched(path, remote)
+    if newest is None:
         raise UpdateError(f"{fork_url} has no patched/* branch yet")
-    name = branches[-1][0]
+    name = newest[0]
     branch, tracked = f"patched/{name}", f"{remote}/patched/{name}"
     if (
         _run(path, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").returncode
@@ -656,17 +726,19 @@ def _pin(args: argparse.Namespace) -> int:
     remote = fork_remote(args.fork, pin.url)
     _out(args.fork, "fetch", "--quiet", remote)
     if args.commit is None:
-        branches = patched_branches(args.fork, remote)
-        if not branches:
+        newest = newest_patched(args.fork, remote)
+        if newest is None:
             raise UpdateError("the fork has no patched/* branch to pin")
-        args.commit = branches[-1][1]
+        args.commit = newest[1]
     new = _out(args.fork, "rev-parse", f"{args.commit}^{{commit}}")
     if new == pin.commit:
+        check = subprocess.run(["uv", "lock", "--check"], cwd=REPO_ROOT, check=False)
+        if check.returncode != 0:
+            _uv_lock(REPO_ROOT)
         print(f"GE already pins {new}.")
         return 0
-    for path in rewrite_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new):
+    for path in move_pin(REPO_ROOT, url=pin.url, old=pin.commit, new=new):
         print(f"moved the pin in {path.relative_to(REPO_ROOT)}")
-    subprocess.run(["uv", "lock"], cwd=REPO_ROOT, check=True)
     new_base = base_of(args.fork, new)
     old_base = _out(args.fork, "merge-base", pin.commit, new_base)
     print(
@@ -680,10 +752,13 @@ def _pin(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Parse the command line and run one subcommand; 2 means a patch conflicts."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fork", type=Path, default=DEFAULT_FORK)
+    fork = argparse.ArgumentParser(add_help=False)
+    fork.add_argument("--fork", type=Path, default=DEFAULT_FORK)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("status", help="is a newer upstream release out?")
-    update = commands.add_parser("update", help="re-patch the fork onto a release")
+    commands.add_parser("status", parents=[fork], help="is a newer release out?")
+    update = commands.add_parser(
+        "update", parents=[fork], help="re-patch the fork onto a release"
+    )
     update.add_argument("tag", nargs="?", help="upstream tag; default the newest")
     update.add_argument("--at", help="an upstream commit instead of a tag")
     update.add_argument("--no-push", action="store_true", help="rehearse only")
@@ -691,9 +766,13 @@ def main(argv: list[str] | None = None) -> int:
     update.add_argument("--drop", metavar="SLUG")
     update.add_argument("--reason")
     update.add_argument("--abort", action="store_true")
-    pin = commands.add_parser("pin", help="move GE's pin to a fork commit")
+    pin = commands.add_parser(
+        "pin", parents=[fork], help="move GE's pin to a fork commit"
+    )
     pin.add_argument("commit", nargs="?", help="default: newest patched/* tip")
-    move = commands.add_parser("checkout", help="move an editable Harbor checkout")
+    move = commands.add_parser(
+        "checkout", parents=[fork], help="move an editable Harbor checkout"
+    )
     move.add_argument("path", type=Path)
     args = parser.parse_args(argv)
     declared = harbor_fork_pin()
