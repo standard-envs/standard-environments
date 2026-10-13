@@ -127,6 +127,66 @@ def file_digest(path: Path) -> str:
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _stage_checkpoint(
+    kept: Path,
+    home: Path,
+    scratch: Path,
+    cli: str,
+    model: str,
+    material: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Mask, convert and hash retained files entirely on the filesystem worker."""
+    row = pinned_cli(cli)
+    assert row is not None and row.run is not None
+    kept.mkdir(mode=0o700)
+    artifacts: list[dict[str, Any]] = []
+    convert = _converter(row.run, model, scratch)
+    for pattern in row.run.traces:
+        for source in home.glob(pattern):
+            if not plain_file(home, source):
+                continue
+            relative = source.relative_to(home)
+            target = kept / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with (
+                source.open(encoding="utf-8", errors="replace") as source_file,
+                target.open("w") as target_file,
+            ):
+                _mask_stream(source_file, target_file, material)
+            artifacts.append(
+                {
+                    "path": str(relative),
+                    "digest": file_digest(target),
+                    "format": "native",
+                    "size_bytes": target.stat().st_size,
+                }
+            )
+            if convert:
+                info = target.stat()
+                try:
+                    atif = convert(target, (info.st_dev, info.st_ino))
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "ATIF conversion failed; retaining native checkpoint"
+                    )
+                    atif = None
+                if atif:
+                    try:
+                        retained_atif = kept / (str(relative) + ".atif.json")
+                        shutil.copyfile(atif, retained_atif)
+                        artifacts.append(
+                            {
+                                "path": str(relative) + ".atif.json",
+                                "digest": file_digest(retained_atif),
+                                "format": "atif",
+                                "size_bytes": retained_atif.stat().st_size,
+                            }
+                        )
+                    finally:
+                        shutil.rmtree(atif.parent)
+    return artifacts
+
+
 async def checkpoint(
     storage: ObjectStorage,
     home: Path,
@@ -135,66 +195,33 @@ async def checkpoint(
     model: str,
     material: tuple[str, ...],
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Retain only masked native rollout files and Harbor's ATIF conversions."""
-    row = pinned_cli(cli)
-    assert row is not None and row.run is not None
-    kept = Path(tempfile.mkdtemp(prefix="checkpoint-", dir=scratch))
-    artifacts: list[dict[str, Any]] = []
-    convert = _converter(row.run, model, scratch)
+    """Retain masked rollouts without blocking interrupt or lease callbacks."""
+    kept = scratch / f"checkpoint-{uuid4()}"
+    staging = asyncio.create_task(
+        asyncio.to_thread(_stage_checkpoint, kept, home, scratch, cli, model, material)
+    )
     try:
-        for pattern in row.run.traces:
-            for source in home.glob(pattern):
-                if not plain_file(home, source):
-                    continue
-                relative = source.relative_to(home)
-                target = kept / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with (
-                    source.open(encoding="utf-8", errors="replace") as source_file,
-                    target.open("w") as target_file,
-                ):
-                    _mask_stream(source_file, target_file, material)
-                stored = await storage.put_file(
-                    target, expected_digest=file_digest(target)
-                )
-                artifacts.append(
-                    {
-                        "path": str(relative),
-                        "digest": stored.digest,
-                        "format": "native",
-                        "size_bytes": target.stat().st_size,
-                    }
-                )
-                if convert:
-                    info = target.stat()
-                    try:
-                        atif = await asyncio.to_thread(
-                            convert, target, (info.st_dev, info.st_ino)
-                        )
-                    except Exception:
-                        logging.getLogger(__name__).warning(
-                            "ATIF conversion failed; retaining native checkpoint"
-                        )
-                        atif = None
-                    if atif:
-                        retained_atif = kept / (str(relative) + ".atif.json")
-                        shutil.copyfile(atif, retained_atif)
-                        stored_atif = await storage.put_file(
-                            atif, expected_digest=file_digest(atif)
-                        )
-                        artifacts.append(
-                            {
-                                "path": str(relative) + ".atif.json",
-                                "digest": stored_atif.digest,
-                                "format": "atif",
-                                "size_bytes": atif.stat().st_size,
-                            }
-                        )
-                        shutil.rmtree(atif.parent)
+        artifacts = await asyncio.shield(staging)
+        for artifact in artifacts:
+            stored = await storage.put_file(
+                kept / artifact["path"], expected_digest=artifact["digest"]
+            )
+            artifact["digest"] = stored.digest
         saved = await storage.put_dir_layered(kept)
         return saved.digest, artifacts
     finally:
-        shutil.rmtree(kept)
+        # A cancelled thread keeps running; finish it before removing home or files.
+        while not staging.done():
+            try:
+                await asyncio.shield(staging)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        # Retrieve failures even when cancellation interrupted the initial shield.
+        if not staging.cancelled():
+            staging.exception()
+        await asyncio.to_thread(shutil.rmtree, kept)
 
 
 def masked_prefix(buffer: str, material: tuple[str, ...]) -> tuple[str, str]:
@@ -259,6 +286,8 @@ def _session_command(
     """Build the isolated command, exposing API keys only through its private home."""
     assert row.run is not None
     env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+    # session_argv disables shell, unified_exec, browser and web search tools.
+    # Read-only is defense in depth; no model-directed shell can read this key.
     command = [str(binary), *row.run.session_argv]
     if order.credential is CredentialKind.API_KEY:
         if not row.run.api_key_env:

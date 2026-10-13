@@ -377,7 +377,16 @@ async def _rebase_draft(
         await session.delete(row)
         await session.flush()
         if task_id is not None:
+            new_task = await session.get_one(Task, task_id)
+            assert new_task.archive_digest is not None
+            present = {
+                entry.path
+                for entry in await bundle_entries(storage, new_task.archive_digest)
+                if not entry.directory
+            }
             for path, text in changes.items():
+                if path not in present:
+                    continue
                 await _set_instruction(
                     session, storage, principal, workspace, folder, task_id, path, text
                 )

@@ -373,6 +373,27 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
             "src",
         ]
 
+    from ge_core.run_plugins import plugin
+
+    task_qa = plugin("task-qa", plugins)
+    assert task_qa.manifest.conversational is True
+    assert task_qa.skill_entry.is_relative_to(plugins)
+    source = SCRIPTS.parent / "packages" / "plugins" / "task-qa"
+    assert (
+        task_qa.skill_entry.read_bytes()
+        == (source / task_qa.manifest.skill.entry).read_bytes()
+    )
+    instruction = task_qa.instruction(
+        "jobs",
+        ["selected-job"],
+        model="fixture",
+        skill_dir=str(task_qa.skill_entry.parent),
+        out="/conversation",
+    )
+    assert str(task_qa.skill_entry) in instruction
+    assert "selected-job" in instruction
+    assert task_qa.omit_suffixes == ()
+
 
 def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -76,7 +76,9 @@ covers:
 
 Task QA appears in My Tasks and private benchmark pages for admins. Settings →
 Plugins selects the Codex model, effort and credential; Off disables new turns
-and stops active runtimes. Public entry points and additional harnesses are deferred.
+and stops active runtimes. The settings form normalizes a saved Everyone launch
+value to Admins only for conversational plugins, matching the choice it submits.
+Public entry points and additional harnesses are deferred.
 The conversation itself is not an evaluation task or a run-analysis report.
 Repository-backed benchmarks use prompt workspaces; ordinary private collections
 use their tasks' drafts and do not require a GitHub connection.
@@ -131,8 +133,9 @@ then retrieves evidence through the broker rather than receiving all stored run 
 claims queued sessions, creates a generation capability and launches the existing
 Cloud Run plugin job. The API stores only the capability hash. The trusted parent
 holds the broker capability; the sandboxed Codex process receives only its provider
-credential and registered evidence/proposal tools. Shell, browser, web search and
-other built-in tools are disabled. Evidence text remains untrusted model input.
+credential and registered evidence/proposal tools. Shell, browser and web search
+tools are disabled by the pinned session command. Evidence text remains untrusted
+model input.
 
 The image installs pinned Codex 0.159.2 and its separately checksummed code-mode
 host into `/opt/ge/conversation-clis`. One-shot plugins keep their existing runtime.
@@ -158,7 +161,9 @@ any partial answer without changing usage or evidence records.
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
 copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
-conversion failure preserves the native checkpoint. Exports contain conversation,
+conversion failure preserves the native checkpoint. Checkpoint masking, conversion,
+hashing and cleanup run off the event loop; cancellation drains the staging worker
+before deleting its files. Exports contain conversation,
 evidence, feedback, usage and artifact links; nothing automatically enters training.
 Chat token usage is recorded separately from evaluation spend.
 

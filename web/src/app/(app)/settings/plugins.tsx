@@ -72,7 +72,9 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   const vault = useVault(identity.userId);
-  const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
+  const [launch, setLaunch] = useState<PluginLaunch>(
+    plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch,
+  );
   const [chosen, setChosen] = useState<readonly RunTargetSelection[] | null>(() => {
     const saved = selectionOf(plugin);
     return saved ? [saved] : null;

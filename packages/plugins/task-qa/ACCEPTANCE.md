@@ -131,3 +131,26 @@ dispatch and failure-recovery blocks with checkpoint and masking order preserved
 The workspace service-boundary cleanup passed 75 prompt-workspace, QA and
 terminal/proposal API cases. Both services now use the same public synchronization
 and draft-inspection operations, with no duplicate implementation.
+
+
+The staged-image test loads Task QA from the actual image staging root and renders
+its instruction using the staged skill. Four staged corruptions (conversation flag,
+missing skill, changed skill bytes and missing instruction) each fail the test;
+the restored image-builder suite passes 26 cases. This tests staging, not Docker.
+
+A pinned Codex 0.159.2 request capture used a fake credential and local inference
+endpoint with the production session arguments. Its advertised tools contained no
+shell, execution, browser or web-search tool. No inference or external credential
+request was performed. The shell-exfiltration review finding did not apply to this
+command; the read-only sandbox is an additional boundary.
+
+
+Checkpoint responsiveness and cancellation regressions both fail on the synchronous
+implementation and pass after moving staging off the event loop. All 17 native
+conversation/session cases pass. A removed-step import regression fails before
+filtering rebased edits to surviving paths; all 51 workspace API cases then pass,
+preserving the root and remaining step edits on the new draft.
+
+The plugin-settings regression reproduces Admins only being displayed while Everyone
+was submitted. Conversational settings now normalize that saved value; all seven
+settings UI tests pass, with TypeScript and scoped ESLint clean.

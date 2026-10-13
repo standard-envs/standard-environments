@@ -186,6 +186,8 @@ cannot write to …", and nothing points at the objects already written.
 [Task QA](task-qa.md) can propose selected prompt edits for admin review. Instruction
 read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` as
 well as the root instruction. Resetting one path preserves the other step edits.
+Rebasing onto a newer import carries edits only to instruction paths still present;
+removed step instructions are dropped instead of blocking workspace synchronization.
 Approved QA comparisons freeze the exact draft revisions and show every prompt
 delta in the arms; code, grading and unlisted changes refuse that comparison.
 Both APIs use `workspace_errors.py` for the same 404/409/422 workspace refusals

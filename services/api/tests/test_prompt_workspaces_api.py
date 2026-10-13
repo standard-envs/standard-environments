@@ -1239,3 +1239,59 @@ async def test_step_instruction_uses_the_executed_draft_and_reverts_independentl
         for task in (await _listing(client, benchmark_id)).json()["tasks"]
         if task["folder"] == "evals/tasks/alpha"
     )["edited"]
+
+
+async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
+    client, session, users, repo
+) -> None:
+    """A removed step cannot block rebasing the surviving instruction edits."""
+    folder = repo.folders["evals/tasks/alpha"]
+    removed = folder / "steps/removed/instruction.md"
+    kept = folder / "steps/kept/instruction.md"
+    for path in (removed, kept):
+        path.parent.mkdir(parents=True)
+        path.write_text("Original step.\n")
+    repo.install()
+    benchmark_id, source_id = await _linked(client, repo)
+    for path in (
+        "instruction.md",
+        "steps/removed/instruction.md",
+        "steps/kept/instruction.md",
+    ):
+        saved = await _put(
+            client,
+            benchmark_id,
+            f"evals/tasks/alpha/{path}",
+            f"Edited {path}.\n".encode(),
+        )
+        assert saved.status_code == 200, saved.text
+    old_draft = saved.json()["draft_id"]
+    removed.unlink()
+    kept.write_text("Upstream kept step.\n")
+    repo.install(committed(repo, manifest=PROMPTS_MANIFEST))
+    assert (await _import(client, source_id)).status_code == 202
+    listed = await _listing(client, benchmark_id)
+    assert listed.status_code == 200, listed.text
+    alpha = next(
+        task for task in listed.json()["tasks"] if task["folder"] == "evals/tasks/alpha"
+    )
+    assert alpha["draft_id"] != old_draft
+    for path in ("instruction.md", "steps/kept/instruction.md"):
+        assert (
+            await _get(client, benchmark_id, f"evals/tasks/alpha/{path}")
+        ).text == f"Edited {path}.\n"
+    missing = await client.get(
+        f"/drafts/{alpha['draft_id']}/files/steps/removed/instruction.md",
+        headers=as_user(OWNER),
+    )
+    assert missing.status_code == 404, missing.text
+    again = await _listing(client, benchmark_id)
+    assert again.status_code == 200
+    assert (
+        next(
+            task
+            for task in again.json()["tasks"]
+            if task["folder"] == "evals/tasks/alpha"
+        )["draft_id"]
+        == alpha["draft_id"]
+    )

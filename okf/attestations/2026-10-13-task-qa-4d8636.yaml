@@ -251,3 +251,24 @@
   status: pass
   method: "Read proposal approval and experiment preparation against synchronize_workspace and inspect_task_draft, and their existing workspace callers; inspected the relevant Task QA sections only."
   details: "Shared synchronization and draft inspection are public service operations rather than private cross-service imports."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:35:17Z"
+  kind: reread
+  status: pass
+  method: "Read the complete Task QA and prompt workspace notes against current checkpoint staging, pinned session arguments, import rebasing and corresponding focused test results; no hosted deployment verified."
+  details: "Checkpoint staging is off-loop and cancellation drains it; image staging loads the actual plugin; rebasing drops removed step paths and preserves surviving edits. Pinned CLI request capture refutes the claimed shell tool path."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:35:17Z"
+  kind: reread
+  status: pass
+  method: "Read the complete Task QA and prompt workspace notes against current checkpoint staging, pinned session arguments, import rebasing and corresponding focused test results; no hosted deployment verified."
+  details: "Checkpoint staging is off-loop and cancellation drains it; image staging loads the actual plugin; rebasing drops removed step paths and preserves surviving edits. Pinned CLI request capture refutes the claimed shell tool path."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T18:36:33Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA note against checkpoint staging, session argv, settings launch normalization and focused tests; hosted deployment not verified."
+  details: "Added saved Everyone to Admins only settings normalization; all seven settings cases, TypeScript and scoped ESLint pass."
