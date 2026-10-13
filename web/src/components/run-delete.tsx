@@ -42,7 +42,8 @@ export function RunDeleteMenu({ run }: { run: Run }) {
     setBusy(true);
     try {
       const result = await deleteOwnerRuns(token);
-      await forgetDeletedRuns(queryClient, identity.userId, result.deleted_job_ids, run.trialIds);
+      const deleted = result.deleted_job_ids.includes(run.jobId);
+      await forgetDeletedRuns(queryClient, identity.userId, result.deleted_job_ids, deleted ? run.trialIds : []);
       if (result.failed_job_ids.includes(run.jobId))
         setError("The run failed to delete; Delete again to retry.");
     } catch (failure) {

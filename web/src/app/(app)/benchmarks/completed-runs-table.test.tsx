@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Run } from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
+import * as identityStore from "@/lib/identity-store";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import {
@@ -297,6 +298,35 @@ describe("run row menu", () => {
     expect(client.getQueryData(["job-logs", "dev-contributor", own.jobId])).toBeUndefined();
     expect(client.getQueryData(["trial", "trial-own-1", "dev-contributor"])).toBeUndefined();
     expect(client.getQueryData(["trial", "trial-other", "dev-contributor"])).toEqual({ transcript: "kept" });
+  });
+
+  it("keeps the cached trial reads of a run the server failed to delete", async () => {
+    const withTrial = { ...own, trialIds: ["trial-own-1"] };
+    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+      preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
+    });
+    vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+      purge_id: "p", deleted_job_ids: [], failed_job_ids: [own.jobId],
+    });
+    const user = userEvent.setup();
+    const { client } = renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[withTrial]} />);
+    client.setQueryData(["trial", "trial-own-1", "dev-contributor"], { transcript: "still here" });
+
+    await openDelete(user);
+    await user.click(screen.getByRole("button", { name: "Delete run" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("failed to delete");
+    expect(client.getQueryData(["trial", "trial-own-1", "dev-contributor"])).toEqual({ transcript: "still here" });
+  });
+
+  it("offers no Delete run to an owner who cannot write", () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    try {
+      renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[{ ...own, submittedBy: "dev-lab" }]} />);
+      expect(screen.queryByRole("button", { name: "Actions for run aaaabbbb" })).toBeNull();
+    } finally {
+      identityStore.setIdentity(identityStore.PRESETS.contributor);
+    }
   });
 
   it("keeps the run when Keep is pressed", async () => {

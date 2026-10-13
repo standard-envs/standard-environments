@@ -12,3 +12,10 @@
   status: pass
   method: "Review finding (2026-10-13): reread the run-delete paragraph against services/owned_run_deletion.py preview (returns every requested id or raises ValueError -> 409), run-delete.tsx, runs-table.tsx and completed-runs-table.tsx. The rest of the note was not re-read."
   details: "The menu also sits on /runs, hides on pending or running runs, and shows the server's 409 reason."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-run-row-delete"
+  at: "2026-10-13T17:39:24Z"
+  kind: reread
+  status: pass
+  method: "Review finding (2026-10-13): reread the run-delete paragraph against completed-runs-table.tsx, runs-table.tsx, skill2env-task-history.tsx (bulk selection, no RunDeleteMenu) and data/delete-reread.ts forgetDeletedRuns. The rest of the note was not re-read."
+  details: "Names the two surfaces with the menu, says Skill2Env history keeps bulk selection, and that both evict cached reads through forgetDeletedRuns."
