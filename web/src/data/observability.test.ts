@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
+import { cacheHitRate, fiveNumber, meanTurns, tokenMix, totalTokens, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "./observability";
 
 /** A minimal trace projection in the Python extractor's wire shape. */
 function execution(task: string, reward: number | null, outcome = "scored"): ExecutionMetrics {
@@ -61,4 +61,30 @@ it("shares scored-repeat pairing and draft provenance with the saved extractor",
   expect(pairs).toHaveLength(1);
   expect(pairs[0]).toMatchObject({ taskId: fixture.expected.task_id, before: fixture.expected.baseline, after: fixture.expected.candidate, delta: fixture.expected.delta });
   expect(Boolean(pairs[0].draftChanged)).toBe(fixture.expected.draft_changed);
+});
+
+/** Attach indexed token counts to a minimal execution; null leaves the count unrecorded. */
+function tokens(input: number | null, cached: number | null, output: number | null): ExecutionMetrics {
+  const e = execution(`t-${input}-${cached}-${output}`, 1);
+  for (const [key, value] of [["input_tokens", input], ["cached_tokens", cached], ["output_tokens", output]] as const) if (value != null) e.metrics[key] = { value, source: "indexed", covered: 1, eligible: 1 };
+  return e;
+}
+
+describe("per-task resource summaries", () => {
+  it("splits cached input only when every counted execution reports it", () => {
+    expect(tokenMix([tokens(1000, 800, 100), tokens(500, 100, 50)])).toMatchObject({ uncachedInput: 300, cachedInput: 450, output: 75, total: 825, covered: 2, eligible: 2 });
+    expect(tokenMix([tokens(1000, 800, 100), tokens(500, null, 50), tokens(10, 0, null)])).toMatchObject({ uncachedInput: null, cachedInput: null, input: 750, total: 825, covered: 2, eligible: 3 });
+  });
+
+  it("pools the cache hit rate over executions that recorded both counts", () => {
+    expect(cacheHitRate([tokens(1000, 800, 1), tokens(1000, 0, 1), tokens(1000, null, 1)])).toEqual({ value: .4, covered: 2, eligible: 3 });
+    expect(cacheHitRate([tokens(null, 5, 1)]).value).toBeNull();
+  });
+
+  it("counts turns from readable traces and summarises a distribution", () => {
+    const traced = { ...execution("a", 1), trace_steps: [1, 2, 3].map((turn) => ({ turn, input_tokens: null, output_tokens: null, cached_tokens: null, cost_usd: null })) };
+    expect(meanTurns([traced, execution("b", 1)])).toEqual({ value: 3, covered: 1, eligible: 2 });
+    expect(fiveNumber([4, 1, 3, 2])).toEqual([1, 1.75, 2.5, 3.25, 4]);
+    expect(fiveNumber([])).toBeNull();
+  });
 });

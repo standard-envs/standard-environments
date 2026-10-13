@@ -402,3 +402,51 @@ def test_frozen_job_configuration_contract(tmp_path, with_trial):
     observed = saved(fixture["job"])["configuration"]
     assert observed["environment"] == "docker"
     assert observed["execution_lane"] == "gcpbatch"
+
+
+def test_multi_step_agent_time_sums_each_step_execution():
+    """Multi-step tasks record agent time per step, as the recorded team trial 1b5d4bba does."""
+    steps = [
+        {
+            "step_name": "security",
+            "agent_execution": {"started_at": "2026-10-13T17:45:07Z", "finished_at": "2026-10-13T17:50:27Z"},
+        },
+        {
+            "step_name": "tests",
+            "agent_execution": {"started_at": "2026-10-13T17:50:30Z", "finished_at": "2026-10-13T17:54:59Z"},
+        },
+    ]
+    found = ra_metrics.extract({"agent_execution": None, "step_results": steps}, [])
+    assert found["metrics"]["agent_execution_seconds"] == {
+        "value": 320 + 269,
+        "source": "result.step_results.agent_execution",
+        "covered": 2,
+        "eligible": 2,
+    }
+    partial = ra_metrics.extract({"step_results": [*steps, {"step_name": "late", "agent_execution": None}]}, [])
+    assert (
+        partial["metrics"]["agent_execution_seconds"]["covered"],
+        partial["metrics"]["agent_execution_seconds"]["eligible"],
+    ) == (2, 3)
+
+
+def test_known_bug_description_is_retained_for_display():
+    """Answer-key criteria keep their plain-language description beside the bare criterion ID."""
+    found = ra_metrics.criterion_scores(
+        {
+            "validator": {
+                "recall": {
+                    "criteria": [{"id": "vo-t01-k01", "value": 0, "description": "The /health check is hard-coded."}]
+                }
+            }
+        }
+    )
+    assert found == [
+        {
+            "dimension": "recall",
+            "criterion_id": "vo-t01-k01",
+            "name": "vo-t01-k01",
+            "score": 0,
+            "description": "The /health check is hard-coded.",
+        }
+    ]

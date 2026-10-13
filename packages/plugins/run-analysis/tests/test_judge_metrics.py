@@ -53,3 +53,14 @@ def test_malformed_component_does_not_turn_partial_matches_into_precision(compon
     assert result["known_bugs"] is None
     assert result["key_precision"] is None
     assert result["key_f1"] is None
+
+
+def test_team_validator_recall_block_supplies_known_bug_counts():
+    """Team tasks nest the validator's recall rubric beside per-reviewer dimensions without recall."""
+    case = CASES[0]
+    details = {
+        "architecture": {"findings": {"criteria": [{"id": "count", "value": 4}]}},
+        "validator": {"recall": {"criteria": case["criteria"]}},
+    }
+    result = ra_judge_metrics.from_artifacts({"recall": case["recall"], "findings": case["submitted"]}, details)
+    assert result == ra_judge_metrics.calculate(case["recall"], case["submitted"], case["criteria"])

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { judgeMetrics } from "./judge-metrics";
+import { answerKeyCriteria, judgeMetrics } from "./judge-metrics";
+import { toolUsage } from "./tool-activity";
 import { trialWireSchema } from "./client";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -45,8 +46,28 @@ const frozenJobSchema = z.object({
   model_load_settings: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
   model_parallel_slots: z.number().int().nullable().optional(),
 });
-const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() }).extend(configurationSchema.shape).extend(frozenJobSchema.shape);
-const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional() });
+const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
+  task_org: z.string().nullable().optional(), task_name: z.string().nullable().optional() }).extend(configurationSchema.shape).extend(frozenJobSchema.shape);
+const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), harbor_payload: z.unknown().optional() });
+const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() });
+const payloadSchema = z.object({ agent_execution: phaseSchema.nullable().optional(), step_results: z.array(z.object({ agent_execution: phaseSchema.nullable().optional() }).passthrough()).optional() }).passthrough();
+
+/** Elapsed seconds of a recorded phase; unordered or absent timestamps stay unknown. */
+function phaseSeconds(phase: z.infer<typeof phaseSchema> | null | undefined): number | null {
+  const seconds = phase ? (Date.parse(phase.finished_at) - Date.parse(phase.started_at)) / 1000 : NaN;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
+
+/** Agent time from Harbor's phase timings: the whole run, or the sum of each step's agent execution. */
+function agentSeconds(payload: unknown) {
+  const parsed = payloadSchema.safeParse(payload);
+  if (!parsed.success) return measured(null, "result.agent_execution");
+  const whole = phaseSeconds(parsed.data.agent_execution);
+  const steps = parsed.data.step_results ?? [];
+  if (whole != null || !steps.length) return measured(whole, "result.agent_execution");
+  const parts = steps.map((step) => phaseSeconds(step.agent_execution)).filter((n): n is number => n != null);
+  return { value: parts.length ? parts.reduce((a, b) => a + b, 0) : null, source: "result.step_results.agent_execution", covered: parts.length, eligible: steps.length };
+}
 
 /** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
 export async function fetchRunObservability(groupId: string, signal: AbortSignal): Promise<MetricsReport> {
@@ -72,7 +93,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const frozenConfiguration = Object.fromEntries(Object.entries(frozenJobSchema.parse(job)).filter(([, value]) => value != null).map(([key, value]) => [key === "environment" ? "execution_lane" : key, value]));
     const jobConfiguration = { ...frozenConfiguration, ...Object.fromEntries(configurationFields.flatMap((key) => job[key] != null ? [[key, job[key]]] : [])) };
     const base: ExecutionMetrics = {
-      execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: null,
+      execution_id: row.jobId, trial_id: null, task_id: row.taskId, task_name: job.task_name ? [job.task_org, job.task_name].filter(Boolean).join("/") : null,
       draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
@@ -86,18 +107,19 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
       /** Read only explicit scored reward dimensions. */
       const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;
-      const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), trial.criterion_results.filter((c) => c.dimension === "recall").map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
+      const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), answerKeyCriteria(trial.criterion_results).map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
       return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
         harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name,
         configuration: { ...base.configuration, ...Object.fromEntries(configurationFields.flatMap((key) => trial[key] != null ? [[key, trial[key]]] : [])) },
         started_at: trial.started_at, finished_at: trial.finished_at,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
-        criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score })),
+        criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
           cached_tokens: measured(trial.n_cache_tokens, "indexed trial"), cost_usd: measured(trial.cost_usd, trial.cost_measurement_source ?? "indexed trial"),
           wall_seconds: measured(seconds != null && seconds >= 0 ? seconds : null, "trial timestamps"),
+          agent_execution_seconds: agentSeconds(trial.harbor_payload),
         },
         findings: { error_type: trial.attempt_failure?.code ?? trial.exception_type, weaknesses: trial.attempt_failure?.message ? [trial.attempt_failure.message] : [] },
       };
@@ -131,11 +153,12 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
       if (recorded?.kind !== "trajectory") { unreadable++; return entry; }
       const trajectory = { ...recorded.trajectory, steps: recorded.trajectory.steps.filter((s) => !("is_copied_context" in s && s.is_copied_context)) };
       const derived = deriveRun(trajectory);
+      const usage = toolUsage(trajectory.steps.flatMap((s) => s.tool_calls ?? []));
       const modelSteps = trajectory.steps.filter((s) => s.source === "agent");
       const calls = modelSteps.flatMap((s) => s.llm_call_count != null ? [s.llm_call_count] : []);
       const metrics = { ...entry.metrics,
         trace_cost_usd: measured(trajectory.final_metrics?.total_cost_usd ?? null, "primary ATIF final_metrics.total_cost_usd"),
-        tool_calls: measured(derived.summary.toolCallCount, "primary ATIF trace"),
+        tool_calls: measured(Object.values(usage.tools).reduce((a, b) => a + b, 0), "primary ATIF trace; code-mode calls unwrapped"),
         steps: measured(derived.summary.stepCount, "primary ATIF trace"),
         llm_calls: { value: calls.length ? calls.reduce((a, b) => a + b, 0) : null, source: "ATIF steps", covered: calls.length, eligible: modelSteps.length },
       };
@@ -145,7 +168,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
         trace_metadata: { schema_version: trajectory.schema_version, agent: trajectory.agent.name,
           version: trajectory.agent.version ?? null, model: trajectory.agent.model_name ?? null },
         trace_status: "available" as const, metrics,
-        tools: Object.fromEntries(derived.tools.map((t) => [t.name, t.calls])),
+        tools: usage.tools, commands: usage.commands,
       };
     } catch (error) { if (signal?.aborted) throw error; unreadable++; return entry; }
   });

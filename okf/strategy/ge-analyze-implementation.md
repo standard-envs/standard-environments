@@ -315,6 +315,41 @@ enrichment and the richer dashboard remain custom-benchmark features. A staging
 regression materializes the published skill and verifies predecessor recommendations
 and the authoritative source report ID; removing that bundle entry fails the test.
 
+## Review accuracy, known bugs, tool programs and per-task resources
+
+Run `2e58999a` of the private Code Review Evals benchmark exposed four gaps, fixed
+together. Failed launch slots have no trial, so the indexed projection now names them
+from the job read (`task_org/task_name`) instead of the task UUID. Team tasks record
+known-bug criteria under `validator/recall`; `answerKeyCriteria` takes the plain
+`recall` dimension, else exactly one `*/recall` namespace, else none. The Python
+extractor already found the nested block and has a team-shaped test.
+
+The panel formerly titled "Judge quality" scores the agent under test, so it is now
+**Review accuracy · vs answer key**, placed under the summary cards. It appears only
+when the inspected run has answer-key measurements (a recall reward and a findings
+count); other benchmarks no longer show an empty panel. Compare shows its trends only
+when a selected run has them. **Known bugs found** lists each answer-key bug by its
+description with found/total across scored trials; those bugs leave **Criterion
+performance**, which keeps every other criterion and appears on answer-key runs only
+when such criteria exist.
+
+Tool counts follow `web/src/data/tool-activity.ts` and
+`packages/plugins/run-analysis/src/scripts/ra_tool_usage.py`, checked by the shared
+`tests/fixtures/tool_usage.json`. Codex code-mode `exec` calls count as the tools they
+invoke (`tools.exec_command(...)`). Shell tools (`Bash`, `bash`, `bash_command`,
+`shell`, `exec_command`, `run_shell_command`) also count the program each call runs,
+skipping `cd`, environment assignments, `sudo`/`timeout` and shell control words. A
+new harness's shell tool is one table row in each file. `tool_calls` counts unwrapped
+calls.
+
+Summary cards and the new tabbed panels follow Artificial Analysis's coding-agent
+layout: Cost (cost to run, distribution, total), Time (execution time, turns) and
+Tokens (usage split into not-cached input, cached input and output; distribution;
+cache hit rate; input vs output). Overview groups them per task, Compare per run and
+configuration. Values are means over executions that recorded the measurement, with
+n/N coverage. Agent time is Harbor's `agent_execution` phase, summed over
+`step_results` for multi-step tasks in both projections; it excludes setup and
+grading. Turns count model steps in readable primary traces.
 
 ## Indexed and saved measurement parity
 

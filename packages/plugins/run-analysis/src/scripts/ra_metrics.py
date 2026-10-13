@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import ra_judge_metrics
+import ra_tool_usage
 
 VERSION = 1
 MAX_BYTES = 16_000_000
@@ -85,6 +86,13 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
             metrics[key] = measure(value, source)
     for phase in ("environment_setup", "agent_setup", "agent_execution", "verifier"):
         metrics[f"{phase}_seconds"] = measure(elapsed(result.get(phase)), f"result.{phase}")
+    step_results = objects(result.get("step_results"))
+    if metrics["agent_execution_seconds"]["value"] is None and step_results:
+        parts = [elapsed(s.get("agent_execution")) for s in step_results]
+        known = [v for v in parts if v is not None]
+        metrics["agent_execution_seconds"] = measure(
+            sum(known) if known else None, "result.step_results.agent_execution", len(known), len(parts)
+        )
     metrics["wall_seconds"] = measure(elapsed(result), "result")
     for key, aliases in {
         "reasoning_tokens": ("total_reasoning_tokens", "reasoning_output_tokens"),
@@ -111,7 +119,14 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
                 sum(known) if known else None, "trajectory.steps.metrics.extra", len(known), len(parts)
             )
     if not valid_steps:
-        return {"trace_status": "unavailable", "metrics": metrics, "tools": {}, "models": [], "child_sessions": []}
+        return {
+            "trace_status": "unavailable",
+            "metrics": metrics,
+            "tools": {},
+            "commands": {},
+            "models": [],
+            "child_sessions": [],
+        }
     contexts = [number(mapping(s.get("metrics")).get("prompt_tokens")) for s in model_steps]
     known_contexts = [v for v in contexts if v is not None]
     metrics["peak_prompt_tokens"] = measure(
@@ -121,7 +136,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
         len(contexts),
     )
     calls = [call for step in steps for call in objects(step.get("tool_calls"))]
-    names = Counter(str(c.get("function_name") or "unknown") for c in calls)
+    usage = ra_tool_usage.usage(calls)
     signatures = Counter(json.dumps([c.get("function_name"), c.get("arguments")], sort_keys=True) for c in calls)
     observations = [r for s in steps for r in objects(mapping(s.get("observation")).get("results"))]
     errors = [mapping(r.get("content")) for r in observations]
@@ -130,7 +145,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
         {
             "steps": measure(len(steps), "trajectory.steps"),
             "agent_steps": measure(len(model_steps), "trajectory.steps"),
-            "tool_calls": measure(len(calls), "trajectory.steps.tool_calls"),
+            "tool_calls": measure(sum(usage["tools"].values()), "trajectory.steps.tool_calls"),
             "repeated_tool_calls": measure(
                 sum(n - 1 for n in signatures.values()), "identical name and arguments; heuristic"
             ),
@@ -147,7 +162,8 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
     return {
         "trace_status": "available",
         "metrics": metrics,
-        "tools": dict(sorted(names.items())),
+        "tools": dict(sorted(usage["tools"].items())),
+        "commands": dict(sorted(usage["commands"].items())),
         "models": sorted({s["model_name"] for s in model_steps if isinstance(s.get("model_name"), str)}),
         "child_sessions": sorted(
             {
@@ -217,12 +233,14 @@ def criterion_scores(details: Any) -> list[dict[str, Any]]:
             name = criterion.get("name")
             score = criterion.get("value")
             if finite_number(score) and not criterion.get("error") and criterion.get("status", "scored") == "scored":
+                description = criterion.get("description")
                 rows.append(
                     {
                         "dimension": dimension,
                         "criterion_id": criterion_id,
                         "name": name if isinstance(name, str) and name else criterion_id,
                         "score": score,
+                        **({"description": description} if isinstance(description, str) and description else {}),
                     }
                 )
 

@@ -1,0 +1,25 @@
+"""The browser and retained-artifact extractor share the tool and shell-program contract."""
+
+import json
+from pathlib import Path
+
+import pytest
+import ra_metrics
+import ra_tool_usage
+
+CASES = json.loads((Path(__file__).parent / "fixtures/tool_usage.json").read_text())
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["name"])
+def test_tool_usage_contract(case):
+    """Code-mode wrappers count the tools they call, and shell tools count their program."""
+    assert ra_tool_usage.usage(case["calls"]) == case["expected"]
+
+
+def test_extract_reports_unwrapped_tools_and_shell_programs():
+    """A Codex trace reports exec_command and its programs instead of one opaque exec tool."""
+    case = CASES[0]
+    found = ra_metrics.extract({}, {"steps": [{"source": "agent", "tool_calls": case["calls"]}]})
+    assert found["tools"] == case["expected"]["tools"]
+    assert found["commands"] == case["expected"]["commands"]
+    assert found["metrics"]["tool_calls"]["value"] == sum(case["expected"]["tools"].values())

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { RunObservabilityDashboard, type ObservedRun } from "./run-observability-dashboard";
 import type { ExecutionMetrics } from "@/data/observability";
 
@@ -17,7 +17,7 @@ function row(id: string, reward: number | null, outcome = "scored"): ExecutionMe
 /** Mount with independent query caches for each test. */
 function mount(criteria: ExecutionMetrics["criteria"] = [], rewards?: number[]) {
   const runs: ObservedRun[] = [
-    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => ({ ...row(`reward-${i}`, reward), metrics: { cost_usd: { value: i + 1, source: "indexed", covered: 1, eligible: 1 }, wall_seconds: { value: i + 10, source: "timestamps", covered: 1, eligible: 1 } } })) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
+    { id: "baseline", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: rewards ? rewards.map((reward, i) => ({ ...row(`reward-${i}`, reward), metrics: { cost_usd: { value: i + 1, source: "indexed", covered: 1, eligible: 1 }, wall_seconds: { value: i + 10, source: "timestamps", covered: 1, eligible: 1 }, agent_execution_seconds: { value: i + 5, source: "result.agent_execution", covered: 1, eligible: 1 } } })) : [{ ...row("one", 0), criteria }, row("two", null, "failed")] } },
     { id: "candidate", label: "Model B", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("three", .5)] } },
   ];
   return render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
@@ -86,7 +86,7 @@ it("includes rewards outside the unit interval in the distribution", () => {
 
 it.each([[-3, -1, 0, 2], [-2, -2], [0, 0]])("keeps raw reward points inside both scatter plots for %j", (...rewards) => {
   mount([], rewards);
-  for (const label of ["Score versus Reported cost ($)", "Score versus Trial duration (seconds)"]) {
+  for (const label of ["Score versus Reported cost ($)", "Score versus Agent time (seconds)"]) {
     const chart = screen.getByRole("img", { name: label });
     const points = [...chart.querySelectorAll("circle")];
     expect(points).toHaveLength(rewards.length);
@@ -166,4 +166,61 @@ it("requires configuration choices before calculating mixed-model paired improve
   await user.selectOptions(baseChoice, JSON.stringify({ harness: "codex", model: "model-b" }));
   await user.selectOptions(candidateChoice, JSON.stringify({ harness: "codex", model: "model-b" }));
   expect(screen.getByText(/1 shared scored tasks · 0 improved · 1 regressed · mean paired change -0.75/, { selector: "p" })).toBeInTheDocument();
+});
+
+/** A team code-review run shaped like recorded run 2e58999a: a failed launch slot, answer-key criteria and Codex tools. */
+function teamRun(): ObservedRun {
+  const measure = (value: number | null) => ({ value, source: "indexed", covered: value == null ? 0 : 1, eligible: 1 });
+  const bug = (n: number, score: number) => ({ dimension: "validator/recall", criterion_id: `vo-t01-k0${n}`, name: `vo-t01-k0${n}`, score, description: `Health check misses model ${n}` });
+  const trial = (id: string, found: number[]): ExecutionMetrics => ({ ...row(id, found.reduce((a, b) => a + b, 0) / 2), task_id: "task-vo", task_name: "code-review-team/vo-t01",
+    criteria: [bug(1, found[0]), bug(2, found[1]), { dimension: "architecture/findings", criterion_id: "style", name: "Style", score: .5 }],
+    tools: { exec_command: 4 }, commands: { git: 3, cat: 1 },
+    metrics: { weighted_recall: measure(.5), key_recall: measure(found.reduce((a, b) => a + b, 0) / 2), key_precision: measure(.25), key_f1: measure(.3), weighted_key_f1: measure(.3),
+      known_bugs: measure(2), matched_bugs: measure(found.reduce((a, b) => a + b, 0)), submitted_findings: measure(4),
+      input_tokens: measure(1000), cached_tokens: measure(800), output_tokens: measure(100), cost_usd: measure(.4), agent_execution_seconds: measure(600) } });
+  return { id: "teamrun1", label: "gpt-6-luna", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("slot", null, "failed"), trial_id: null, task_id: "task-vo", task_name: "code-review-team/vo-t01" }, trial("t1", [1, 0]), trial("t2", [0, 0]),
+  ] } };
+}
+
+it("shows review accuracy, known bugs by description and Codex shell programs for an answer-key run", () => {
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
+  expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "code-review-team/vo-t01 0.25" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "git 6" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
+});
+
+it("leaves review accuracy out of runs without an answer key", () => {
+  mount();
+  expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /^Known bugs found/ })).not.toBeInTheDocument();
+});
+
+it("reports cost, time and tokens per task and per run with Artificial Analysis-style tabs", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByText("Cost per task").closest("div")).toHaveTextContent("$0.4000");
+  expect(screen.getByText("Agent time per task").closest("div")).toHaveTextContent("600 s");
+  const tokens = screen.getByRole("tablist", { name: "Tokens per task" }).closest("section")!;
+  expect(within(tokens).getByLabelText("code-review-team/vo-t01 Cached input 800")).toBeInTheDocument();
+  expect(within(tokens).getByLabelText("code-review-team/vo-t01 Input (not cached) 200")).toBeInTheDocument();
+  await user.click(within(tokens).getByRole("tab", { name: "Cache hit rate" }));
+  expect(within(tokens).getByRole("button", { name: "code-review-team/vo-t01 80% · 2/3 measured" })).toBeInTheDocument();
+  await user.click(within(tokens).getByRole("tab", { name: "Input vs. output" }));
+  expect(within(tokens).getByRole("img", { name: "Output tokens versus Input tokens" }).querySelectorAll("circle")).toHaveLength(2);
+  const cost = screen.getByRole("tablist", { name: "Cost per task" }).closest("section")!;
+  await user.click(within(cost).getByRole("tab", { name: "Total cost" }));
+  expect(within(cost).getByRole("button", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
+  expect(within(time).getByRole("button", { name: "teamrun1 · gpt-6-luna 600 s · 2/3 measured" })).toBeInTheDocument();
 });

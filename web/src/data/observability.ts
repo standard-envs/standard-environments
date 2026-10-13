@@ -22,7 +22,7 @@ export const metricsReportSchema = z.object({
       cached_tokens: z.number().nullable(), cost_usd: z.number().nullable(),
     })).optional(),
     trace_metadata: z.object({ schema_version: z.string(), agent: z.string(), version: z.string().nullable(), model: z.string().nullable() }).optional(),
-    criteria: z.array(z.object({ dimension: z.string().nullable().optional(), criterion_id: z.string().nullable().optional(), name: z.string(), score: z.number().nullable() })).default([]),
+    criteria: z.array(z.object({ dimension: z.string().nullable().optional(), criterion_id: z.string().nullable().optional(), name: z.string(), score: z.number().nullable(), description: z.string().optional() })).default([]),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),
     task_name: z.string().nullable(),
@@ -35,6 +35,7 @@ export const metricsReportSchema = z.object({
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
     tools: z.record(z.string(), z.number().int().nonnegative()),
+    commands: z.record(z.string(), z.number().int().nonnegative()).optional(),
     findings: z.object({
       weaknesses: z.array(z.string()).optional(),
       strengths: z.array(z.string()).optional(),
@@ -107,4 +108,53 @@ export function metricSummary(executions: readonly ExecutionMetrics[], key: stri
   const total = metricTotal(executions, key);
   const measured = executions.filter((e) => e.metrics[key]?.value != null).length;
   return { ...total, value: key in JUDGE_RATES && total.value != null ? total.value / measured : total.value };
+}
+
+/** Per-execution mean of one measurement over the executions that recorded it. */
+export function metricMean(executions: readonly ExecutionMetrics[], key: string) {
+  const values = executions.flatMap((e) => e.metrics[key]?.value != null ? [e.metrics[key].value!] : []);
+  return { value: values.length ? values.reduce((a, b) => a + b, 0) / values.length : null, covered: values.length, eligible: executions.length };
+}
+
+/** One execution's total tokens, only when both input and output were recorded. */
+export function executionTokens(e: ExecutionMetrics): number | null {
+  const input = e.metrics.input_tokens?.value, output = e.metrics.output_tokens?.value;
+  return input != null && output != null ? input + output : null;
+}
+
+/** Mean token mix per execution; cached input is split out only on executions that report it. */
+export function tokenMix(executions: readonly ExecutionMetrics[]) {
+  const cohort = executions.filter((e) => executionTokens(e) != null);
+  const cached = cohort.filter((e) => e.metrics.cached_tokens?.value != null && e.metrics.cached_tokens.value <= e.metrics.input_tokens.value!);
+  /** Mean of a per-execution value over the chosen cohort. */
+  const mean = (rows: readonly ExecutionMetrics[], read: (e: ExecutionMetrics) => number) => rows.length ? rows.reduce((sum, e) => sum + read(e), 0) / rows.length : null;
+  const split = cached.length === cohort.length;
+  return {
+    uncachedInput: split ? mean(cohort, (e) => e.metrics.input_tokens.value! - e.metrics.cached_tokens.value!) : null,
+    cachedInput: split ? mean(cohort, (e) => e.metrics.cached_tokens.value!) : null,
+    input: mean(cohort, (e) => e.metrics.input_tokens.value!), output: mean(cohort, (e) => e.metrics.output_tokens.value!),
+    total: mean(cohort, (e) => executionTokens(e)!), covered: cohort.length, eligible: executions.length,
+  };
+}
+
+/** Cached share of input, pooled over executions that recorded both counts. */
+export function cacheHitRate(executions: readonly ExecutionMetrics[]) {
+  const rows = executions.filter((e) => e.metrics.input_tokens?.value && e.metrics.cached_tokens?.value != null);
+  const input = rows.reduce((sum, e) => sum + e.metrics.input_tokens.value!, 0);
+  return { value: input ? rows.reduce((sum, e) => sum + e.metrics.cached_tokens.value!, 0) / input : null, covered: rows.length, eligible: executions.length };
+}
+
+/** Mean agent turns per execution, counted from readable primary traces. */
+export function meanTurns(executions: readonly ExecutionMetrics[]) {
+  const turns = executions.flatMap((e) => e.trace_steps ? [e.trace_steps.length] : []);
+  return { value: turns.length ? turns.reduce((a, b) => a + b, 0) / turns.length : null, covered: turns.length, eligible: executions.length };
+}
+
+/** Minimum, quartiles and maximum by linear interpolation; empty input is unknown. */
+export function fiveNumber(values: readonly number[]): [number, number, number, number, number] | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  /** Interpolated quantile of the sorted values. */
+  const at = (q: number) => { const i = (sorted.length - 1) * q, lo = Math.floor(i); return sorted[lo] + (sorted[Math.ceil(i)] - sorted[lo]) * (i - lo); };
+  return [sorted[0], at(.25), at(.5), at(.75), sorted[sorted.length - 1]];
 }

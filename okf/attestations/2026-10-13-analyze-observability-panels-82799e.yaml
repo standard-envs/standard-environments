@@ -1,0 +1,14 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-observability-panels"
+  at: "2026-10-13T21:32:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against run-observability.ts, observability.ts, judge-metrics.ts, tool-activity.ts, the dashboard components, ra_metrics.py and ra_tool_usage.py in this branch; checked live values on run 2e58999a in the browser. Did not re-read the comparison-staging sections."
+  details: "Added review accuracy, known bugs, tool-program and per-task resource sections; agent time and per-task formulas."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/analyze-observability-panels"
+  at: "2026-10-13T21:32:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes against run-observability.ts, observability.ts, judge-metrics.ts, tool-activity.ts, the dashboard components, ra_metrics.py and ra_tool_usage.py in this branch; checked live values on run 2e58999a in the browser. Did not re-read the comparison-staging sections."
+  details: "Added review accuracy, known bugs, tool-program and per-task resource sections; agent time and per-task formulas."

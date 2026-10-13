@@ -1,0 +1,125 @@
+"""Tool and shell-program counts, matching the browser's `tool-activity.ts` contract."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from typing import Any
+
+#: Shell tools by recorded tool name, with the argument that holds the command line.
+SHELL_TOOLS = {
+    "Bash": "command",
+    "bash": "command",
+    "bash_command": "command",
+    "shell": "command",
+    "exec_command": "cmd",
+    "run_shell_command": "command",
+}
+#: Code-mode wrappers whose argument is a script calling `tools.<name>({...})`, such as Codex `exec`.
+CODE_MODE_TOOLS = {"exec": "input"}
+PREFIXES = {"sudo", "env", "time", "nice", "nohup", "command", "exec"}
+CONTEXT = {"cd", "export", "set", "source", "."}
+#: Control words that open or close a clause holding no command; that clause is skipped.
+CLAUSES = {"for", "case", "select", "done", "fi", "esac", "}"}
+#: Control words placed before a command; the command after them is the program.
+KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{"}
+INNER_CALL = re.compile(r"\btools\.([A-Za-z_]\w*)\s*\(")
+
+
+def literal(source: str, start: int) -> tuple[str | list[str], int] | None:
+    """Read a JS string or array literal at `start`, returning its value and the index after it."""
+    if start >= len(source):
+        return None
+    opening = source[start]
+    if opening == "[":
+        items: list[str] = []
+        i = start + 1
+        while i < len(source):
+            while i < len(source) and source[i] in " \t\r\n,":
+                i += 1
+            if i < len(source) and source[i] == "]":
+                return items, i + 1
+            item = literal(source, i)
+            if item is None or not isinstance(item[0], str):
+                return None
+            items.append(item[0])
+            i = item[1]
+        return None
+    if opening not in "\"'`":
+        return None
+    text = []
+    i = start + 1
+    while i < len(source):
+        char = source[i]
+        if char == "\\":
+            i += 1
+            following = source[i] if i < len(source) else ""
+            text.append({"n": "\n", "t": "\t"}.get(following, following))
+        elif char == opening:
+            return "".join(text), i + 1
+        else:
+            text.append(char)
+        i += 1
+    return None
+
+
+def command_line(value: Any) -> str | None:
+    """Turn an argv array into the command line a shell would run."""
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        return None
+    if len(value) >= 3 and re.fullmatch(r"(?:ba|z)?sh", value[0].split("/")[-1]) and re.fullmatch(r"-\w*c", value[1]):
+        return value[2]
+    return " ".join(value)
+
+
+def shell_program(line: str) -> str | None:
+    """The program a command line runs, skipping context-only steps such as `cd`."""
+    programs = []
+    for segment in re.split(r"&&|\|\||[;|\n]", line):
+        words = segment.split()
+        if words and words[0] in CLAUSES:
+            continue
+        i = 0
+        while i < len(words) and (re.match(r"\w+=", words[i]) or words[i] in PREFIXES or words[i] in KEYWORDS):
+            i += 1
+        if i < len(words) and words[i] == "timeout":
+            i += 2
+        word = re.sub(r"""^["'(]+|["')]+$""", "", words[i]) if i < len(words) else ""
+        if word:
+            programs.append(word.split("/")[-1])
+    return next((p for p in programs if p not in CONTEXT), programs[0] if programs else None)
+
+
+def usage(calls: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Count recorded tools and shell programs; code-mode wrappers count the tools they call."""
+    tools: Counter[str] = Counter()
+    commands: Counter[str] = Counter()
+
+    def count(name: str, line: str | None) -> None:
+        """Record one tool call and, for a shell tool, its program."""
+        tools[name] += 1
+        program = shell_program(line) if line is not None else None
+        if program:
+            commands[program] += 1
+
+    for call in calls:
+        raw_name, raw_args = call.get("function_name"), call.get("arguments")
+        name = raw_name if isinstance(raw_name, str) else "unknown"
+        args: dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
+        raw_script = args.get(CODE_MODE_TOOLS[name]) if name in CODE_MODE_TOOLS else None
+        script = raw_script if isinstance(raw_script, str) else ""
+        inner = list(INNER_CALL.finditer(script))
+        if not inner:
+            count(name, command_line(args.get(SHELL_TOOLS[name])) if name in SHELL_TOOLS else None)
+            continue
+        for index, match in enumerate(inner):
+            tool = match.group(1)
+            end = inner[index + 1].start() if index + 1 < len(inner) else len(script)
+            body = script[match.start() : end]
+            key = SHELL_TOOLS.get(tool)
+            found = re.search(rf"[\"']?\b{key}[\"']?\s*:\s*", body) if key else None
+            value = literal(body, found.end()) if found else None
+            count(tool, command_line(value[0]) if value else None)
+    return {"tools": dict(tools), "commands": dict(commands)}

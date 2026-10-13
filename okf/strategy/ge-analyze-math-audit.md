@@ -53,3 +53,18 @@ arithmetic above is unchanged; these checks do not establish provider billing.
 Outcome parity uses the API's effective exception field: admitted timeout grades
 have that field cleared by ingestion. An uncleared exception excludes the execution
 from scored means while retaining its recorded reward and resource measurements.
+
+## Per-task resource formulas (2026-10-13)
+
+Summary cards and the Cost, Time and Tokens panels now report means per execution,
+not run totals: `metricMean` divides by executions that recorded the value and shows
+n/N. Totals remain in the Total cost tab and the run summary. Token usage averages
+over executions with both input and output; it splits not-cached input (input −
+cached) from cached input only when every such execution reports cached tokens and
+cached ≤ input, otherwise it shows input whole. Cache hit rate pools Σcached ÷ Σinput
+over executions recording both, so an execution with more input weighs more. Box plots
+use linearly interpolated p25/median/p75 (`fiveNumber`). Agent time is
+`agent_execution` finished − started, or the sum over `step_results` with per-step
+coverage; on run `2e58999a` it averages 1,700.52 s against a 2,015.15 s median trial
+time. Turns are model steps per readable trace. `tool_calls` counts Codex `exec`
+calls as the inner tools they invoke, so it can exceed the raw ATIF call count.
