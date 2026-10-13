@@ -90,11 +90,13 @@ export const queryKeys = {
       filters?.forked === undefined ? "" : filters.forked ? "forked" : "unforked",
     ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
+  /** One task's skill2env generation history, as its owner reads it. */
   skill2envHistory: (userId: string, taskId: string) =>
     ["skill2env", "history", userId, taskId] as const,
+  /** One task's skill2env sharing requests. */
   skill2envSharingRequests: (userId: string, taskId: string) =>
     ["skill2env", "sharing-requests", userId, taskId] as const,
-  // A run list per task digest; the four-part prefix matches every digest of the task.
+  /** A task's sharing-trial runs per digest; the four-part prefix matches every digest. */
   skill2envSharingTrials: (userId: string, taskId: string, ...digest: [] | [string]) =>
     ["skill2env", "sharing-trials", userId, taskId, ...digest] as const,
   previewWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>

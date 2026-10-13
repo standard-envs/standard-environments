@@ -112,6 +112,12 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
   const reads = (taskId: string) => [
     queryKeys.task(taskId),
     queryKeys.taskInspection(taskId, "dev-user"),
+    queryKeys.taskManifest(taskId, "dev-user"),
+    queryKeys.taskFile(taskId, "instruction.md", "dev-user"),
+    queryKeys.taskRuns(taskId, "dev-user"),
+    queryKeys.criteria(taskId),
+    queryKeys.trials(taskId),
+    queryKeys.authoringWorkspace(taskId, "dev-user"),
     queryKeys.previewWorkspace(taskId, "dev-user"),
     queryKeys.launchTask(taskId, "dev-user"),
     queryKeys.activeRun(taskId, "dev-user"),
