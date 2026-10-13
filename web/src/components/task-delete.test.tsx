@@ -117,6 +117,7 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
     queryKeys.activeRun(taskId, "dev-user"),
     ["skill2env", "history", "dev-user", taskId],
     ["skill2env", "sharing-trials", "dev-user", taskId],
+    ["skill2env", "sharing-requests", "dev-user", taskId],
   ];
   for (const key of [...reads(gone), ...reads("another-task")]) {
     client.setQueryData(key, { seeded: true });

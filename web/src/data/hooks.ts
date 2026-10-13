@@ -180,8 +180,8 @@ const TASK_ROOTS = new Set<unknown>([
   queryKeys.launchTask("", "")[0],
   queryKeys.activeRun("", "")[0],
 ]);
-/** skill2env reads keyed `["skill2env", kind, userId, taskId]` (skill2env-task-history). */
-const SKILL2ENV_TASK_KINDS = new Set<unknown>(["history", "sharing-trials"]);
+/** skill2env reads keyed `["skill2env", kind, userId, taskId]` (task history and actions). */
+const SKILL2ENV_TASK_KINDS = new Set<unknown>(["history", "sharing-trials", "sharing-requests"]);
 
 /** Whether *queryKey* reads the task version *taskId*, so deleting it can forget the read. */
 export function readsTask(queryKey: readonly unknown[], taskId: string): boolean {
