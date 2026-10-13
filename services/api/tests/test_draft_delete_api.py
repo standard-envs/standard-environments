@@ -195,7 +195,7 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
             decision=ReviewDecision.REJECT,
         )
     )
-    contributor = await _contributor(session, rejected=1)
+    contributor = await _contributor(session, rejected=2)
     await session.commit()
     preview = await _preview(client, revision.draft_id)
     confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
@@ -204,7 +204,7 @@ async def test_a_submission_in_review_holds_the_draft_and_a_rejected_one_goes(
         session, Submission, Submission.submission_id == submission.submission_id
     )
     await session.refresh(contributor)
-    assert contributor.rejected_task_count == 0
+    assert contributor.rejected_task_count == 1
 
 
 async def _contributor(session, *, accepted: int = 0, rejected: int = 0) -> Contributor:
@@ -241,8 +241,9 @@ async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
         decision=ReviewDecision.APPROVE,
     )
     session.add(review)
-    # As review._update_contributor_counts left it: one acceptance, and promoted.
-    contributor = await _contributor(session, accepted=1)
+    # As the review flow left it: this acceptance plus one from another task, which
+    # the delete must leave counted; the contributor was promoted.
+    contributor = await _contributor(session, accepted=2)
     await session.commit()
 
     preview = await _preview(client, revision.draft_id)
@@ -258,7 +259,7 @@ async def test_an_accepted_private_draft_goes_with_its_submission_and_reviews(
     assert await _gone(session, TaskDraft, TaskDraft.draft_id == revision.draft_id)
     # Review (PR 909): the deleted acceptance leaves the counts; status stays.
     await session.refresh(contributor)
-    assert contributor.accepted_task_count == 0
+    assert contributor.accepted_task_count == 1
     assert contributor.status is ContributorStatus.ACTIVE
 
 
