@@ -539,6 +539,34 @@ async def test_a_save_checks_every_file_its_revision_changed(
     assert "tests/notes.txt: looks like a credential" in (refused.json()["detail"])
 
 
+async def test_a_new_task_save_checks_every_file_it_holds(
+    client, users, monkeypatch
+) -> None:
+    """Review (#908): a new task has no base, so the save checks all of its files,
+    including one that reached the draft without a checked write."""
+    from ge_api.services import authoring
+
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "leaky", "description": ""},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+
+    async def unchecked(*_args: object) -> None:
+        """A write path that runs no check of its own."""
+
+    with monkeypatch.context() as patched:
+        patched.setattr(authoring, "check_written_files", unchecked)
+        written = await _write(client, created.json(), "tests/notes.txt", TOKEN)
+    assert written.status_code == 200, written.text
+
+    refused = await _save(client, written.json())
+
+    assert refused.status_code == 422, refused.text
+    assert "tests/notes.txt: looks like a credential" in (refused.json()["detail"])
+
+
 async def test_a_save_checks_a_replaced_file_at_an_inherited_path(
     session, client, users, bundle_storage, tmp_path: Path, monkeypatch
 ) -> None:

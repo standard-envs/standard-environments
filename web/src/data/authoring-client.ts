@@ -9,6 +9,7 @@ import type {
   JsonValue,
   Task,
   TaskState,
+  TaskVisibility,
 } from "@/contracts";
 
 import { API_BASE_URL } from "@/lib/api-base";
@@ -492,7 +493,7 @@ export async function openTaskDraft(taskId: string, signal?: AbortSignal): Promi
 }
 
 /** Visibilities only review reaches; an edit of a task holding one is submitted. */
-export const PUBLIC_VISIBILITIES: ReadonlySet<string> = new Set([
+export const PUBLIC_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVisibility>([
   "rfq_submitted",
   "benchmark",
   "listed",
@@ -502,7 +503,7 @@ export const PUBLIC_VISIBILITIES: ReadonlySet<string> = new Set([
 export async function fetchDraftBase(
   taskId: string,
   signal?: AbortSignal,
-): Promise<{ readonly visibility: string; readonly contributorId: string }> {
+): Promise<{ readonly visibility: TaskVisibility; readonly contributorId: string }> {
   const wire = taskWireSchema.parse(await authoringJson(`/tasks/${taskId}`, { signal }));
   return { visibility: wire.visibility, contributorId: wire.contributor_id };
 }
