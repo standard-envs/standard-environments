@@ -24,6 +24,8 @@ export function forkedCopy(id: string): CorpusTask {
     appSlugs: [],
     createdAt: "2026-10-13T12:00:00Z",
     provenance: "contributed",
+    primaryDomainKey: null,
+    primaryCapabilityKey: null,
     visibility: "private",
   };
 }

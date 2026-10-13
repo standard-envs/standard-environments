@@ -275,7 +275,9 @@ public task's version (`REVIEWED_VISIBILITIES`); a shared, collaborative or some
 else's private task shows "Fork to edit" instead (#908). That button, also on a draft
 whose base is such a task, forks it with the one-step `POST /forks` the benchmark
 table's Fork uses, opens a draft on the private copy and goes there; edits not yet
-saved in the old draft stay behind.
+saved in the old draft stay behind. Each task's successful fork is kept while the button
+is mounted, so retrying a failed draft open reuses that copy instead of forking again,
+and its error shows only on the task it belongs to.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 

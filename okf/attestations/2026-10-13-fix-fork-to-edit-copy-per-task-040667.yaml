@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix/fork-to-edit-copy-per-task"
+  at: "2026-10-13T22:58:07Z"
+  kind: reread
+  status: pass
+  method: "Read the Fork to edit passage against components/fork-to-edit.tsx (copies map keyed by task, mutation variable gating the error); 'forks the new task, not the old one's copy, after its task changes' in fork-to-edit.test.tsx fails before the change and passes after. The rest of the note was not re-read."
+  details: "Fork to edit keeps each task's successful fork for a retry and shows an error only on its own task."

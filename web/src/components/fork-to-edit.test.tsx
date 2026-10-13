@@ -33,11 +33,16 @@ function forked(taskId: string): forkApi.ForkResult {
 it("forks the new task, not the old one's copy, after its task changes", async () => {
   const fork = vi
     .spyOn(forkApi, "forkTasks")
-    .mockImplementation(async (ids) => forked(ids[0] as string));
+    .mockImplementation(async (ids) => {
+      const [id] = ids;
+      if (id === undefined) throw new Error("forkTasks was called with no task id");
+      return forked(id);
+    });
   const open = vi
     .spyOn(authoringApi, "openTaskDraft")
     .mockRejectedValueOnce(new Error("draft unavailable"))
-    .mockResolvedValue("draft-b");
+    .mockResolvedValueOnce("draft-b")
+    .mockResolvedValue("draft-a");
 
   const { rerender } = render(<ForkToEditButton taskId={TASK_A} />, { wrapper: providers });
   fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
@@ -50,4 +55,11 @@ it("forks the new task, not the old one's copy, after its task changes", async (
   await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/drafts/draft-b"));
   expect(fork).toHaveBeenLastCalledWith([TASK_B], { kind: "none" });
   expect(open).toHaveBeenLastCalledWith(`copy-of-${TASK_B}`);
+
+  // Back on task A, its kept copy opens; no second fork of A is made.
+  rerender(<ForkToEditButton taskId={TASK_A} />);
+  fireEvent.click(screen.getByRole("button", { name: "Fork to edit" }));
+  await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/drafts/draft-a"));
+  expect(open).toHaveBeenLastCalledWith(`copy-of-${TASK_A}`);
+  expect(fork.mock.calls.filter(([ids]) => ids[0] === TASK_A)).toHaveLength(1);
 });
