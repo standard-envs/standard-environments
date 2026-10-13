@@ -146,7 +146,11 @@ def _diff_paths(base: str, head: str) -> list[str]:
 
 
 def _is_okf_note(path: str) -> bool:
-    return path.startswith("okf/") and path.endswith(".md")
+    """Recognize knowledge notes and verification records as data."""
+    return path.startswith("okf/") and (
+        path.endswith(".md")
+        or (path.startswith("okf/attestations/") and path.endswith((".yaml", ".yml")))
+    )
 
 
 def _is_metadata(path: str) -> bool:
@@ -194,27 +198,71 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     return status
 
 
-def production_gate(paths: list[str]) -> tuple[str, str]:
-    # OKF notes need only `make contracts`, which runs ge-okf validate and impact.
-    notes = any(_is_okf_note(path) for path in paths)
-    production = [
-        path for path in paths if test_kind(path) is None and not _is_okf_note(path)
-    ]
-    if not production:
-        return ("contracts", "OKF checks") if notes else ("", "touched tests")
-    if all(path.endswith(".md") for path in production):
-        # A doc outside okf/ has no static check; the guard in cli/tests reads it.
-        return ("contracts", "OKF checks") if notes else ("", "doc guard")
-    if all(path.startswith("web/") for path in production):
-        # The OKF coverage policy governs web files too.
-        return "contracts lint-web", "web static checks"
-    if all(
-        python_surface(path) is not None
-        or path in {"pyproject.toml", "uv.lock", "conftest.py"}
-        for path in production
+def contract_targets(paths: list[str]) -> list[str]:
+    """Select contracts from their inputs; gate definitions retain every contract."""
+    if any(path in {"Makefile", "scripts/run_touched_tests.py"} for path in paths):
+        return ["contracts"]
+    targets = ["contracts-okf", "contracts-temp"]
+    dependency = any(
+        Path(path).name
+        in {
+            "pyproject.toml",
+            "uv.lock",
+            "package.json",
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+            ".terraform.lock.hcl",
+            "mise.toml",
+            "mise.lock",
+        }
+        or path.startswith("scripts/check_dependency_policy")
+        or "Dockerfile" in Path(path).name
+        or path.endswith((".tf", ".tf.json"))
+        for path in paths
+    )
+    python_config = any(
+        Path(path).name in {"pyproject.toml", "uv.lock"} for path in paths
+    )
+    if dependency:
+        targets.append("contracts-policy")
+    if python_config:
+        targets.append("contracts-locks")
+    if any(
+        path.startswith("infra/litellm/gcp/") or path in {"mise.toml", "mise.lock"}
+        for path in paths
     ):
-        return "contracts lint-py type-py", "Python static checks"
-    return "contracts lint", "shared static checks"
+        targets.append("contracts-terraform")
+    if python_config or any(
+        path.startswith(("services/api/", "packages/"))
+        and "/tests/" not in path
+        and not path.endswith(".md")
+        for path in paths
+    ):
+        targets.extend(("contracts-openapi", "contracts-schema"))
+    return targets
+
+
+def production_gate(paths: list[str]) -> tuple[str, str]:
+    """Keep language checks separate from documentation and shared data inputs."""
+    production = [path for path in paths if test_kind(path) is None]
+    if not production:
+        return "", "touched tests"
+    targets = contract_targets(production)
+    shared = any(
+        path in {"Makefile", "scripts/run_touched_tests.py"} for path in production
+    )
+    python = shared or any(
+        path.endswith(".py") or Path(path).name in {"pyproject.toml", "uv.lock"}
+        for path in production
+    )
+    web = shared or any(
+        path.startswith("web/") and not path.endswith(".md") for path in production
+    )
+    if python:
+        targets.extend(("lint-py", "type-py"))
+    if web:
+        targets.append("lint-web")
+    return " ".join(targets), "affected static checks"
 
 
 def python_surface(path: str) -> str | None:
@@ -232,9 +280,14 @@ def python_surface(path: str) -> str | None:
 
 @functools.cache
 def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
-    roots = [Path(tree, "cli/tests"), *sorted(Path(tree).glob("*/*/tests"))]
+    """Read test modules and support files in each Python test root."""
+    roots = [
+        Path(tree, "cli/tests"),
+        *sorted(Path(tree).glob("*/*/tests")),
+        *sorted(Path(tree).glob("packages/plugins/*/tests")),
+    ]
     return tuple(
-        (str(root.relative_to(tree)), test.read_text(errors="ignore"))
+        (str(test.relative_to(tree)), test.read_text(errors="ignore"))
         for root in roots
         if root.relative_to(tree).parts[0] in {"cli", "packages", "services"}
         for test in sorted(root.rglob("*.py"))
@@ -242,6 +295,7 @@ def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
 
 
 def _suites_naming(path: str) -> list[str]:
+    """Select reader test files; support modules conservatively select their suite."""
     # A test names a file by its path, its pathlib parts, a root file's quoted
     # name, or (for a script) its stem.
     parts = Path(path).parts
@@ -250,10 +304,16 @@ def _suites_naming(path: str) -> list[str]:
         names.add(f'"{path}"')
     if path.startswith("scripts/"):
         names.add(Path(path).stem)
+    parents = (
+        {str(Path(path).parent), " / ".join(f'"{part}"' for part in parts[:-1])}
+        if len(parts) > 1
+        else set()
+    )
     found = [
-        root
-        for root, text in _suite_texts(str(Path.cwd()))
+        test if python_test_role(test) == "runnable" else python_test_root(test)
+        for test, text in _suite_texts(str(Path.cwd()))
         if any(name in text for name in names)
+        or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
     ]
     return list(dict.fromkeys(found))
 
@@ -268,6 +328,7 @@ def _run_shared_contracts() -> None:
 
 
 def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
+    """Select owning application suites and individual shared-file readers."""
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
@@ -277,7 +338,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.
-            python_roots.append("cli/tests")
+            python_roots.append("cli/tests/test_temp_folder_guard.py")
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
             if path.startswith("packages/plugins/"):
@@ -291,14 +352,15 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             web = True
             if not path.startswith("web/src/"):
                 # Web tooling outside the app's source is read by the temp-folder guard.
-                python_roots.append("cli/tests")
+                python_roots.append("cli/tests/test_temp_folder_guard.py")
         elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
-            python_roots.append("cli/tests")
+            python_roots.append("cli/tests/test_temp_folder_guard.py")
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
-            python_roots.extend(_suites_naming(path))
+            readers = _suites_naming(path)
+            python_roots.extend(readers or ["cli/tests"])
         elif path.startswith("infra/"):
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
@@ -453,10 +515,30 @@ def execute_gate(paths: list[str], *, full: bool = False) -> None:
         _run_shared_contracts()
         return
     targets, label = production_gate(paths)
+    local_makefile = Path("Makefile")
+    if local_makefile.is_file() and any(
+        target.startswith("contracts-")
+        and f"{target}:" not in local_makefile.read_text()
+        for target in targets.split()
+    ):
+        targets = " ".join(
+            [
+                "contracts",
+                *(
+                    target
+                    for target in targets.split()
+                    if not target.startswith("contracts")
+                ),
+            ]
+        )
+        print(
+            "pre-push: older Makefile lacks scoped contracts; retaining full contracts",
+            flush=True,
+        )
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
         run(["make", *targets.split()])
-        if "contracts" in targets.split():
+        if any(target.startswith("contracts") for target in targets.split()):
             _run_shared_contracts()
     roots, web, unknown = touched_surfaces(paths)
     if unknown:

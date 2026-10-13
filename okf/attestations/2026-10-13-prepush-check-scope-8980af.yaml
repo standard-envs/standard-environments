@@ -1,0 +1,14 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T11:50:09Z"
+  kind: reread
+  status: pass
+  method: "Read only the pre-push selection and contract paragraphs against .githooks/pre-push, scripts/run_touched_tests.py, Makefile, and the hook/CI regression tests. The remainder of these notes was not re-read."
+  details: "Separate contract inputs and language checks; select shared-file reader tests; treat OKF attestations as data; retain full PR diffs, owning suites and older-Makefile fallback."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/prepush-check-scope"
+  at: "2026-10-13T11:50:09Z"
+  kind: reread
+  status: pass
+  method: "Read only the pre-push selection and contract paragraphs against .githooks/pre-push, scripts/run_touched_tests.py, Makefile, and the hook/CI regression tests. The remainder of these notes was not re-read."
+  details: "Separate contract inputs and language checks; select shared-file reader tests; treat OKF attestations as data; retain full PR diffs, owning suites and older-Makefile fallback."

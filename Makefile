@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
-.PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test build-web
 
@@ -20,17 +20,31 @@ TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
 # The impact base is origin/main because origin is the one remote this repo pushes to.
 # The Terraform test moved here from the paused lint job; the pushing machine has
 # mise (for Terraform) just as it has the uv and pnpm this gate also needs.
-contracts:
+contracts: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema
+
+contracts-policy:
 	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
+
+contracts-okf:
 	uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
 	uv run ge-okf impact okf/ --policy okf/coverage-policy.json --base origin/main
 	uv run ge-okf freshness okf/ --no-strict --external-root .notes --base origin/main
+
+contracts-terraform:
 	test ! -d infra/litellm/gcp || $(TERRAFORM) -chdir=infra/litellm/gcp init -backend=false -input=false
 	test ! -d infra/litellm/gcp || $(TERRAFORM) -chdir=infra/litellm/gcp test -no-color
+
+contracts-locks:
 	uv lock --check
 	uv lock --project infra/litellm --check
+
+contracts-openapi:
 	uv run python services/api/scripts/export_openapi.py --check
+
+contracts-temp:
 	! grep -q test_temp_folder_guard.py Makefile || { mkdir -p "$$HOME/.cache/ge-gate-tmp/contracts" && TMPDIR="$$HOME/.cache/ge-gate-tmp/contracts" uv run pytest cli/tests/test_temp_folder_guard.py -q -p no:cacheprovider; }
+
+contracts-schema:
 	@heads="$$(cd services/api && uv run alembic heads)" || { \
 		status=$$?; \
 		echo "alembic heads failed (exit $$status)" >&2; \

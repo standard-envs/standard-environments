@@ -1,0 +1,89 @@
+"""Pre-push plans exclude unrelated checks while retaining affected owners."""
+
+from pathlib import Path
+
+import pytest
+
+from scripts import run_touched_tests as gate
+
+
+def test_worker_change_does_not_select_web_or_terraform() -> None:
+    """A worker source edit keeps its suite and Python checks without web or infra."""
+    targets, _ = gate.production_gate(["services/worker/src/ge_worker/main.py"])
+    assert "lint-py" in targets.split()
+    assert "type-py" in targets.split()
+    assert "lint-web" not in targets.split()
+    assert "contracts" not in targets.split()
+    assert "contracts-terraform" not in targets.split()
+    assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
+        ["services/worker/tests"],
+        False,
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["okf/attestations/change.yaml", "okf/runbooks/worker.md"]
+)
+def test_okf_records_select_validation_without_application_suites(path: str) -> None:
+    """An attestation is knowledge data, not a change to the OKF implementation."""
+    targets, _ = gate.production_gate([path])
+    assert targets.split() == ["contracts-okf", "contracts-temp"]
+    assert gate.touched_surfaces([path]) == ([], False, [])
+
+
+def test_script_reader_does_not_select_unrelated_package_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One reader of a build script should not run every worker test."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "services/worker/tests/test_build.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text('SCRIPT = ROOT / "scripts" / "build_image.py"\n')
+    (reader.parent / "test_unrelated.py").write_text("def test_other(): pass\n")
+    roots, web, unknown = gate.touched_surfaces(["scripts/build_image.py"])
+    assert str(reader.relative_to(tmp_path)) in roots
+    assert "services/worker/tests" not in roots
+    assert not web and not unknown
+
+
+def test_api_and_dependency_changes_retain_contracts() -> None:
+    """Changes to API/schema or resolver inputs must retain their contract checks."""
+    targets, _ = gate.production_gate(["services/api/src/ge_api/main.py", "uv.lock"])
+    assert {
+        "contracts-openapi",
+        "contracts-schema",
+        "contracts-locks",
+        "contracts-policy",
+    } <= set(targets.split())
+    targets, _ = gate.production_gate(["infra/litellm/gcp/main.tf"])
+    assert "contracts-terraform" in targets.split()
+
+
+def test_gate_definition_changes_retain_all_contracts_and_languages() -> None:
+    """Editing the selector itself uses the full static safety net."""
+    targets, _ = gate.production_gate(["scripts/run_touched_tests.py"])
+    assert targets.split() == ["contracts", "lint-py", "type-py", "lint-web"]
+
+
+def test_reader_with_a_directory_constant_remains_selected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Image tests often store the parent directory separately from the filename."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "packages/ge-core/tests/test_image.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text(
+        'IMAGE = ROOT / "images" / "web"\ntext = (IMAGE / "Dockerfile").read_text()\n'
+    )
+    roots, _, _ = gate.touched_surfaces(["images/web/Dockerfile"])
+    assert str(reader.relative_to(tmp_path)) in roots
+
+
+@pytest.mark.parametrize("path", ["web/README.md", "packages/ge-core/README.md"])
+def test_package_documentation_does_not_select_language_or_api_contracts(
+    path: str,
+) -> None:
+    """A package location does not turn prose into executable code."""
+    targets, _ = gate.production_gate([path])
+    assert targets.split() == ["contracts-okf", "contracts-temp"]

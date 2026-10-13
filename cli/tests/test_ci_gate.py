@@ -199,8 +199,7 @@ def test_tests_run_only_on_dispatch_and_main_pushes_mark_the_merge() -> None:
 def test_contracts_run_the_okf_checks_the_paused_lint_job_ran() -> None:
     """With Actions tests paused, `make contracts` in the pre-push gate is where
     OKF validation and the impact policy still run."""
-    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
-    recipe = recipe.partition("\n\n")[0]
+    recipe = "\n".join(_contracts_recipe())
 
     assert (
         "ge-okf validate okf/ --profile ge-graph --strict --external-root .notes"
@@ -351,8 +350,7 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
 def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
     """`contracts` is the one target every push runs, a push of OKF notes alone
     included, so the guard that reads those notes' commands runs there."""
-    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
-    recipe = recipe.partition("\n\n")[0]
+    recipe = "\n".join(_contracts_recipe())
     guard = "cli/tests/test_temp_folder_guard.py"
     line = next(line for line in recipe.splitlines() if guard in line)
     # A tree whose own Makefile names the guard must have it: a deleted file fails.
@@ -364,8 +362,7 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
-    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
-    recipe = recipe.partition("\n\n")[0]
+    recipe = "\n".join(_contracts_recipe())
 
     assert "$(TERRAFORM) -chdir=infra/litellm/gcp init -backend=false -input=false" in (
         recipe
@@ -414,8 +411,14 @@ def test_contracts_terraform_survives_a_checkout_path_with_a_space(
 
 
 def _contracts_recipe() -> list[str]:
-    recipe = (ROOT / "Makefile").read_text().partition("contracts:\n")[2]
-    return [line.strip() for line in recipe.partition("\n\n")[0].splitlines()]
+    """Collect the complete contract recipes from the aggregate's prerequisites."""
+    text = (ROOT / "Makefile").read_text()
+    targets = text.partition("contracts: ")[2].splitlines()[0].split()
+    return [
+        line.strip()
+        for target in targets
+        for line in text.partition(target + ":\n")[2].partition("\n\n")[0].splitlines()
+    ]
 
 
 def test_contracts_run_the_okf_freshness_comparison_the_paused_lint_job_ran() -> None:
