@@ -19,9 +19,9 @@ from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_worker.task_qa import TaskQaActivities
 
 
-async def seed_conversation(sessions, store):
+async def seed_conversation(sessions, store, **credential):
     """Reuse real credential registration, with a separate conversational setting."""
-    analysis_id = await _seed(sessions, store)
+    analysis_id = await _seed(sessions, store, **credential)
     async with sessions() as db, db.begin():
         analysis = await db.get(Analysis, analysis_id)
         db.add(
@@ -144,3 +144,216 @@ async def test_finish_recovers_execution_after_lost_launch_response(
     execution = await activities.launch(str(session_id), 1)
     await activities.finish(str(session_id), 1, "", "launch response lost")
     assert execution in jobs.cancelled
+
+
+async def test_dispatch_retries_same_generation_and_recovers_missing_config(
+    sessions, store, tmp_path, monkeypatch
+):
+    """Reconciliation reuses workflow IDs and isolates deployment and missing config."""
+    from unittest.mock import AsyncMock
+
+    from ge_worker import task_qa
+
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        row.status, row.generation = "queued", 0
+    client = AsyncMock()
+    monkeypatch.setattr(task_qa.activity, "heartbeat", lambda: None)
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        client,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    assert await activities.dispatch() == 1
+    assert await activities.dispatch() == 1
+    calls = client.start_workflow.call_args_list
+    assert calls[0].kwargs["id"] == calls[1].kwargs["id"] == f"task-qa/{session_id}/1"
+    activities.deployment = "other-stack"
+    assert await activities.dispatch() == 0
+    activities.deployment, activities.api_url = "qa-test", ""
+    assert await activities.dispatch() == 0
+    async with sessions() as db:
+        row = await db.get(TaskQaSession, session_id)
+        assert row.status == "failed" and "GE_WORKER_TASK_QA_API_URL" in row.error
+
+
+async def test_poll_revocation_and_rotation_cleanup(
+    sessions, store, tmp_path, monkeypatch
+):
+    """Revocation cancels compute, and a rotation failure still deletes its secret."""
+    from unittest.mock import AsyncMock
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.task_qa import TaskQaEvent
+
+    session_id = await seed_conversation(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    execution = await activities.launch(str(session_id), 1)
+    await activities.poll(str(session_id), 1, execution)
+    assert jobs.cancelled == []
+    async with sessions() as db, db.begin():
+        settings = await db.get(PluginSettings, "task-qa")
+        settings.launch = "off"
+    await activities.poll(str(session_id), 1, execution)
+    assert jobs.cancelled == [execution]
+    monkeypatch.setattr(
+        activities, "publish_rotation", AsyncMock(side_effect=RuntimeError("offline"))
+    )
+    await activities.finish(str(session_id), 1, execution, "revoked")
+    assert secrets.deleted == [f"ge-task-qa-{session_id}-1"]
+    async with sessions() as db:
+        turn = await db.scalar(
+            sa.select(TaskQaTurn).where(TaskQaTurn.session_id == session_id)
+        )
+        event = await db.scalar(
+            sa.select(TaskQaEvent).where(TaskQaEvent.turn_id == turn.turn_id)
+        )
+        assert turn.status == "failed" and event.kind == "failed"
+        assert event.payload == {"error": "revoked"}
+
+
+async def test_slow_evidence_read_does_not_block_stop(sessions, store, monkeypatch):
+    """Stop acquires the session while storage waits, and the late result is refused."""
+    import asyncio
+    import hashlib
+    from types import SimpleNamespace
+
+    import pytest
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+
+    from ge_api.routers import task_qa as routes
+    from ge_api.services.task_qa import broker_session
+    from ge_api.task_qa_schemas import QaToolCall
+
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        row.status = "running"
+        row.token_hash = hashlib.sha256(b"token").hexdigest()
+        turn = await db.scalar(
+            sa.select(TaskQaTurn).where(TaskQaTurn.session_id == session_id)
+        )
+        turn.status = "running"
+        turn_id = turn.turn_id
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_read(self, name, arguments):
+        """Pause where the real tool awaits remote retained artifacts."""
+        entered.set()
+        await release.wait()
+        return {"text": "late evidence"}
+
+    async def read_tool():
+        """Give the request its own transaction, as the API dependency does."""
+        async with sessions() as db, db.begin():
+            return await routes.runtime_tool(
+                session_id,
+                1,
+                QaToolCall(turn_id=turn_id, name="context", arguments={}),
+                db,
+                SimpleNamespace(storage=None),
+                None,
+                None,
+                "token",
+            )
+
+    async def stop():
+        """Take the same session lock used by the user-facing interrupt endpoint."""
+        async with sessions() as db, db.begin():
+            await broker_session(db, session_id, 1, "token")
+            turn = await db.get(TaskQaTurn, turn_id)
+            turn.interrupt_requested = True
+
+    monkeypatch.setattr(routes.QaTools, "call", slow_read)
+    monkeypatch.setattr(routes, "run_reads", lambda *args: None)
+    pending = asyncio.create_task(read_tool())
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(stop(), 2)
+        release.set()
+        with pytest.raises(HTTPException, match="no longer active"):
+            await pending
+    finally:
+        release.set()
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def test_refreshed_signin_is_published_from_generation_envelope(
+    sessions, store, tmp_path
+):
+    """OAuth refresh publication retains the original credential source fence."""
+    from test_cli_model_listing import _codex_auth
+
+    from ge_api.db.tables import UserCredential
+    from ge_core.models.credential import CredentialKind
+
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    await activities.launch(str(session_id), 1)
+    versions = secrets.versions[f"ge-task-qa-{session_id}-1"]
+    handed = json.loads(versions[0])
+    versions.append(
+        json.dumps({**handed, "credential": _codex_auth("rt-refreshed")}).encode()
+    )
+    await activities.publish_rotation(str(session_id), 1)
+    async with sessions() as db:
+        row = await db.get(TaskQaSession, session_id)
+        credential = await db.get(UserCredential, row.credential_id)
+        assert credential.secret_ref != handed["source_ref"]
+        assert (
+            json.loads(await store.get(credential.secret_ref))["tokens"][
+                "refresh_token"
+            ]
+            == "rt-refreshed"
+        )
+
+
+async def test_workflow_always_retires_generation(monkeypatch):
+    """Empty launches and failed polls both execute durable generation cleanup."""
+    from unittest.mock import AsyncMock
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.plugin_runs import Seen
+    from ge_worker.workflows import task_qa
+
+    for results, execution, error in [
+        (["", None], "", ""),
+        (
+            ["execution", Seen(state=ExecutionState.FAILED, message="lost"), None],
+            "execution",
+            "lost",
+        ),
+    ]:
+        execute = AsyncMock(side_effect=results)
+        monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
+        await task_qa.TaskQaWorkflow().run("session", 1)
+        assert execute.call_args.args == ("task_qa_finish",)
+        assert execute.call_args.kwargs["args"] == ["session", 1, execution, error]

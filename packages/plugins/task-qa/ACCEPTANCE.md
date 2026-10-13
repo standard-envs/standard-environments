@@ -50,3 +50,11 @@ locally against the approved bundles, outside Temporal run-group dispatch. Hoste
 Cloud Run networking, deployment and end-to-end hosted comparison dispatch remain
 unverified by this record. Browser and model traces remain local private evidence;
 this repository does not contain credentials or copied Code Review source material.
+
+
+Review regressions were checked against the pre-fix commit: 13 selected cases
+failed before the fixes and passed afterward. They cover stream masking, native
+turn deadlines, credential rotation on exit, tool refusals, companion digests,
+queued Stop, chat titles and execution-configuration privacy. Additional database
+tests exercise frozen run/report scope, atomic repository skill approval, retained
+comparison overlays, concurrent Stop, dispatcher recovery and worker cleanup.

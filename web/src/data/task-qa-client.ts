@@ -82,21 +82,47 @@ export function qaStream(
   }) => void,
   onConnection: (connected: boolean) => void,
 ): () => void {
-  const stream = new EventSource(
-    `${API_BASE_URL}/task-qa/sessions/${sessionId}/stream?after=${cursor}`,
-  );
-  stream.onopen = () => onConnection(true);
-  stream.onerror = () => onConnection(false);
-  stream.addEventListener("unavailable", () => {
-    stream.close();
-    onConnection(false);
-    onEvent({
-      sequence: cursor + 1,
-      kind: "unavailable",
-      turn_id: null,
-      payload: {},
+  let closed = false;
+  let lastSequence = cursor;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let stream: EventSource;
+  /** Reopen an HTTP-closed connection from the last successfully applied event. */
+  function connect() {
+    if (closed) return;
+    stream = new EventSource(
+      `${API_BASE_URL}/task-qa/sessions/${sessionId}/stream?after=${lastSequence}`,
+    );
+    stream.onopen = () => onConnection(true);
+    stream.onerror = () => {
+      onConnection(false);
+      if (stream.readyState === EventSource.CLOSED && !closed) {
+        stream.close();
+        clearTimeout(retry);
+        retry = setTimeout(connect, 2000);
+      }
+    };
+    stream.addEventListener("unavailable", () => {
+      closed = true;
+      clearTimeout(retry);
+      stream.close();
+      onConnection(false);
+      onEvent({
+        sequence: lastSequence + 1,
+        kind: "unavailable",
+        turn_id: null,
+        payload: {},
+      });
     });
-  });
-  stream.onmessage = (event) => onEvent(JSON.parse(event.data));
-  return () => stream.close();
+    stream.onmessage = (event) => {
+      const value = JSON.parse(event.data);
+      onEvent(value);
+      lastSequence = Math.max(lastSequence, value.sequence);
+    };
+  }
+  connect();
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+    stream.close();
+  };
 }

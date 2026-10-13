@@ -479,3 +479,26 @@ def test_companion_archive_is_verified_installed_and_repaired(tmp_path: Path) ->
         install(rows, dest, cache=cache, target=TARGET, fetch=_fetcher(archives, calls))
         assert (dest / "tool-host").read_bytes() == b"host"
     assert len(calls) == 2
+
+
+def test_verify_rejects_a_corrupt_companion(tmp_path: Path) -> None:
+    """Offline verification covers the host binary as well as its parent CLI."""
+    from dataclasses import replace
+
+    archives = {"fakecli": _tarball("fakecli-bin", b"cli"), "tool-host": b"corrupt"}
+    row = load_rows(_rows_file(tmp_path, {"fakecli": archives["fakecli"]}))[0]
+    host = pinned_clis.Artifact(
+        url="https://example.invalid/tool-host.tar.gz",
+        digest="sha256:" + "0" * 64,
+        member="host",
+    )
+    row = replace(
+        row,
+        artifacts={
+            TARGET: replace(row.artifacts[TARGET], companions={"tool-host": host})
+        },
+    )
+    with pytest.raises(DigestMismatch, match="tool-host"):
+        pinned_clis.verify(
+            [row], cache=tmp_path / "cache", fetch=_fetcher(archives, [])
+        )

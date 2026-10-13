@@ -56,6 +56,7 @@ from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
     derive_bundle,
+    is_instruction_path,
     open_bundle,
     parse_view,
 )
@@ -346,11 +347,7 @@ def _editable_path(raw: str) -> str:
     path = _canonical_path(raw)
     if (
         path not in _EDITABLE_ROOTS
-        and not (
-            len(PurePosixPath(path).parts) == 3
-            and PurePosixPath(path).parts[0] == "steps"
-            and PurePosixPath(path).name == "instruction.md"
-        )
+        and not is_instruction_path(path)
         and PurePosixPath(path).parts[0] not in _EDITABLE_DIRS
     ):
         raise AuthoringValidationError(

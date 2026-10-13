@@ -56,7 +56,8 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["benchmark_id"],
-            ["custom_benchmarks.benchmark_id"], ondelete="CASCADE",
+            ["custom_benchmarks.benchmark_id"],
+            ondelete="CASCADE",
             name=op.f("fk_task_qa_sessions_benchmark_id"),
         ),
         sa.ForeignKeyConstraint(

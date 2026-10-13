@@ -148,3 +148,9 @@
   kind: reread
   status: pass
   method: "Re-read the ordinary private collection routing against repository_benchmark and the red-then-green manual benchmark API test; the architecture note reflects the draft fallback."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa"
+  at: "2026-10-13T16:12:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA architecture against the broker, turn watcher, SSE client, proposal approval and CLI registry; updated timeout, reconnect, rotation and read-lock behavior."

@@ -32,6 +32,7 @@ from ge_api.services.plugin_runs import load, parties_active
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.visibility import visible_to
 from ge_api.task_qa_schemas import QaContext, QaCreate, QaMessage, QaRuntimeEvent
+from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -249,10 +250,10 @@ async def create_session(
         settings is None
         or not settings.model
         or not settings.credential_id
-        or settings.agent != "codex"
+        or settings.agent not in CONVERSATION_HARNESSES
     ):
         raise HTTPException(
-            409, "Configure Task QA with Codex in Settings → Plugins first"
+            409, "Configure a supported Task QA harness in Settings → Plugins first"
         )
     found = load(PLUGIN)
     row = TaskQaSession(
@@ -306,7 +307,11 @@ async def submit_message(
     context = await authorize_context(db, principal, row.benchmark_id, row.context)
     if not context.get("task_ids") and not context.get("group_ids"):
         raise HTTPException(422, "Select tasks or completed runs before asking Task QA")
-    if row.next_sequence == 1:
+    if not await db.scalar(
+        sa.select(TaskQaTurn.turn_id)
+        .where(TaskQaTurn.session_id == row.session_id)
+        .limit(1)
+    ):
         row.title = request.message.strip()[:100]
     turn = TaskQaTurn(
         session_id=row.session_id,
@@ -330,10 +335,17 @@ async def submit_message(
 
 
 async def broker_session(
-    db: AsyncSession, session_id: UUID, generation: int, token: str
+    db: AsyncSession,
+    session_id: UUID,
+    generation: int,
+    token: str,
+    *,
+    lock: bool = True,
 ) -> TaskQaSession:
     """A short-lived capability is valid only for the current runtime generation."""
-    row = await db.get(TaskQaSession, session_id, with_for_update=True)
+    row = await db.get(
+        TaskQaSession, session_id, with_for_update=lock, populate_existing=True
+    )
     actual = hashlib.sha256(token.encode()).hexdigest()
     if (
         row is None
@@ -343,7 +355,8 @@ async def broker_session(
         or row.status not in ("starting", "running")
     ):
         raise HTTPException(401, "Runtime lease expired")
-    row.heartbeat_at = datetime.now(UTC)
+    if lock:
+        row.heartbeat_at = datetime.now(UTC)
     return row
 
 

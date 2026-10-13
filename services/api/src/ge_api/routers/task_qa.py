@@ -54,6 +54,7 @@ from ge_api.task_qa_schemas import (
     QaRuntimeEvent,
     QaToolCall,
 )
+from ge_core.conversation_tools import PROMPT_TOOLS
 
 
 class QaRoute(APIRoute):
@@ -175,6 +176,28 @@ async def list_sessions(
     return {"items": items, "next_offset": offset + 50 if len(rows) > 50 else None}
 
 
+async def _validate_editable_paths(
+    db: DbSession,
+    storage: Storage,
+    principal: Admin,
+    github: OptionalGithub,
+    row: TaskQaSession,
+    context: dict[str, Any],
+) -> None:
+    """Creation and selection updates admit the same executable prompt paths."""
+    from ge_api.services.task_qa_proposals import editable_prompts
+
+    if not context.get("editable_paths"):
+        return
+    available = await editable_prompts(db, storage, principal, github, row, context)
+    if not set(context["editable_paths"]).issubset(
+        {item["path"] for item in available}
+    ):
+        raise HTTPException(
+            422, "One or more selected files are not executable prompt text"
+        )
+
+
 @router.post("/sessions", status_code=201)
 async def start_session(
     body: QaCreate,
@@ -185,18 +208,7 @@ async def start_session(
 ) -> dict[str, Any]:
     """Start a conversation without launching compute until its first message."""
     row = await create_session(db, principal, body)
-    if row.context.get("editable_paths"):
-        from ge_api.services.task_qa_proposals import editable_prompts
-
-        available = await editable_prompts(
-            db, storage, principal, github, row, row.context
-        )
-        if not set(row.context["editable_paths"]).issubset(
-            {item["path"] for item in available}
-        ):
-            raise HTTPException(
-                422, "One or more selected files are not executable prompt text"
-            )
+    await _validate_editable_paths(db, storage, principal, github, row, row.context)
     await db.commit()
     return _session(row)
 
@@ -206,6 +218,7 @@ async def read_session(
     session_id: UUID, principal: CurrentUser, db: DbSession
 ) -> dict[str, Any]:
     """Restore a conversation after navigation, reconnect or runtime shutdown."""
+    # The short read lock keeps the restored answers and SSE cursor consistent.
     row = await session_for(db, principal, session_id, lock=True)
     turns = await db.scalars(
         sa.select(TaskQaTurn)
@@ -245,19 +258,10 @@ async def update_context(
         )
     ):
         raise HTTPException(409, "Wait for the active turn before changing evidence")
-    from ge_api.services.task_qa_proposals import editable_prompts
-
     context = await authorize_context(
         db, principal, row.benchmark_id, body.context.model_dump(mode="json")
     )
-    if context["editable_paths"]:
-        available = await editable_prompts(db, storage, principal, github, row, context)
-        if not set(context["editable_paths"]).issubset(
-            {item["path"] for item in available}
-        ):
-            raise HTTPException(
-                422, "One or more selected files are not executable prompt text"
-            )
+    await _validate_editable_paths(db, storage, principal, github, row, context)
     row.context, row.context_revision = context, row.context_revision + 1
     await append_event(
         db, row, "context", {"revision": row.context_revision, "context": context}
@@ -279,6 +283,7 @@ async def interrupt(
     session_id: UUID, principal: Admin, db: DbSession
 ) -> dict[str, Any]:
     """Stop only this conversation's active turn; evaluations have separate controls."""
+    # The short read lock keeps the restored answers and SSE cursor consistent.
     row = await session_for(db, principal, session_id, lock=True)
     turns = await db.scalars(
         sa.select(TaskQaTurn).where(
@@ -290,6 +295,8 @@ async def interrupt(
         if turn.status == "queued":
             turn.status = "interrupted"
             await append_event(db, row, "interrupted", {}, turn_id=turn.turn_id)
+    if row.status == "queued":
+        row.status = "idle"
     return {"requested": True}
 
 
@@ -448,38 +455,61 @@ async def runtime_tool(
     x_qa_capability: Annotated[str, Header()],
 ) -> Any:
     """A container capability grants only this active turn's registered tool set."""
-    row = await broker_session(db, session_id, generation, x_qa_capability)
+    writes_proposal = body.name == "prepare_proposal"
+    row = await broker_session(
+        db, session_id, generation, x_qa_capability, lock=writes_proposal
+    )
     principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
     if principal is None:
         raise HTTPException(403, "Conversation owner is inactive")
     await runtime_allowed(db, row, principal)
     await session_for(db, principal, session_id)
     turn = await db.get(TaskQaTurn, body.turn_id)
+    _active_tool_turn(turn, session_id)
+    assert turn is not None
+    if not writes_proposal:
+        db.expunge(turn)
+    try:
+        if body.name in PROMPT_TOOLS:
+            from ge_api.services.task_qa_proposals import prompt_tool
+
+            result = await prompt_tool(
+                db,
+                services.storage,
+                principal,
+                github,
+                row,
+                turn,
+                body.name,
+                body.arguments,
+            )
+        else:
+            tools = QaTools(db, principal, row, turn, run_reads(services, config))
+            result = await tools.call(body.name, body.arguments)
+    except (KeyError, ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+    if not writes_proposal:
+        # Reads hold no session lock during storage I/O; fence again before returning.
+        row = await broker_session(db, session_id, generation, x_qa_capability)
+        await runtime_allowed(db, row, principal)
+        current = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
+        _active_tool_turn(current, session_id)
+        assert current is not None
+        current.evidence = current.evidence + [
+            source for source in turn.evidence if source not in current.evidence
+        ]
+    return result
+
+
+def _active_tool_turn(turn: TaskQaTurn | None, session_id: UUID) -> None:
+    """Reject a tool result after Stop, completion or a foreign turn selection."""
     if (
         turn is None
-        or turn.session_id != row.session_id
+        or turn.session_id != session_id
         or turn.status != "running"
         or turn.interrupt_requested
     ):
         raise HTTPException(409, "Turn is no longer active")
-    if body.name in ("prompts", "read_prompt", "prepare_proposal"):
-        from ge_api.services.task_qa_proposals import prompt_tool
-
-        return await prompt_tool(
-            db,
-            services.storage,
-            principal,
-            github,
-            row,
-            turn,
-            body.name,
-            body.arguments,
-        )
-    tools = QaTools(db, principal, row, turn, run_reads(services, config))
-    try:
-        return await tools.call(body.name, body.arguments)
-    except (KeyError, ValueError, TypeError) as exc:
-        raise HTTPException(422, "Invalid evidence tool arguments") from exc
 
 
 @router.get("/sessions/{session_id}/prompts")
@@ -572,7 +602,6 @@ async def task_runs(
                 "task_id": str(job.task_id),
                 "status": job.status,
                 "created_at": job.submitted_at,
-                "configuration": job.harbor_job_config,
             }
             for job in jobs[:50]
         ],

@@ -34,6 +34,7 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     resolve_trial_artifacts,
 )
+from ge_core.conversation_tools import EVIDENCE_TOOLS
 from ge_core.ports.identity import Principal
 
 MAX_EVIDENCE_BYTES = 32 * 1024 * 1024
@@ -82,20 +83,9 @@ class QaTools:
         await authorize_context(
             self.db, self.principal, self.conversation.benchmark_id, self.turn.context
         )
-        handlers = {
-            "context": self.context,
-            "run": self.run,
-            "trials": self.trials,
-            "task_files": self.task_files,
-            "task_file": self.task_file,
-            "analysis_files": self.analysis_files,
-            "analysis_file": self.analysis_file,
-            "trial_files": self.trial_files,
-            "trial_file": self.trial_file,
-        }
-        handler = handlers.get(name)
-        if handler is None:
+        if name not in EVIDENCE_TOOLS:
             raise HTTPException(422, f"Unknown evidence tool: {name}")
+        handler = getattr(self, name)
         return jsonable_encoder(await handler(args))
 
     async def context(self, args: dict[str, Any]) -> dict[str, Any]:

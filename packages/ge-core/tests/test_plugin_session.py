@@ -1,0 +1,188 @@
+"""Conversation broker failures, streaming privacy and stalled-turn recovery."""
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from ge_core import plugin_session as runtime
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.plugin_exec import CredentialKind
+
+
+def order(**changes):
+    """A bounded local session order with no real credential or provider call."""
+    return runtime.SessionOrder(
+        session_id=uuid4(),
+        generation=1,
+        api_url="https://api.invalid",
+        model="fixture",
+        plugin_version="0.1.0",
+        credential=CredentialKind.SIGNIN,
+        secret_version="fixture",
+        cas_bucket="fixture",
+        cas_project="fixture",
+        idle_seconds=1,
+        **changes,
+    )
+
+
+def test_masked_stream_keeps_secret_crossing_the_old_cut_boundary():
+    """Neither an emitted prefix nor the final remainder may reveal token fragments."""
+    secret = "opaque-private-value"
+    original = "prefix-" + secret + "x" * 1023
+    prefix, remaining = runtime.masked_prefix(original, (secret,))
+    assert prefix + runtime._masked(remaining, (secret,)) == runtime._masked(
+        original, (secret,)
+    )
+    assert secret[:-1] not in prefix
+    large = "z" * 1800
+    prefix, remaining = runtime.masked_prefix(large + "x", (large,))
+    assert prefix == ""
+    assert remaining == large + "x"
+
+
+async def test_broker_returns_actionable_tool_refusal_without_retry():
+    """The model gets the API's stale-prompt remedy rather than an opaque HTTP error."""
+    calls = []
+
+    def response(request):
+        """Return the production refusal envelope from a simulated API."""
+        calls.append(request)
+        return httpx.Response(409, json={"detail": "Prompt changed; read it again"})
+
+    broker = runtime.Broker(order(), "private-capability")
+    await broker.client.aclose()
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(response)
+    )
+    try:
+        result = await broker.tool({"name": "prepare_proposal"})
+        assert result == {"error": "Prompt changed; read it again", "status": 409}
+        assert len(calls) == 1
+    finally:
+        await broker.client.aclose()
+
+
+@pytest.mark.parametrize("watcher_fails", [False, True])
+async def test_stalled_turn_observes_stop_or_watcher_failure(watcher_fails):
+    """Stop acknowledgement or failure bounds a turn that emits no further events."""
+    closed = asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        """Simulate a live process whose notification queue never advances."""
+        try:
+            await asyncio.Future()
+            yield {}
+        finally:
+            closed.set()
+
+    async def interrupt():
+        """Simulate a delivered interrupt or a broken interrupt connection."""
+        await asyncio.sleep(0)
+        if watcher_fails:
+            raise RuntimeError("interrupt failed")
+
+    watcher = asyncio.create_task(interrupt())
+    harness = SimpleNamespace(turn=stalled)
+    expected = RuntimeError if watcher_fails else TimeoutError
+    with pytest.raises(expected):
+        async for _ in runtime.watched_turn(
+            harness, "question", None, watcher, timeout=1, interrupt_grace=0.01
+        ):
+            pass
+    assert closed.is_set()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_run_session_publishes_rotation_on_idle_and_failure(
+    tmp_path, monkeypatch, failure
+):
+    """Rotations outside successful turns remain recoverable by worker cleanup."""
+    state = {"asked": False, "rotated": False}
+    events, rotations = [], []
+    credential = json.dumps(
+        {"tokens": {"access_token": "old-access", "refresh_token": "old-refresh"}}
+    )
+    refreshed = json.dumps(
+        {"tokens": {"access_token": "new-access", "refresh_token": "new-refresh"}}
+    )
+
+    class Broker:
+        """A deterministic durable broker recording the runtime's exit events."""
+
+        def __init__(self, *args):
+            """Provide the same closeable client as the HTTP broker."""
+            self.client = httpx.AsyncClient()
+
+        async def post(self, path):
+            """Issue one turn, then refresh the credential during idle polling."""
+            if not state["asked"]:
+                state["asked"] = True
+                return {
+                    "command": "turn",
+                    "turn_id": "turn",
+                    "message": "question",
+                    "context": {},
+                }
+            state["rotated"] = True
+            return {"command": "idle"}
+
+        async def event(self, kind, payload, turn_id=None):
+            """Retain the observable protocol rather than inspecting private state."""
+            events.append((kind, payload, turn_id))
+
+    class Harness:
+        """A native process that either completes or fails after refreshing auth."""
+
+        def __init__(self, *args, **kwargs):
+            """Create a fresh native thread with cumulative usage."""
+            self.thread_id, self.usage = "thread", {}
+
+        async def open(self, **kwargs):
+            """Return a persistent native identity."""
+            return self.thread_id
+
+        async def turn(self, *args, **kwargs):
+            """Fail after rotation, or complete before an idle rotation."""
+            if failure:
+                state["rotated"] = True
+                raise RuntimeError("native process failed")
+            yield {"kind": "completed", "payload": {}}
+
+        async def close(self):
+            """The fake process owns no external resources."""
+
+    async def rotated(value):
+        """Record the generation secret version the worker will recover."""
+        rotations.append(value)
+
+    monkeypatch.setattr(runtime, "Broker", Broker)
+    monkeypatch.setitem(runtime.CONVERSATION_HARNESSES, "codex", Harness)
+    monkeypatch.setattr(
+        runtime, "rotated_signin", lambda *args: refreshed if state["rotated"] else None
+    )
+    monkeypatch.setattr(runtime, "_converter", lambda *args: None)
+    run = runtime.run_session(
+        order(),
+        secret=json.dumps(
+            {"credential": credential, "capability": "private-capability"}
+        ),
+        storage=LocalFileStorage(tmp_path / "cas"),
+        work=tmp_path,
+        binary=Path("codex"),
+        on_rotation=rotated,
+    )
+    if failure:
+        with pytest.raises(RuntimeError, match="native process failed"):
+            await run
+        assert any(event[0] == "failed" for event in events)
+    else:
+        await run
+        assert any(event[0] == "completed" for event in events)
+    assert rotations == [refreshed]
+    assert events[-1][0] == "idle"

@@ -326,8 +326,16 @@ function Conversation({
   const queryKey = ["task-qa", identity.userId, sessionId];
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) =>
-      qaRequest<QaSession>(`/sessions/${sessionId}`, "GET", undefined, signal),
+    queryFn: async ({ signal }) => {
+      const saved = await qaRequest<QaSession>(
+        `/sessions/${sessionId}`,
+        "GET",
+        undefined,
+        signal,
+      );
+      const current = client.getQueryData<QaSession>(queryKey);
+      return current && current.cursor > saved.cursor ? current : saved;
+    },
   });
   const row = query.data;
   const [error, setError] = useState<string | null>(null);
@@ -633,6 +641,7 @@ function Conversation({
           ))}
           {experiment ? (
             <Experiment
+              key={experiment.proposalId}
               benchmarkId={benchmarkId}
               experiment={experiment}
               onLaunched={() => {

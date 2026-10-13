@@ -21,6 +21,9 @@ vi.mock("@/data/task-qa-client", () => ({
   qaRequest: vi.fn(),
   qaStream: vi.fn(),
 }));
+vi.mock("@/data/dataset-client", () => ({
+  fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
+}));
 vi.mock("@/data/analyses-client", () => ({
   fetchAnalyses: vi.fn().mockResolvedValue([]),
 }));
@@ -33,6 +36,7 @@ const context = {
   editable_paths: [],
 };
 let row: qa.QaSession;
+let queryClient: QueryClient;
 let notify: Parameters<typeof qa.qaStream>[2];
 
 /** Render real assistant-ui primitives against retained server state. */
@@ -40,6 +44,7 @@ function mount() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  queryClient = client;
   return render(
     <QueryClientProvider client={client}>
       <TaskQa
@@ -106,9 +111,7 @@ beforeEach(() => {
 it("replays ordered text once and restores saved history when reopened", async () => {
   const user = userEvent.setup();
   mount();
-  await user.click(
-    screen.getByRole("button", { name: "Task QA" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
   await screen.findByText("Reading selected evidence…");
   const delta = {
     sequence: 4,
@@ -132,9 +135,7 @@ it("replays ordered text once and restores saved history when reopened", async (
     ],
   };
   await user.click(screen.getByRole("button", { name: "Close Task QA" }));
-  await user.click(
-    screen.getByRole("button", { name: "Task QA" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
   expect(await screen.findByText("Grounded answer.")).toBeInTheDocument();
   expect(
     vi
@@ -147,9 +148,7 @@ it("selects an unrunnable task only after explicit Apply", async () => {
   row = { ...row, turns: [] };
   const user = userEvent.setup();
   mount();
-  await user.click(
-    screen.getByRole("button", { name: "Task QA" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
   await user.click(await screen.findByText(/Evidence ·/));
   await user.click(screen.getByLabelText("Broken runtime task"));
   expect(
@@ -166,4 +165,80 @@ it("selects an unrunnable task only after explicit Apply", async () => {
       },
     ),
   );
+});
+
+it("does not rewind streamed text when an older history refetch resolves", async () => {
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Reading selected evidence…");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let resolve!: (value: qa.QaSession) => void;
+  const delayed = new Promise<qa.QaSession>((done) => {
+    resolve = done;
+  });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions/session" ? delayed : previous(path, ...args),
+  );
+  const refresh = queryClient.invalidateQueries({
+    queryKey: ["task-qa", "admin", "session"],
+  });
+  act(() =>
+    notify({
+      sequence: 4,
+      kind: "text",
+      turn_id: "turn",
+      payload: { text: "Retain this streamed answer." },
+    }),
+  );
+  await screen.findByText("Retain this streamed answer.");
+  await act(async () => {
+    resolve(row);
+    await refresh;
+  });
+  expect(screen.getByText("Retain this streamed answer.")).toBeInTheDocument();
+  expect(
+    queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])
+      ?.cursor,
+  ).toBe(4);
+});
+
+it("resets comparison selection when configuring another proposal", async () => {
+  const user = userEvent.setup();
+  row.turns = [];
+  row.proposals = ["a", "b"].map((id) => ({
+    proposal_id: id,
+    rationale: id,
+    status: "approved",
+    changes: [],
+    result: {},
+  }));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/experiment")) {
+      const id = path.includes("/a/") ? "task-a" : "task-b";
+      return {
+        task_ids: [id],
+        affected_task_ids: [id],
+        task_drafts: {},
+        prompt_diffs: [],
+        committed_overlay_id: null,
+        edited_overlay_id: null,
+        commit: "fixture",
+      };
+    }
+    return previous(path, ...args);
+  });
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const buttons = await screen.findAllByRole("button", {
+    name: "Configure comparison",
+  });
+  await user.click(buttons[0]);
+  expect(await screen.findByRole("checkbox", { name: "task-a" })).toBeChecked();
+  await user.click(buttons[1]);
+  expect(await screen.findByRole("checkbox", { name: "task-b" })).toBeChecked();
+  expect(
+    screen.queryByRole("checkbox", { name: "task-a" }),
+  ).not.toBeInTheDocument();
 });

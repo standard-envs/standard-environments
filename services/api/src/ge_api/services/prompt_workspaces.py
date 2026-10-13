@@ -81,7 +81,7 @@ from ge_api.services.repo_sources import (
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
-from ge_core.bundle import SKILL_FILE, bundle_entries
+from ge_core.bundle import SKILL_FILE, bundle_entries, is_instruction_path
 from ge_core.github_app import (
     GithubApp,
     GithubBranchExists,
@@ -472,6 +472,8 @@ async def _draft_state(
     assert revision is not None
     before = {e.path: e for e in await bundle_entries(storage, task.archive_digest)}
     after = {e.path: e for e in await bundle_entries(storage, revision.manifest_digest)}
+    # other_changes remains the public non-root file list; step prompts stay here.
+    # QA applies is_instruction_path rather than changing that existing contract.
     changed = sorted(
         path
         for path in before.keys() | after.keys()
@@ -570,17 +572,6 @@ async def _instruction_folder(
         if path.startswith(found + "/") and is_instruction_path(relative):
             return found, task_id, relative
     return None
-
-
-def is_instruction_path(path: str) -> bool:
-    """Only top-level and single-step instructions are executable prompt paths."""
-    parts = path.split("/")
-    return path == INSTRUCTION_FILE or (
-        len(parts) == 3
-        and parts[0] == "steps"
-        and parts[1] not in ("", ".", "..")
-        and parts[2] == INSTRUCTION_FILE
-    )
 
 
 async def _base_text(

@@ -468,8 +468,11 @@ def verify(
 ) -> None:
     """Fetch every platform's artifact for every row and check each digest."""
     for row in rows:
-        for artifact in row.artifacts.values():
+        pending = list(row.artifacts.values())
+        while pending:
+            artifact = pending.pop()
             _archive(artifact, cache, fetch)
+            pending.extend(artifact.companions.values())
 
 
 def main(argv: list[str] | None = None) -> int:

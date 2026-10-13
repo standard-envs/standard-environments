@@ -10,7 +10,7 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,7 +19,8 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.cli_listing import listing_row, rotated_signin
-from ge_core.conversation import CONVERSATION_HARNESSES
+from ge_core.conversation import CONVERSATION_HARNESSES, ConversationHarness
+from ge_core.conversation_tools import TOOL_SPEC, TOOLS
 from ge_core.pinned_clis import child_env, make_home, pinned_cli, plain_file
 from ge_core.plugin_exec import (
     SANDBOX,
@@ -37,43 +38,6 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import plugin, plugins_root
 
 SESSION_ORDER_ENV = "GE_PLUGIN_SESSION_ORDER"
-TOOLS = (
-    "context",
-    "run",
-    "trials",
-    "task_files",
-    "task_file",
-    "analysis_files",
-    "analysis_file",
-    "trial_files",
-    "trial_file",
-    "prompts",
-    "read_prompt",
-    "prepare_proposal",
-)
-TOOL_SPEC = [
-    {
-        "type": "function",
-        "name": "ge",
-        "description": (
-            "Read explicitly selected GE evidence or prepare an isolated prompt "
-            "proposal. Call context first. File tools take the matching task_id, "
-            "trial_id or analysis_id and path; listings accept offset or directory; "
-            "text reads accept offset/search. prepare_proposal requires request_id "
-            "UUID, rationale and changes containing path, base_digest and full "
-            "content. No tool approves or launches changes. "
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "operation": {"type": "string", "enum": list(TOOLS)},
-                "arguments": {"type": "object"},
-            },
-            "required": ["operation", "arguments"],
-            "additionalProperties": False,
-        },
-    }
-]
 
 
 class SessionOrder(BaseModel):
@@ -128,6 +92,19 @@ class Broker:
                     raise
                 await asyncio.sleep(2**attempt)
         raise RuntimeError("Broker retry exhausted")
+
+    async def tool(self, body: dict[str, Any]) -> Any:
+        """Return actionable tool refusals without retrying invalid model arguments."""
+        try:
+            return await self.post("tools", body)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500:
+                raise
+            try:
+                detail = exc.response.json().get("detail", "Evidence request refused")
+            except (ValueError, AttributeError):
+                detail = "Evidence request refused"
+            return {"error": detail, "status": exc.response.status_code}
 
     async def event(
         self, kind: str, payload: dict[str, Any], turn_id: str | None = None
@@ -220,6 +197,57 @@ async def checkpoint(
         shutil.rmtree(kept)
 
 
+def masked_prefix(buffer: str, material: tuple[str, ...]) -> tuple[str, str]:
+    """Keep a trailing token-sized window and never split a known secret value."""
+    candidate = len(buffer) - max(1024, max(map(len, material), default=0)) - 1
+    if candidate < 0:
+        return "", buffer
+    cut = _clear_cut(buffer, candidate, material)
+    if cut > candidate:
+        return "", buffer
+    return _masked(buffer[: cut + 1], material), buffer[cut + 1 :]
+
+
+async def watched_turn(
+    harness: ConversationHarness,
+    message: str,
+    effort: str | None,
+    watcher: asyncio.Task[None],
+    *,
+    timeout: float,
+    interrupt_grace: float = 10,
+) -> AsyncIterator[dict[str, Any]]:
+    """Bound stalled turns and observe cancellation failures even without new events."""
+    iterator = harness.turn(message, effort=effort)
+    next_event = asyncio.ensure_future(anext(iterator))
+    deadline = time.monotonic() + timeout
+    watching = True
+    try:
+        while True:
+            pending = {next_event, watcher} if watching else {next_event}
+            done, _ = await asyncio.wait(
+                pending,
+                timeout=max(0, deadline - time.monotonic()),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                raise TimeoutError("Conversation turn exceeded its time limit")
+            if watching and watcher in done:
+                watcher.result()
+                watching = False
+                deadline = min(deadline, time.monotonic() + interrupt_grace)
+            if next_event in done:
+                try:
+                    event = next_event.result()
+                except StopAsyncIteration:
+                    return
+                yield event
+                next_event = asyncio.ensure_future(anext(iterator))
+    finally:
+        next_event.cancel()
+        await asyncio.gather(next_event, return_exceptions=True)
+
+
 async def run_session(
     order: SessionOrder,
     *,
@@ -256,6 +284,7 @@ async def run_session(
 
     listing = listing_row(order.cli)
     rotation: str | None = None
+    published_rotation: str | None = None
 
     def refresh_material() -> None:
         """Mask tokens the CLI refreshes as well as the credential it started with."""
@@ -266,12 +295,25 @@ async def run_session(
                 rotation = updated
                 material = (*material, *credential_material(updated, signin=True))
 
+    async def publish_rotation() -> None:
+        """Retain refreshed sign-in on every exit without hiding a runtime failure."""
+        nonlocal published_rotation
+        refresh_material()
+        if rotation and rotation != published_rotation and on_rotation is not None:
+            try:
+                await on_rotation(rotation)
+                published_rotation = rotation
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Conversation sign-in refresh could not be retained (%s)",
+                    type(exc).__name__,
+                )
+
     async def tool(name: str, args: dict[str, Any]) -> Any:
         """Only the GE dynamic tool can cross the trusted broker boundary."""
         if name != "ge" or args.get("operation") not in TOOLS or current is None:
             raise ValueError("Unknown Task QA tool")
-        return await broker.post(
-            "tools",
+        return await broker.tool(
             {
                 "turn_id": current,
                 "name": args["operation"],
@@ -301,14 +343,12 @@ async def run_session(
         if order.checkpoint_digest:
             restored = scratch / "restore"
             await storage.materialise_dir(order.checkpoint_digest, restored)
-            for source in restored.rglob("*.jsonl"):
-                if plain_file(restored.resolve(), source.absolute()):
-                    relative = source.relative_to(restored)
-                    if relative.parts[:2] != (".codex", "sessions"):
-                        raise ValueError("Unexpected file in conversation checkpoint")
-                    target = home / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source, target)
+            for pattern in row.run.traces:
+                for source in restored.glob(pattern):
+                    if plain_file(restored.resolve(), source.absolute()):
+                        target = home / source.relative_to(restored)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(source, target)
         thread = await harness.open(
             thread_id=order.thread_id,
             model=order.model,
@@ -340,7 +380,7 @@ async def run_session(
                     await asyncio.sleep(2)
                     state = await broker.post("next")
                     if state["command"] == "interrupt":
-                        await harness.interrupt()
+                        await asyncio.wait_for(harness.interrupt(), timeout=10)
                         return
 
             watcher = asyncio.create_task(watch_interrupt())
@@ -354,28 +394,22 @@ async def run_session(
                     f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n"
                     f"{next_turn['message']}"
                 )
-                async for event in harness.turn(message, effort=order.effort):
+                async for event in watched_turn(
+                    harness,
+                    message,
+                    order.effort,
+                    watcher,
+                    timeout=min(
+                        found.manifest.agent_timeout_sec,
+                        6600 - (time.monotonic() - started),
+                    ),
+                ):
                     refresh_material()
-                    if watcher.done():
-                        watcher.result()
                     if event["kind"] == "text":
                         buffer += event["payload"]["text"]
-                        cut = _clear_cut(
-                            buffer,
-                            max(
-                                0,
-                                len(buffer)
-                                - max(1024, max(map(len, material), default=0)),
-                            ),
-                            material,
-                        )
-                        if cut:
-                            await broker.event(
-                                "text",
-                                {"text": _masked(buffer[:cut], material)},
-                                current,
-                            )
-                            buffer = buffer[cut:]
+                        prefix, buffer = masked_prefix(buffer, material)
+                        if prefix:
+                            await broker.event("text", {"text": prefix}, current)
                     elif event["kind"] in ("completed", "failed", "interrupted"):
                         terminal = event
                     else:
@@ -384,8 +418,7 @@ async def run_session(
                     await broker.event(
                         "text", {"text": _masked(buffer, material)}, current
                     )
-                if rotation and on_rotation is not None:
-                    await on_rotation(rotation)
+                await publish_rotation()
                 saved, artifacts = await checkpoint(
                     storage, home, scratch, order.cli, order.model, material
                 )
@@ -408,10 +441,11 @@ async def run_session(
                 await asyncio.gather(watcher, return_exceptions=True)
             current = None
             idle_since = time.monotonic()
+        await publish_rotation()
         await broker.event("idle", {})
     except Exception:
         await harness.close()
-        refresh_material()
+        await publish_rotation()
         try:
             saved, artifacts = await checkpoint(
                 storage, home, scratch, order.cli, order.model, material
@@ -438,6 +472,7 @@ async def run_session(
         raise
     finally:
         await harness.close()
+        await publish_rotation()
         await broker.client.aclose()
         shutil.rmtree(home)
         shutil.rmtree(scratch)

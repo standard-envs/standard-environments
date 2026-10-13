@@ -13,6 +13,8 @@ covers:
   - "images/plugin-run/Dockerfile"
   - "infra/main-vm/env.example"
   - "packages/ge-core/src/ge_core/conversation.py"
+  - "packages/ge-core/src/ge_core/conversation_tools.py"
+  - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
   - "packages/ge-core/src/ge_core/pinned_clis.toml"
   - "packages/ge-core/src/ge_core/plugin_exec.py"
@@ -74,7 +76,8 @@ use their tasks' drafts and do not require a GitHub connection.
 The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
 messages; sequence numbers replay events without duplicating text. Stop interrupts
-the native turn and preserves the conversation. A saved scope revision belongs to
+the native turn and preserves the conversation. A closed SSE transport reconnects
+from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
 each turn. Changing the task, run, report or editable-file selection requires Apply.
 Tasks need not be runnable to be discussed.
 
@@ -106,11 +109,15 @@ The native App Server communicates over stdio, stays warm for ten idle minutes,
 and checkpoints each turn. A later generation resumes the same native thread.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
-on completion. Lost launch responses recover the saved execution handle.
+on completion. Lost launch responses recover the saved execution handle. Each turn
+has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
+for the native interrupt before failing the stalled turn. Evidence reads release
+the session lock during storage I/O and check the lease and Stop state again
+before returning. Refreshed credentials are retained on idle and error exits.
 
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
-copies only native rollout files. Auth files and symlinks are excluded. An ATIF
+copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
 conversion failure preserves the native checkpoint. Exports contain conversation,
 evidence, feedback, usage and artifact links; nothing automatically enters training.
 Chat token usage is recorded separately from evaluation spend.

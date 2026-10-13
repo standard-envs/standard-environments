@@ -29,9 +29,12 @@ from ge_api.services.task_qa import (
 from ge_api.services.task_tree import read_manifest_file, read_visible_task_manifest
 from ge_api.task_qa_schemas import QaPropose
 from ge_core.bundle import bundle_entries
+from ge_core.conversation_tools import PROMPT_TOOLS
 from ge_core.github_app import GithubApp
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+
+PROMPT_SUFFIXES = (".md", ".txt")
 
 
 async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | None:
@@ -61,7 +64,7 @@ async def editable_prompts(
         )
         for skill in listing.skills:
             for file in skill.files:
-                if file.path.endswith((".md", ".txt")) and not file.changed_upstream:
+                if file.path.endswith(PROMPT_SUFFIXES) and not file.changed_upstream:
                     items.append(
                         {"path": file.path, "kind": "skill", "commit": listing.commit}
                     )
@@ -124,6 +127,8 @@ async def prompt_tool(
     args: dict[str, Any],
 ) -> Any:
     """Reading is scoped; a candidate remains separate until a user approves it."""
+    if name not in PROMPT_TOOLS:
+        raise HTTPException(422, "Unknown prompt tool")
     benchmark_id = await repository_benchmark(db, row)
     await authorize_context(db, principal, row.benchmark_id, turn.context)
     available = await editable_prompts(
@@ -424,7 +429,7 @@ async def prepare_experiment(
     listing = await workspace.list_prompts(db, storage, principal, benchmark_id, github)
     if (
         any(
-            file.edited and not file.path.endswith((".md", ".txt"))
+            file.edited and not file.path.endswith(PROMPT_SUFFIXES)
             for skill in listing.skills
             for file in skill.files
         )
