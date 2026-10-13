@@ -342,9 +342,15 @@ def _canonical_path(raw: str) -> str:
 
 
 def _editable_path(raw: str) -> str:
+    """Allow task authoring files and the instructions executed by each step."""
     path = _canonical_path(raw)
     if (
         path not in _EDITABLE_ROOTS
+        and not (
+            len(PurePosixPath(path).parts) == 3
+            and PurePosixPath(path).parts[0] == "steps"
+            and PurePosixPath(path).name == "instruction.md"
+        )
         and PurePosixPath(path).parts[0] not in _EDITABLE_DIRS
     ):
         raise AuthoringValidationError(

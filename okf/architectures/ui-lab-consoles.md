@@ -291,3 +291,12 @@ shows saved master prose, CSV findings and recommendation/verdict metadata. Save
 findings are labeled with analysis provenance. Individual launches do not implicitly
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
+
+## Private Task QA
+
+Admins can open the resizable Task QA panel in My Tasks and private benchmarks.
+Task evidence, terminal runs, saved analyses and editable prompts require explicit
+selection; closing the panel leaves an active turn running. Proposals show exact
+diffs before approval, followed by the existing comparison launcher. Public pages
+have no entry point. Task citations use `/tasks/{id}/inspect?file=...` to open the
+read-only file view. See [Task QA](task-qa.md) for scope and refusal rules.

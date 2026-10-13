@@ -537,3 +537,11 @@ Run-group page queries now batch target settings and read only retained eval
 summaries ([run-group read cost](run-submission.md#run-group-read-cost-2026-10-11)).
 This changes API projection work; workflow dispatch, queues and worker capacity
 retain their existing configuration.
+
+## Task QA session generations
+
+The deployment dispatcher also starts `TaskQaWorkflow` for queued conversations.
+A generation-fenced capability authorizes the Cloud Run plugin job's broker calls.
+The workflow polls every 30 seconds, stops revoked runtimes and cleans its secret;
+late generations cannot update their replacement. Native checkpoints allow a new
+generation after the ten-minute idle timeout. See [Task QA](task-qa.md).

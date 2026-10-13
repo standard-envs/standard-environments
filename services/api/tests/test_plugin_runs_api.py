@@ -296,7 +296,9 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
 
     assert contributor.status_code == 403
     assert borrowed.status_code == 422
-    assert [p["plugin"] for p in listed.json()] == ["run-analysis"]
+    assert [p["plugin"] for p in listed.json()] == ["run-analysis", "task-qa"]
+    assert listed.json()[1]["conversational"] is True
+    assert listed.json()[1]["launch"] == "admins"
     assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
         "everyone",
         ["codex"],
@@ -340,7 +342,13 @@ async def test_a_saved_pick_reads_back_as_saved(client, session, users) -> None:
     the effort and the credential, and nothing a run lane used."""
     credential_id = await _set_up(client)
 
-    (read,) = (await client.get("/settings/plugins", headers=as_user(ADMIN))).json()
+    read = next(
+        row
+        for row in (
+            await client.get("/settings/plugins", headers=as_user(ADMIN))
+        ).json()
+        if row["plugin"] == "run-analysis"
+    )
 
     assert {key: read[key] for key in (*CODEX_PICK, "credential_id")} == {
         **CODEX_PICK,

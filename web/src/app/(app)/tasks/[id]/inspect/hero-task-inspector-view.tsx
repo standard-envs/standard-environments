@@ -40,7 +40,7 @@ import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
 
 import styles from "./hero-task-inspector-view.module.css";
 
-export function HeroTaskInspectorView({
+export function HeroTaskInspectorView({ initialFile,
   task,
   devUserId,
   manifest,
@@ -113,7 +113,7 @@ export function HeroTaskInspectorView({
         <div className={styles.digestRail}><span>CONTENT ADDRESS</span><code>{task.digest}</code><span className={styles.digestPulse} aria-hidden="true" /></div>
       </header>
 
-      <Tabs className={styles.tabs} defaultSelectedKey="overview" variant="secondary">
+      <Tabs className={styles.tabs} defaultSelectedKey={initialFile ? "files" : "overview"} variant="secondary">
         <Tabs.ListContainer className={styles.tabBar}>
           <Tabs.List aria-label="Task inspector sections" className={styles.tabList}>
             <Tabs.Tab id="overview"><Sparkles size={15} /> Overview <Tabs.Indicator /></Tabs.Tab>
@@ -123,7 +123,7 @@ export function HeroTaskInspectorView({
           </Tabs.List>
         </Tabs.ListContainer>
         <Tabs.Panel id="overview" className={styles.panel}><Overview task={task} environment={taskToml.environment} mcpServers={taskToml.mcpServers} /></Tabs.Panel>
-        <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace task={task} manifest={manifest} devUserId={devUserId} /></Tabs.Panel>
+        <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace initialFile={initialFile} task={task} manifest={manifest} devUserId={devUserId} /></Tabs.Panel>
         <Tabs.Panel id="evaluation" className={styles.panel}><EvaluationWorkspace task={task} /></Tabs.Panel>
         <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} devUserId={devUserId} /></Tabs.Panel>
       </Tabs>
@@ -189,9 +189,9 @@ function SectionIntro({ number, eyebrow, title, description }: { number: string;
   return <div className={styles.sectionIntro}><span className={styles.sectionNumber}>{number}</span><div><small>{eyebrow}</small><h2>{title}</h2><p>{description}</p></div></div>;
 }
 
-function FilesWorkspace({ task, manifest, devUserId }: Pick<TaskInspectorViewProps, "task" | "manifest" | "devUserId">) {
+function FilesWorkspace({ task, manifest, devUserId, initialFile }: Pick<TaskInspectorViewProps, "task" | "manifest" | "devUserId" | "initialFile">) {
   const [query, setQuery] = useState("");
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(initialFile ?? null);
   const normalized = query.trim().toLowerCase();
   const matches = normalized && manifest.data ? manifest.data.filter((entry) => entry.path.toLowerCase().includes(normalized)) : [];
   const files = manifest.data?.filter((entry) => !entry.directory) ?? [];

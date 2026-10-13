@@ -1,5 +1,7 @@
 "use client";
 
+import { TaskQa } from "@/components/task-qa";
+
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -187,6 +189,7 @@ function CustomBenchmarkDetailView({
 
   return (
     <div className="h-full overflow-y-auto">
+      <TaskQa benchmarkId={benchmarkId} availableTasks={(members.data ?? []).map(({task}) => ({id: task.id, title: task.title}))} />
       <WorkspaceHeader
         eyebrow={
           <Link href="/tasks" className="hover:text-text">

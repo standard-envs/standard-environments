@@ -1740,3 +1740,15 @@ export async function fetchTaskRuns(
     ? { items, total: wire.total, limit: wire.limit, offset: wire.offset }
     : { items };
 }
+
+/** Read one immutable task using the same corpus projection as task selection. */
+export async function fetchCorpusTask(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<CorpusTask> {
+  return corpusTaskFromWire(
+    taskReadWireSchema.parse(
+      await datasetJson(`/tasks/${encodeURIComponent(taskId)}`, signal),
+    ),
+  );
+}

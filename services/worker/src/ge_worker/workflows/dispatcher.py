@@ -49,6 +49,10 @@ class JobDispatcherWorkflow:
                 # A run begun before the pass decided `patched` once, on replay; only a
                 # new run takes it up. A replayed history adds no command here.
                 workflow.continue_as_new(request)
+            if workflow.patched("task-qa-pass"):
+                names.append("dispatch_task_qa")
+            elif not workflow.unsafe.is_replaying():
+                workflow.continue_as_new(request)
             for name in names:
                 await workflow.execute_activity(
                     name,

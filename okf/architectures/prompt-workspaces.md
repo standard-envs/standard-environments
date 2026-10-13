@@ -179,3 +179,11 @@ the last push wrote (`pr_paths`) that is no longer edited goes back to its conte
 new branch and pull. The workspace keeps the pull's number, link, branch and base commit
 (`pr_*` columns). A 403 or 404 on a write answers 409 "the GitHub App or your account
 cannot write to …", and nothing points at the objects already written.
+
+## Task QA and step instructions
+
+[Task QA](task-qa.md) can propose selected prompt edits for admin review. Instruction
+read, save, reset, rebase and PR paths now accept `steps/<step>/instruction.md` as
+well as the root instruction. Resetting one path preserves the other step edits.
+Approved QA comparisons freeze the exact draft revisions and show every prompt
+delta in the arms; code, grading and unlisted changes refuse that comparison.

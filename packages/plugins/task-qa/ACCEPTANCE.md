@@ -1,0 +1,51 @@
+# Task QA acceptance
+
+Run the deterministic suite from the repository root with an isolated
+`GE_API_TEST_DATABASE_URL`, then exercise the live cases below with the configured
+Codex credential. Never use production rows as test fixtures.
+
+```sh
+uv run pytest services/api/tests/test_task_qa_api.py services/api/tests/test_task_qa_tools.py packages/ge-core/tests/test_conversation.py services/worker/tests/test_task_qa_activities.py -q
+cd web && pnpm exec vitest run src/components/task-qa.test.tsx
+```
+
+| Case | Required evidence |
+| --- | --- |
+| No selected runs | Explain task instructions; explicitly leave measured quality and cost unknown. |
+| Multi-step task | Identify real `steps/<step>/instruction.md` files and retain their exact paths. |
+| Nested ATIF | Preserve child session and step IDs; paginate large steps without claiming the preview is complete. |
+| Malformed trace | Say unavailable, retain its digest, and do not infer an outcome from missing data. |
+| Scope and revocation | Refuse unselected evidence and deleted historical sources after resume. |
+| Prompt proposal | Prepare only selected prose, show an exact diff, and leave draft bytes unchanged until approval. |
+| Stale approval | Refuse the entire proposal and preserve the intervening manual edit. |
+| Prompt experiment | Freeze revision IDs, show all arm differences, and reject changed judge/model settings. |
+| Reconnect and idle | Restore messages without replaying the user request; resume the same native thread after idle shutdown. |
+| Stop | Interrupt the turn while preserving its answer and a usable conversation. |
+
+## Local live record, 2026-10-13
+
+The private Code Review task `code-review-team/vo-t01` was copied read-only into an
+isolated local database and CAS. Codex `gpt-6-luna`, medium effort, inspected the
+configuration, real step instructions and orchestrator skill. It left scores and
+cost unknown because no run evidence was selected. A subsequent generation resumed
+the native conversation and prepared a tests-reviewer prompt diff. Browser approval
+saved that exact diff. Refresh restored the conversation, proposal and exports.
+The idle test used 15 seconds; the production default remains ten minutes.
+
+A separate one-step acceptance fixture asked for `ORIGINAL` in `answer.txt`.
+The model proposed replacing that word with `EDITED`; approval through the QA API
+created draft revision `1e3a7d73-3981-4649-9c93-e1edd5f7c500`. Materializing the
+frozen CAS revision and comparing it with the original showed exactly one changed
+file: `steps/answer/instruction.md`.
+
+Both bundles ran in Harbor Docker with Codex `gpt-6-luna`, medium effort, one
+repetition each and the same deterministic verifier. The committed arm wrote
+`ORIGINAL` and scored 0; the edited arm wrote `EDITED` and scored 1. Both completed
+without trial errors. This checks that approved step text reaches execution; it
+is not a claim of Code Review benchmark improvement.
+
+The acceptance runtime used a local broker adapter. The two Harbor commands ran
+locally against the approved bundles, outside Temporal run-group dispatch. Hosted
+Cloud Run networking, deployment and end-to-end hosted comparison dispatch remain
+unverified by this record. Browser and model traces remain local private evidence;
+this repository does not contain credentials or copied Code Review source material.

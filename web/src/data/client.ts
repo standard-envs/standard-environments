@@ -645,6 +645,7 @@ export function requestErrorDetail(
     | "Endpoint"
     | "Gate run"
     | "Run group"
+    | "Task QA"
     | "Custom benchmark"
     | "Skill2Env"
     | "Skill overlay"

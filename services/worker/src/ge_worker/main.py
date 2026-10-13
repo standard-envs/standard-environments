@@ -65,6 +65,7 @@ from ge_worker.schema_gate import (
 )
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
+from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
@@ -72,6 +73,7 @@ from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
+from ge_worker.workflows.task_qa import TaskQaWorkflow
 
 logger = logging.getLogger("ge_worker")
 
@@ -139,17 +141,26 @@ async def run() -> None:
             github_app_config(get_api_settings()),
             services.settings.identity.api_key_prefix,
         )
+        plugin_deps = await build_plugin_run_deps(
+            settings,
+            services,
+            run_reads(services, get_api_settings()),
+            sessionmaker,
+        )
         plugin_runs = PluginRunActivities(
-            await build_plugin_run_deps(
-                settings,
-                services,
-                run_reads(services, get_api_settings()),
-                sessionmaker,
-            ),
+            plugin_deps,
             client,
             temporal.control_task_queue,
             sessionmaker,
             services.settings.deployment,
+        )
+        task_qa = TaskQaActivities(
+            plugin_deps,
+            client,
+            temporal.control_task_queue,
+            services.settings.deployment,
+            settings.task_qa_api_url,
+            sessionmaker,
         )
         workers = [
             _worker(
@@ -159,7 +170,7 @@ async def run() -> None:
                 activities,
                 settings,
                 imports.all(),
-                plugin_runs.all(),
+                [*plugin_runs.all(), *task_qa.all()],
             )
             for scope, queue in queues.items()
         ]
@@ -298,6 +309,7 @@ def _worker(
                 HousekeepingWorkflow,
                 RepoImportWorkflow,
                 PluginRunWorkflow,
+                TaskQaWorkflow,
             ],
             activities=[*control, *imports, *plugin_runs],
             graceful_shutdown_timeout=grace,

@@ -15,6 +15,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 export type PluginLaunch = "everyone" | "admins" | "off";
 
 export interface PluginSettings extends PluginPick {
+  readonly conversational?: boolean;
   readonly plugin: string;
   readonly title: string;
   readonly version: string;
@@ -69,6 +70,7 @@ export function selectionOf(saved: PluginPick): RunTargetSelection | null {
 }
 
 const pluginWireSchema = z.object({
+  conversational: z.boolean().default(false),
   plugin: z.string(),
   title: z.string(),
   version: z.string(),
@@ -88,6 +90,7 @@ const pluginWireSchema = z.object({
 function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
   return {
     plugin: wire.plugin,
+    conversational: wire.conversational,
     title: wire.title,
     version: wire.version,
     description: wire.description,

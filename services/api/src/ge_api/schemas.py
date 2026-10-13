@@ -1203,6 +1203,7 @@ class RunGroupComparisonSubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     #: Exactly one task source: a canonical publication or a custom benchmark.
+    qa_proposal_id: UUID | None = None
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
     selection: RunGroupAllSelection | RunGroupSubsetSelection
@@ -3930,6 +3931,7 @@ class PluginSettingsRead(PluginSettingsWrite):
     model_config = ConfigDict(extra="ignore")
 
     plugin: str
+    conversational: bool = False
     title: str
     version: str
     description: str

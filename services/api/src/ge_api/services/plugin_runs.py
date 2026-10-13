@@ -241,7 +241,11 @@ async def save_settings(
 ) -> PluginSettings:
     """An admin's settings for *name*; the credential must be their own sign-in or
     key for the CLI's provider."""
-    load(name)
+    found = load(name)
+    if found.manifest.conversational and launch == PluginLaunch.EVERYONE:
+        raise PluginRunRefused(
+            "Conversational plugins are admin-only in this release", code="admins_only"
+        )
     credential = None
     if pick.credential_id is not None:
         credential = await read_credential(
@@ -335,6 +339,10 @@ async def launch_plugin_run(
     """Queue one run of plugin *name* over *spec* on the admin's saved pick; the
     worker runs it. The caller's run on the same target still queued is returned."""
     found = load(name)
+    if found.manifest.conversational:
+        raise PluginRunRefused(
+            "Open Task QA to start a conversation", code="unsupported_target"
+        )
     if spec.kind.value not in found.targets:
         raise PluginRunRefused(
             f"{name} does not read a {spec.kind.value}", code="unsupported_target"

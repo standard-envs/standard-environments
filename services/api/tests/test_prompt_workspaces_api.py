@@ -1197,3 +1197,45 @@ def test_an_append_is_sized_in_encoded_bytes() -> None:
     text, reason = _edited_text(edit, current)
     assert text == current
     assert reason == f"the edit would make it larger than {MAX_FILE_BYTES} bytes"
+
+
+async def test_step_instruction_uses_the_executed_draft_and_reverts_independently(
+    client, session, users, repo
+) -> None:
+    """Step text reaches the draft bundle; reverting the root preserves step edits."""
+    step = repo.folders["evals/tasks/alpha"] / "steps/review/instruction.md"
+    step.parent.mkdir(parents=True)
+    step.write_text("Read this step carefully.\n")
+    repo.install()
+    benchmark_id, _ = await _linked(client, repo)
+    root = "evals/tasks/alpha/instruction.md"
+    path = "evals/tasks/alpha/steps/review/instruction.md"
+    assert (
+        await _get(client, benchmark_id, path)
+    ).text == "Read this step carefully.\n"
+    saved = await _put(
+        client, benchmark_id, path, b"Output findings.json for this step.\n"
+    )
+    assert saved.status_code == 200, saved.text
+    draft_id = saved.json()["draft_id"]
+    from_draft = await client.get(
+        f"/drafts/{draft_id}/files/steps/review/instruction.md", headers=as_user(OWNER)
+    )
+    assert from_draft.json()["content"] == "Output findings.json for this step.\n"
+    await _put(client, benchmark_id, root, b"Temporary root prompt.\n")
+    await _discard(client, benchmark_id, root)
+    listed = (await _listing(client, benchmark_id)).json()
+    alpha = next(
+        task for task in listed["tasks"] if task["folder"] == "evals/tasks/alpha"
+    )
+    assert alpha["edited"] is True
+    assert "steps/review/instruction.md" in alpha["other_changes"]
+    assert (await _discard(client, benchmark_id, path)).status_code == 204
+    assert (
+        await _get(client, benchmark_id, path)
+    ).text == "Read this step carefully.\n"
+    assert not next(
+        task
+        for task in (await _listing(client, benchmark_id)).json()["tasks"]
+        if task["folder"] == "evals/tasks/alpha"
+    )["edited"]

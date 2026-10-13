@@ -584,3 +584,12 @@ owner's never does and no benchmark's whole membership is read. The CLI has no s
 run, so it has no caller.
 
 `POST /custom-benchmarks` takes optional `tasks`, up to 1,000 exact versions the caller owns, and creates the benchmark holding them in request order in one transaction: a repeated task, another owner's, another digest or one past the member limit refuses the create (422) and leaves no benchmark. `POST /custom-benchmarks/{benchmark_id}/tasks/append` appends exact owned task IDs in request order under sorted task and benchmark locks. It rejects foreign tasks and archived benchmarks and keeps duplicates once. Skill2Env tasks therefore join an owned benchmark without being forked first. Runtime receipt eligibility remains separate from benchmark membership and publication approval. See [Skill2Env private records](../architectures/skill2env-authoring.md).
+
+## Task QA
+
+Admins can discuss selected tasks, terminal runs and ready analyses in the private
+benchmark's Task QA panel. The panel stays outside tab content, so switching to
+Analyze or Prompts preserves the conversation. Selected prompt proposals require
+exact-diff approval; comparisons use the existing launcher with fixed model and
+judge settings. Public benchmark pages are unchanged. See
+[Task QA](../architectures/task-qa.md) for authorization and refusal rules.

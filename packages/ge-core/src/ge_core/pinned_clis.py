@@ -87,6 +87,7 @@ class Artifact:
     digest: str
     member: str
     helpers: tuple[str, ...] = ()
+    companions: Mapping[str, Artifact] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +105,7 @@ class PluginRun:
     #: where under that agent's logs it reads the trace from.
     harbor_agent: str | None = None
     harbor_logs: str = ""
+    session_argv: tuple[str, ...] = ()
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
@@ -157,7 +159,20 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
             raise ValueError(
                 f"{cli} {target}: member must be a path inside the archive"
             )
-    return Artifact(url=url, digest=digest, member=member, helpers=tuple(helpers))
+    companions = raw.get("companions", {})
+    if not isinstance(companions, dict) or any(
+        not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name) for name in companions
+    ):
+        raise ValueError(f"{cli} {target}: companions must have plain command names")
+    return Artifact(
+        url=url,
+        digest=digest,
+        member=member,
+        helpers=tuple(helpers),
+        companions={
+            name: _artifact(name, target, spec) for name, spec in companions.items()
+        },
+    )
 
 
 def _run(cli: str, raw: object) -> PluginRun | None:
@@ -190,6 +205,7 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         traces=traces,
         harbor_agent=None if agent is None else str(agent),
         harbor_logs="" if str(logs) == "." else str(logs),
+        session_argv=tuple(str(part) for part in raw.get("session_argv", ())),
     )
 
 
@@ -307,6 +323,18 @@ def install(
         artifact = row.artifacts.get(target)
         if artifact is None:
             raise KeyError(f"{row.name} pins no artifact for {target}")
+        for name, companion in artifact.companions.items():
+            install(
+                [
+                    PinnedCli(
+                        name=name, version=row.version, artifacts={target: companion}
+                    )
+                ],
+                dest,
+                cache=cache,
+                target=target,
+                fetch=fetch,
+            )
         binary, marker = dest / row.name, dest / f".{row.name}.digest"
         recorded = marker.read_text().split() if marker.is_file() else []
         current = recorded[:1] == [artifact.digest] and len(recorded) == 2
@@ -448,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     """`install`, `check` or `verify` the pinned CLIs from the command line."""
     parser = argparse.ArgumentParser(prog="pinned_clis", description=__doc__)
     parser.add_argument("--rows", type=Path, default=ROWS_PATH)
+    parser.add_argument("--conversations", action="store_true")
     commands = parser.add_subparsers(dest="command", required=True)
     install_cmd = commands.add_parser("install")
     install_cmd.add_argument("--dest", type=Path, required=True)
@@ -459,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
     verify_cmd.add_argument("--cache", type=Path, required=True)
     args = parser.parse_args(argv)
     rows = load_rows(args.rows)
+    if args.conversations:
+        rows = tuple(row for row in rows if row.run and row.run.session_argv)
     if args.command == "install":
         for binary in install(rows, args.dest, cache=args.cache):
             print(f"installed {binary}")

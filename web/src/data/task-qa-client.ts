@@ -1,0 +1,102 @@
+import { API_BASE_URL } from "@/lib/api-base";
+import { requestErrorDetail } from "./client";
+
+export interface QaContext {
+  task_ids: string[];
+  group_ids: string[];
+  job_ids: string[];
+  analysis_ids: string[];
+  editable_paths: string[];
+}
+export interface QaTurn {
+  turn_id: string;
+  message: string;
+  answer: string;
+  status: string;
+  context_revision: number;
+  usage: Record<string, unknown>;
+  evidence: Record<string, unknown>[];
+  feedback: "positive" | "negative" | null;
+}
+export interface QaProposal {
+  proposal_id: string;
+  rationale: string;
+  status: string;
+  changes: { path: string; diff: string; digest: string }[];
+  result: { group_ids?: string[]; benchmark_id?: string };
+}
+export interface QaSession {
+  session_id: string;
+  title: string;
+  context: QaContext;
+  context_revision: number;
+  status: string;
+  model: string;
+  error: string | null;
+  turns: QaTurn[];
+  proposals: QaProposal[];
+  cursor: number;
+  artifacts: { path: string; format: string }[];
+}
+export interface QaExperiment {
+  prompt_diffs: { path: string; diff: string }[];
+  task_ids: string[];
+  affected_task_ids: string[];
+  task_drafts: Record<
+    string,
+    { draft_id: string; expected_revision_id: string }
+  >;
+  committed_overlay_id: string | null;
+  edited_overlay_id: string | null;
+  commit: string;
+}
+
+/** Same-origin authenticated requests; runtime capabilities never reach the browser. */
+export async function qaRequest<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}/task-qa${path}`, {
+    method,
+    signal,
+    headers: { "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok)
+    throw new Error(requestErrorDetail(payload, response.status, "Task QA"));
+  return payload as T;
+}
+
+/** Subscribe from the retained cursor; EventSource replays after a lost connection. */
+export function qaStream(
+  sessionId: string,
+  cursor: number,
+  onEvent: (event: {
+    sequence: number;
+    kind: string;
+    turn_id: string | null;
+    payload: Record<string, unknown>;
+  }) => void,
+  onConnection: (connected: boolean) => void,
+): () => void {
+  const stream = new EventSource(
+    `${API_BASE_URL}/task-qa/sessions/${sessionId}/stream?after=${cursor}`,
+  );
+  stream.onopen = () => onConnection(true);
+  stream.onerror = () => onConnection(false);
+  stream.addEventListener("unavailable", () => {
+    stream.close();
+    onConnection(false);
+    onEvent({
+      sequence: cursor + 1,
+      kind: "unavailable",
+      turn_id: null,
+      payload: {},
+    });
+  });
+  stream.onmessage = (event) => onEvent(JSON.parse(event.data));
+  return () => stream.close();
+}

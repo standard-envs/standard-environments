@@ -1849,6 +1849,13 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
+Its layered checkpoint includes both and is rooted by the digest-constrained
+`task_qa_sessions.checkpoint_digest`; only native files are restored into a new
+runtime. Transcript, evidence and proposal metadata remain in Postgres. Approved
+prompt comparisons use the existing run-group submission and lane storage paths.
+See [Task QA](task-qa.md) for the separate conversation runtime.
+
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
 by `trial_analyses.bundle_digest` and `report_digest`. Digest constraints make these
