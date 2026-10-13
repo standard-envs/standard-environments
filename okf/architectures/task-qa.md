@@ -66,6 +66,8 @@ Task QA appears in My Tasks and private benchmark pages for admins. Settings →
 Plugins selects the Codex model, effort and credential; Off disables new turns
 and stops active runtimes. Public entry points and additional harnesses are deferred.
 The conversation itself is not an evaluation task or a run-analysis report.
+Repository-backed benchmarks use prompt workspaces; ordinary private collections
+use their tasks' drafts and do not require a GitHub connection.
 
 ## Conversation and evidence
 

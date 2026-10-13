@@ -428,3 +428,40 @@ async def test_task_qa_settings_refuse_everyone(client, qa):
         },
     )
     assert response.status_code == 422, response.text
+
+
+async def test_manual_private_benchmark_uses_task_drafts_without_github(
+    client, session, qa
+):
+    """Private collections support the same approved prompt flow as My Tasks."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import CustomBenchmarkTask, Task
+
+    row, context = qa
+    benchmark = await _create(client, user=ADMIN)
+    benchmark_id = UUID(benchmark["benchmark_id"])
+    task = await session.get_one(Task, UUID(context["task_ids"][0]))
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    stored = await session.get_one(TaskQaSession, UUID(row["session_id"]))
+    stored.benchmark_id = benchmark_id
+    await session.commit()
+    prompts = await client.get(
+        f"/task-qa/sessions/{row['session_id']}/prompts", headers=as_user(ADMIN)
+    )
+    assert prompts.status_code == 200, prompts.text
+    assert prompts.json()[0]["path"] == context["editable_paths"][0]
+    route = await candidate(client, session, qa)
+    approved = await client.post(route + "/approve", headers=as_user(ADMIN))
+    assert approved.status_code == 200, approved.text
+    prepared = await client.post(route + "/experiment", headers=as_user(ADMIN))
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["task_drafts"][str(task.task_id)]["expected_revision_id"]
+    assert "Return JSON" in prepared.json()["prompt_diffs"][0]["diff"]

@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import DraftRevision, Task
+from ge_api.db.tables import DraftRevision, RepoBenchmark, Task
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
@@ -34,6 +34,14 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 
+async def repository_benchmark(db: AsyncSession, row: TaskQaSession) -> UUID | None:
+    """Only repository imports have GitHub prompt workspaces; collections use drafts."""
+    if row.benchmark_id is None:
+        return None
+    repository = await db.get(RepoBenchmark, row.benchmark_id)
+    return row.benchmark_id if repository is not None else None
+
+
 async def editable_prompts(
     db: AsyncSession,
     storage: ObjectStorage,
@@ -43,12 +51,13 @@ async def editable_prompts(
     context: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Expose executable instruction and skill prose, excluding templates and code."""
+    benchmark_id = await repository_benchmark(db, row)
     items: list[dict[str, Any]] = []
-    if row.benchmark_id:
+    if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
         listing = await workspace.list_prompts(
-            db, storage, principal, row.benchmark_id, github
+            db, storage, principal, benchmark_id, github
         )
         for skill in listing.skills:
             for file in skill.files:
@@ -83,11 +92,12 @@ async def prompt_bytes(
     item: dict[str, Any],
 ) -> bytes:
     """Read the workspace bytes whose digest an approval must still match."""
-    if row.benchmark_id:
+    benchmark_id = await repository_benchmark(db, row)
+    if benchmark_id:
         if github is None:
             raise HTTPException(503, "GitHub repositories are not configured")
         chunks = await workspace.read_prompt_file(
-            db, storage, principal, github, row.benchmark_id, item["path"]
+            db, storage, principal, github, benchmark_id, item["path"]
         )
         data = b""
         async for chunk in chunks:
@@ -114,6 +124,7 @@ async def prompt_tool(
     args: dict[str, Any],
 ) -> Any:
     """Reading is scoped; a candidate remains separate until a user approves it."""
+    benchmark_id = await repository_benchmark(db, row)
     await authorize_context(db, principal, row.benchmark_id, turn.context)
     available = await editable_prompts(
         db, storage, principal, github, row, turn.context
@@ -136,8 +147,8 @@ async def prompt_tool(
                 **item,
                 "digest": digest(data),
                 "state": "current prompt draft",
-                "url": f"/benchmarks/custom/{row.benchmark_id}?view=prompts"
-                if row.benchmark_id
+                "url": f"/benchmarks/custom/{benchmark_id}?view=prompts"
+                if benchmark_id
                 else f"/tasks/{item['task_id']}",
             },
         )
@@ -232,12 +243,13 @@ async def approve_proposal(
     proposal: TaskQaProposal,
 ) -> None:
     """Compare every base before applying all changes in the same transaction."""
+    benchmark_id = await repository_benchmark(db, row)
     if proposal.status == "approved":
         return
     if proposal.status != "proposed":
         raise HTTPException(409, "This proposal is no longer awaiting approval")
-    if row.benchmark_id is not None:
-        base = await workspace.load_base(db, principal, row.benchmark_id, writable=True)
+    if benchmark_id is not None:
+        base = await workspace.load_base(db, principal, benchmark_id, writable=True)
         await workspace._synced(db, storage, principal, base, create=True)
     available = {
         item["path"]: item
@@ -259,7 +271,7 @@ async def approve_proposal(
     receipts = []
     for change in proposal.changes:
         item = change["target"]
-        if row.benchmark_id:
+        if benchmark_id:
             if github is None:
                 raise HTTPException(503, "GitHub repositories are not configured")
             saved = await workspace.save_prompt_file(
@@ -267,7 +279,7 @@ async def approve_proposal(
                 storage,
                 principal,
                 github,
-                row.benchmark_id,
+                benchmark_id,
                 change["path"],
                 change["content"].encode(),
             )
@@ -366,6 +378,7 @@ async def prepare_experiment(
     key_prefix: str,
 ) -> dict[str, Any]:
     """Freeze executable prompt arms for the existing reviewed comparison launcher."""
+    benchmark_id = await repository_benchmark(db, row)
     if proposal.status != "approved":
         raise HTTPException(
             409, "Approve a benchmark prompt proposal before configuring its comparison"
@@ -378,7 +391,7 @@ async def prepare_experiment(
         )
         if digest(current) != change["digest"]:
             raise HTTPException(409, "Approved prompt changed; prepare a new proposal")
-    if row.benchmark_id is None:
+    if benchmark_id is None:
         drafts = {}
         for task_id in row.context.get("task_ids", []):
             draft = await create_or_resume_draft(db, storage, principal, UUID(task_id))
@@ -408,9 +421,7 @@ async def prepare_experiment(
         return proposal.experiment
     if github is None:
         raise HTTPException(503, "GitHub repositories are not configured")
-    listing = await workspace.list_prompts(
-        db, storage, principal, row.benchmark_id, github
-    )
+    listing = await workspace.list_prompts(db, storage, principal, benchmark_id, github)
     if (
         any(
             file.edited and not file.path.endswith((".md", ".txt"))
@@ -436,10 +447,10 @@ async def prepare_experiment(
                 "expected_revision_id": str(task.revision_id),
             }
     overlays = await workspace.build_overlays(
-        db, storage, principal, github, row.benchmark_id, key_prefix=key_prefix
+        db, storage, principal, github, benchmark_id, key_prefix=key_prefix
     )
     diffs = await comparison_diffs(db, storage, drafts)
-    base = await workspace.load_base(db, principal, row.benchmark_id)
+    base = await workspace.load_base(db, principal, benchmark_id)
     repo = await workspace.open_repo(db, base, github)
     entries = {entry.path: entry for entry in repo.tree}
     for skill in listing.skills:

@@ -142,3 +142,9 @@
   kind: reread
   status: pass
   method: "Read the private benchmark page and new Task QA section against the panel mount and run launcher; unrelated membership and publication sections were not re-verified."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa"
+  at: "2026-10-13T15:45:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ordinary private collection routing against repository_benchmark and the red-then-green manual benchmark API test; the architecture note reflects the draft fallback."

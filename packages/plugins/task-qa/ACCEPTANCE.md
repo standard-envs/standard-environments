@@ -29,7 +29,8 @@ isolated local database and CAS. Codex `gpt-6-luna`, medium effort, inspected th
 configuration, real step instructions and orchestrator skill. It left scores and
 cost unknown because no run evidence was selected. A subsequent generation resumed
 the native conversation and prepared a tests-reviewer prompt diff. Browser approval
-saved that exact diff. Refresh restored the conversation, proposal and exports.
+saved that exact diff. Refresh restored the conversation, proposal and exports. Stop interrupted a
+subsequent live turn and returned the panel to ready.
 The idle test used 15 seconds; the production default remains ten minutes.
 
 A separate one-step acceptance fixture asked for `ORIGINAL` in `answer.txt`.
