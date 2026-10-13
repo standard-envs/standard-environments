@@ -31,6 +31,8 @@ class DraftDeletionPreviewRead(BaseModel):
     revisions: int
     #: The private task versions published from the draft, deleted with it.
     published_versions: list[str]
+    #: Their task ids, so a page can drop them from a run selection.
+    published_task_ids: list[UUID]
 
 
 class DraftDeletionConfirm(BaseModel):

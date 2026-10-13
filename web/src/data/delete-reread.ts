@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-/** Every read a task or benchmark delete can change, as query-key prefixes. */
+/** Every read a task, benchmark or draft delete can change, as query-key prefixes. */
 const DELETE_AFFECTED = [
   "custom-benchmarks",
   "tasks",
@@ -11,6 +11,7 @@ const DELETE_AFFECTED = [
   "run-group-lineage",
   "run-group-retry-state",
   "repo-sources",
+  "drafts",
 ] as const;
 
 /** Rereads every list a delete changes, so no delete path leaves another one stale. */

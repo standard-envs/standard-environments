@@ -7002,6 +7002,14 @@
             "title": "Preview Token",
             "type": "string"
           },
+          "published_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Published Task Ids",
+            "type": "array"
+          },
           "published_versions": {
             "items": {
               "type": "string"
@@ -7026,7 +7034,8 @@
           "still_running",
           "held_back",
           "revisions",
-          "published_versions"
+          "published_versions",
+          "published_task_ids"
         ],
         "title": "DraftDeletionPreviewRead",
         "type": "object"

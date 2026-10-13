@@ -73,6 +73,9 @@ export const draftMutationKeys = {
   saveVersion: (draftId: string) => ["draft-save-version", draftId] as const,
 };
 
+/** Every read of one draft is keyed under this root, so one prefix reaches them all. */
+const draftRoot = (draftId: string) => ["draft", draftId] as const;
+
 export const queryKeys = {
   taskList: (
     devUserId: string,
@@ -103,8 +106,9 @@ export const queryKeys = {
     ["task-preview-workspace", taskId ?? "", devUserId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
+  draft: draftRoot,
   draftAuthoring: (draftId: string, devUserId: string) =>
-    ["draft", draftId, devUserId, "authoring"] as const,
+    [...draftRoot(draftId), devUserId, "authoring"] as const,
   draftList: (devUserId: string) => ["drafts", devUserId] as const,
   appSelectionCatalog: (devUserId: string) =>
     ["app-selection-catalog", devUserId] as const,
@@ -136,7 +140,7 @@ export const queryKeys = {
   activeRun: (taskId: string, devUserId: string) =>
     ["active-run", taskId, devUserId] as const,
   forkComparisonDraft: (draftId: string, devUserId: string) =>
-    ["draft", draftId, devUserId, "comparison-draft"] as const,
+    [...draftRoot(draftId), devUserId, "comparison-draft"] as const,
   forkComparisonParent: (
     parentTaskId: string,
     parentDigest: string,

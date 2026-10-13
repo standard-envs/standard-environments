@@ -15,6 +15,8 @@ import type { CorpusTask } from "@/data/dataset-client";
 import { rereadAfterDelete } from "@/data/delete-reread";
 import { readsTask } from "@/data/hooks";
 
+import { errorText } from "./delete-notes";
+
 /** A row's delete confirm: what the version takes with it, then Delete task or Keep. */
 export function TaskDeleteConfirm({
   preview,
@@ -66,11 +68,6 @@ export function TaskDeleteConfirm({
       </Button>
     </span>
   );
-}
-
-/** The message a failed call carries, or *fallback*. */
-function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 /** One row's open delete: the version, its preview once counted, a failure, and whether a call is out. */
