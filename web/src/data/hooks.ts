@@ -173,6 +173,24 @@ export const queryKeys = {
     ["task", taskId, devUserId, "runs"] as const,
 };
 
+/** Roots whose second part is a task id, named by the registry above so a rename follows. */
+const TASK_ROOTS = new Set<unknown>([
+  queryKeys.task("")[0],
+  queryKeys.previewWorkspace("", "")[0],
+  queryKeys.launchTask("", "")[0],
+  queryKeys.activeRun("", "")[0],
+]);
+/** skill2env reads keyed `["skill2env", kind, userId, taskId]` (skill2env-task-history). */
+const SKILL2ENV_TASK_KINDS = new Set<unknown>(["history", "sharing-trials"]);
+
+/** Whether *queryKey* reads the task version *taskId*, so deleting it can forget the read. */
+export function readsTask(queryKey: readonly unknown[], taskId: string): boolean {
+  if (TASK_ROOTS.has(queryKey[0])) return queryKey[1] === taskId;
+  return (
+    queryKey[0] === "skill2env" && SKILL2ENV_TASK_KINDS.has(queryKey[1]) && queryKey[3] === taskId
+  );
+}
+
 const ACTIVE_GATE_POLL_INTERVAL_MS = 2_000;
 const STARTED_GATE_POLLING_GRACE_MS = 8_000;
 
