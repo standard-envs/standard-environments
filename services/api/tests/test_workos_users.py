@@ -1,13 +1,15 @@
 """WorkOS recovery validates provider and subject and tolerates unavailable profiles."""
 
+import asyncio
+
 import httpx
 import pytest
 
 from ge_api.services.workos_users import WorkOSUsers
 
 
-async def test_profile_lookup_is_cached_and_scoped_to_the_configured_provider():
-    """Read the matching subject's names and email with bounded repeated calls."""
+async def test_profile_lookup_is_scoped_to_the_configured_provider():
+    """Read only the matching trusted subject's names and email."""
     calls = []
 
     def reply(request):
@@ -31,7 +33,6 @@ async def test_profile_lookup_is_cached_and_scoped_to_the_configured_provider():
     first = await client.get("oidc:configured", "user_alice")
     assert first.email == "alice@example.com"
     assert first.first_name == "Alice"
-    assert await client.get("oidc:configured", "user_alice") == first
     assert len(calls) == 1
     assert calls[0].headers["Authorization"] == "Bearer secret"
 
@@ -46,9 +47,7 @@ async def test_profile_lookup_is_cached_and_scoped_to_the_configured_provider():
         (200, {"id": "user_alice", "email": None}),
     ],
 )
-async def test_failed_or_mismatched_lookup_is_cached_without_identity_data(
-    status, body
-):
+async def test_failed_or_mismatched_lookup_returns_no_identity_data(status, body):
     """An outage or unexpected response cannot populate another account's profile."""
     calls = []
 
@@ -58,7 +57,6 @@ async def test_failed_or_mismatched_lookup_is_cached_without_identity_data(
         return httpx.Response(status, json=body)
 
     client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
-    assert await client.get("provider", "user_alice") is None
     assert await client.get("provider", "user_alice") is None
     assert len(calls) == 1
 
@@ -80,3 +78,38 @@ async def test_invalid_optional_name_does_not_discard_the_email():
     profile = await client.get("provider", "user_alice")
     assert profile.email == "alice@example.com"
     assert profile.first_name is None
+
+
+async def test_distinct_subjects_do_not_wait_for_each_others_lookup():
+    """A stalled upstream request cannot serialize unrelated sign-ins."""
+    both_started = asyncio.Event()
+    calls = []
+
+    async def reply(request):
+        """Wait until both independent lookups have reached the upstream."""
+        calls.append(request)
+        if len(calls) == 2:
+            both_started.set()
+        await asyncio.wait_for(both_started.wait(), timeout=0.2)
+        subject = request.url.path.rsplit("/", 1)[-1]
+        return httpx.Response(200, json={"id": subject, "email": "a@example.com"})
+
+    client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
+    results = await asyncio.gather(
+        client.get("provider", "user_alice"), client.get("provider", "user_bob")
+    )
+    assert all(result is not None for result in results)
+
+
+async def test_timeout_returns_without_identity_data(monkeypatch):
+    """The upstream total deadline bounds a stalled transport."""
+    deadline = asyncio.timeout
+    monkeypatch.setattr(asyncio, "timeout", lambda seconds: deadline(0.01))
+
+    async def reply(request):
+        """Wait beyond the lookup deadline."""
+        await asyncio.sleep(1)
+        raise AssertionError("lookup deadline did not cancel the transport")
+
+    client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
+    assert await client.get("provider", "user_alice") is None

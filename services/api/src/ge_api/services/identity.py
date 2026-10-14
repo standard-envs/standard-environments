@@ -36,11 +36,19 @@ class DatabasePrincipalRepository:
         self, provider: str, subject: str, *, email: str | None = None
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
-        profile = (
-            await self._workos_users.get(provider, subject)
-            if self._workos_users
-            else None
-        )
+        profile = None
+        if self._workos_users:
+            async with self._sessions() as session:
+                stored = await session.scalar(
+                    sa.select(User)
+                    .join(Identity, Identity.user_id == User.user_id)
+                    .where(Identity.provider == provider, Identity.subject == subject)
+                )
+                needs_profile = stored is None or not (
+                    (email or stored.email) and stored.first_name and stored.last_name
+                )
+            if needs_profile:
+                profile = await self._workos_users.get(provider, subject)
         email = email or (profile.email if profile else None)
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:

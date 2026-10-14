@@ -331,8 +331,9 @@ async def test_required_profile_fields_cannot_be_omitted(client, users):
     "path",
     ["/settings/profile", "/identity/current", "/admin/people", "/identity/names"],
 )
+@pytest.mark.parametrize("complete", [False, True])
 async def test_oidc_accounts_must_complete_profiles_except_onboarding_routes(
-    api_app, client, users, path
+    api_app, client, users, path, complete
 ):
     """API access cannot bypass the browser's completion screen, even for an admin."""
     from ge_core.config import IdentityBackend
@@ -341,7 +342,7 @@ async def test_oidc_accounts_must_complete_profiles_except_onboarding_routes(
     services = api_app.state.services
     identity = AsyncMock()
     identity.authenticate.return_value = Principal(
-        user_id="dev-admin", role=Role.ADMIN, profile_complete=False
+        user_id="dev-admin", role=Role.ADMIN, profile_complete=complete
     )
     settings = services.settings.model_copy(
         update={
@@ -353,7 +354,7 @@ async def test_oidc_accounts_must_complete_profiles_except_onboarding_routes(
     api_app.state.services = replace(services, identity=identity, settings=settings)
     response = await client.get(path, headers={"Authorization": "Bearer session"})
     assert response.status_code == (
-        200 if path in {"/settings/profile", "/identity/current"} else 403
+        200 if complete or path in {"/settings/profile", "/identity/current"} else 403
     )
 
 

@@ -1,12 +1,10 @@
-"""Bounded WorkOS profile lookups for verified identities, cached for five minutes."""
+"""Bounded WorkOS profile lookups for verified identities with missing fields."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import re
-import time
-from collections import OrderedDict
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -45,12 +43,10 @@ class WorkOSUsers:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        """Keep the provider and a bounded cache, including failed lookups."""
+        """Keep the trusted provider and server-side transport."""
         self.provider = provider
         self._api_key = api_key
         self._transport = transport
-        self._cache: OrderedDict[str, tuple[float, WorkOSUser | None]] = OrderedDict()
-        self._lock = asyncio.Lock()
 
     async def get(self, provider: str, subject: str) -> WorkOSUser | None:
         """Read a verified subject; lookup failures never prevent account access."""
@@ -58,25 +54,7 @@ class WorkOSUsers:
             r"user_[A-Za-z0-9]{1,250}", subject
         ):
             return None
-        cached = self._cache.get(subject)
-        if cached and cached[0] > time.monotonic():
-            return cached[1]
-        try:
-            async with asyncio.timeout(5), self._lock:
-                cached = self._cache.get(subject)
-                if cached and cached[0] > time.monotonic():
-                    return cached[1]
-                profile = await self._fetch(subject)
-                self._cache[subject] = (time.monotonic() + 300, profile)
-                self._cache.move_to_end(subject)
-                if len(self._cache) > 1024:
-                    self._cache.popitem(last=False)
-                return profile
-        except TimeoutError:
-            logger.warning(
-                "WorkOS profile lookup timed out; keeping stored identity fields"
-            )
-            return None
+        return await self._fetch(subject)
 
     async def _fetch(self, subject: str) -> WorkOSUser | None:
         """Validate the returned subject within a five-second total deadline."""

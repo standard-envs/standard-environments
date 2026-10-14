@@ -289,3 +289,7 @@ async def test_workos_recovers_missing_claim_and_names_without_replacing_edits(
             "Alicia Jones",
         )
         assert row.email == "new@example.com"
+
+    lookup.get.assert_awaited_once()
+    await repository.resolve("workos-test", "user_alice")
+    lookup.get.assert_awaited_once()

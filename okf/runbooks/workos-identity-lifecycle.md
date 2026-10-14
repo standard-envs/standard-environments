@@ -114,8 +114,8 @@ row, so a mapped fixture label such as "Dev Admin" is not shown as a person's na
 The email is a display fact taken from a signed token or the verified subject's WorkOS
 user lookup, never a key: nothing matches accounts by it. The downgrade clears only the emails two accounts
 share before it restores the constraint. Profile events are still not consumed; a changed
-WorkOS email reaches `users.email` through signed requests, with a cached user lookup
-as fallback when the token has no email claim
+WorkOS email reaches `users.email` through signed email claims, with a user lookup
+as fallback while the account has missing identity fields
 ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 Migration 212 only advances the schema head after migration 456 and adds a partial

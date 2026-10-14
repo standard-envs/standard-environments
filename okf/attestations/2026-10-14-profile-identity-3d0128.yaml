@@ -89,3 +89,17 @@
   status: unknown
   method: "Dependency-only: Searched for profile, Profile, identity and sign-in; read matching decision D02. Did not re-read the full review ledger."
   details: "Upstream security specification adds profile completion; pending identity provider decisions are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read profile recovery passages against DatabasePrincipalRepository.resolve and WorkOSUsers after review fixes; other runbook sections were not re-read."
+  details: "Recovery reads saved fields first, skips populated accounts, and uses independent bounded lookups without a process-local profile cache."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read profile recovery passages against DatabasePrincipalRepository.resolve and WorkOSUsers after review fixes; other runbook sections were not re-read."
+  details: "Recovery reads saved fields first, skips populated accounts, and uses independent bounded lookups without a process-local profile cache."
