@@ -178,6 +178,13 @@ describe("segmentTimeline", () => {
     ]);
   });
 
+  it("still splits a run that never ends a line, a budget past where it would", () => {
+    const steps = Array.from({ length: 1_000 }, (_, i) => step({ id: `o${i}`, kind: "output", detail: "#" }));
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    expect(Math.max(...segments.map((s) => s.rowCount))).toBeLessThanOrEqual(8);
+  });
+
   it("splits a long setup prelude across segments too", () => {
     const steps = [
       ...Array.from({ length: 10 }, (_, i) => step({ id: `u${i}`, kind: "setup" })),

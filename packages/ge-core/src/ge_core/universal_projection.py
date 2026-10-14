@@ -435,6 +435,7 @@ class UniversalProjector:
         self.pending_delta = False  # text is still arriving piecewise
         self.last_agent_message = ""
         self.prose: list[str] = []
+        self.loose_prose = 0  # prose lines since `prose` was last joined
         self.saw_content = False
 
     @property
@@ -525,6 +526,7 @@ class UniversalProjector:
             self._flush_prose(steps)
             return
         self.prose.append(text)
+        self.loose_prose = join_loose_parts(self.prose, self.loose_prose + 1, "\n")
 
     def _flush_prose(self, steps: list[dict[str, Any]]) -> None:
         if not self.prose:
@@ -532,6 +534,7 @@ class UniversalProjector:
         self._flush(steps)
         self._emit(steps, source="agent", message="\n".join(self.prose))
         self.prose = []
+        self.loose_prose = 0
 
     # -- events -----------------------------------------------------------------
 

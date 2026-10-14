@@ -697,6 +697,28 @@ describe("trial traces", () => {
     expect(fetchMock.mock.calls[0]?.[1]).toEqual({ method: "GET" });
   });
 
+  it("aborts the whole-trace download when the reader cancels", async () => {
+    const controller = new AbortController();
+    const downloads: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+      if (url.endsWith("/download")) {
+        downloads.push(init?.signal);
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+        });
+      }
+      return Promise.resolve(Response.json({
+        name: "agent/goose.txt", kind: "agent-transcript", media_type: "text/plain",
+        size_bytes: 9_000_000, modified_at: null, truncated: true, text: "tail",
+      }));
+    }));
+    const read = fetchTrialTrace(TRIAL, "agent/goose.txt", controller.signal).catch((error) => error);
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    controller.abort();
+    expect(downloads[0]?.aborted).toBe(true);
+    expect(await read).toBeInstanceOf(Error);
+  });
+
   it("reads a trace past one JSON read whole through the streaming download", async () => {
     // The JSON read returns its last MAX_ARTIFACT_BYTES with truncated set (trial_artifacts.read_artifact).
     const whole = "x".repeat(10) + "the start of the transcript" + "y".repeat(10);

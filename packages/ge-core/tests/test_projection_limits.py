@@ -339,6 +339,18 @@ def test_universal_whole_blocks_append_without_rejoining_the_turn() -> None:
     assert peak < 100_000
 
 
+def test_universal_prose_lines_are_joined_as_they_arrive(monkeypatch) -> None:
+    """A long prose run joins in batches with its line breaks kept, one whole step."""
+    monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)
+    projector = shaped(HARNESS_SHAPES["kimi-code"])()
+    lines = [f"progress line {i}" for i in range(10)]
+    for line in lines:
+        projector.feed_line(line)
+    assert len(projector.prose) == 4
+    [step] = projector.feed([], finalize=True).steps
+    assert step["message"] == "\n".join(lines)
+
+
 def test_grok_build_text_deltas_are_joined_as_they_arrive(monkeypatch) -> None:
     """Grok's `text` events are deltas: joined in batches, one whole step."""
     monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)

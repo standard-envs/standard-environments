@@ -132,7 +132,11 @@ export function segmentTimeline(
         const runDurationMs = group.steps.reduce((sum, step) => sum + step.durationMs, 0);
         for (let start = 0; start < group.steps.length; ) {
           let end = Math.min(start + Math.max(size - count, 1), group.steps.length);
-          while (end < group.steps.length && !endsLine(group.steps[end - 1]!)) end += 1;
+          // A line end within one more budget; a run that never ends a line splits anyway.
+          const furthest = Math.min(end + size, group.steps.length);
+          let lineEnd = end;
+          while (lineEnd < furthest && !endsLine(group.steps[lineEnd - 1]!)) lineEnd += 1;
+          if (endsLine(group.steps[lineEnd - 1]!) || lineEnd === group.steps.length) end = lineEnd;
           const steps = group.steps.slice(start, end);
           groups.push({
             kind: "output",
