@@ -525,7 +525,8 @@ A trial of a task that declares steps, even one, keeps its trajectories at
 tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
 records no steps, so the dashboard takes each saved row's steps from the live projection's
 row for the same trial (`withIndexedSteps`) before it loads traces; that live read is
-best-effort, and the trace cache key records whether it supplied the steps. A failed slot's
+best-effort, and the trace cache key adds that live read's time when it supplied the steps,
+so a refresh with newer step records reloads the traces. A failed slot's
 `auth_route` is its launch target's credential route when one target is unambiguous. A harness that folds a whole
 run into one agent step (goose) is re-folded from its raw transcript only for a root
 trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.

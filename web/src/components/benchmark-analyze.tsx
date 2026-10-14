@@ -72,8 +72,10 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
   const indexed = !saved ? await live()
     : needsSteps ? await live().catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
   const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
-  // The trace cache keys on the revision, so a report whose steps were filled in later reloads its traces.
-  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? `${ready!.analysisId}${indexed ? ":steps" : ""}` : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
+  // The trace cache keys on the revision: the live read's time joins a saved report's id whenever
+  // the live projection supplied its steps, so newer step records reload the traces.
+  const liveAt = client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt;
+  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? (indexed ? `${ready!.analysisId}:${liveAt}` : ready!.analysisId) : liveAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */

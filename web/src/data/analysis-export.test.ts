@@ -12,8 +12,8 @@ const FAILED_JOB = "55555555-5555-4555-8555-555555555555";
 /** The task read's `digest` (TaskRead: Harbor's content digest, what trials join on). */
 const FAILED_TASK_DIGEST = `sha256:${"b".repeat(64)}`;
 
-// Shapes follow the recorded run-group, lineage, job and trial responses of run 5418ee09 (2026-10-13, scratch
-// groups-ge.json, lineage-5418.json, trial-or.json); only the answer-key text and ids are replaced.
+// Shapes follow recorded run-group, lineage, job and trial API responses; only the answer-key
+// text and ids are replaced.
 vi.mock("./run-groups-client", () => ({
   fetchRunGroup: vi.fn(async () => ({ environment: "gcpbatch", targets: [{ harness: "codex", harnessVersion: "0.162.1", modelName: "openrouter/anthropic/claude-haiku-5.5",
     modelProvider: "openai", reasoningEffort: "provider_default", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null }, credentialSource: "platform" }] })),
