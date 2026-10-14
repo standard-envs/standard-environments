@@ -396,9 +396,9 @@ async def _read_metrics_locked(
         )
         if resolved is None:
             return {"state": "unavailable", "revision": revision}
-        await session.close()
         limit_refused = False
         try:
+            await session.close()
             document = await extract_async(resolved, step_names)
             if document is not None:
                 check_projection_limits(document)

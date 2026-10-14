@@ -429,6 +429,7 @@ async def _purge_one_job(
     live_relay_store: LiveRelayStore,
     data_root: Path,
 ) -> PurgeJobOutcome:
+    """Purge job artifacts and derived metrics under the ingestion lock."""
     # The lock `ingest_job_result` takes, held to this job's commit: a grade cannot
     # land between the eligibility read below and the deletes.
     job = await session.scalar(

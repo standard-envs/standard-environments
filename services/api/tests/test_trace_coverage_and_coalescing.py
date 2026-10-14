@@ -154,3 +154,53 @@ async def test_concurrent_completed_reads_reuse_committed_cache(
     sessions[0].commit.assert_awaited_once()
     assert not trace_metrics._TRACE_READ_LOCKS[trial_id.int % 64].locked()
     assert authorized.await_count == (3 if cancel_waiter else 4)
+
+
+@pytest.mark.parametrize("cancel_read", [False, True])
+async def test_artifact_closes_when_second_session_close_is_interrupted(
+    monkeypatch, cancel_read
+):
+    """Artifacts and admission locks are released if the post-resolution close fails."""
+    monkeypatch.setattr(
+        trace_metrics, "_TRACE_READ_LOCKS", tuple(asyncio.Lock() for _ in range(64))
+    )
+    monkeypatch.setattr(trace_metrics, "METRIC_SLOTS", asyncio.Semaphore(1))
+    trial_id = uuid4()
+    trial = SimpleNamespace(harbor_payload={}, finished_at=datetime.now(UTC))
+    monkeypatch.setattr(
+        trace_metrics,
+        "authorized_trial",
+        AsyncMock(return_value=(trial, SimpleNamespace())),
+    )
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "revision")
+    resolved = AsyncMock()
+    monkeypatch.setattr(
+        trace_metrics, "resolve_trial_artifacts", AsyncMock(return_value=resolved)
+    )
+    extractor = AsyncMock()
+    monkeypatch.setattr(trace_metrics, "extract_async", extractor)
+    session = AsyncMock()
+    session.scalar.return_value = None
+    closing = asyncio.Event()
+
+    async def close():
+        """Interrupt only the close after artifact ownership has transferred."""
+        if session.close.await_count == 2:
+            closing.set()
+            if cancel_read:
+                await asyncio.Event().wait()
+            raise RuntimeError("session close failed")
+
+    session.close.side_effect = close
+    task = asyncio.create_task(
+        trace_metrics.read_metrics(session, None, trial_id, None, None, None)
+    )
+    await asyncio.wait_for(closing.wait(), timeout=1)
+    if cancel_read:
+        task.cancel()
+    with pytest.raises(asyncio.CancelledError if cancel_read else RuntimeError):
+        await task
+    resolved.aclose.assert_awaited_once()
+    extractor.assert_not_awaited()
+    assert not trace_metrics._TRACE_READ_LOCKS[trial_id.int % 64].locked()
+    assert not trace_metrics.METRIC_SLOTS.locked()
