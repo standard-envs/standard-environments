@@ -2571,6 +2571,9 @@ class _JsonTokens:
 
 
 _PUNCTUATION = frozenset("{}[],:")
+#: Under the nesting `json.loads` read (about 10,000), which these downloads used before
+#: streaming; a 200 KB file nested 100,000 deep measured 30 MB of parser frames.
+MAX_JSON_DEPTH = 9_000
 
 
 def _json_events(tokens: Iterable[str]) -> Iterator[tuple[str, str, Any]]:
@@ -2581,6 +2584,8 @@ def _json_events(tokens: Iterable[str]) -> Iterator[tuple[str, str, Any]]:
     for token in tokens:
         value: Any = None
         if token in ("{", "[") and expect in ("value", "value-or-close"):
+            if len(objects) >= MAX_JSON_DEPTH:
+                raise ValueError("JSON nested deeper than json.loads reads")
             objects.append(token == "{")
             role = "open"
             expect = "key-or-close" if token == "{" else "value-or-close"

@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Reread the No agent message is cut paragraph against transcript-viewer/module.tsx (LazySegment, Turn parts) and trajectory-turns.ts (segmentTimeline) after building Q25 option B; measurements from the worktree dev server in Chrome"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T19:56:35Z"
+  kind: reread
+  status: pass
+  method: "Reread the trajectory download paragraph against trial_artifacts.py _json_events (MAX_JSON_DEPTH) after the PR 939 round-9 nesting fix"

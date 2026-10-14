@@ -882,6 +882,24 @@ def test_truncated_direct_download_ends_with_an_error_and_releases_the_file(
     assert closed
 
 
+def test_streamed_json_reads_nesting_as_deep_as_json_loads_and_no_deeper():
+    """The stream reads nesting up to the depth limit, under what `json.loads` read."""
+    from ge_api.services import trial_artifacts
+
+    def scrubbed(depth: int) -> str:
+        """The streamed scrub of an array nested *depth* deep."""
+        text = "[" * depth + "]" * depth
+        tokens = trial_artifacts._JsonTokens([text])
+        return "".join(trial_artifacts._scrubbed_json_tokens(tokens))
+
+    depth = trial_artifacts.MAX_JSON_DEPTH
+    assert scrubbed(depth) == "[" * depth + "]" * depth
+    with pytest.raises(ValueError):
+        scrubbed(depth + 1)
+    with pytest.raises(RecursionError):
+        json.loads("[" * 100_000 + "]" * 100_000)
+
+
 def test_a_long_literal_across_chunks_is_not_recopied_per_chunk():
     """Each chunk of a long number is copied once, as a long string's are."""
     from ge_api.services import trial_artifacts

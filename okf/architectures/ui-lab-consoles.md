@@ -146,8 +146,9 @@ retained combination caps containers and member separators at 100,000 across
 all sources and nesting at 64 levels. Two process-local admission slots bound
 concurrent retained parsing and combination. Encoded observations consume the
 same structural budget before nested parsing. A direct download ends mid-stream
-when its JSON is malformed or has data after the document, when it is not valid
-UTF-8, or when its local file changed while it was read; a text trace instead serves
+when its JSON is malformed or has data after the document, when it nests deeper
+than 9,000 levels (`MAX_JSON_DEPTH`, under the about 10,000 `json.loads` read before
+streaming), when it is not valid UTF-8, or when its local file changed while it was read; a text trace instead serves
 the bytes it held when opened, since an appended log's head is still true. The
 fold's shape check refuses the same files, and reads a repeated key's last value as
 `json.loads` does. Every download closes its file and the trial's bucket client
