@@ -113,6 +113,33 @@ it("shows the agent-reported provider and resolved revision without splitting th
   expect(new Set(executions.map((e) => configurationKey({ ...e, requested: undefined }))).size).toBe(3);
 });
 
+it("rejects with the abort reason when a multi-step trial's step reads are cancelled", async () => {
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  const { metricsReportSchema } = await import("./observability");
+  /** A recorded Harbor step result with no timings. */
+  const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
+  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+    outcome: "scored", reward: 0, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps: [step("security"), step("tests")],
+  }] });
+  const controller = new AbortController();
+  const fetcher = vi.mocked(fetchRecordedTrajectory);
+  const original = fetcher.getMockImplementation()!;
+  fetcher.mockClear();
+  fetcher.mockImplementation((_id, signal) => new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }));
+  try {
+    const loading = loadRunTraces(report, controller.signal).catch((error) => error);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    controller.abort();
+    // A cancelled read is not an unreadable step: the whole load rejects, publishing no partial trace.
+    expect(await loading).toBe(controller.signal.reason);
+  } finally {
+    fetcher.mockImplementation(original);
+  }
+});
+
 it("aborts active trace reads, skips cancelled queued reads and frees slots for the next run", async () => {
   const { fetchRecordedTrajectory } = await import("./trial-stream");
   const { metricsReportSchema } = await import("./observability");
