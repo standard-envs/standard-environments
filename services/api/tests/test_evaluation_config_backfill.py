@@ -341,9 +341,10 @@ async def test_backfill_refuses_gcp_run_before_role_isolation(session, users) ->
 
 
 @pytest.mark.parametrize("agent_binding", ["current", "source", "none"])
-async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
+async def test_backfill_admits_masked_antigravity_oauth_path_by_its_one_provider(
     session, users, agent_binding
 ) -> None:
+    """agy signs in only to Antigravity, so a run with no binding still resolves."""
     job_id = uuid4()
     source_job_id = uuid4() if agent_binding == "source" else None
     agent_credential = UserCredential(
@@ -452,16 +453,10 @@ async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
     report = await backfill_evaluation_configs(session)
 
     await session.refresh(trial)
-    if agent_binding != "none":
-        assert report.projected_trial_ids == [trial.trial_id]
-        assert trial.evaluation_config is not None
-        assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
-        assert trial.evaluation_config["judge"]["model"] == (
-            "claude-haiku-4-5-20251001"
-        )
-    else:
-        assert report.unresolved_trial_ids == [trial.trial_id]
-        assert trial.evaluation_config is None
+    assert report.projected_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
+    assert trial.evaluation_config["judge"]["model"] == ("claude-haiku-4-5-20251001")
 
 
 async def test_backfill_accepts_gcp_agent_phase_with_shared_agent_judge_credential(
