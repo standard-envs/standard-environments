@@ -1069,3 +1069,24 @@ def test_a_split_runs_agent_record_carries_its_step_failures() -> None:
     failure = classify_step_failures(grader_result, agent_record=agent_record)
 
     assert failure is not None and failure.message.startswith("step tests:")
+
+
+def test_a_cancelled_step_is_not_an_attempt_failure() -> None:
+    """A step Harbor cancelled keeps the run's cancellation, as at the trial level."""
+    cancelled = {"exception_type": "CancelledError", "exception_message": ""}
+    trial = {"step_results": [_step("security"), _step("tests", cancelled, None)]}
+
+    assert classify_step_failures(trial) is None
+
+
+def test_a_step_name_with_a_space_still_names_its_grader_image() -> None:
+    """A step name may hold spaces (`phase one`); its grader image is the verifier's."""
+    info = {**_VALIDATOR_IMAGE}
+    info["exception_message"] = info["exception_message"].replace(
+        "steps/validator/", "steps/phase one/"
+    )
+    trial = {"step_results": [_step("phase one", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None and failure.phase == "verifier"

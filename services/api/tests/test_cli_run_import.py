@@ -2587,3 +2587,12 @@ def test_grade_admission_refuses_a_multi_step_run_whose_step_crashed():
     failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
 
     assert failure is not None and failure.message.startswith("step tests:")
+
+
+def test_import_status_keeps_a_cancelled_step_cancelled():
+    """A run Harbor cancelled mid-step imports as cancelled, not failed."""
+    payload = _crashed_step_payload()
+    payload["exception_info"] = {"exception_type": "CancelledError"}
+    payload["step_results"][1]["exception_info"] = {"exception_type": "CancelledError"}
+
+    assert cli_run_import._status(payload) == RunStatus.CANCELLED

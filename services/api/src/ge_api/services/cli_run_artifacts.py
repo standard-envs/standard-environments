@@ -871,6 +871,10 @@ def _newest_non_errored_candidate(
         )
         if candidate.result.get("exception_info") and not scored_timeout:
             continue
+        if classify_step_failures(
+            candidate.result, agent_record=candidate.evidence.agent_record
+        ):
+            continue
         if scored_timeout:
             if not timeout_grade_evidence(
                 candidate.evidence.authority, candidate.evidence.reason

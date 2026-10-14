@@ -52,7 +52,7 @@ STEP_VERIFIER_EXCEPTIONS = {
     "VerifierTimeoutError": True,
 }
 #: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
-_TESTS_IMAGE = re.compile(r"(?:steps/[^/\s]+/)?tests:")
+_TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -370,6 +370,9 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
     info = step.get("exception_info")
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
     if not isinstance(info, Mapping) or kind == AGENT_TIMEOUT:
+        return None
+    # A cancelled step is the run's cancellation, read as the trial level reads it.
+    if isinstance(kind, str) and "cancel" in kind.lower():
         return None
     if isinstance(kind, str) and kind in STEP_VERIFIER_EXCEPTIONS:
         message = " ".join(str(info.get("exception_message") or "").split())
