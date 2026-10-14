@@ -83,6 +83,7 @@ from ge_api.services.evaluation_config import (
     evaluation_config,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
+    predates_gcp_role_isolation,
 )
 from ge_api.services.evaluation_config_lineage import (
     FrozenCompaction,
@@ -1372,6 +1373,9 @@ async def ingest_job_result(
     judge_credential_source = (
         credential_source_for(judge_kind) if judge_kind is not None else None
     )
+    judge_isolation_unproven = predates_gcp_role_isolation(
+        locked_job.environment, locked_job.submitted_at, locked_job.harbor_job_config
+    )
     judge_credential_exposed = judge_credential_exposed_to_agent(
         locked_job.environment,
         locked_job.submitted_at,
@@ -1440,6 +1444,7 @@ async def ingest_job_result(
                     _uses_gateway_route=uses_gateway_route,
                     _agent_route=agent_route,
                     _judge_credential_exposed=judge_credential_exposed,
+                    _judge_isolation_unproven=judge_isolation_unproven,
                     _judge_model_exposed=judge_model_exposed,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
@@ -1555,6 +1560,7 @@ async def ingest_trial_result(
     _uses_gateway_route: bool | object = _USES_GATEWAY_ROUTE_UNSET,
     _agent_route: tuple[str | None, bool] | object = _AGENT_ROUTE_UNSET,
     _judge_credential_exposed: bool | object = _JUDGE_CREDENTIAL_EXPOSURE_UNSET,
+    _judge_isolation_unproven: bool | None = None,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
 ) -> tuple[int, bool]:
     """Write TrialResult; return (reward count, cost recorded).
@@ -2049,6 +2055,17 @@ async def ingest_trial_result(
                 ).where(JobSubmission.job_id == job_id)
             )
         ).one_or_none()
+    judge_isolation_unproven = bool(_judge_isolation_unproven)
+    if _judge_isolation_unproven is None and job_id is not None:
+        judge_isolation_unproven = (
+            predates_gcp_role_isolation(
+                job_execution.environment,
+                job_execution.submitted_at,
+                job_execution.harbor_job_config,
+            )
+            if job_execution is not None
+            else True
+        )
     if not judge_credential_exposure_loaded and job_id is not None:
         judge_credential_exposed = (
             judge_credential_exposed_to_agent(
@@ -2186,6 +2203,7 @@ async def ingest_trial_result(
             agent_credential_provider=agent_credential_provider,
             uses_gateway_route=uses_gateway_route,
             judge_credential_exposed=judge_credential_exposed,
+            judge_isolation_unproven=judge_isolation_unproven,
             judge_model_exposed=judge_model_exposed,
             agent_uses_gateway_route=agent_routed,
         )
@@ -2391,6 +2409,7 @@ async def ingest_trial_result(
                 agent_credential_provider=agent_credential_provider,
                 uses_gateway_route=uses_gateway_route,
                 judge_credential_exposed=judge_credential_exposed,
+                judge_isolation_unproven=judge_isolation_unproven,
                 judge_model_exposed=judge_model_exposed,
                 agent_uses_gateway_route=agent_routed,
             )
