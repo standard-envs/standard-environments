@@ -211,6 +211,16 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
+it("sums programs named like object properties across trials", () => {
+  const run = teamRun();
+  // Built from entries: a literal `__proto__` key would set the prototype instead of a count.
+  const commands = () => Object.fromEntries([["toString", 2], ["__proto__", 1]]);
+  run.report.executions = run.report.executions.map((e) => (e.trial_id ? { ...e, commands: commands() } : e));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "toString 4" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "__proto__ 2" })).toBeInTheDocument();
+});
+
 it("gives configurations that differ only in judge distinct Compare labels", async () => {
   const original = vi.mocked(loadRunTraces).getMockImplementation()!;
   vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
