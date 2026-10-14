@@ -364,6 +364,9 @@ version, rather than an internal error. Refinement reports open with their own h
 The QA broker can list and read revisions; it cannot launch,
 activate or reject them. Target, context, candidate metadata, feedback and activation
 history documents are retained in JSONB; candidate file bodies stay in CAS; SQL queries use relational identities.
+Schema downgrade refuses while refinement rows, refinement executions or ordinary
+analyses with a retained private-overlay identity remain, even if their source
+benchmark and refinement chain have already been deleted.
 
 ## Deployment and validation
 

@@ -51,7 +51,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Refuse lossy downgrade while retained refinement executions exist."""
-    count = op.get_bind().execute(sa.text("SELECT (SELECT count(*) FROM analyses WHERE target_kind = 'refinement') + (SELECT count(*) FROM skill_refinements)")).scalar_one()
+    count = op.get_bind().execute(sa.text("SELECT (SELECT count(*) FROM analyses WHERE target_kind = 'refinement' OR skill_overlay_id IS NOT NULL) + (SELECT count(*) FROM skill_refinements)")).scalar_one()
     if count:
         raise RuntimeError("Retained refinement executions require the refinement schema")
     op.drop_table("skill_activations")

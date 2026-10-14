@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:58:41Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement downgrade guard, retained analysis overlay identity and pure core manifest/candidate policy dependency. Ran 109 serial migration/core/plugin contract tests including fresh temporary database refusal, identity preservation, downgrade/re-upgrade and schema parity. No deployed migration or other architecture claims were revalidated."
+  details: "Refuse downgrade for ordinary analyses retaining private-overlay identity; document shared pure path policy without restructuring the plugin loader."

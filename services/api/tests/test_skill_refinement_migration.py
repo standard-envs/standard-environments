@@ -1,0 +1,78 @@
+"""Downgrades cannot discard retained private-skill execution identities."""
+
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from sqlalchemy.orm import Session
+from test_migrations import _alembic_config
+
+from ge_api.db.tables import Analysis, SkillOverlay, User
+from ge_api.testing import temporary_migrated_database
+from ge_core.ports.identity import Role
+
+
+def test_refinement_downgrade_preserves_ordinary_override_analysis(database_url):
+    """An ordinary report outlives its source revision without losing executed bytes."""
+    with temporary_migrated_database(
+        database_url, purpose="refinement-identity"
+    ) as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with Session(engine) as session:
+                user = User(user_id=str(uuid4()), role=Role.ADMIN)
+                session.add(user)
+                session.flush()
+                overlay = SkillOverlay(
+                    owner_id=user.user_id,
+                    manifest_digest="sha256:" + "a" * 64,
+                    folders=["analysis"],
+                    file_count=1,
+                    unpacked_bytes=1,
+                )
+                session.add(overlay)
+                session.flush()
+                report = Analysis(
+                    target_kind="jobs",
+                    producer="run-analysis@0.1.0",
+                    status="ready",
+                    manifest_digest="sha256:" + "b" * 64,
+                    file_count=1,
+                    unpacked_bytes=1,
+                    skill_overlay_id=overlay.overlay_id,
+                )
+                session.add(report)
+                session.commit()
+                report_id, overlay_id = report.analysis_id, overlay.overlay_id
+            with engine.connect() as conn:
+                assert (
+                    conn.scalar(sa.text("SELECT count(*) FROM skill_refinements")) == 0
+                )
+            with pytest.raises(RuntimeError, match="require the refinement schema"):
+                command.downgrade(config, "5e7a1c2d9b40")
+            with engine.begin() as conn:
+                assert (
+                    conn.scalar(
+                        sa.text(
+                            "SELECT skill_overlay_id FROM analyses "
+                            "WHERE analysis_id=:id"
+                        ),
+                        {"id": report_id},
+                    )
+                    == overlay_id
+                )
+                assert (
+                    conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                    == "d912f46ac830"
+                )
+                conn.execute(
+                    sa.text("DELETE FROM analyses WHERE analysis_id=:id"),
+                    {"id": report_id},
+                )
+            command.downgrade(config, "5e7a1c2d9b40")
+            command.upgrade(config, "head")
+            command.check(config)
+        finally:
+            engine.dispose()

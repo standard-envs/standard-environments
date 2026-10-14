@@ -23,6 +23,9 @@ from ge_core.layer_manifest import (
     tree_entries,
 )
 from ge_core.ports.storage import ObjectStorage
+
+# This pure core contract keeps manifest editability and candidate scope identical;
+# it has no API, worker, registry or orchestration dependencies.
 from ge_core.skill_refinement import EDITABLE_PROSE_SUFFIXES, is_normalized_relative
 
 MANIFEST_NAME = "plugin.toml"
