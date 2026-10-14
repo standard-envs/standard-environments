@@ -19,7 +19,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, UserCredential
+from ge_api.db.tables import Analysis, DeletedAnalysisRun, UserCredential
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
@@ -396,16 +396,22 @@ class PluginRunActivities:
                     Analysis, UUID(analysis_id), with_for_update=True
                 )
                 if analysis is None:
-                    await deps.jobs.cancel(execution)
-                    return Launched(execution="", secret_version="", secret_ref="")
-                # Recorded even when cancelled meanwhile (a revoke, say): the workflow
-                # then follows it, and the poll's retried cancel stops it.
-                analysis.execution = execution
-                analysis.started_at = datetime.now(UTC)
+                    deleted = await session.get(
+                        DeletedAnalysisRun, UUID(analysis_id), with_for_update=True
+                    )
+                    if deleted is not None and deleted.execution is None:
+                        deleted.execution = execution
+                else:
+                    # A cancelled run still needs its handle for polling and cleanup.
+                    analysis.execution = execution
+                    analysis.started_at = datetime.now(UTC)
         except BaseException:
             # A started execution the row could not record would run unseen: stop it.
             await deps.jobs.cancel(execution)
             raise
+        if analysis is None:
+            # Persist the recovery handle before cancellation can fail.
+            await deps.jobs.cancel(execution)
         return Launched(
             execution=execution, secret_version=version, secret_ref=secret_ref
         )
@@ -463,8 +469,12 @@ class PluginRunActivities:
         deps = self._ready()
         async with deps.sessions() as session:
             owner = await session.scalar(
-                sa.select(Analysis.deployment).where(
-                    Analysis.analysis_id == UUID(analysis_id)
+                sa.select(Analysis.deployment)
+                .where(Analysis.analysis_id == UUID(analysis_id))
+                .union_all(
+                    sa.select(DeletedAnalysisRun.deployment).where(
+                        DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                    )
                 )
             )
         if owner is not None and owner != self._deployment:
@@ -479,8 +489,12 @@ class PluginRunActivities:
                 async with deps.sessions() as session:
                     execution = (
                         await session.scalar(
-                            sa.select(Analysis.execution).where(
-                                Analysis.analysis_id == UUID(analysis_id)
+                            sa.select(Analysis.execution)
+                            .where(Analysis.analysis_id == UUID(analysis_id))
+                            .union_all(
+                                sa.select(DeletedAnalysisRun.execution).where(
+                                    DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                                )
                             )
                         )
                         or ""

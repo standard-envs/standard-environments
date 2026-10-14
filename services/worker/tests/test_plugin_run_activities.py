@@ -970,8 +970,12 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
 
     launched = await activities.launch(str(analysis_id), "cas:x/y")
 
-    assert launched.execution == ""
+    assert launched.execution == EXECUTION
     assert jobs.cancelled == [EXECUTION]
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
 
 
 async def test_a_cancelled_run_is_stopped_before_its_secret_goes(
@@ -1393,3 +1397,105 @@ async def test_claude_subscription_launch_skips_unsupported_refresh(
     assert secrets.versions[f"ge-plugin-{analysis_id}"][0].decode() == token
     order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
     assert order.cli == "claude-code" and order.credential.value == "signin"
+
+
+async def test_finish_recovers_execution_after_launch_result_and_analysis_are_gone(
+    sessions, store, tmp_path
+) -> None:
+    """A deleted run retains its handle when the launch reply is lost."""
+    from ge_api.db.tables import DeletedAnalysisRun
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, jobs, secrets)
+    activities = PluginRunActivities(deps)
+    await activities.launch(str(analysis_id), "cas:x/y")
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, analysis_id)
+        session.add(
+            DeletedAnalysisRun(
+                analysis_id=analysis_id,
+                deleted_by=LAUNCHER,
+                execution=row.execution,
+                deployment=row.deployment,
+                status="cancelled",
+            )
+        )
+        await session.delete(row)
+    await deps.named.write(run_files(analysis_id) + "trace.jsonl", b"trace")
+
+    await activities.finish(str(analysis_id), Seen(state=ExecutionState.FAILED), None)
+    assert jobs.cancelled == [EXECUTION]
+    assert not await deps.named.exists(run_files(analysis_id) + "trace.jsonl")
+
+
+@pytest.mark.parametrize("cancel_outage", [False, True])
+async def test_a_launch_finishing_after_delete_retains_its_handle(
+    sessions, store, tmp_path, cancel_outage
+) -> None:
+    """Deletion during startup preserves recovery when the launch reply is lost."""
+    from ge_api.db.tables import DeletedAnalysisRun
+
+    analysis_id = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    start = jobs.run
+
+    async def delete_during_start(env, *, timeout_seconds):
+        """Delete the analysis while Cloud Run creates its execution."""
+        async with sessions() as session, session.begin():
+            row = await session.get(Analysis, analysis_id)
+            session.add(
+                DeletedAnalysisRun(
+                    analysis_id=analysis_id,
+                    deleted_by=LAUNCHER,
+                    deployment=row.deployment,
+                    status="cancelled",
+                )
+            )
+            await session.delete(row)
+        return await start(env, timeout_seconds=timeout_seconds)
+
+    jobs.run = delete_during_start
+    cancel = jobs.cancel
+    if cancel_outage:
+        from unittest.mock import AsyncMock
+
+        jobs.cancel = AsyncMock(side_effect=RuntimeError("cancel unavailable"))
+        with pytest.raises(RuntimeError, match="cancel unavailable"):
+            await activities.launch(str(analysis_id), "cas:x/y")
+    else:
+        launched = await activities.launch(str(analysis_id), "cas:x/y")
+        assert launched.execution == EXECUTION
+    jobs.cancel = cancel
+    async with sessions() as session:
+        audit = await session.get(DeletedAnalysisRun, analysis_id)
+        assert audit.execution == EXECUTION
+    jobs.cancelled.clear()
+    await activities.finish(str(analysis_id), Seen(state=ExecutionState.FAILED), None)
+    assert jobs.cancelled == [EXECUTION]
+
+
+async def test_deleted_run_preserves_foreign_deployment_guard(
+    sessions, store, tmp_path
+) -> None:
+    """A deleted row does not give another deployment authority over its execution."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import DeletedAnalysisRun
+
+    analysis_id = uuid4()
+    async with sessions() as session, session.begin():
+        session.add(
+            DeletedAnalysisRun(
+                analysis_id=analysis_id,
+                deleted_by=LAUNCHER,
+                deployment="another-stack",
+                execution=EXECUTION,
+                status="cancelled",
+            )
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    await activities.finish(str(analysis_id), Seen(state=ExecutionState.FAILED), None)
+    assert jobs.cancelled == [] and secrets.deleted == []

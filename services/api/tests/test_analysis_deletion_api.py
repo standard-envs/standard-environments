@@ -407,3 +407,93 @@ async def test_deleting_a_shared_report_renews_its_cleanup_marker(
     assert confirm.status_code == 200, confirm.text
     renewed = await session.scalar(sa.select(DeletedAnalysisTree.deleted_at))
     assert renewed is not None and renewed > before
+
+
+async def test_delete_retains_run_attribution_and_usage(client, session, users) -> None:
+    """Report deletion keeps immutable attribution without report content."""
+    from ge_api.db.tables import DeletedAnalysisRun
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(
+        session,
+        group.group_id,
+        execution="execution",
+        input_tokens=12,
+        output_tokens=34,
+    )
+    await session.commit()
+    preview = await _preview(client, row.analysis_id)
+    response = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+    assert response.status_code == 200
+    audit = await session.get(DeletedAnalysisRun, row.analysis_id)
+    assert audit is not None
+    assert (audit.submitted_by, audit.deleted_by, audit.execution, audit.status) == (
+        OWNER,
+        OWNER,
+        "execution",
+        "failed",
+    )
+    assert (audit.input_tokens, audit.output_tokens) == (12, 34)
+    with pytest.raises(sa.exc.DBAPIError, match="immutable"):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(DeletedAnalysisRun).values(deleted_by="someone else")
+            )
+
+
+async def test_preview_ignores_a_comparison_deleted_between_plan_reads(
+    session, users, monkeypatch
+) -> None:
+    """A dependent disappearing after its link was read does not break the preview."""
+    from ge_api.services.analysis_deletion import preview_analysis_deletion
+    from ge_core.adapters import DEFAULT_FIXTURES
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    comparison = await _comparison(session, row)
+    original = session.scalars
+    deleted = False
+
+    async def remove_before_fetch(statement, *args, **kwargs):
+        """Remove the linked comparison just before the planner reads its row."""
+        nonlocal deleted
+        if not deleted and statement.column_descriptions[0].get("entity") is Analysis:
+            deleted = True
+            await session.execute(
+                sa.delete(Analysis).where(
+                    Analysis.analysis_id == comparison.analysis_id
+                )
+            )
+        return await original(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", remove_before_fetch)
+    principal = next(p for p in DEFAULT_FIXTURES if p.user_id == OWNER)
+    preview = await preview_analysis_deletion(session, row, principal)
+    assert preview.analysis_ids == [row.analysis_id] and preview.comparisons == 0
+
+
+async def test_deleted_run_only_accepts_one_late_execution_handle(
+    session, users
+) -> None:
+    """Audit fields stay fixed, while an unknown shutdown handle can be filled once."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import DeletedAnalysisRun
+
+    audit = DeletedAnalysisRun(
+        analysis_id=uuid4(), deleted_by=OWNER, status="cancelled"
+    )
+    session.add(audit)
+    await session.flush()
+    assert audit.input_tokens is None and audit.output_tokens is None
+    await session.execute(
+        sa.update(DeletedAnalysisRun).values(execution="late-execution")
+    )
+    with pytest.raises(sa.exc.DBAPIError, match="immutable"):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(DeletedAnalysisRun).values(execution="replacement")
+            )
+    with pytest.raises(sa.exc.DBAPIError, match="immutable"):
+        async with session.begin_nested():
+            await session.execute(sa.delete(DeletedAnalysisRun))

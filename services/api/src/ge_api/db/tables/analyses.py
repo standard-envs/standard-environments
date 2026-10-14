@@ -214,3 +214,21 @@ class DeletedAnalysisTree(Base):
     )
     manifest_digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     deleted_at: Mapped[datetime] = created_at()
+
+
+class DeletedAnalysisRun(Base):
+    """Retained deletion attribution and shutdown recovery, independent of live rows."""
+
+    __tablename__ = "deleted_analysis_runs"
+
+    analysis_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    deleted_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    submitted_by: Mapped[str | None] = mapped_column(sa.Text)
+    credential_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    deployment: Mapped[str | None] = mapped_column(sa.Text)
+    execution: Mapped[str | None] = mapped_column(sa.Text)
+    deleted_at: Mapped[datetime] = created_at()

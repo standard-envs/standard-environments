@@ -164,3 +164,24 @@
   status: pass
   method: "Read the analysis deletion passage against AnalysisDeleteMenu.confirm and BenchmarkAnalyze.dismissDeletedComparison; direct, cascaded and unrelated selected-comparison tests exercise the URL and rendered banner. Other note sections were not re-read."
   details: "Deletion passes the complete removed-ID set to its callback; the Analyze workspace clears only selected comparisons in that set, preserving other URL state."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
+  details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
+  details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
+  details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."

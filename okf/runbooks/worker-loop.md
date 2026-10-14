@@ -1019,7 +1019,10 @@ of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls
 30 s, and always files the result and deletes the secret. After requesting cancellation,
 finish reads the execution state before cleaning files of a deleted analysis. It retries
 while the execution is still running or the state read fails; each attempt still
-revokes the secret. A slow staging (a whole round's
+revokes the secret. Deleted analyses retain deployment and execution in
+`deleted_analysis_runs`, so a lost launch activity result does not lose shutdown
+authority. A launch completing after deletion commits its handle before requesting
+cancellation; finish can recover that handle even if cancellation fails. A slow staging (a whole round's
 files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform

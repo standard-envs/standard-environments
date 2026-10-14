@@ -13,7 +13,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, AnalysisSource, DeletedAnalysisTree
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
+    DeletedAnalysisRun,
+    DeletedAnalysisTree,
+)
 from ge_api.services.analyses import may_cancel, may_delete
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_core.plugin_exec import run_files
@@ -76,7 +81,8 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
                 sa.select(Analysis).where(Analysis.analysis_id.in_(fresh))
             )
             found.update({row.analysis_id: row for row in rows})
-        frontier = list(fresh)
+        frontier = list(fresh & found.keys())
+    parents = {child: named for child, named in parents.items() if child in found}
     for row in found.values():
         if may_delete(row, principal):
             continue
@@ -148,11 +154,14 @@ async def delete_analysis(
     named files, then commit; their report trees wait for the content-store sweep."""
     plan = await _plan(session, root, principal)
     # Locked rows make a new comparison or follow-up naming one wait for this delete.
-    await session.execute(
-        sa.select(Analysis.analysis_id)
-        .where(Analysis.analysis_id.in_([row.analysis_id for row in plan.ordered]))
-        .with_for_update()
-    )
+    (
+        await session.scalars(
+            sa.select(Analysis)
+            .where(Analysis.analysis_id.in_([row.analysis_id for row in plan.ordered]))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).all()
     plan = await _plan(session, root, principal)
     if plan.token != preview_token:
         raise PluginRunRefused(
@@ -171,6 +180,20 @@ async def delete_analysis(
             .values(previous_analysis_id=None)
         )
         for row in plan.ordered:
+            session.add(
+                DeletedAnalysisRun(
+                    analysis_id=row.analysis_id,
+                    deleted_by=principal.user_id,
+                    submitted_by=row.submitted_by,
+                    credential_id=row.credential_id,
+                    status=row.status,
+                    input_tokens=row.input_tokens,
+                    cached_input_tokens=row.cached_input_tokens,
+                    output_tokens=row.output_tokens,
+                    deployment=row.deployment,
+                    execution=row.execution,
+                )
+            )
             await session.execute(
                 sa.delete(Analysis).where(Analysis.analysis_id == row.analysis_id)
             )

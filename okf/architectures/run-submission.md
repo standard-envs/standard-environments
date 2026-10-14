@@ -1073,7 +1073,11 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   sample), never deleted by this command. A deleted analysis's report root is
   reclaimed the same way: the analysis delete records it in `deleted_analysis_trees`
   (no `digest_check`, so it never counts as live), and the default-store pass traces its
-  leaves. Each repeat delete renews the root's `deleted_at` from the database clock.
+  leaves. A separate `deleted_analysis_runs` record retains the deleting actor,
+  launcher, credential UUID, status and known token counts, independently of content
+  reclamation. It retains deployment and execution for worker shutdown recovery;
+  audit fields cannot be updated or deleted, while a late launch may fill an absent
+  execution handle once. Unknown usage remains null. Each repeat delete renews the root's `deleted_at` from the database clock.
   A complete `--delete` pass drops only matching root and timestamp pairs captured
   before tracing live references, so a new or renewed delete waits for the next pass.
   Reclamation is manual maintenance: first stop every writer to all configured CAS

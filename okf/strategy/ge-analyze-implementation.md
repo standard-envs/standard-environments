@@ -390,7 +390,9 @@ cancelled; a queued one must be cancelled first) from the ⋯ menu on its page h
 on a Saved comparisons row (`AnalysisDeleteMenu`). `POST /analyses/{id}/delete/preview`
 lists what goes and returns a token that digests that exact set. Deleting a saved
 comparison clears the selected `comparison` URL parameter when the API reports
-that ID removed, including dependent comparisons; unrelated selections remain. `POST
+that ID removed, including dependent comparisons; unrelated selections remain.
+Deleting from the detail page returns without that comparison parameter; its normal
+breadcrumb still selects the report while it exists. `POST
 /analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
 it changed. Rules, approved by the principal on 2026-10-14:
 
@@ -403,6 +405,11 @@ it changed. Rules, approved by the principal on 2026-10-14:
   finishes, since it reads its predecessor's recommendations when it starts
   (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
   instead (see "Follow-up references survive source deletion" below).
+- Deletion retains `deleted_analysis_runs`: the deleting actor, launcher, credential
+  UUID, status and known token counts at deletion, plus deployment and execution
+  for shutdown recovery. These fields contain no credential values or report
+  content; unknown usage remains null, not a claim of zero spend. Audit fields are
+  immutable; a late launch may fill a previously absent execution handle once.
 - Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
   immediately. Shared CAS report files remain until an operator runs
   `ge-ingest content-store-sweep --delete --writers-stopped` after stopping all CAS
