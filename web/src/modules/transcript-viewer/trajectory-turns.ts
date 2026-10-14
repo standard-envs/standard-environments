@@ -79,8 +79,10 @@ export interface SegmentPart {
 export interface TimelineSegment {
   readonly id: string;
   readonly parts: readonly SegmentPart[];
-  /** Preludes plus row groups, for the height a segment takes before it mounts. */
+  /** Preludes plus row groups and output chunks: the budget a segment fills. */
   readonly rowCount: number;
+  /** Lines the segment shows (an output slice counts its line ends), for its placeholder. */
+  readonly lineCount: number;
 }
 
 /** Rows per segment: 50,000 steps mounted at once froze Chrome 25.8 s (PR 939, Q25). */
@@ -94,14 +96,16 @@ export function segmentTimeline(
   const segments: TimelineSegment[] = [];
   let parts: SegmentPart[] = [];
   let count = 0;
+  let lines = 0;
   /** Close the open segment, if it holds any part, and start an empty one. */
   const closeSegment = () => {
     if (parts.length === 0) return;
     const first = parts[0]!;
     const firstRow = first.prelude[0]?.id ?? (first.groups[0] ? groupId(first.groups[0]) : first.turn.id);
-    segments.push({ id: `segment:${firstRow}`, parts, rowCount: count });
+    segments.push({ id: `segment:${firstRow}`, parts, rowCount: count, lineCount: lines });
     parts = [];
     count = 0;
+    lines = 0;
   };
   for (const turn of turns) {
     let prelude: TranscriptStep[] = [];
@@ -117,6 +121,7 @@ export function segmentTimeline(
     for (const setup of turn.prelude) {
       prelude.push(setup);
       count += 1;
+      lines += 1;
       if (count >= size) {
         closePart();
         closeSegment();
@@ -126,6 +131,7 @@ export function segmentTimeline(
       if (group.kind === "row") {
         groups.push(group);
         count += 1;
+        lines += 1;
       } else {
         // A raw-output run counts by its steps, so a long one spans segments too; it
         // splits only after a chunk that ends a line, so no word breaks across slices.
@@ -146,6 +152,7 @@ export function segmentTimeline(
             runDurationMs,
           });
           count += steps.length;
+          lines += Math.max(1, steps.filter(endsLine).length);
           start = end;
           if (count >= size && start < group.steps.length) {
             closePart();

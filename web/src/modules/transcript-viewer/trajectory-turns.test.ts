@@ -185,6 +185,14 @@ describe("segmentTimeline", () => {
     expect(Math.max(...segments.map((s) => s.rowCount))).toBeLessThanOrEqual(8);
   });
 
+  it("sizes an output segment's placeholder by its lines, not its chunks", () => {
+    const steps = Array.from({ length: 1_000 }, (_, i) =>
+      step({ id: `o${i}`, kind: "output", detail: i % 100 === 99 ? "x\n" : "x" }),
+    );
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 200);
+    expect(segments.map((s) => s.lineCount)).toEqual([2, 2, 2, 2, 2]);
+  });
+
   it("splits a long setup prelude across segments too", () => {
     const steps = [
       ...Array.from({ length: 10 }, (_, i) => step({ id: `u${i}`, kind: "setup" })),

@@ -418,7 +418,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       {segments.map((segment, index) => (
         <LazySegment
           key={segment.id}
-          rows={segment.rowCount}
+          rows={segment.lineCount}
           eager={index === 0 || index === segments.length - 1}
         >
           {segment.parts.map((part) => (
