@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildExport, csvCell, EXECUTION_COLUMNS, EXPORT_COLUMN_VERSION } from "./analysis-export";
-import { configurationKey } from "./observability";
+import { configurationKey, type ExecutionMetrics } from "./observability";
 import { fetchRunObservability } from "./run-observability";
 
 const GROUP = "99999999-9999-4999-8999-999999999999";
@@ -98,6 +98,15 @@ it("executions.csv has one row per execution, a failed launch slot included, wit
   expect(scored).toMatchObject({ trial_id: TRIAL, reward: "0.2222", "reward.findings": "2", "reward.format": "1", "reward.recall": "0.2222", input_tokens: "12720379", cached_tokens: "0",
     output_tokens: "263669", auth_route: "platform", wall_seconds: "2177.681", setup_seconds: "76.966", agent_setup_seconds: "11.607", gateway_requests: "224", gateway_failed_requests: "64", step_count: "2" });
   expect(scored).not.toHaveProperty("reward.reward");
+});
+
+it("a requested target without a model leaves model empty; only a row with no target falls back to what was observed", () => {
+  const column = (name: string) => EXECUTION_COLUMNS.find((c) => c.name === name)!;
+  /** A scored row whose agent reported codex on `observed`, with the given requested target. */
+  const row = (requested?: Record<string, unknown>) => ({ execution_id: "e", trial_id: "t", task_id: "k", task_name: null, capability: null, harness: "codex",
+    model: "observed", outcome: "scored", reward: 1, trace_status: "unavailable", configuration: {}, metrics: {}, tools: {}, findings: {}, requested }) as ExecutionMetrics;
+  expect([column("harness").read(row({ harness: "codex" })), column("model").read(row({ harness: "codex" }))]).toEqual(["codex", null]);
+  expect([column("harness").read(row()), column("model").read(row())]).toEqual(["codex", "observed"]);
 });
 
 it("unknown measurements are empty cells, never 0, null or undefined", async () => {

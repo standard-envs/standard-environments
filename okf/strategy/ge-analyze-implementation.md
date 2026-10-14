@@ -467,6 +467,8 @@ saved `metrics.json`, which is blind to multi-step trials. Columns are data rows
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `run-observability.ts`, the list the configuration key reads;
 `verifier_environment_mode` is the trial's recorded value, since the task sets it.
+`harness` and `model` show the observed values only on a row with no requested target
+(a job spanning several targets); a target without a model leaves `model` empty.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
 leaves out the per-step `<step>/<key>` dimensions, which are on that step's `steps.csv`
 row. Rules that hide or relabel results (all lanes):

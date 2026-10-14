@@ -50,8 +50,9 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "error_message", read: (e) => e.findings.weaknesses?.[0] },
   { name: "failure_reason", read: (e) => e.detail?.failure_reason },
   // The requested target, one column per field the configuration key reads, so a new field needs no edit here.
-  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: name === "harness" ? (e) => requested(name)(e) ?? e.harness
-    : name === "model" ? (e) => requested(name)(e) ?? e.model : requested(name) })),
+  // Harness and model fall back to the observed values only for a row with no requested target at all.
+  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: name === "harness" ? (e) => (e.requested ? requested(name)(e) : e.harness)
+    : name === "model" ? (e) => (e.requested ? requested(name)(e) : e.model) : requested(name) })),
   { name: "auth_route", read: (e) => e.detail?.credential_source },
   { name: "reported_agent", read: (e) => e.detail?.reported_agent },
   { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },
