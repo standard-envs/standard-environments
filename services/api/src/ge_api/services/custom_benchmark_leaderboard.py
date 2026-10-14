@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from math import fsum
 from typing import Any
 from uuid import UUID
@@ -47,6 +48,60 @@ class BenchmarkRevisionNotFound(LookupError):
     """The requested revision has no proven full benchmark membership."""
 
 
+async def _snapshot_evidence(
+    session: AsyncSession, benchmark_id: UUID, groups: Sequence[RunGroup]
+) -> tuple[
+    dict[str, dict[str, str]],
+    dict[UUID, dict[str, str]],
+    dict[str, list[dict[str, str]]],
+]:
+    """Load proven legacy membership, executed overrides and retained snapshots."""
+    known: dict[str, dict[str, str]] = {}
+    slots: dict[UUID, list[RunGroupTask]] = defaultdict(list)
+    overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
+    if groups:
+        ids = [g.group_id for g in groups]
+        for slot in await session.scalars(
+            sa.select(RunGroupTask)
+            .where(RunGroupTask.group_id.in_(ids))
+            .order_by(RunGroupTask.ordinal)
+        ):
+            slots[slot.group_id].append(slot)
+        for revision in await session.scalars(
+            sa.select(RunGroupTaskRevision).where(
+                RunGroupTaskRevision.group_id.in_(ids)
+            )
+        ):
+            overrides[revision.group_id][str(revision.task_id)] = (
+                revision.revision_digest
+            )
+    for group in groups:
+        selected = slots[group.group_id]
+        base = {str(s.task_id): s.task_digest for s in selected}
+        proof = custom_benchmark_membership_digest(
+            benchmark_id,
+            [(s.ordinal, str(s.task_id), s.task_digest) for s in selected],
+        )
+        if proof == group.dataset_manifest_digest:
+            known[proof] = base
+    retained = {
+        row.digest: row.members
+        for row in await session.scalars(
+            sa.select(BenchmarkMembershipSnapshot).where(
+                BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
+                BenchmarkMembershipSnapshot.digest.in_(
+                    {
+                        g.benchmark_snapshot_digest
+                        for g in groups
+                        if g.benchmark_snapshot_digest
+                    }
+                ),
+            )
+        )
+    }
+    return known, overrides, retained
+
+
 async def leaderboard_snapshots(
     session: AsyncSession, benchmark: CustomBenchmark
 ) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID]]:
@@ -80,48 +135,10 @@ async def leaderboard_snapshots(
             .order_by(RunGroup.created_at, RunGroup.group_id)
         )
     ).all()
-    slots: dict[UUID, list[RunGroupTask]] = defaultdict(list)
-    overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
-    if groups:
-        ids = [g.group_id for g in groups]
-        for slot in await session.scalars(
-            sa.select(RunGroupTask)
-            .where(RunGroupTask.group_id.in_(ids))
-            .order_by(RunGroupTask.ordinal)
-        ):
-            slots[slot.group_id].append(slot)
-        for revision in await session.scalars(
-            sa.select(RunGroupTaskRevision).where(
-                RunGroupTaskRevision.group_id.in_(ids)
-            )
-        ):
-            overrides[revision.group_id][str(revision.task_id)] = (
-                revision.revision_digest
-            )
-    for group in groups:
-        selected = slots[group.group_id]
-        base = {str(s.task_id): s.task_digest for s in selected}
-        proof = custom_benchmark_membership_digest(
-            benchmark.benchmark_id,
-            [(s.ordinal, str(s.task_id), s.task_digest) for s in selected],
-        )
-        if proof == group.dataset_manifest_digest:
-            known[proof] = base
-    retained = {
-        row.digest: row.members
-        for row in await session.scalars(
-            sa.select(BenchmarkMembershipSnapshot).where(
-                BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
-                BenchmarkMembershipSnapshot.digest.in_(
-                    {
-                        g.benchmark_snapshot_digest
-                        for g in groups
-                        if g.benchmark_snapshot_digest
-                    }
-                ),
-            )
-        )
-    }
+    proven, overrides, retained = await _snapshot_evidence(
+        session, benchmark.benchmark_id, groups
+    )
+    known.update(proven)
     pools: dict[str, str] = {}
     unresolved = []
     for group in groups:

@@ -138,3 +138,10 @@
   status: pass
   method: "Read shared snapshot identity sentence against retain_benchmark_snapshot and leaderboard_snapshots using run_groups.snapshot_digest. Other note sections were not reread."
   details: "One helper defines snapshot identity for both retention and reads."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:23:28Z"
+  kind: reread
+  status: pass
+  method: "Read the historical snapshot sentence against _snapshot_evidence and leaderboard_snapshots after extraction; retained and legacy proof rules are unchanged. Other note sections were not reread."
+  details: "Separate snapshot evidence collection from pool resolution."

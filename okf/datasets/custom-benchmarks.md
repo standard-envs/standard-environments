@@ -641,7 +641,7 @@ with executed revision overrides applied before hashing. Repeated launches and
 changes to display order reuse the same document. The writer and reader share
 `snapshot_digest` for this identity. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
-launch, using typed run-group task slots; unresolved groups are disclosed and remain available in Run scores.
+launch, using typed run-group task slots collected by `_snapshot_evidence`; unresolved groups are disclosed and remain available in Run scores.
 
 The current revision opens by default; historical revisions remain selectable.
 Choosing Current resumes tracking live membership, and an out-of-range page keeps
