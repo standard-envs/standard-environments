@@ -66,3 +66,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for DeletionConfirm, preview_token, delete/preview and confirm: custom-benchmarks describes the benchmark and run delete routes by behaviour, skill2env-authoring only lists source paths; the request body is unchanged ({preview_token}, 1-100 chars), only the Python model moved to schemas.DeletionConfirm (review finding #1, 5ed104bb3). Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:31:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Where run files live' and the GE Analyze delete section against analysis_deletion.py and ge_worker/plugin_runs.py finish."
+  details: "run-submission: plugin-runs/<id>/ is removed by the analysis delete and again by plugin_run_finish when the row is gone. ge-analyze-implementation: the delete section names the worker's late-trace cleanup."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:31:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Where run files live' and the GE Analyze delete section against analysis_deletion.py and ge_worker/plugin_runs.py finish."
+  details: "run-submission: plugin-runs/<id>/ is removed by the analysis delete and again by plugin_run_finish when the row is gone. ge-analyze-implementation: the delete section names the worker's late-trace cleanup."

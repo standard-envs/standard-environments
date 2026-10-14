@@ -2,9 +2,11 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import {
   cancelAnalysis,
+  deleteAnalysis,
   fetchAnalyses,
   fetchAnalysisLaunchOptions,
   launchAnalysis,
+  previewAnalysisDeletion,
   targetQuery,
 } from "./analyses-client";
 
@@ -134,4 +136,34 @@ it("reads why the caller may not launch", async () => {
     targets: ["round", "jobs"],
     refusal: "admins_only",
   });
+});
+
+it("previews and confirms a delete on the analysis's own routes", async () => {
+  const id = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({
+      preview_token: "t", analysis_ids: [id], comparisons: 2, cleared_followups: 1,
+    }), { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ deleted_analysis_ids: [id] }), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+
+  const preview = await previewAnalysisDeletion(id);
+  const deleted = await deleteAnalysis(id, preview.previewToken);
+
+  expect(preview).toEqual({ previewToken: "t", comparisons: 2, clearedFollowups: 1 });
+  expect(deleted).toEqual([id]);
+  expect(fetch.mock.calls[0][0]).toMatch(new RegExp(`/analyses/${id}/delete/preview$`));
+  expect(fetch.mock.calls[0][1]).toMatchObject({ method: "POST" });
+  expect(fetch.mock.calls[1][0]).toMatch(new RegExp(`/analyses/${id}/delete$`));
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ preview_token: "t" });
+});
+
+it("carries a refused delete's message and code", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    detail: { code: "stale", message: "what this delete removes has changed; preview it again" },
+  }), { status: 409 })));
+
+  const refused = deleteAnalysis("8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10", "t");
+
+  await expect(refused).rejects.toMatchObject({ code: "stale", message: "what this delete removes has changed; preview it again" });
 });

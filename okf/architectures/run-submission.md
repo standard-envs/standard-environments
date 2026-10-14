@@ -1992,8 +1992,9 @@ The import records that store's scope beside its private snapshot digest; the co
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
   layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
-  `traces/` (`plugin_exec.trace_name`). New code writes the hash-named files through the CAS
-  client, never through `batch_cas`.
+  `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
+  worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
+  New code writes the hash-named files through the CAS client, never through `batch_cas`.
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
   report manifests and copy their summary, metrics and recommendations into the
   staged CAS layer. Previous recommendations are staged alongside ordinary inputs.

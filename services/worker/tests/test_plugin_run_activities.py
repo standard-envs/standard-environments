@@ -38,6 +38,7 @@ from ge_core.plugin_exec import (
     PluginOrder,
     PluginResult,
     result_name,
+    run_files,
 )
 from ge_core.ports.runner import RunStatus
 from ge_worker.plugin_runs import (
@@ -126,6 +127,15 @@ def store(tmp_path) -> LocalFileSecretStore:
     return LocalFileSecretStore(tmp_path / "vault")
 
 
+def _producer() -> str:
+    """The producer the shipped run-analysis plugin stamps, as a launch writes it."""
+    from ge_core.run_plugins import plugin, plugins_root
+
+    root = plugins_root()
+    assert root is not None
+    return f"run-analysis@{plugin('run-analysis', root).version}"
+
+
 def _deps(sessions, store, tmp_path: Path, jobs: FakeJobs, secrets: FakeSecrets):  # noqa: ANN001, ANN202
     """The run's deps over the test database, with the fakes for Google."""
     return PluginRunDeps(
@@ -184,7 +194,7 @@ async def _seed(
         )
         analysis = Analysis(
             target_kind=AnalysisTarget.JOBS,
-            producer="run-analysis@0.4.0",
+            producer=_producer(),
             submitted_by=LAUNCHER,
             status=status,
             agent="codex",
@@ -1223,7 +1233,7 @@ async def test_comparison_stage_checks_actual_source_states(
         sources = [
             Analysis(
                 target_kind="jobs",
-                producer="run-analysis@0.4.0",
+                producer=_producer(),
                 agent="codex",
                 submitted_by=LAUNCHER,
                 status=state,
@@ -1274,7 +1284,7 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
     row = SimpleNamespace(
         status=AnalysisStatus.QUEUED,
         target_kind=AnalysisTarget.ROUND,
-        producer="run-analysis@0.4.0",
+        producer=_producer(),
         round_id=uuid4(),
         submitted_by=LAUNCHER,
         public_inputs=False,
@@ -1296,3 +1306,27 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
     deps = _deps(lambda: session, store, tmp_path, FakeJobs(), FakeSecrets())
     assert await PluginRunActivities(deps).stage(str(uuid4())) == "cas:skill"
     assert row.public_inputs is False
+
+
+async def test_a_finish_clears_the_files_of_an_analysis_deleted_while_it_ran(
+    sessions, store, tmp_path
+) -> None:
+    """Review (PR 928): a cancelled run's container may upload traces after the user
+    deleted its analysis, so the finish removes them when no row names the run."""
+    analysis_id = await _seed(sessions, store)
+    secrets = FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+        )
+    await deps.named.write(run_files(analysis_id) + "traces/codex.jsonl", b"{}")
+    await deps.named.write(result_name(analysis_id), b"{}")
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED)
+    )
+
+    assert not await deps.named.exists(run_files(analysis_id) + "traces/codex.jsonl")
+    assert not await deps.named.exists(result_name(analysis_id))
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]

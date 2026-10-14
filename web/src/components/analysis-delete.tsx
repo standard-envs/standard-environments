@@ -62,8 +62,13 @@ export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis
     try {
       const deleted = await deleteAnalysis(analysis.analysisId, preview.previewToken);
       onDeleted?.();
-      for (const id of deleted) queryClient.removeQueries({ queryKey: ["analyses", identity.userId, id] });
-      await queryClient.invalidateQueries({ queryKey: ["analyses", identity.userId] });
+      for (const id of deleted) {
+        queryClient.removeQueries({ queryKey: ["analyses", identity.userId, id] });
+        queryClient.removeQueries({ queryKey: ["analysis-metric-file", identity.userId, id] });
+      }
+      // Analyze reads reports and saved comparisons through its own query families.
+      await Promise.all(["analyses", "comparison-history", "analyze-metrics"].map((family) =>
+        queryClient.invalidateQueries({ queryKey: [family, identity.userId] })));
     } catch (failure) {
       setError(errorText(failure, "Delete failed"));
     } finally {

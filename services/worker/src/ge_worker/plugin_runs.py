@@ -46,6 +46,7 @@ from ge_core.plugin_exec import (
     PluginResult,
     execution_timeout,
     result_name,
+    run_files,
 )
 from ge_core.plugin_exec import (
     CredentialKind as RunCredential,
@@ -487,6 +488,16 @@ class PluginRunActivities:
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.
                 await deps.jobs.cancel(execution)
+            async with deps.sessions() as session:
+                kept = await session.scalar(
+                    sa.select(Analysis.analysis_id).where(
+                        Analysis.analysis_id == UUID(analysis_id)
+                    )
+                )
+            if kept is None:
+                # Deleted while it ran: drop anything the run uploaded after the delete.
+                await deps.named.delete_prefix(run_files(UUID(analysis_id)))
+                return
             result = await _result(deps.named, UUID(analysis_id))
             if launched is not None and launched.secret_version:
                 await _publish_rotation(deps, analysis_id, launched)

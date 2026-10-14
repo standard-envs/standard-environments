@@ -51,6 +51,8 @@ class _Plan:
 async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> _Plan:
     """*root* and every comparison that names it, directly or through another
     comparison, as a source or baseline; refused when one may not go yet."""
+    # Review (PR 928), shown handled: a Task QA turn whose attached report is deleted
+    # answers 409 "Analysis evidence changed" (`task_qa_tools`), as when it changes.
     found: dict[UUID, Analysis] = {root.analysis_id: root}
     parents: dict[UUID, set[UUID]] = {}
     frontier = [root.analysis_id]
@@ -184,10 +186,8 @@ async def delete_analysis(
         raise PluginRunRefused(
             "what this delete removes has changed; preview it again", code="stale"
         ) from exc
-    # Review (PR 928), shown acceptable: a delete failing partway rolls the rows back
-    # but may already have removed some run traces; the report tree (CAS) is untouched
-    # until commit, and Delete again finishes what the user asked. Committing first
-    # instead would leave traces orphaned under an id no row names.
+    # A delete failing partway keeps the rows (Delete again finishes it); some run
+    # traces may already be gone, but the report tree waits for commit and the sweep.
     if run_files_store is not None:
         for analysis_id in deleted:
             await run_files_store.delete_prefix(run_files(analysis_id))

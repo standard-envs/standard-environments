@@ -367,3 +367,23 @@ async def test_a_failed_file_delete_keeps_the_rows(session, users) -> None:
 
     for analysis_id in ids:
         assert await _exists(session, analysis_id)
+
+
+async def test_a_cancelled_launch_becomes_deletable(client, session, users) -> None:
+    """A queued analysis offers no delete; once cancelled, the cancel's own read says
+    it may be deleted and the delete goes through."""
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id, status="queued")
+    await session.commit()
+
+    cancelled = await client.post(
+        f"/analyses/{row.analysis_id}/cancel", headers=as_user(OWNER)
+    )
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert cancelled.json()["can_delete"] is True
+    assert preview.status_code == 200, preview.text
+    assert confirm.status_code == 200, confirm.text
+    assert not await _exists(session, row.analysis_id)

@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
-import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, type Analysis } from "@/data/analyses-client";
+import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -28,6 +28,8 @@ vi.mock("@/data/analyses-client", () => ({
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
   launchAnalysis: vi.fn(async (target) => ({ status: "queued", analysisId: target.groupId })),
   launchComparison: vi.fn(async () => ({ analysisId: "33333333-3333-4333-8333-333333333333", status: "queued" })),
+  previewAnalysisDeletion: vi.fn(),
+  deleteAnalysis: vi.fn(),
   fetchAnalysisFile: vi.fn(async (id) => ({ content: JSON.stringify({
     schema: 1, extractor_version: 1, scope: "benchmark executions; excludes analyst usage",
     executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? 0.5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: { weaknesses: ["Missed edge case"] } }],
@@ -190,14 +192,21 @@ it("offers a delete menu on each saved comparison its viewer may delete", async 
   const user = userEvent.setup();
   const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  let deleted = false;
   vi.mocked(fetchAnalyses).mockImplementation(async (target) => [
     savedAnalysis({ analysisId: (target as { groupId: string }).groupId, groupId: (target as { groupId: string }).groupId }),
-    savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true }),
+    ...(deleted ? [] : [savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true })]),
   ]);
+  vi.mocked(previewAnalysisDeletion).mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+  vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333"]; });
   mount();
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
   await user.click(await screen.findByText("Saved comparisons (1)"));
-  expect(screen.getByRole("button", { name: "Actions for analysis 33333333" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Actions for analysis 33333333" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
+
+  await waitFor(() => expect(screen.queryByText(/Saved comparisons/)).not.toBeInTheDocument());
 });
 
 it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
