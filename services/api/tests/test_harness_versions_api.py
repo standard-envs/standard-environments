@@ -126,3 +126,126 @@ async def test_installed_harness_archive_contains_implementation(client):
     path = "src/harbor/agents/terminus_2/terminus_2.py"
     assert unpack(response.content)[path] == source[path]
     assert "attachment" in response.headers["content-disposition"]
+
+
+async def test_private_file_boundaries_and_src_entrypoint(client, users):
+    """Every private route protects owners and selects src-layout modules."""
+    owner = as_user("dev-contributor")
+    archive = pack(
+        {
+            "ge.toml": b'[harness]\nname="src-layout"\nentrypoint="main:Harness"\n',
+            "src/main.py": b"print(1)\n",
+            "binary.dat": b"\x00",
+            "large.py": b"x" * (1024 * 1024 + 1),
+        }
+    )
+    uploaded = await client.post("/harnesses/versions", headers=owner, content=archive)
+    assert uploaded.status_code == 201, uploaded.text
+    url = "/harnesses/versions/" + uploaded.json()["version_id"]
+    assert (await client.get(url + "/tree", headers=owner)).json()["entrypoints"] == [
+        "src/main.py"
+    ]
+    for suffix in ("", "/tree", "/file?path=src/main.py"):
+        assert (
+            await client.get(url + suffix, headers=as_user("dev-reviewer"))
+        ).status_code == 404
+    for path in ("binary.dat", "large.py"):
+        assert (
+            await client.get(url + "/file", params={"path": path}, headers=owner)
+        ).status_code == 422
+    secret = pack(
+        {
+            "ge.toml": b'[harness]\nname="secret"\n',
+            "main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"',
+        }
+    )
+    assert (
+        await client.post("/harnesses/versions", headers=owner, content=secret)
+    ).status_code == 422
+
+
+async def test_import_downloads_one_archive_and_enforces_tree(
+    client, users, session, api_app, bundle_storage
+):
+    """Imports preserve modes and reject inaccessible or malformed sources."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import RepoSource
+    from ge_core.github_app import TreeEntry
+    from ge_core.harness_package import SourceFiles
+
+    source = RepoSource(
+        source_id=uuid4(),
+        owner_id="dev-contributor",
+        installation_id=123,
+        github_repo_id=456,
+        full_name="example/harness",
+        default_branch="main",
+        github_user_id=789,
+    )
+    session.add(source)
+    await session.commit()
+    files = SourceFiles()
+    files["root/ge.toml"] = b'[harness]\nname="imported"\n'
+    files["root/run.sh"] = b"#!/bin/sh\necho hi\n"
+    files.executables.add("root/run.sh")
+    entries = [
+        TreeEntry(
+            path=path.split("/", 1)[1],
+            mode="100755" if path in files.executables else "100644",
+            kind="blob",
+            sha="a" * 40,
+            size=len(content),
+        )
+        for path, content in files.items()
+    ]
+    github = SimpleNamespace(
+        installation_token=AsyncMock(return_value="fixture"),
+        repository=AsyncMock(
+            return_value=SimpleNamespace(
+                full_name=source.full_name, default_branch="main"
+            )
+        ),
+        can_read=AsyncMock(return_value=True),
+        head_commit=AsyncMock(return_value="a" * 40),
+        tree=AsyncMock(return_value=entries),
+        archive=AsyncMock(return_value=pack(files)),
+    )
+    api_app.state.github_app = github
+    headers = as_user("dev-contributor")
+    body = {"source_id": str(source.source_id)}
+    response = await client.post("/harnesses/imports", headers=headers, json=body)
+    assert response.status_code == 201, response.text
+    github.archive.assert_awaited_once()
+    from uuid import UUID
+
+    from ge_api.db.tables import HarnessVersion
+    from ge_api.services.harness_versions import version_files
+
+    row = await session.get(HarnessVersion, UUID(response.json()["version_id"]))
+    imported = await version_files(bundle_storage, row)
+    assert "run.sh" in imported.executables
+    stranger = await client.post(
+        "/harnesses/imports", headers=as_user("dev-reviewer"), json=body
+    )
+    assert stranger.status_code == 404
+    for kind, mode in (("blob", "120000"), ("commit", "160000")):
+        github.tree.return_value = [
+            TreeEntry(path="link", mode=mode, kind=kind, sha="a" * 40, size=0)
+        ]
+        assert (
+            await client.post("/harnesses/imports", headers=headers, json=body)
+        ).status_code == 422
+    github.tree.return_value = entries
+    github.archive.return_value = pack(
+        {"root/ge.toml": files["root/ge.toml"], "root/run.sh": b"short"}
+    )
+    assert (
+        await client.post("/harnesses/imports", headers=headers, json=body)
+    ).status_code == 422
+    github.can_read.return_value = False
+    assert (
+        await client.post("/harnesses/imports", headers=headers, json=body)
+    ).status_code == 403

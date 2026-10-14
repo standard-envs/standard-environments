@@ -86,3 +86,53 @@ def test_source_scan_refuses_platform_keys():
 
     with pytest.raises(ValueError, match="credentials"):
         scan_source({"main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"'})
+
+
+def test_directory_members_count_towards_archive_limit(monkeypatch):
+    """Metadata-only archives cannot bypass the member budget."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 2)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for index in range(3):
+            entry = tarfile.TarInfo(f"folder-{index}")
+            entry.type = tarfile.DIRTYPE
+            archive.addfile(entry)
+    with pytest.raises(ValueError, match="count"):
+        unpack(data.getvalue())
+
+
+def test_requirements_comments_and_hashes_are_exact_pins():
+    """pip annotations do not change an exact package version."""
+    files = {
+        "ge.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
+        "requirements.txt": b"httpx==0.28.1 --hash=sha256:abc # pinned\n",
+    }
+    assert manifest(files).requirements == "requirements.txt"
+
+
+def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
+    """PAX headers cannot allocate unbounded decompressed metadata."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 1)
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 10)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        entry = tarfile.TarInfo("source.py")
+        entry.pax_headers = {"comment": "x" * 20000}
+        archive.addfile(entry, io.BytesIO(b""))
+    with pytest.raises(ValueError, match="metadata"):
+        unpack(data.getvalue())
+
+
+@pytest.mark.parametrize("setting", ["MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES"])
+def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
+    """Compressed bytes, expanded bytes and member counts each enforce their cap."""
+    from ge_core import harness_package
+
+    data = pack({"first.py": b"1234", "second.py": b"5678"})
+    monkeypatch.setattr(harness_package, setting, 1)
+    with pytest.raises(ValueError, match="exceeds"):
+        unpack(data)

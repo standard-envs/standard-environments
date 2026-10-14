@@ -18,7 +18,7 @@ from ge_api.services.repo_sources import (
 )
 from ge_api.settings import ApiSettings
 from ge_core.github_app import GithubApp
-from ge_core.harness_package import manifest, pack, scan_source, unpack
+from ge_core.harness_package import SourceFiles, manifest, pack, scan_source, unpack
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -96,12 +96,10 @@ async def owned(
     return row
 
 
-async def version_files(
-    storage: ObjectStorage, row: HarnessVersion
-) -> dict[str, bytes]:
+async def version_files(storage: ObjectStorage, row: HarnessVersion) -> SourceFiles:
     """Verify a CAS archive before using its files."""
 
-    def read() -> dict[str, bytes]:
+    def read() -> SourceFiles:
         """The synchronous store reader checks both size and content digest."""
         with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
             return unpack(handle.read())

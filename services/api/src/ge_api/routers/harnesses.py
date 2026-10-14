@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+
+# Source operations materialize at most 128 MiB; admission bounds aggregate memory.
+from threading import BoundedSemaphore
 from typing import Literal
 from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import RedirectResponse
 
@@ -29,13 +32,28 @@ from ge_core.harness_package import (
     MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,
-    SourceFiles,
+    entrypoint_path,
     pack,
-    safe_path,
     unpack,
+    unpack_repository,
 )
 
-router = APIRouter(prefix="/harnesses", tags=["harnesses"])
+_SOURCE_SLOTS = BoundedSemaphore(2)
+
+
+async def source_slot():
+    """Bound concurrent archive work without queuing request bodies in memory."""
+    if not _SOURCE_SLOTS.acquire(blocking=False):
+        raise HTTPException(429, "Source service is busy; retry shortly")
+    try:
+        yield
+    finally:
+        _SOURCE_SLOTS.release()
+
+
+router = APIRouter(
+    prefix="/harnesses", tags=["harnesses"], dependencies=[Depends(source_slot)]
+)
 
 
 class VersionRead(BaseModel):
@@ -72,9 +90,9 @@ async def upload(
     """Ingest a bounded archive through the same path for browser and CLI uploads."""
     content = bytearray()
     async for chunk in request.stream():
-        content.extend(chunk)
-        if len(content) > MAX_ARCHIVE:
+        if len(content) + len(chunk) > MAX_ARCHIVE:
             raise HTTPException(413, "Harness archive exceeds 32 MiB")
+        content.extend(chunk)
     try:
         files = await asyncio.to_thread(unpack, bytes(content))
         return await ingest(session, storage, principal.user_id, files)
@@ -225,13 +243,14 @@ async def private_tree(
     """List immutable source files for the same browser used by upstream harnesses."""
     row = await owned(session, principal.user_id, version_id, settings)
     files = await version_files(storage, row)
-    entrypoint = (row.entrypoint or "").split(":")[0].replace(".", "/") + ".py"
+    entrypoint = entrypoint_path(files, row.entrypoint)
     return SourceTree(
         sizes={path: len(content) for path, content in files.items()},
+        kind="private",
         repository=row.upstream_url or "Private upload",
         revision=row.digest,
         paths=sorted(files),
-        entrypoints=[entrypoint] if entrypoint in files else [],
+        entrypoints=[entrypoint] if entrypoint else [],
         view="private",
     )
 
@@ -307,20 +326,19 @@ async def import_repository(
                 "Repository exceeds the harness package limit; "
                 "push a selected folder with the CLI"
             )
-        files = SourceFiles()
-        for entry in entries:
-            chunks = bytearray()
-            async for chunk in github.blob(token, source.full_name, entry.sha):
-                chunks.extend(chunk)
-                if len(chunks) > entry.size:
-                    raise ValueError("Repository blob exceeded its declared size")
-            if len(chunks) != entry.size:
+        archive = await github.archive(token, source.full_name, revision, MAX_ARCHIVE)
+        files = await asyncio.to_thread(unpack_repository, archive)
+        expected = {entry.path: entry for entry in entries}
+        if set(files) != set(expected):
+            raise ValueError("Repository archive differs from its commit tree")
+        for path, content in files.items():
+            entry = expected[path]
+            if len(content) != entry.size:
                 raise ValueError(
                     "Repository blob length differs from its declared size"
                 )
-            files[safe_path(entry.path)] = bytes(chunks)
-            if entry.mode == "100755":
-                files.executables.add(entry.path)
+            if (path in files.executables) != (entry.mode == "100755"):
+                raise ValueError("Repository archive mode differs from its commit tree")
         return await ingest(
             session, storage, principal.user_id, files, source=source, revision=revision
         )

@@ -1,6 +1,7 @@
 import { API_BASE_URL } from "@/lib/api-base";
 
 export interface HarnessTree {
+  kind: "github" | "harbor" | "ge" | "private";
   repository: string;
   revision: string;
   paths: string[];
@@ -52,10 +53,27 @@ export function harnessArchiveUrl(
   tree: HarnessTree,
 ): string {
   if (
+    tree.kind === "github" &&
     /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(tree.repository) &&
     /^[a-f0-9]{40}$/.test(tree.revision)
   ) {
     return `${tree.repository.replace(/\.git$/, "")}/archive/${tree.revision}.tar.gz`;
   }
   return `${API_BASE_URL}/harnesses/${encodeURIComponent(name)}/archive?${new URLSearchParams({ view, revision: tree.revision })}`;
+}
+
+
+/** Read source text with the same error handling for public and private files. */
+export async function harnessText(url: string, signal?: AbortSignal): Promise<string> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
+  }
+  return response.text();
+}
+
+/** Build owner-scoped version routes in one place. */
+export function privateHarnessUrl(version: string, action: "file" | "archive", path?: string): string {
+  return `${API_BASE_URL}/harnesses/versions/${encodeURIComponent(version)}/${action}${path ? `?${new URLSearchParams({ path })}` : ""}`;
 }

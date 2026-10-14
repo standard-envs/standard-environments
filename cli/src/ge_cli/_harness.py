@@ -14,6 +14,7 @@ import httpx
 import pathspec
 import typer
 
+# CLI commands deliberately share this internal login and error-handling module.
 from ge_cli import _push
 from ge_core.harness_package import (
     MAX_FILES,
@@ -22,6 +23,7 @@ from ge_core.harness_package import (
     SourceFiles,
     manifest,
     pack,
+    repository_name,
     safe_path,
     scan_source,
     unpack,
@@ -57,7 +59,7 @@ class Harness(BaseAgent):
 '''
 
 
-def local_files(root: Path) -> dict[str, bytes]:
+def local_files(root: Path) -> SourceFiles:
     """Collect publishable files without symlinks or local environment files."""
     root = root.resolve()
     files = SourceFiles()
@@ -72,11 +74,13 @@ def local_files(root: Path) -> dict[str, bytes]:
         ]
         for name in filenames:
             file = current / name
-            relative = safe_path(file.relative_to(root).as_posix())
-            if file.is_symlink() or any(
-                part.startswith(".env") for part in file.relative_to(root).parts
+            if (
+                name in ignored
+                or file.is_symlink()
+                or any(part.startswith(".env") for part in file.relative_to(root).parts)
             ):
                 continue
+            relative = safe_path(file.relative_to(root).as_posix())
             excluded = False
             for parent in [root, *reversed(file.parent.parents), file.parent]:
                 if not parent.is_relative_to(root):
@@ -220,12 +224,8 @@ def pull(
                 if not response.is_success:
                     raise ValueError(_push._detail(response)) from not_version
                 tree = response.json()
-                from urllib.parse import urlparse
-
-                from ge_core.harness_package import safe_path
-
                 url = tree["repository"]
-                if url == "Installed Harbor source":
+                if tree["kind"] == "harbor":
                     response = client.get(
                         f"{login.url}/harnesses/{source}/archive",
                         params={"view": "original", "revision": tree["revision"]},
@@ -238,12 +238,7 @@ def pull(
                         f"Downloaded {source} at {tree['revision']} to {destination}"
                     )
                     return
-                if urlparse(url).netloc != "github.com" or not url.startswith(
-                    "https://github.com/"
-                ):
-                    raise ValueError(
-                        "Only GitHub source cloning is supported"
-                    ) from not_version
+                repository_name(url)
                 subprocess.run(
                     ["git", "clone", "--", url, str(destination)], check=True
                 )

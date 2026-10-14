@@ -1,0 +1,38 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { HarnessSource } from "./source";
+
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner" } }) }));
+vi.mock("@/data/agent-catalog-hooks", () => ({
+  useAgentCatalog: () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: "javascript:alert(1)", blockers: [], license: "MIT" }] } }),
+}));
+afterEach(() => vi.unstubAllGlobals());
+
+/** Render the actual source client against a controlled HTTP boundary. */
+function renderSource(kind: "github" | "harbor", fileStatus = 200) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/tree")) return Response.json({ kind, repository: kind === "github" ? "https://github.com/example/source" : "Renamed installed source", revision: kind === "github" ? "a".repeat(40) : "sha256:abc", paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original" });
+    return fileStatus === 200 ? new Response("print(42)\n") : Response.json({ detail: "File is binary; download its archive" }, { status: fileStatus });
+  }));
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+}
+
+it("renders original Python with revision-bound downloads", async () => {
+  renderSource("github");
+  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Download harness source" })).toHaveAttribute("href", `https://github.com/example/source/archive/${"a".repeat(40)}.tar.gz`);
+  expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute("href", expect.stringContaining("path=src%2Fmain.py"));
+});
+
+it("uses the source kind despite a renamed label and hides unsafe links", async () => {
+  renderSource("harbor");
+  expect(await screen.findByRole("link", { name: "Download installed source" })).toHaveAttribute("href", "/api/ge/harnesses/test/archive?view=original&revision=sha256%3Aabc");
+  expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
+});
+
+it("shows a refused file while keeping its archive downloadable", async () => {
+  renderSource("github", 422);
+  expect(await screen.findByRole("alert")).toHaveTextContent("File is binary");
+  expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
+});

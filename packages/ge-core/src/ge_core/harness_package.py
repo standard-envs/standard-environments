@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import gzip
 import io
+import re
 import tarfile
+import tempfile
 import tomllib
-from pathlib import PurePosixPath
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import PurePosixPath, PureWindowsPath
 
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
+
+
+class SourceBudgetExceeded(ValueError):
+    """A source archive exceeded its compressed, expanded or member budget."""
 
 
 class SourceFiles(dict[str, bytes]):
@@ -43,8 +51,9 @@ def safe_path(value: str) -> str:
         not value
         or not path.parts
         or path.is_absolute()
+        or PureWindowsPath(value).drive
         or str(path) != value
-        or any(p in {"..", ".git"} for p in path.parts)
+        or any(p.lower() in {"..", ".git"} for p in path.parts)
         or "\\" in value
         or "\x00" in value
     ):
@@ -52,15 +61,41 @@ def safe_path(value: str) -> str:
     return value
 
 
+@contextmanager
+def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
+    """Bound decompressed content and hidden tar metadata on temporary disk."""
+    if len(data) > MAX_ARCHIVE:
+        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+    budget = MAX_UNPACKED + MAX_FILES * 1024
+    with (
+        gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
+        tempfile.TemporaryFile() as expanded,
+    ):
+        while chunk := zipped.read(min(1024 * 1024, budget + 1)):
+            budget -= len(chunk)
+            if budget < 0:
+                raise SourceBudgetExceeded(
+                    "Harness archive exceeds expanded metadata limit"
+                )
+            expanded.write(chunk)
+        expanded.seek(0)
+        with tarfile.open(fileobj=expanded, mode="r:") as archive:
+            yield archive
+
+
 def unpack(data: bytes) -> SourceFiles:
     """Read bounded regular files; archives never extract onto the API filesystem."""
     if len(data) > MAX_ARCHIVE:
-        raise ValueError("Harness archive exceeds 32 MiB")
+        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     result = SourceFiles()
     size = 0
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-            for member in archive:
+        with source_archive(data) as archive:
+            for count, member in enumerate(archive, start=1):
+                if count > MAX_FILES:
+                    raise SourceBudgetExceeded(
+                        "Harness archive exceeds member count limit"
+                    )
                 if member.isdir():
                     continue
                 name = safe_path(member.name)
@@ -68,7 +103,7 @@ def unpack(data: bytes) -> SourceFiles:
                     raise ValueError(f"Duplicate or non-regular file: {name}")
                 size += member.size
                 if size > MAX_UNPACKED or len(result) >= MAX_FILES:
-                    raise ValueError(
+                    raise SourceBudgetExceeded(
                         "Harness archive exceeds expanded size or file count limit"
                     )
                 handle = archive.extractfile(member)
@@ -77,7 +112,7 @@ def unpack(data: bytes) -> SourceFiles:
                 result[name] = handle.read()
                 if member.mode & 0o111:
                     result.executables.add(name)
-    except (tarfile.TarError, EOFError) as exc:
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile) as exc:
         raise ValueError("Expected a complete .tar.gz harness archive") from exc
     return result
 
@@ -94,11 +129,16 @@ def pack(files: dict[str, bytes]) -> bytes:
         for path, content in sorted(files.items()):
             info = tarfile.TarInfo(safe_path(path))
             info.size = len(content)
-            info.mode = 0o755 if path in getattr(files, "executables", ()) else 0o644
+            # Plain byte mappings mean non-executable; transports retain SourceFiles.
+            info.mode = (
+                0o755
+                if isinstance(files, SourceFiles) and path in files.executables
+                else 0o644
+            )
             archive.addfile(info, io.BytesIO(content))
     data = buffer.getvalue()
     if len(data) > MAX_ARCHIVE:
-        raise ValueError("Harness archive exceeds 32 MiB")
+        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     return data
 
 
@@ -106,26 +146,17 @@ def manifest(files: dict[str, bytes]) -> HarnessManifest:
     """Validate files and exact dependency pins without executing setup code."""
     document = tomllib.loads(files.get("ge.toml", b"").decode("utf-8"))
     parsed = HarnessManifest.model_validate(document.get("harness", {}))
-    if parsed.entrypoint:
-        module = parsed.entrypoint.split(":")[0].replace(".", "/")
-        if not any(
-            path in files
-            for path in (
-                module + ".py",
-                module + "/__init__.py",
-                "src/" + module + ".py",
-                "src/" + module + "/__init__.py",
-            )
-        ):
-            raise ValueError("Harness entrypoint module is absent from the package")
+    if parsed.entrypoint and entrypoint_path(files, parsed.entrypoint) is None:
+        raise ValueError("Harness entrypoint module is absent from the package")
     if parsed.requirements:
         path = safe_path(parsed.requirements)
         if path not in files:
             raise ValueError("Harness requirements file is absent")
         from packaging.requirements import Requirement
 
-        for line in files[path].decode("utf-8").splitlines():
-            line = line.strip()
+        for line in files[path].decode("utf-8").replace("\\\n", " ").splitlines():
+            line = re.sub(r"\s+#.*$", "", line).strip()
+            line = re.sub(r"\s+--hash=\S+", "", line)
             if not line or line.startswith("#"):
                 continue
             requirement = Requirement(line)
@@ -158,3 +189,51 @@ def scan_source(files: dict[str, bytes]) -> None:
         raise ValueError(
             "Remove credentials before uploading: " + refusal_summary(findings)
         )
+
+
+def entrypoint_path(files: dict[str, bytes], entrypoint: str | None) -> str | None:
+    """Find the declared module in flat, package or src layouts."""
+    if not entrypoint:
+        return None
+    module = entrypoint.split(":")[0].replace(".", "/")
+    candidates = (
+        module + ".py",
+        module + "/__init__.py",
+        "src/" + module + ".py",
+        "src/" + module + "/__init__.py",
+    )
+    return next((path for path in candidates if path in files), None)
+
+
+def repository_name(url: str) -> str:
+    """Accept only a credential-free HTTPS GitHub repository identity."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    name = parsed.path.strip("/").removesuffix(".git")
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "github.com"
+        or not re.fullmatch(r"[\w.-]+/[\w.-]+", name)
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Source is not a GitHub repository; use its upstream link")
+    return name
+
+
+def unpack_repository(data: bytes) -> SourceFiles:
+    """Remove GitHub's single archive root while preserving validated file modes."""
+    archived = unpack(data)
+    files = SourceFiles()
+    roots = {path.split("/", 1)[0] for path in archived}
+    if len(roots) != 1:
+        raise ValueError("Repository archive must have one root")
+    for path, content in archived.items():
+        if "/" not in path:
+            raise ValueError("Repository archive file has no root")
+        relative = safe_path(path.split("/", 1)[1])
+        files[relative] = content
+        if path in archived.executables:
+            files.executables.add(relative)
+    return files

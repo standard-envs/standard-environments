@@ -5,10 +5,9 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
-import { harnessRequest, type HarnessVersion } from "@/data/harness-client";
+import { harnessRequest, privateHarnessUrl, type HarnessVersion } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
 import { fetchRepoSources } from "@/data/repo-sources-client";
-import { API_BASE_URL } from "@/lib/api-base";
 
 /** Searchable upstream library and the caller's immutable local modifications. */
 export function HarnessLibrary() {
@@ -192,7 +191,7 @@ export function HarnessLibrary() {
                     </div>
                     <a
                       className="text-sm text-accent"
-                      href={`${API_BASE_URL}/harnesses/versions/${item.version_id}/archive`}
+                      href={privateHarnessUrl(item.version_id, "archive")}
                     >
                       Download version
                     </a>

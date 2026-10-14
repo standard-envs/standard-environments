@@ -1,7 +1,5 @@
 """Source provenance and exact-commit file browsing."""
 
-import base64
-
 import httpx
 import pytest
 
@@ -42,17 +40,9 @@ async def test_file_read_uses_requested_commit():
 
     def answer(request):
         """GitHub contents response with a Python file."""
-        assert request.url.params["ref"] == revision
-        assert request.url.path == "/repos/openai/codex/contents/main.py"
-        return httpx.Response(
-            200,
-            json={
-                "type": "file",
-                "size": 9,
-                "encoding": "base64",
-                "content": base64.b64encode(b"print(1)\n").decode(),
-            },
-        )
+        assert request.url.host == "raw.githubusercontent.com"
+        assert request.url.path == f"/openai/codex/{revision}/main.py"
+        return httpx.Response(200, content=b"print(1)\n")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
         assert (
@@ -149,3 +139,76 @@ def test_library_keeps_every_factory_harness_even_without_original_source():
         assert name.value in catalog
         assert source_location(name.value, "adapter")[0] == "harbor-package"
     assert "your chosen harness" in catalog["acp"].description
+
+
+async def test_public_tree_uses_git_refs_and_cached_archive_metadata():
+    """Many file reads consume no anonymous GitHub REST quota."""
+    from ge_api.services.harness_sources import source_tree
+    from ge_api.services.harness_upstream import _TREES
+    from ge_core.harness_package import pack
+
+    _TREES.clear()
+    revision = "b" * 40
+    calls = []
+
+    def answer(request):
+        """Serve Git's advertised HEAD, its archive, and raw immutable source."""
+        calls.append(request.url.host)
+        if request.url.host == "github.com":
+            return httpx.Response(
+                200,
+                content=b"003f"
+                + revision.encode()
+                + b" HEAD\x00symref=HEAD:refs/heads/main\n",
+            )
+        if request.url.host == "codeload.github.com":
+            assert request.url.path.endswith(revision)
+            return httpx.Response(
+                200, content=pack({"repo-root/main.py": b"print(1)\n"})
+            )
+        assert request.url.host == "raw.githubusercontent.com"
+        return httpx.Response(200, content=b"print(1)\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        tree = await source_tree(client, "codex", "original")
+        assert tree.paths == ["main.py"]
+        assert tree.kind == "github"
+        await source_tree(client, "codex", "original", requested_revision=tree.revision)
+        assert (
+            await source_file(client, "codex", "original", tree.revision, "main.py")
+            == b"print(1)\n"
+        )
+    assert calls == ["github.com", "codeload.github.com", "raw.githubusercontent.com"]
+    _TREES.clear()
+
+
+async def test_large_public_tree_uses_cached_metadata_fallback(monkeypatch):
+    """Media-heavy repositories remain browsable without per-file API requests."""
+    from ge_api.services import harness_upstream
+
+    harness_upstream._TREES.clear()
+    monkeypatch.setattr(harness_upstream, "MAX_ARCHIVE", 1)
+    hosts = []
+
+    def answer(request):
+        """An oversized archive falls back to one exact-commit metadata response."""
+        hosts.append(request.url.host)
+        if request.url.host == "codeload.github.com":
+            return httpx.Response(200, content=b"too big")
+        assert request.url.path.endswith("a" * 40)
+        return httpx.Response(
+            200,
+            json={
+                "tree": [
+                    {"path": "main.py", "type": "blob", "mode": "100644", "size": 9}
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        for _ in range(2):
+            assert await harness_upstream.tree_sizes(
+                client, "example/source", "a" * 40
+            ) == {"main.py": 9}
+    assert hosts == ["codeload.github.com", "api.github.com"]
+    harness_upstream._TREES.clear()

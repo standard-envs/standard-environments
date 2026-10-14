@@ -32,7 +32,8 @@ vi.mock("@/data/agent-catalog-hooks", () => ({
 vi.mock("@/data/repo-sources-client", () => ({
   fetchRepoSources: async () => [],
 }));
-vi.mock("@/data/harness-client", () => ({
+vi.mock("@/data/harness-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/harness-client")>(),
   harnessRequest: async () => [
     {
       version_id: "version-one",

@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { harnessArchiveUrl, type HarnessTree } from "./harness-client";
 
 const tree: HarnessTree = {
-  repository: "https://github.com/openai/codex",
+  kind: "github" as const,
+      repository: "https://github.com/openai/codex",
   revision: "a".repeat(40),
   paths: [],
   sizes: {},
@@ -18,6 +19,7 @@ it("downloads installed Harbor source through the authenticated API", () => {
   expect(
     harnessArchiveUrl("terminus-2", "original", {
       ...tree,
+      kind: "harbor" as const,
       repository: "Installed Harbor source",
       revision: "sha256:abc",
     }),

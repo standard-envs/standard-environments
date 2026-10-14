@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import base64
+import asyncio
 import hashlib
 import re
-from typing import Any, Literal
-from urllib.parse import quote, urlparse
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field
 
+from ge_api.services import harness_upstream
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_core.harbor.custom_agents import custom_agent_binding
 from ge_core.harbor.harness_sources import (
@@ -18,10 +18,13 @@ from ge_core.harbor.harness_sources import (
     ORIGINAL_REPOSITORIES,
     source_description,
 )
+
+# Shared hash inputs keep downloaded adapter files aligned with their identity.
 from ge_core.harbor.source_identity import (
     _COMMON_SOURCE_PATHS,
     custom_agent_source_sha256,
 )
+from ge_core.harness_package import repository_name as repository_name
 from ge_core.harness_package import safe_path
 
 MAX_FILE = 1024 * 1024
@@ -30,6 +33,7 @@ MAX_FILE = 1024 * 1024
 class SourceTree(BaseModel):
     """A repository tree and the commit every file read must use."""
 
+    kind: Literal["github", "harbor", "ge", "private"] = "github"
     repository: str
     revision: str
     paths: list[str]
@@ -44,39 +48,6 @@ def catalog_item(name: str):
     if item is None:
         raise LookupError("Harness not found")
     return item
-
-
-def repository_name(url: str) -> str:
-    """Accept GitHub repository identities without credentials, queries or fragments."""
-    parsed = urlparse(url)
-    name = parsed.path.strip("/").removesuffix(".git")
-    if (
-        parsed.scheme != "https"
-        or parsed.netloc != "github.com"
-        or not re.fullmatch(r"[\w.-]+/[\w.-]+", name)
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError("Source is not a GitHub repository; use its upstream link")
-    return name
-
-
-async def github_json(client: httpx.AsyncClient, path: str) -> Any:
-    """Read only GitHub API resources, with a bounded response and explicit failures."""
-    async with client.stream(
-        "GET",
-        "https://api.github.com/" + path,
-        headers={"Accept": "application/vnd.github+json"},
-    ) as response:
-        response.raise_for_status()
-        data = bytearray()
-        async for chunk in response.aiter_bytes():
-            data.extend(chunk)
-            if len(data) > 16 * MAX_FILE:
-                raise ValueError("GitHub response exceeds the source browsing limit")
-        import json
-
-        return json.loads(data)
 
 
 def installed_harbor_source() -> tuple[str, dict[str, bytes]]:
@@ -148,13 +119,14 @@ async def source_tree(
     """Resolve one commit, then list its real files; refresh never mutates a run pin."""
     url, revision, roots = source_location(name, view)
     if url == "harbor-package":
-        revision, contents = installed_harbor_source()
+        revision, contents = await asyncio.to_thread(installed_harbor_source)
         if requested_revision and requested_revision != revision:
             raise ValueError(
                 "The installed Harbor source changed; reload its source tree"
             )
         paths = sorted(contents)
         return SourceTree(
+            kind="harbor",
             repository="Installed Harbor source",
             revision=revision,
             paths=paths,
@@ -174,6 +146,7 @@ async def source_tree(
                 path: len(files("ge_core").joinpath(path).read_bytes())
                 for path in roots
             },
+            kind="ge",
             repository=url,
             revision=revision or "",
             paths=roots,
@@ -183,21 +156,11 @@ async def source_tree(
     repo = repository_name(url)
     if requested_revision and not re.fullmatch(r"[0-9a-f]{40}", requested_revision):
         raise ValueError("Source revision must be an exact commit")
-    ref = requested_revision or ("HEAD" if refresh or not revision else revision)
-    commit = await github_json(client, f"repos/{repo}/commits/{quote(ref, safe='')}")
-    revision = commit["sha"]
-    tree = await github_json(client, f"repos/{repo}/git/trees/{revision}?recursive=1")
-    if tree.get("truncated"):
-        raise ValueError(
-            "GitHub returned an incomplete file tree; browse the upstream repository"
-        )
-    paths = [
-        safe_path(row["path"])
-        for row in tree["tree"]
-        if row["type"] == "blob"
-        and row["mode"] in {"100644", "100755"}
-        and ".git" not in row["path"].split("/")
-    ]
+    revision = requested_revision or (None if refresh else revision)
+    if not revision:
+        revision = await harness_upstream.head_commit(client, repo)
+    sizes = await harness_upstream.tree_sizes(client, repo, revision)
+    paths = sorted(sizes)
     entrypoints = [
         path
         for path in paths
@@ -206,11 +169,7 @@ async def source_tree(
         )
     ]
     return SourceTree(
-        sizes={
-            row["path"]: row.get("size", 0)
-            for row in tree["tree"]
-            if row["type"] == "blob"
-        },
+        sizes=sizes,
         repository=url,
         revision=revision,
         paths=paths,
@@ -230,7 +189,7 @@ async def source_file(
     path = safe_path(path)
     url, current_revision, roots = source_location(name, view)
     if url == "harbor-package":
-        current_revision, contents = installed_harbor_source()
+        current_revision, contents = await asyncio.to_thread(installed_harbor_source)
         if revision != current_revision:
             raise ValueError(
                 "The installed Harbor source changed; reload its source tree"
@@ -249,17 +208,4 @@ async def source_file(
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("File reads require an exact commit")
     repo = repository_name(url)
-    body = await github_json(
-        client, f"repos/{repo}/contents/{quote(path, safe='/')}?ref={revision}"
-    )
-    if (
-        not isinstance(body, dict)
-        or body.get("type") != "file"
-        or body.get("size", 0) > MAX_FILE
-    ):
-        raise ValueError(
-            "File is not previewable or exceeds 1 MiB; clone the repository"
-        )
-    if body.get("encoding") != "base64":
-        raise ValueError("GitHub did not return file content; clone the repository")
-    return base64.b64decode(body["content"])
+    return await harness_upstream.file_bytes(client, repo, revision, path)

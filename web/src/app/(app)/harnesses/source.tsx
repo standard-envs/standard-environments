@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
   harnessRequest,
+  harnessText,
+  privateHarnessUrl,
   harnessFileUrl,
   harnessArchiveUrl,
   type HarnessTree,
@@ -13,7 +15,6 @@ import {
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
 import { SourceCode } from "@/components/source-code";
-import { API_BASE_URL } from "@/lib/api-base";
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
 
@@ -79,23 +80,11 @@ export function HarnessSource({
     ],
     enabled: !!tree.data && !!path,
     retry: false,
-    queryFn: async ({ signal }) => {
-      const response = await fetch(
-        privateVersion
-          ? `${API_BASE_URL}/harnesses/versions/${name}/file?${new URLSearchParams({ path: path! })}`
-          : harnessFileUrl(name, view, tree.data!.revision, path!),
-        { signal },
-      );
-      if (!response.ok) {
-        const body = await response.json();
-        throw new Error(body.detail ?? "File unavailable");
-      }
-      return response.text();
-    },
+    queryFn: ({ signal }) => harnessText(
+      privateVersion ? privateHarnessUrl(name, "file", path!) : harnessFileUrl(name, view, tree.data!.revision, path!), signal,
+    ),
   });
-  const installedSource =
-    tree.data?.repository === "Installed Harbor source" ||
-    tree.data?.repository === "ge-package";
+  const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
   const repository = tree.data?.repository.startsWith("https://github.com/")
     ? tree.data.repository
     : harness?.upstreamUrl?.startsWith("https://")
@@ -130,7 +119,7 @@ export function HarnessSource({
           {privateVersion && (
             <a
               className="text-accent"
-              href={`${API_BASE_URL}/harnesses/versions/${name}/archive`}
+              href={privateHarnessUrl(name, "archive")}
             >
               Download version
             </a>
@@ -310,7 +299,7 @@ export function HarnessSource({
                   <a
                     href={
                       privateVersion
-                        ? `${API_BASE_URL}/harnesses/versions/${name}/file?${new URLSearchParams({ path })}`
+                        ? privateHarnessUrl(name, "file", path)
                         : harnessFileUrl(
                             name,
                             view,

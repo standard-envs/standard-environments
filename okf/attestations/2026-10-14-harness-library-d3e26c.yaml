@@ -95,3 +95,31 @@
   kind: reread
   status: pass
   method: "Read the relevant file-tree, catalog inventory and connected-repository passages against the library, catalog, source ownership and import implementation. Added current source-library behavior; historical execution qualifications unchanged. Unrelated console sections were not re-verified."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:17:18Z"
+  kind: reread
+  status: pass
+  method: "Read review fixes against archive budgets, temporary metadata spool, request admission, Git ref and raw source transport, one-archive GitHub import, explicit source kinds and shared entrypoint handling. Focused Python and browser cases pass; four real original repositories read through the new transport."
+  details: "Closed confirmed review issues; custom execution remains outside this source-library release."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:17:18Z"
+  kind: reread
+  status: pass
+  method: "Read review fixes against archive budgets, temporary metadata spool, request admission, Git ref and raw source transport, one-archive GitHub import, explicit source kinds and shared entrypoint handling. Focused Python and browser cases pass; four real original repositories read through the new transport."
+  details: "Closed confirmed review issues; custom execution remains outside this source-library release."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read final source transport and package limits against notes; checked public archive fallback, bounded metadata cache, GitHub archive redirects, and shared entrypoint/kind handling. Regression tests cover worktree uploads, archive limits, private source authorization and UI source states."
+  details: "Public file clicks avoid REST quota; oversized public archives use cached recursive metadata. Private import uses one bounded archive."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read final source transport and package limits against notes; checked public archive fallback, bounded metadata cache, GitHub archive redirects, and shared entrypoint/kind handling. Regression tests cover worktree uploads, archive limits, private source authorization and UI source states."
+  details: "Public file clicks avoid REST quota; oversized public archives use cached recursive metadata. Private import uses one bounded archive."

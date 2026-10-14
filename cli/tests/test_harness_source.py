@@ -80,6 +80,7 @@ def test_pull_installed_harbor_source(tmp_path, monkeypatch):
             return httpx.Response(
                 200,
                 json={
+                    "kind": "harbor",
                     "repository": "Installed Harbor source",
                     "revision": revision,
                     "paths": list(files),
@@ -102,4 +103,52 @@ def test_pull_installed_harbor_source(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert (destination / "agents/terminus_2.py").read_bytes() == files[
         "agents/terminus_2.py"
+    ]
+
+
+def test_worktree_file_selection(tmp_path):
+    """Worktree metadata, ignored files, secrets and links never enter uploads."""
+    (tmp_path / ".git").write_text("gitdir: /outside/repo")
+    (tmp_path / ".gitignore").write_text("ignored.py\n")
+    (tmp_path / "ignored.py").write_text("ignored")
+    (tmp_path / ".env.local").write_text("secret")
+    (tmp_path / "main.py").write_text("print(1)")
+    (tmp_path / "linked.py").symlink_to(tmp_path / "main.py")
+    assert set(_harness.local_files(tmp_path)) == {".gitignore", "main.py"}
+
+
+def test_github_pull_checks_out_displayed_commit(tmp_path, monkeypatch):
+    """A catalog pull clones upstream and detaches at the resolved source revision."""
+    revision = "a" * 40
+    commands = []
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "fixture")
+    )
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    json={
+                        "kind": "github",
+                        "repository": "https://github.com/example/source",
+                        "revision": revision,
+                    },
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        _harness.subprocess, "run", lambda argv, **kwargs: commands.append(argv)
+    )
+    destination = tmp_path / "clone"
+    result = CliRunner().invoke(
+        _harness.app, ["pull", "codex", str(destination), "--revision", revision]
+    )
+    assert result.exit_code == 0, result.output
+    assert commands == [
+        ["git", "clone", "--", "https://github.com/example/source", str(destination)],
+        ["git", "-C", str(destination), "checkout", "--detach", revision],
     ]

@@ -18680,6 +18680,17 @@
             "title": "Entrypoints",
             "type": "array"
           },
+          "kind": {
+            "default": "github",
+            "enum": [
+              "github",
+              "harbor",
+              "ge",
+              "private"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "paths": {
             "items": {
               "type": "string"

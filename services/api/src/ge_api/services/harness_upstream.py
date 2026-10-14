@@ -1,0 +1,121 @@
+"""Public source reads with cached trees and no per-file REST requests."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import OrderedDict
+from urllib.parse import quote
+
+import httpx
+
+from ge_core.harness_package import (
+    MAX_ARCHIVE,
+    MAX_FILES,
+    MAX_UNPACKED,
+    SourceBudgetExceeded,
+    safe_path,
+    source_archive,
+)
+
+_TREES: OrderedDict[tuple[str, str], dict[str, int]] = OrderedDict()
+
+
+async def read_bounded(client: httpx.AsyncClient, url: str, limit: int) -> bytes:
+    """Stop a response before accepting more than its source budget."""
+    chunks = bytearray()
+    async with client.stream("GET", url) as response:
+        response.raise_for_status()
+        async for chunk in response.aiter_bytes():
+            if len(chunks) + len(chunk) > limit:
+                raise SourceBudgetExceeded(
+                    "Source exceeds the browsing limit; open upstream"
+                )
+            chunks.extend(chunk)
+    return bytes(chunks)
+
+
+async def head_commit(client: httpx.AsyncClient, repo: str) -> str:
+    """Resolve HEAD from Git's v0 ref advertisement, without a REST API call."""
+    data = await read_bounded(
+        client,
+        f"https://github.com/{repo}.git/info/refs?service=git-upload-pack",
+        16 * 1024 * 1024,
+    )
+    match = re.search(rb"[0-9a-f]{4}([0-9a-f]{40}) HEAD(?:\x00|\n)", data)
+    if match is None:
+        raise ValueError("Upstream did not advertise HEAD; open its repository")
+    return match[1].decode("ascii")
+
+
+def archive_tree(data: bytes) -> dict[str, int]:
+    """Read bounded GitHub archive metadata; never execute or extract its files."""
+    sizes: dict[str, int] = {}
+    total = 0
+    with source_archive(data) as archive:
+        for count, member in enumerate(archive, start=1):
+            if count > MAX_FILES * 2:
+                raise SourceBudgetExceeded(
+                    "Source exceeds the browsing file count limit"
+                )
+            total += member.size
+            if total > MAX_UNPACKED:
+                raise SourceBudgetExceeded("Source exceeds the expanded browsing limit")
+            if member.isfile() and "/" in member.name:
+                path = member.name.split("/", 1)[1]
+                if path:
+                    sizes[safe_path(path)] = member.size
+    return sizes
+
+
+async def tree_sizes(
+    client: httpx.AsyncClient, repo: str, revision: str
+) -> dict[str, int]:
+    """Cache immutable metadata only, bounded to 64 repository revisions."""
+    import asyncio
+
+    key = (repo, revision)
+    if key in _TREES:
+        _TREES.move_to_end(key)
+        return _TREES[key]
+    try:
+        data = await read_bounded(
+            client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
+        )
+        sizes = await asyncio.to_thread(archive_tree, data)
+    except SourceBudgetExceeded as exc:
+        # Large media-heavy repos need only their metadata, not their full archive.
+        data = await read_bounded(
+            client,
+            f"https://api.github.com/repos/{repo}/git/trees/{revision}?recursive=1",
+            16 * 1024 * 1024,
+        )
+        tree = json.loads(data)
+        if tree.get("truncated"):
+            raise ValueError(
+                "Upstream file tree is incomplete; open its repository"
+            ) from exc
+        sizes = {
+            safe_path(row["path"]): row.get("size", 0)
+            for row in tree["tree"]
+            if row["type"] == "blob" and row["mode"] in {"100644", "100755"}
+        }
+    _TREES[key] = sizes
+    while _TREES and (
+        len(_TREES) > 64
+        or sum(len(path.encode()) + 32 for tree in _TREES.values() for path in tree)
+        > 8 * 1024 * 1024
+    ):
+        _TREES.popitem(last=False)
+    return sizes
+
+
+async def file_bytes(
+    client: httpx.AsyncClient, repo: str, revision: str, path: str
+) -> bytes:
+    """Read an immutable raw source file without consuming the REST API quota."""
+    return await read_bounded(
+        client,
+        f"https://raw.githubusercontent.com/{repo}/{revision}/{quote(path, safe='/')}",
+        1024 * 1024,
+    )
