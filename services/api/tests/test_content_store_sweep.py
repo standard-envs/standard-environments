@@ -777,3 +777,31 @@ async def test_cli_preserves_dry_run_and_accepts_confirmed_maintenance(
     flags = ["--delete", "--writers-stopped"] if destructive else []
     args = cli.build_parser().parse_args(["content-store-sweep", *flags])
     assert await cli._run_content_store_sweep(args) == 0
+
+
+async def test_deleted_report_root_already_owned_as_leaf_is_expanded(
+    session, users, tmp_path
+) -> None:
+    """A manifest stored inside another tree still owns its own report children."""
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    deleted = await storage.put_dir_layered(
+        _tree(tmp_path / "report", ("index.md", b"deleted report content"))
+    )
+    manifest = await storage.get_bytes(deleted.digest)
+    child = decode_layer_manifest(manifest)[0].digest
+    enclosing = await storage.put_dir_layered(
+        _tree(tmp_path / "job", ("report-manifest.json", manifest))
+    )
+    await _purged_job(session, uuid4(), output_digest=enclosing.digest)
+    session.add(DeletedAnalysisTree(manifest_digest=deleted.digest))
+    await session.flush()
+
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
+
+    assert {enclosing.digest, deleted.digest, child} <= set(report.deleted)
+    assert not await storage.exists(child)
+    assert await session.get(DeletedAnalysisTree, deleted.digest) is None

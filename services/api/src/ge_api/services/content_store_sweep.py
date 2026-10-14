@@ -320,7 +320,7 @@ async def _own_tree(
     storage: ObjectStorage, root: str, roots: set[str], owned: dict[str, None]
 ) -> None:
     """Add *root* and every leaf its manifest names to the digests a delete may take."""
-    if root in owned:
+    if root in roots:
         return
     owned[root] = None
     roots.add(root)

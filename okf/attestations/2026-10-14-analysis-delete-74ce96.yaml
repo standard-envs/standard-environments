@@ -423,3 +423,10 @@
   status: pass
   method: "Read deletion planning and result-root capture against the storage-only batch helper and concurrency/failure tests."
   details: "Result reads run in batches of eight; failures and cancellation drain tasks before deletion proceeds."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:16:36Z"
+  kind: reread
+  status: pass
+  method: "Read deletion cleanup rules against sweep root expansion and the manifest-as-leaf regression; reviewed Task QA invariant comment."
+  details: "Recorded manifests expand even if already seen as leaves; comment states behavior without review history."

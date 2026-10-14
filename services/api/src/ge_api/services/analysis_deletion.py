@@ -67,8 +67,8 @@ class _Plan:
 async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> _Plan:
     """*root* and every comparison that names it, directly or through another
     comparison, as a source or baseline; refused when one may not go yet."""
-    # Review (PR 928), shown handled: a Task QA turn whose attached report is deleted
-    # answers 409 "Analysis evidence changed" (`task_qa_tools`), as when it changes.
+    # Task QA rejects a turn with 409 "Analysis evidence changed" when its attached
+    # report changes or is deleted (`task_qa_tools`).
     found: dict[UUID, Analysis] = {root.analysis_id: root}
     parents: dict[UUID, set[UUID]] = {}
     frontier = [root.analysis_id]

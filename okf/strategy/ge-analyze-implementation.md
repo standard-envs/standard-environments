@@ -425,7 +425,8 @@ Deletion rules:
   immediately. Shared CAS report files remain until an operator runs
   `ge-ingest content-store-sweep --delete --writers-stopped` after stopping all CAS
   writers across deployments, as described in run-submission. Deleting an analysis
-  does not start a sweep. A
+  does not start a sweep. Each recorded root is expanded even when another tree
+  already names its digest as a leaf. A
   cancelled run whose container is still stopping may upload traces after the delete; the
   worker's `plugin_run_finish` verifies the execution has ended before removing
   `plugin-runs/<id>/` when no row names it. A cancellation acknowledgment alone is
