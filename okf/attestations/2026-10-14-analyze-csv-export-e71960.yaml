@@ -30,3 +30,10 @@
   status: pass
   method: "Re-read the CSV export section against analysis-export.ts and run-observability.ts after the review round."
   details: "Export section: REQUESTED_FIELDS drives the requested-target columns; per-step reward keys only on steps.csv; only failed jobs with no trial get a row; turns and verifier_seconds empty unless every step recorded them; multi-slot jobs leave unshared slot fields empty."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T04:55:00Z"
+  kind: reread
+  status: pass
+  method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head. Web: analysis-export.ts (columns, csvCell formula guard, isTrialReward, step and criterion rows, manifest), requested-target.ts, run-observability.ts (detail, gateway scope, failed-slot rows, trajectoryArtifactPaths, loadRunTraces), observability.ts, zip.ts, trial-stream.ts (refolded root only). API and ingest: JobSubmissionRead fields in schemas.py, reward_dimension in schemas.py and trial_projection.pick_reward, the scope 'job' gateway projection in ge_core ports/gateway_route.py, project_oversized_transcript (root agent/<log> only) in trial_artifacts.py. Harbor: Task.has_steps (bool(config.steps)) and MultiStepTrial selection in the pinned harbor package. Not read: the run-analysis plugin."
+  details: "Supersedes the earlier pass records for this section: reward_dimension column, requested fields moved to requested-target.ts, folded step trajectories read as recorded, one-step tasks under steps/, one-based round, criterion step, slash rewards, job-scoped gateway counts."

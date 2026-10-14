@@ -465,7 +465,8 @@ group ids, picker filter, `column_version` 1, and each file's columns and row co
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
 saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
-`REQUESTED_FIELDS` in `run-observability.ts`, the list the configuration key reads;
+`REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
+(a module with no data reads, so the export does not depend on the live reader);
 `verifier_environment_mode` is the trial's recorded value, since the task sets it.
 `round` is one-based, as the run history shows it; a criterion's `step` is its
 dimension's prefix only when that step was recorded.
@@ -477,6 +478,8 @@ which is on that step's `steps.csv` row; any other name with a slash (`judge/qua
 is the trial's own. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
+- `reward_dimension` beside `reward` names the dimension the trial read took the primary
+  reward from when the verifier wrote no literal `reward`; it is empty otherwise.
 - A text cell starting with `=`, `+`, `-` or `@` (after any leading whitespace), or with a
   tab or carriage return, gets a leading single quote so spreadsheets do not run it as a
   formula; numbers are written as is.
@@ -517,4 +520,6 @@ Saved `metrics.json` rows have no requested target and keep keying on recorded f
 A trial of a task that declares steps, even one, keeps its trajectories at
 `steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
 `MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
-tool calls fill for them in the dashboard and `steps.csv`.
+tool calls fill for them in the dashboard and `steps.csv`. A harness that folds a whole
+run into one agent step (goose) is re-folded from its raw transcript only for a root
+trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.

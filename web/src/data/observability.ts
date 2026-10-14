@@ -48,6 +48,8 @@ export const metricsReportSchema = z.object({
       resolved_model: z.string().nullable(), estimated_cost_usd: z.number().nullable(), estimate_coverage: z.string().nullable(), pricing_basis: z.string().nullable(),
       setup_seconds: z.number().nullable(), agent_setup_seconds: z.number().nullable(), verifier_seconds: z.number().nullable(),
       gateway_requests: z.number().nullable(), gateway_failed_requests: z.number().nullable(), failure_reason: z.string().nullable(),
+      // The dimension `reward` was read from when the verifier wrote no literal `reward` (the trial read's reward_dimension).
+      reward_dimension: z.string().nullable().optional(),
     }).optional(),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),

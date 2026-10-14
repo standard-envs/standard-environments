@@ -109,6 +109,14 @@ it("a requested target without a model leaves model empty; only a row with no ta
   expect([column("harness").read(row()), column("model").read(row())]).toEqual(["codex", "observed"]);
 });
 
+it("names the dimension the primary reward came from beside it", async () => {
+  // The trial read sets reward_dimension when no literal `reward` dimension exists (trial_projection.pick_reward).
+  const { executions } = await exported(false, { reward: 0.7, reward_dimension: "judge/quality" });
+  const row = executions.find((r) => r.trial_id)!;
+  expect([row.reward, row.reward_dimension]).toEqual(["0.7", "judge/quality"]);
+  expect(Object.keys(row).indexOf("reward_dimension")).toBe(Object.keys(row).indexOf("reward") + 1);
+});
+
 it("round is one-based, as the run history shows it (sampleOrdinal + 1)", () => {
   const round = EXECUTION_COLUMNS.find((c) => c.name === "round")!;
   const row = (lineage?: Record<string, unknown>) => ({ execution_id: "e", trial_id: "t", task_id: "k", task_name: null, capability: null, harness: null, model: null,

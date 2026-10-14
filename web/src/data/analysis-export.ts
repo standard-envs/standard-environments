@@ -1,5 +1,5 @@
 import { completeValue, type ExecutionMetrics, type MetricsReport } from "./observability";
-import { REQUESTED_FIELDS } from "./run-observability";
+import { REQUESTED_FIELDS } from "./requested-target";
 
 /** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
 export const EXPORT_COLUMN_VERSION = 1;
@@ -59,6 +59,7 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },
   { name: "resolved_model", read: (e) => e.detail?.resolved_model },
   { name: "reward", read: (e) => e.reward },
+  { name: "reward_dimension", read: (e) => e.detail?.reward_dimension },
   { name: "input_tokens", read: metric("input_tokens") },
   { name: "cached_tokens", read: metric("cached_tokens") },
   { name: "output_tokens", read: metric("output_tokens") },

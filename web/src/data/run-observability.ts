@@ -5,6 +5,7 @@ import { trialWireSchema } from "./client";
 import { fetchRunGroup, fetchRunGroupLineage, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import type { ExecutionMetrics, MetricsReport } from "./observability";
+import { frozenJobSchema, TARGET_FIELDS } from "./requested-target";
 
 /** Read existing authorized APIs; observability never launches or changes an analysis. */
 async function read(path: string, signal: AbortSignal): Promise<unknown> {
@@ -38,24 +39,6 @@ function measured(value: number | null, source: string) {
 // Only fields exposed by the job API participate; this is not its full internal fingerprint.
 const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
 const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
-const frozenJobSchema = z.object({
-  environment: z.string().nullable().optional(),
-  model_quantization: z.string().nullable().optional(), judge_model_quantization: z.string().nullable().optional(),
-  model_sampling: z.record(z.string(), z.union([z.number(), z.string()])).nullable().optional(),
-  judge_model_sampling: z.record(z.string(), z.union([z.number(), z.string()])).nullable().optional(),
-  model_load_settings: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
-  model_parallel_slots: z.number().int().nullable().optional(),
-});
-type Target = RunGroup["targets"][number];
-/** The launch target's requested fields, by the name the key and the export use. */
-const TARGET_FIELDS: Record<string, (target: Target) => unknown> = {
-  harness: (t) => t.harness, harness_version: (t) => t.harnessVersion, model: (t) => t.modelName, provider: (t) => t.modelProvider,
-  reasoning_effort: (t) => t.reasoningEffort, judge_backend: (t) => t.judge?.backend, judge_model: (t) => t.judge?.model, judge_effort: (t) => t.judge?.effort,
-};
-/** Every field a requested target can carry, in export order: the target's, then the job's frozen settings. */
-// The verifier mode is not one: it comes from the task (task_runtime), which task_digest already pins.
-export const REQUESTED_FIELDS: readonly string[] = [...Object.keys(TARGET_FIELDS),
-  ...Object.keys(frozenJobSchema.shape).map((key) => (key === "environment" ? "execution_lane" : key))];
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string() });
@@ -71,7 +54,8 @@ async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal
   })));
   for (const e of executions) if (!e.task_name && e.task_id) e.task_name = names.get(e.task_id) ?? null;
 }
-const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), harbor_payload: z.unknown().optional() });
+const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), reward_dimension: z.string().nullable().optional(),
+  harbor_payload: z.unknown().optional() });
 // Each phase parses on its own, so one step that never started stays uncovered instead of voiding the rest.
 const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
 const num = z.number().finite().nullish().catch(null);
@@ -141,7 +125,7 @@ export function requestedTarget(group: Pick<RunGroup, "targets">, row: Pick<RunG
 type Detail = NonNullable<ExecutionMetrics["detail"]>;
 const NO_DETAIL: Detail = { credential_source: null, reported_agent: null, reported_agent_version: null, resolved_model: null, estimated_cost_usd: null,
   estimate_coverage: null, pricing_basis: null, setup_seconds: null, agent_setup_seconds: null, verifier_seconds: null,
-  gateway_requests: null, gateway_failed_requests: null, failure_reason: null };
+  gateway_requests: null, gateway_failed_requests: null, failure_reason: null, reward_dimension: null };
 
 /** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
 export async function fetchRunObservability(groupId: string, signal: AbortSignal): Promise<MetricsReport> {
@@ -211,7 +195,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
           ...(payload.gateway_scope === "job" && new Set(job.trial_ids).size > 1
             ? { gateway_requests: null, gateway_failed_requests: null }
             : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
-          failure_reason: failed ? base.detail!.failure_reason : null },
+          failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
