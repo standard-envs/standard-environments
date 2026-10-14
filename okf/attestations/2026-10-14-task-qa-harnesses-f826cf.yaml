@@ -82,3 +82,10 @@
   status: pass
   method: "Read native Claude tool-result fixture, both terminal text consumers, and result retention; red-green focused adapter and one-shot tests"
   details: "Complete native tool activity by matching tool-use ID; share errors-only result text projection across conversational and one-shot plugin execution"
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T05:19:21Z"
+  kind: reread
+  status: pass
+  method: "Compared all three filesystem worker lifecycle loops and retained their cancellation/exception behavior in one helper; verified existing adapter/session regressions"
+  details: "Share shielded thread drain for native resume, fingerprinting and checkpoint staging without changing caller cleanup"

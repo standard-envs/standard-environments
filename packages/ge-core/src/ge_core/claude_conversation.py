@@ -14,6 +14,7 @@ from uuid import uuid4
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.conversation_harness import ToolHandler
+from ge_core.thread_work import shielded_thread
 
 
 class ClaudeConversation:
@@ -187,19 +188,7 @@ class ClaudeConversation:
 
     async def _resume(self, thread_id: str) -> None:
         """Move transcript files off the loop and finish before HOME can be removed."""
-        restoring = asyncio.create_task(asyncio.to_thread(self._restore, thread_id))
-        try:
-            await asyncio.shield(restoring)
-        finally:
-            while not restoring.done():
-                try:
-                    await asyncio.shield(restoring)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
-            if not restoring.cancelled():
-                restoring.exception()
+        await shielded_thread(self._restore, thread_id)
 
     async def open(
         self,

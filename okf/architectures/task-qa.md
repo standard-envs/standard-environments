@@ -168,7 +168,8 @@ fingerprints masked native content after restore/open; retained digests must inc
 new content. Path moves, auth rotation and ATIF changes cannot make stale history
 fresh. Completed turns allow a bounded two-second grace period for new native
 content before conversion/upload; unchanged traces then fail the turn. Fingerprint
-workers drain on cancellation before HOME cleanup. Failed-turn recovery still
+workers drain on cancellation before HOME cleanup. Fingerprinting, native resume
+and checkpoint staging share `thread_work.shielded_thread` for this lifecycle. Failed-turn recovery still
 retains partial evidence. This gate does not prove every terminal line has flushed
 or establish a stronger native protocol durability guarantee.
 A missing transcript for an established thread still refuses resume. Claude result

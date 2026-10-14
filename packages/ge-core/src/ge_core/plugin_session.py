@@ -45,6 +45,7 @@ from ge_core.plugin_exec import (
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import plugin, plugins_root
+from ge_core.thread_work import shielded_thread
 
 SESSION_ORDER_ENV = "GE_PLUGIN_SESSION_ORDER"
 
@@ -163,21 +164,7 @@ async def _read_native_digests(
     home: Path, cli: str, material: tuple[str, ...]
 ) -> set[str]:
     """Drain fingerprint work on cancellation before the session removes HOME."""
-    reading = asyncio.create_task(
-        asyncio.to_thread(_native_digests, home, cli, material)
-    )
-    try:
-        return await asyncio.shield(reading)
-    finally:
-        while not reading.done():
-            try:
-                await asyncio.shield(reading)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if not reading.cancelled():
-            reading.exception()
+    return await shielded_thread(_native_digests, home, cli, material)
 
 
 async def _wait_native_change(
@@ -267,11 +254,10 @@ async def checkpoint(
 ) -> tuple[str, list[dict[str, Any]]]:
     """Retain masked rollouts without blocking interrupt or lease callbacks."""
     kept = scratch / f"checkpoint-{uuid4()}"
-    staging = asyncio.create_task(
-        asyncio.to_thread(_stage_checkpoint, kept, home, scratch, cli, model, material)
-    )
     try:
-        artifacts = await asyncio.shield(staging)
+        artifacts = await shielded_thread(
+            _stage_checkpoint, kept, home, scratch, cli, model, material
+        )
         for artifact in artifacts:
             stored = await storage.put_file(
                 kept / artifact["path"], expected_digest=artifact["digest"]
@@ -280,17 +266,6 @@ async def checkpoint(
         saved = await storage.put_dir_layered(kept)
         return saved.digest, artifacts
     finally:
-        # A cancelled thread keeps running; finish it before removing home or files.
-        while not staging.done():
-            try:
-                await asyncio.shield(staging)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        # Retrieve failures even when cancellation interrupted the initial shield.
-        if not staging.cancelled():
-            staging.exception()
         await asyncio.to_thread(shutil.rmtree, kept)
 
 
