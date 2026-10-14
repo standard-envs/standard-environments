@@ -203,6 +203,21 @@ it("exports only the ticked runs of a custom benchmark, adding criterion text on
   click.mockRestore();
 });
 
+it("leaves an unticked run's id and report out of the export", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // Both runs are listed; only the first is ticked.
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  expect(await screen.findByRole("checkbox", { name: `Select ${SECOND}` })).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST] }));
+  expect(vi.mocked(buildExport).mock.lastCall![0]).toHaveLength(1);
+  click.mockRestore();
+});
+
 it("exports from the traces the dashboard already loaded when both read live data", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

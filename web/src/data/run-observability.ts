@@ -115,7 +115,7 @@ function payloadDetail(payload: unknown) {
 }
 
 /** The requested target of one slot: the launch target's harness, version, model, provider, effort and judge, plus the job's frozen settings (lane, quantization, sampling); what the agent reports back never enters. */
-export function requestedTarget(group: Pick<RunGroup, "targets">, row: Pick<RunGroupAttemptExecution, "targetOrdinal">, frozen: Record<string, unknown>): Record<string, unknown> | undefined {
+function requestedTarget(group: Pick<RunGroup, "targets">, row: Pick<RunGroupAttemptExecution, "targetOrdinal">, frozen: Record<string, unknown>): Record<string, unknown> | undefined {
   const target = group.targets[row.targetOrdinal];
   if (!target) return undefined;
   const fields = { ...Object.fromEntries(Object.entries(TARGET_FIELDS).map(([name, read]) => [name, read(target)])), ...frozen };
@@ -225,7 +225,7 @@ async function withTraceSlot<T>(signal: AbortSignal | undefined, read: () => Pro
 /** A trial's trajectory artifacts: the root file, or one per recorded step (Harbor writes any declared step's under steps/). */
 // Step names are path-safe: dataset admission refuses a declared step failing `is_step_name`,
 // and Harbor's step results carry those declared names.
-export function trajectoryArtifactPaths(entry: Pick<ExecutionMetrics, "steps">): { step: string | null; path: string }[] {
+function trajectoryArtifactPaths(entry: Pick<ExecutionMetrics, "steps">): { step: string | null; path: string }[] {
   return entry.steps?.length
     ? entry.steps.map((s) => ({ step: s.step_name, path: `steps/${s.step_name}/agent/trajectory.json` }))
     : [{ step: null, path: "agent/trajectory.json" }];
