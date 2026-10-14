@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
 from ge_api.schemas import TraceProjectionRead
 from ge_api.services.run_outputs import LaneOutputStorage
-from ge_api.services.trace_tool_metrics import tool_usage
+from ge_api.services.trace_tool_metrics import (
+    MAX_TOOL_MAP_ENTRIES,
+    TraceProjectionLimitExceeded,
+    bounded_key,
+    count_key,
+    tool_usage,
+)
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     project_oversized_transcript,
@@ -34,6 +40,25 @@ from ge_core.scrubber import scrub
 
 EXTRACTOR_VERSION = 2
 METRIC_SLOTS = asyncio.Semaphore(2)
+MAX_TRACE_PROJECTION_BYTES = 1_048_576
+
+
+def check_projection_limits(document: dict[str, Any]) -> None:
+    """Reject oversized maps and projections without returning partial totals."""
+    if not isinstance(document, dict):
+        raise TraceProjectionLimitExceeded("projection_limit")
+    for field in ("tools", "inner_tools", "commands", "step_metrics", "metrics"):
+        values = document.get(field)
+        if isinstance(values, dict):
+            if len(values) > MAX_TOOL_MAP_ENTRIES:
+                raise TraceProjectionLimitExceeded("projection_limit")
+            for key in values:
+                bounded_key(str(key))
+    size = 0
+    for chunk in json.JSONEncoder().iterencode(document):
+        size += len(chunk.encode("utf-8"))
+        if size > MAX_TRACE_PROJECTION_BYTES:
+            raise TraceProjectionLimitExceeded("projection_limit")
 
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
@@ -59,10 +84,13 @@ def current_projection(
         and cached.extractor_version == EXTRACTOR_VERSION
     ):
         try:
-            return TraceProjectionRead.model_validate(cached.document).model_dump(
+            check_projection_limits(cached.document)
+            document = TraceProjectionRead.model_validate(cached.document).model_dump(
                 exclude_unset=True
             )
-        except ValidationError:
+            check_projection_limits(document)
+            return document
+        except (ValidationError, TraceProjectionLimitExceeded):
             return None
     return None
 
@@ -97,7 +125,9 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
     ]
     agents = [s for s in steps if s.get("source") == "agent"]
     calls = [c for s in steps for c in objects(s.get("tool_calls"))]
-    tools = Counter(str(c.get("function_name", "unknown")) for c in calls)
+    tools: Counter[str] = Counter()
+    for call in calls:
+        count_key(tools, str(call.get("function_name", "unknown")))
     llm = [
         n
         for s in agents
@@ -187,6 +217,7 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
             }
             for i, s in enumerate(agents)
         ]
+    check_projection_limits(result)
     return result
 
 
@@ -261,6 +292,7 @@ async def store_metrics(
     session: AsyncSession, trial_id: UUID, revision: str, document: dict[str, Any]
 ) -> None:
     """Replace the derived cache only; retained evidence is untouched."""
+    check_projection_limits(document)
     statement = insert(TrialMetricProjection).values(
         trial_id=trial_id,
         source_revision=revision,
@@ -298,7 +330,13 @@ async def read_metrics(
         for s in objects((trial.harbor_payload or {}).get("step_results"))
         if isinstance(s.get("step_name"), str)
     ]
-    cached = await session.get(TrialMetricProjection, trial_id)
+    cached = await session.scalar(
+        sa.select(TrialMetricProjection).where(
+            TrialMetricProjection.trial_id == trial_id,
+            sa.func.octet_length(sa.cast(TrialMetricProjection.document, sa.Text))
+            <= MAX_TRACE_PROJECTION_BYTES,
+        )
+    )
     projection = current_projection(cached, revision)
     if projection is not None:
         return {"state": "available", "revision": revision, "projection": projection}
@@ -316,8 +354,14 @@ async def read_metrics(
         if resolved is None:
             return {"state": "unavailable", "revision": revision}
         await session.close()
+        limit_refused = False
         try:
             document = await extract_async(resolved, step_names)
+            if document is not None:
+                check_projection_limits(document)
+        except TraceProjectionLimitExceeded:
+            document = None
+            limit_refused = True
         finally:
             await resolved.aclose()
     current = await authorized_trial(session, principal, trial_id, lock=True)
@@ -328,7 +372,11 @@ async def read_metrics(
     # Missing files and reader admission refusals can recover without a DB revision.
     # Do not persist negative cache entries; the client exposes a retry for these reads.
     if document is None:
-        return {"state": "unavailable", "revision": revision}
+        return {
+            "state": "unavailable",
+            "revision": revision,
+            **({"reason": "projection_limit"} if limit_refused else {}),
+        }
     if current[0].finished_at is not None and document["trace_status"] == "available":
         await store_metrics(session, trial_id, revision, document)
     return {"state": "available", "revision": revision, "projection": document}

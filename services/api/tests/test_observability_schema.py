@@ -185,3 +185,19 @@ def test_openapi_reuses_the_projection_contract(wire_app):
     assert projection["step_metrics"]["additionalProperties"]["$ref"].endswith(
         "/TraceStepMetricsRead"
     )
+
+
+def test_projection_limit_reason_survives_response_serialization(wire_app, monkeypatch):
+    """Size refusals expose their reason without pretending to have partial metrics."""
+    response = {
+        "state": "unavailable",
+        "revision": "source-v1",
+        "reason": "projection_limit",
+    }
+    monkeypatch.setattr(
+        observability.trace_metrics, "read_metrics", AsyncMock(return_value=response)
+    )
+    with TestClient(wire_app) as client:
+        result = client.get(f"/observability/trials/{TRIAL_ID}/trace-metrics")
+    assert result.status_code == 200, result.text
+    assert result.json() == response

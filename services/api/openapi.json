@@ -20882,6 +20882,18 @@
               }
             ]
           },
+          "reason": {
+            "anyOf": [
+              {
+                "const": "projection_limit",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "revision": {
             "title": "Revision",
             "type": "string"

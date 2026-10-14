@@ -47,3 +47,17 @@
   status: pass
   method: "Read batched comparison semantics against full job counts and gateway scope filtering; verified null-step and round-subset regression outputs."
   details: "Document both-lane omission of ambiguous copied job counters without exposing sibling identifiers."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:48:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed batched comparison and compact projection sections against SQL admission, bounded extraction, warm-cache filtering, and visible refusal messages; checked focused regression outputs."
+  details: "Document both-lane snapshot and projection limits without truncation or raw-artifact mutation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:48:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed batched comparison and compact projection sections against SQL admission, bounded extraction, warm-cache filtering, and visible refusal messages; checked focused regression outputs."
+  details: "Document both-lane snapshot and projection limits without truncation or raw-artifact mutation."

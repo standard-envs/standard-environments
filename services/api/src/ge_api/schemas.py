@@ -4069,3 +4069,4 @@ class TraceMetricsRead(BaseModel):
     state: Literal["available", "unavailable", "pending"]
     revision: str
     projection: TraceProjectionRead | None = None
+    reason: Literal["projection_limit"] | None = None

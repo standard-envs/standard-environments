@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from typing import Any
 from uuid import UUID
@@ -12,7 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CompletedRound,
+    Job,
+    JobEnv,
     JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupTarget,
+    RunGroupTask,
     Task,
     Trial,
     TrialCriterionResult,
@@ -32,11 +41,128 @@ from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
 from ge_api.services.runs import pick_reward, viewer_owns
-from ge_api.services.trace_metrics import current_projection, objects, source_revision
+from ge_api.services.trace_metrics import (
+    MAX_TRACE_PROJECTION_BYTES,
+    current_projection,
+    objects,
+    source_revision,
+)
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
+
+MAX_SNAPSHOT_ENTRIES = 50_000
+MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+
+
+def _reject_oversized_snapshot() -> None:
+    """Reject an entire selection rather than silently truncating comparisons."""
+    raise HTTPException(413, "Comparison exceeds the snapshot size limit")
+
+
+async def _admit_snapshot(
+    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+) -> None:
+    """Authorize first, then measure source rows in SQL before loading their bodies."""
+    sources: list[tuple[Any, Any]] = []
+    job_ids: Any
+    task_ids: Any
+    if kind == "run_group":
+        owner = await session.scalar(
+            sa.select(RunGroup.submitted_by).where(RunGroup.group_id == target_id)
+        )
+        if owner is None or (not principal.is_admin and owner != principal.user_id):
+            raise HTTPException(404, "Run unavailable")
+        sources.extend(
+            (table, table.group_id == target_id)
+            for table in (
+                RunGroup,
+                RunGroupTarget,
+                RunGroupTask,
+                RunGroupJob,
+                RunGroupAttemptSlot,
+                RunGroupAttemptExecution,
+            )
+        )
+        job_ids = sa.union(
+            sa.select(RunGroupAttemptExecution.job_id).where(
+                RunGroupAttemptExecution.group_id == target_id
+            ),
+            sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == target_id),
+        )
+        trial_condition = Trial.job_id.in_(job_ids)
+        task_ids = sa.union(
+            sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == target_id),
+            sa.select(Trial.task_id).where(trial_condition),
+        )
+    else:
+        members = (
+            sa.select(sa.func.unnest(CompletedRound.member_trial_ids).label("trial_id"))
+            .where(CompletedRound.round_id == target_id)
+            .subquery()
+        )
+        exists = await session.scalar(
+            sa.select(CompletedRound.round_id).where(
+                CompletedRound.round_id == target_id
+            )
+        )
+        inaccessible = await session.scalar(
+            sa.select(
+                sa.exists()
+                .where(
+                    ~sa.exists().where(
+                        Trial.trial_id == members.c.trial_id,
+                        trial_visible_to(principal),
+                    )
+                )
+                .select_from(members)
+            )
+        )
+        if exists is None or inaccessible:
+            raise HTTPException(404, "Round unavailable")
+        trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
+        job_ids = sa.select(Trial.job_id).where(trial_condition)
+        task_ids = sa.select(Trial.task_id).where(trial_condition)
+        sources.append((CompletedRound, CompletedRound.round_id == target_id))
+    trial_ids = sa.select(Trial.trial_id).where(trial_condition)
+    sources.extend(
+        [
+            (Trial, trial_condition),
+            (JobSubmission, JobSubmission.job_id.in_(job_ids)),
+            (Job, Job.job_id.in_(job_ids)),
+            (JobEnv, JobEnv.job_id.in_(job_ids)),
+            (JobGatewayRoute, JobGatewayRoute.job_id.in_(job_ids)),
+            (DraftRevisionRun, DraftRevisionRun.job_id.in_(job_ids)),
+            (Task, Task.task_id.in_(task_ids)),
+            (TrialReward, TrialReward.trial_id.in_(trial_ids)),
+            (TrialCriterionResult, TrialCriterionResult.trial_id.in_(trial_ids)),
+            (TrialMetricProjection, TrialMetricProjection.trial_id.in_(trial_ids)),
+        ]
+    )
+    sizes = []
+    for model, condition in sources:
+        row_bytes = sa.func.octet_length(
+            sa.cast(sa.func.row_to_json(model.__table__.table_valued()), sa.Text)
+        )
+        sizes.append(
+            sa.select(
+                sa.func.count().label("entries"),
+                sa.func.coalesce(sa.func.sum(row_bytes), 0).label("encoded_bytes"),
+            )
+            .select_from(model)
+            .where(condition)
+        )
+    totals = sa.union_all(*sizes).subquery()
+    entries, encoded_bytes = (
+        await session.execute(
+            sa.select(
+                sa.func.sum(totals.c.entries), sa.func.sum(totals.c.encoded_bytes)
+            )
+        )
+    ).one()
+    if entries > MAX_SNAPSHOT_ENTRIES or encoded_bytes > MAX_SNAPSHOT_BYTES:
+        _reject_oversized_snapshot()
 
 
 async def _resolve_target(
@@ -60,6 +186,8 @@ async def _resolve_target(
                     ).model_dump(mode="json")
                     for row in rows
                 )
+                if len(lineage) > MAX_SNAPSHOT_ENTRIES:
+                    _reject_oversized_snapshot()
                 if cursor is None:
                     break
         except RunGroupNotFound as exc:
@@ -76,8 +204,11 @@ async def _resolve_target(
             sa.select(Trial)
             .where(condition, trial_visible_to(principal))
             .order_by(Trial.started_at, Trial.trial_id)
+            .limit(MAX_SNAPSHOT_ENTRIES + 1)
         )
     )
+    if len(trials) > MAX_SNAPSHOT_ENTRIES:
+        _reject_oversized_snapshot()
     if kind == "round" and len(trials) != len(member_ids):
         raise HTTPException(404, "Round unavailable")
     return group.model_dump(mode="json") if group else None, lineage, trials
@@ -197,7 +328,9 @@ async def _cached_projections(
     projections = {}
     for cached in await session.scalars(
         sa.select(TrialMetricProjection).where(
-            TrialMetricProjection.trial_id.in_(readable)
+            TrialMetricProjection.trial_id.in_(readable),
+            sa.func.octet_length(sa.cast(TrialMetricProjection.document, sa.Text))
+            <= MAX_TRACE_PROJECTION_BYTES,
         )
     ):
         trial = by_id[cached.trial_id]
@@ -213,6 +346,7 @@ async def indexed_snapshot(
     session: AsyncSession, principal: Principal, kind: str, target_id: UUID
 ) -> dict[str, Any]:
     """Batch an authorized selection without eligibility or artifact I/O."""
+    await _admit_snapshot(session, principal, kind, target_id)
     group, lineage, trials = await _resolve_target(session, principal, kind, target_id)
     job_ids = {t.job_id for t in trials if t.job_id} | {
         UUID(row["job_id"]) for row in lineage
@@ -286,7 +420,7 @@ async def indexed_snapshot(
     }
     job_reads = _project_jobs(jobs, trials, drafts, routes, principal)
     projections = await _cached_projections(session, principal, trials, jobs)
-    return {
+    snapshot = {
         "projections": projections,
         "group": group,
         "lineage": lineage,
@@ -294,3 +428,9 @@ async def indexed_snapshot(
         "trials": details,
         "tasks": tasks,
     }
+    encoded_bytes = 0
+    for chunk in json.JSONEncoder(default=str, ensure_ascii=False).iterencode(snapshot):
+        encoded_bytes += len(chunk.encode("utf-8"))
+        if encoded_bytes > MAX_SNAPSHOT_BYTES:
+            _reject_oversized_snapshot()
+    return snapshot

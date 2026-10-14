@@ -9,6 +9,7 @@ import { frozenJobSchema, TARGET_FIELDS } from "./requested-target";
 /** Read existing authorized APIs; observability never launches or changes an analysis. */
 async function read(path: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, { signal });
+  if (response.status === 413) throw new Error("This run is too large for interactive charts. Raw trial evidence remains available.");
   if (!response.ok) throw new Error(`Observability read failed (${response.status}): ${path}`);
   return response.json();
 }
@@ -296,12 +297,12 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal,
       try {
         const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });
         if (!response.ok) throw new Error(`Trace metrics failed (${response.status})`);
-        const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional() }).parse(await response.json());
+        const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional(), reason: z.string().optional() }).parse(await response.json());
         if (wire.state === "available") {
           enriched = enrichTrace(entry, wire.projection);
           if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
         } else {
-          enriched = { ...entry, trace_error: wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
+          enriched = { ...entry, trace_error: wire.reason === "projection_limit" ? "Some traces are too large for chart metrics. Raw evidence remains available." : wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
         }
       } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
       signal?.throwIfAborted();

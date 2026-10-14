@@ -355,7 +355,11 @@ cost from ATIF final cost without adding them together. Scored-zero and failed-a
 token shares remain separate derived signals, not claims of wasted spend.
 
 Metrics first requests one authorized indexed snapshot per selected run or round,
-including task names and current cached trace projections. Missing projections load
+including task names and current cached trace projections. Both target kinds authorize
+before a SQL admission check caps aggregate source rows at 50,000 and their encoded
+JSON at 32 MiB, including related rewards, criteria and cached projections. Oversized
+selections return 413 without truncation; the response also has a 32 MiB encoded cap.
+Missing projections load
 from the compact trial metrics route with four requests per run and two retained
 reads per API process. The browser does not download trajectory messages to draw
 charts. Ready trials appear progressively; loading and failures remain visible, and

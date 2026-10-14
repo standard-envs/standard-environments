@@ -585,3 +585,8 @@ available on hover or keyboard focus; raw identifiers remain in evidence control
 
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
+
+Compact chart projections are limited to 1 MiB of encoded JSON, 256 UTF-8 bytes per
+map key, and 1,024 entries per tool, command, metric, or step map. Both public and
+private reads reject oversized projections without caching or publishing partial
+counts; the UI explains the limit and retained raw evidence remains available.

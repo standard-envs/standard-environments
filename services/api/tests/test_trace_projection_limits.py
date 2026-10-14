@@ -1,0 +1,119 @@
+"""Chart projection limits refuse oversized evidence without partial counts."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from ge_api.db.tables import TrialMetricProjection
+from ge_api.services import trace_metrics
+from ge_api.services.trace_tool_metrics import (
+    MAX_TOOL_MAP_ENTRIES,
+    TraceProjectionLimitExceeded,
+)
+
+
+@pytest.mark.parametrize("inner", [False, True])
+def test_four_megabyte_tool_key_is_refused(inner):
+    """Outer and code-mode tool names cannot become oversized JSONB keys."""
+    name = "a" * (4 * 1024 * 1024)
+    call = (
+        {"function_name": "exec", "arguments": {"input": f"tools.{name}()"}}
+        if inner
+        else {"function_name": name}
+    )
+    with pytest.raises(TraceProjectionLimitExceeded):
+        trace_metrics.compact_trajectory(
+            {"steps": [{"source": "agent", "tool_calls": [call]}]}
+        )
+
+
+@pytest.mark.parametrize("field", ["tools", "inner_tools", "commands", "step_metrics"])
+def test_projection_map_entry_limit(field):
+    """No chart map silently drops excess keys or returns plausible partial counts."""
+    document = {
+        "trace_status": "available",
+        field: {str(i): 1 for i in range(MAX_TOOL_MAP_ENTRIES + 1)},
+    }
+    with pytest.raises(TraceProjectionLimitExceeded):
+        trace_metrics.check_projection_limits(document)
+
+
+def test_extractor_refuses_too_many_distinct_tools():
+    """The live counter stops at its map budget before building a projection."""
+    calls = [{"function_name": f"tool_{i}"} for i in range(MAX_TOOL_MAP_ENTRIES + 1)]
+    with pytest.raises(TraceProjectionLimitExceeded):
+        trace_metrics.compact_trajectory(
+            {"steps": [{"source": "agent", "tool_calls": calls}]}
+        )
+
+
+def test_encoded_projection_byte_limit_counts_escaped_text():
+    """Small character counts can still exceed the encoded document budget."""
+    with pytest.raises(TraceProjectionLimitExceeded):
+        trace_metrics.compact_trajectory(
+            {"steps": [], "agent": {"model_name": "😀" * 100_000}}
+        )
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        None,
+        [],
+        {"trace_status": "available", "tools": {"é" * 129: 1}},
+        {"trace_status": "available", "tools": {"x" * (4 * 1024 * 1024): 1}},
+        {
+            "trace_status": "available",
+            "unknown": "x" * trace_metrics.MAX_TRACE_PROJECTION_BYTES,
+        },
+    ],
+)
+async def test_oversized_projection_is_neither_cached_nor_consumed(document):
+    """Existing oversized cache rows are misses and new rows never reach SQL writes."""
+    trial_id = uuid4()
+    cached = TrialMetricProjection(
+        trial_id=trial_id,
+        source_revision="revision",
+        extractor_version=trace_metrics.EXTRACTOR_VERSION,
+        document=document,
+    )
+    assert trace_metrics.current_projection(cached, "revision") is None
+    session = AsyncMock()
+    with pytest.raises(TraceProjectionLimitExceeded):
+        await trace_metrics.store_metrics(session, trial_id, "revision", document)
+    session.execute.assert_not_called()
+
+
+async def test_size_refusal_is_explicit_and_never_cached(monkeypatch):
+    """A refused extraction preserves artifacts and returns a reason without metrics."""
+    trial = SimpleNamespace(harbor_payload={}, finished_at=None)
+    job = SimpleNamespace()
+    monkeypatch.setattr(
+        trace_metrics, "authorized_trial", AsyncMock(return_value=(trial, job))
+    )
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "revision")
+    resolved = AsyncMock()
+    monkeypatch.setattr(
+        trace_metrics, "resolve_trial_artifacts", AsyncMock(return_value=resolved)
+    )
+    monkeypatch.setattr(
+        trace_metrics,
+        "extract_async",
+        AsyncMock(side_effect=TraceProjectionLimitExceeded("projection_limit")),
+    )
+    store = AsyncMock()
+    monkeypatch.setattr(trace_metrics, "store_metrics", store)
+    session = AsyncMock()
+    session.scalar.return_value = None
+    result = await trace_metrics.read_metrics(session, None, uuid4(), None, None, None)
+    assert result == {
+        "state": "unavailable",
+        "revision": "revision",
+        "reason": "projection_limit",
+    }
+    resolved.aclose.assert_awaited_once()
+    store.assert_not_called()
+    statement = str(session.scalar.call_args.args[0])
+    assert "octet_length" in statement

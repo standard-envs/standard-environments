@@ -4,6 +4,32 @@ import re
 from collections import Counter
 from typing import Any
 
+MAX_TOOL_KEY_BYTES = 256
+MAX_TOOL_MAP_ENTRIES = 1024
+
+
+class TraceProjectionLimitExceeded(ValueError):
+    """A trace exceeds chart limits; retained evidence remains intact."""
+
+
+def bounded_key(value: str) -> str:
+    """Reject oversized UTF-8 keys before adding them to a chart map."""
+    if (
+        len(value) > MAX_TOOL_KEY_BYTES
+        or len(value.encode("utf-8")) > MAX_TOOL_KEY_BYTES
+    ):
+        raise TraceProjectionLimitExceeded("projection_limit")
+    return value
+
+
+def count_key(counts: Counter[str], key: str) -> None:
+    """Count a tool only when its full key and map fit chart limits."""
+    bounded_key(key)
+    if key not in counts and len(counts) >= MAX_TOOL_MAP_ENTRIES:
+        raise TraceProjectionLimitExceeded("projection_limit")
+    counts[key] += 1
+
+
 TOOL_CALL = re.compile(r"tools\.([A-Za-z_]\w*)\s*\(")
 SHELL_TOOLS = {
     "Bash": "command",
@@ -140,7 +166,9 @@ def inner_calls(script: str) -> list[tuple[str, int]]:
             else None
         )
         if match:
-            result.append((match[1], i))
+            if match.end(1) - match.start(1) > MAX_TOOL_KEY_BYTES:
+                raise TraceProjectionLimitExceeded("projection_limit")
+            result.append((bounded_key(match[1]), i))
             i += len(match[0])
         else:
             i += 1
@@ -152,7 +180,7 @@ def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, i
     tools: Counter[str] = Counter()
     commands: Counter[str] = Counter()
     for call in calls:
-        name = str(call.get("function_name", "unknown"))
+        name = bounded_key(str(call.get("function_name", "unknown")))
         raw_args = call.get("arguments")
         args = raw_args if isinstance(raw_args, dict) else {}
         raw_script = args.get("input") if name == "exec" else None
@@ -173,8 +201,8 @@ def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, i
         if not inner:
             entries = [(name, command_line(args.get(SHELL_TOOLS.get(name, ""))))]
         for tool, line in entries:
-            tools[tool] += 1
+            count_key(tools, tool)
             program = shell_program(line) if line is not None else None
             if program:
-                commands[program] += 1
+                count_key(commands, program)
     return dict(tools), dict(commands)

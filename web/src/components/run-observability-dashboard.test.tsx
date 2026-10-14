@@ -380,3 +380,12 @@ it("associates full configuration labels with keyboard-focusable disclosures", a
   expect(tooltip).toHaveTextContent("Model · Harness version · high reasoning");
   expect(tooltip).toHaveClass("group-focus-within:block");
 });
+
+it("shows trace and run size refusals with access to raw evidence", async () => {
+  const message = "Some traces are too large for chart metrics. Raw evidence remains available.";
+  const runMessage = "This run is too large for interactive charts. Raw trial evidence remains available.";
+  const report = { schema: 1 as const, extractor_version: 1 as const, scope: "test", executions: [{ ...row("large", 1), trace_error: message }] };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ id: "large-run", label: "Readable run", date: "2026-10-12T12:00:00Z", report, error: runMessage }]} baselineId="large-run" /></QueryClientProvider>);
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByRole("alert")).toHaveTextContent(runMessage);
+});

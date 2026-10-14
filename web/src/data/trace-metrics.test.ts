@@ -182,3 +182,18 @@ it("clears queued progress on abort and ignores late responses from an aborted l
   expect(vi.getTimerCount()).toBe(0);
   expect(progress).not.toHaveBeenCalled();
 });
+
+it("retains indexed metrics and explains a projection size refusal without suggesting evidence is pending", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "unavailable", reason: "projection_limit" })));
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.trace_error).toBe("Some traces are too large for chart metrics. Raw evidence remains available.");
+  expect(row.metrics.cost_usd.value).toBe(.5);
+  expect(row.trace_steps).toBeUndefined();
+});
+
+it("explains snapshot size refusals without hiding raw evidence access", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("bounded snapshot", { status: 413 })));
+  await expect(fetchRunObservability("round", new AbortController().signal, "round")).rejects.toThrow(
+    "This run is too large for interactive charts. Raw trial evidence remains available.",
+  );
+});
