@@ -379,7 +379,9 @@ it changed. Rules, approved by the principal on 2026-10-14:
 - The delete is refused (403) when one of those comparisons is another user's,
   unless the viewer is an admin.
 - A follow-up that named it as `previous_analysis_id` keeps its report; only that
-  link is cleared. Benchmark and task deletion still refuse a surviving follow-up
+  link is cleared. A queued follow-up refuses the delete (409 `running`) until it
+  finishes, since it reads its predecessor's recommendations when it starts
+  (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
   instead (see "Follow-up references survive source deletion" below).
 - Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
   immediately, and its report tree is reclaimed by `ge-ingest content-store-sweep`. The benchmark run's

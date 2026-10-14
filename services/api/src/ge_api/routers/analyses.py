@@ -9,7 +9,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.comparison_limits import comparison_admission_slots
@@ -27,6 +27,7 @@ from ge_api.routers.settings import PluginRunFiles
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
+    DeletionConfirm,
     PluginLaunchOptionsRead,
     PluginRunLaunch,
     TaskFileRead,
@@ -536,12 +537,6 @@ class AnalysisDeletionPreviewRead(BaseModel):
     cleared_followups: int
 
 
-class AnalysisDeletionConfirm(BaseModel):
-    """The preview token one confirmation consumes."""
-
-    preview_token: str = Field(min_length=1, max_length=100)
-
-
 class AnalysisDeletionRead(BaseModel):
     """The analyses one confirmation deleted."""
 
@@ -580,7 +575,7 @@ async def confirm_delete_analysis(
     session: DbSession,
     files: PluginRunFiles,
     analysis_id: UUID,
-    body: AnalysisDeletionConfirm,
+    body: DeletionConfirm,
 ) -> AnalysisDeletionRead:
     """Deletes the previewed set; refused (409) once the set has changed."""
     row, _ = await _analysis(session, analysis_id, principal)

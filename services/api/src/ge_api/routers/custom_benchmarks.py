@@ -26,6 +26,7 @@ from ge_api.schemas import (
     CustomBenchmarkRoundsPage,
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
+    DeletionConfirm,
     Page,
     TaxonomyAxisRead,
     TaxonomyRegistryRead,
@@ -269,12 +270,6 @@ class BenchmarkDeletionPreviewRead(BaseModel):
     last_activity_at: datetime
 
 
-class BenchmarkDeletionConfirm(BaseModel):
-    """The preview token one confirmation consumes."""
-
-    preview_token: str = Field(min_length=1, max_length=100)
-
-
 class BenchmarkDeletionRead(BaseModel):
     """One round's outcome: `deleted`, `archived` until its remaining runs go, or
     `kept` when the benchmark stopped being deletable while its runs went."""
@@ -310,7 +305,7 @@ async def preview_delete_benchmark(
 )
 async def confirm_delete_benchmark(
     benchmark_id: UUID,
-    body: BenchmarkDeletionConfirm,
+    body: DeletionConfirm,
     principal: Contributor,
     session: DbSession,
     services: CoreServices,

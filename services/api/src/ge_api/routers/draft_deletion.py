@@ -6,9 +6,10 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ge_api.deps import Contributor, CoreServices, DbSession, LiveRelays
+from ge_api.schemas import DeletionConfirm
 from ge_api.services.draft_deletion import (
     DraftDeletionNotFound,
     delete_draft,
@@ -33,12 +34,6 @@ class DraftDeletionPreviewRead(BaseModel):
     published_versions: list[str]
     #: Their task ids, so a page can drop them from a run selection.
     published_task_ids: list[UUID]
-
-
-class DraftDeletionConfirm(BaseModel):
-    """The preview token one confirmation consumes."""
-
-    preview_token: str = Field(min_length=1, max_length=100)
 
 
 class DraftDeletionRead(BaseModel):
@@ -67,7 +62,7 @@ async def preview_draft_delete(
 @router.post("/{draft_id}/delete", response_model=DraftDeletionRead)
 async def confirm_draft_delete(
     draft_id: UUID,
-    body: DraftDeletionConfirm,
+    body: DeletionConfirm,
     principal: Contributor,
     session: DbSession,
     services: CoreServices,

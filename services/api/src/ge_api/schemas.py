@@ -3979,3 +3979,9 @@ class AnalysisDetailRead(AnalysisRead):
     round_number: int | None = Field(default=None, ge=1)
     entry_file: str
     files: list[TaskTreeEntryRead]
+
+
+class DeletionConfirm(BaseModel):
+    """The preview token one delete confirmation consumes."""
+
+    preview_token: str = Field(min_length=1, max_length=100)

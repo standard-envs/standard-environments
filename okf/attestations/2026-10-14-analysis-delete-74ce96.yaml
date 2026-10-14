@@ -54,3 +54,15 @@
   status: pass
   method: "Re-read the content-store sweep passage in run-submission.md and the GE Analyze sections around the new one against content_store_sweep.py, analysis_deletion.py, routers/analyses.py and analysis-delete.tsx."
   details: "run-submission: the sweep reclaims deleted analyses' report roots from deleted_analysis_trees and refuses --delete while an analysis is queued. ge-analyze-implementation: new 'Deleting an analysis' section with the approved rules."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:13:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for DeletionConfirm, preview_token, delete/preview and confirm: custom-benchmarks describes the benchmark and run delete routes by behaviour, skill2env-authoring only lists source paths; the request body is unchanged ({preview_token}, 1-100 chars), only the Python model moved to schemas.DeletionConfirm (review finding #1, 5ed104bb3). Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:13:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for DeletionConfirm, preview_token, delete/preview and confirm: custom-benchmarks describes the benchmark and run delete routes by behaviour, skill2env-authoring only lists source paths; the request body is unchanged ({preview_token}, 1-100 chars), only the Python model moved to schemas.DeletionConfirm (review finding #1, 5ed104bb3). Not re-read otherwise."

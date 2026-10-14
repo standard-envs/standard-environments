@@ -316,6 +316,18 @@ async def active_job_count(session: AsyncSession) -> int:
     return (runs or 0) + (reports or 0)
 
 
+async def _own_tree(
+    storage: ObjectStorage, root: str, roots: set[str], owned: dict[str, None]
+) -> None:
+    """Add *root* and every leaf its manifest names to the digests a delete may take."""
+    if root in owned:
+        return
+    owned[root] = None
+    roots.add(root)
+    for leaf in await expand_manifest_leaves(storage, root):
+        owned.setdefault(leaf, None)
+
+
 async def _purged_run_leaves(
     session: AsyncSession, storage: ObjectStorage, *, store: str = "default"
 ) -> tuple[frozenset[str], dict[str, None]]:
@@ -335,22 +347,13 @@ async def _purged_run_leaves(
             include_unscoped_private=store == "default",
             private_only=store.startswith("protected:"),
         ):
-            if root in owned:
-                continue
-            owned[root] = None
-            roots.add(root)
-            for leaf in await expand_manifest_leaves(storage, root):
-                owned.setdefault(leaf, None)
+            await _own_tree(storage, root, roots, owned)
     if store == "default":
         # Deleted analyses' reports live only in the default store (`store_report`).
         for root in await session.scalars(
             sa.select(DeletedAnalysisTree.manifest_digest)
         ):
-            if root not in owned:
-                owned[root] = None
-                roots.add(root)
-                for leaf in await expand_manifest_leaves(storage, root):
-                    owned.setdefault(leaf, None)
+            await _own_tree(storage, root, roots, owned)
     return frozenset(roots), owned
 
 

@@ -312,3 +312,58 @@ async def test_a_follow_up_saved_after_the_preview_refuses_the_confirm(
         )
     )
     assert link == row.analysis_id
+
+
+async def test_a_queued_follow_up_refuses_the_delete(client, session, users) -> None:
+    """Review (Sonnet, 5ed104bb3): a queued follow-up stages its predecessor's
+    recommendations when it starts, so its link is not cleared under it."""
+    group = await _custom_run_group(session, OWNER)
+    later = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    followup = await _analysis(
+        session, later.group_id, status="queued", previous_analysis_id=row.analysis_id
+    )
+    await session.commit()
+
+    preview = await _preview(client, row.analysis_id)
+
+    assert preview.status_code == 409, preview.text
+    assert preview.json()["detail"]["code"] == "running"
+    link = await session.scalar(
+        sa.select(Analysis.previous_analysis_id).where(
+            Analysis.analysis_id == followup.analysis_id
+        )
+    )
+    assert link == row.analysis_id
+
+
+async def test_a_failed_file_delete_keeps_the_rows(session, users) -> None:
+    """Review (Sonnet, 5ed104bb3): the rows are flushed, not committed, before the
+    run files go, so a failing store leaves every row for Delete again to retry."""
+    from ge_api.services.analysis_deletion import (
+        delete_analysis,
+        preview_analysis_deletion,
+    )
+    from ge_core.adapters import DEFAULT_FIXTURES
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    comparison = await _comparison(session, row)
+    await session.commit()
+    principal = next(p for p in DEFAULT_FIXTURES if p.user_id == OWNER)
+    ids = (row.analysis_id, comparison.analysis_id)
+    token = (await preview_analysis_deletion(session, row, principal)).preview_token
+
+    class FailingStore:
+        """A bucket whose delete fails, as a GCS outage would."""
+
+        async def delete_prefix(self, prefix: str) -> int:
+            """Fail every delete."""
+            raise OSError("bucket unavailable")
+
+    with pytest.raises(OSError):
+        await delete_analysis(session, row, principal, token, FailingStore())
+    await session.rollback()
+
+    for analysis_id in ids:
+        assert await _exists(session, analysis_id)

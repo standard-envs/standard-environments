@@ -930,6 +930,57 @@
         "title": "AgyModelJobEnvSelectors",
         "type": "object"
       },
+      "AnalysisDeletionPreviewRead": {
+        "description": "What one delete confirmation removes: the analysis, the comparisons built on\nit, and how many follow-ups keep their report but lose the link to it.",
+        "properties": {
+          "analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Analysis Ids",
+            "type": "array"
+          },
+          "cleared_followups": {
+            "title": "Cleared Followups",
+            "type": "integer"
+          },
+          "comparisons": {
+            "title": "Comparisons",
+            "type": "integer"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token",
+          "analysis_ids",
+          "comparisons",
+          "cleared_followups"
+        ],
+        "title": "AnalysisDeletionPreviewRead",
+        "type": "object"
+      },
+      "AnalysisDeletionRead": {
+        "description": "The analyses one confirmation deleted.",
+        "properties": {
+          "deleted_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Analysis Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deleted_analysis_ids"
+        ],
+        "title": "AnalysisDeletionRead",
+        "type": "object"
+      },
       "AnalysisDetailRead": {
         "description": "One analysis with its target's benchmark and every file in its tree.",
         "properties": {
@@ -980,6 +1031,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
             "type": "boolean"
           },
           "config_digest": {
@@ -1280,6 +1336,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
             "type": "boolean"
           },
           "created_at": {
@@ -2489,22 +2550,6 @@
           "offset"
         ],
         "title": "AuthoringTreeRead",
-        "type": "object"
-      },
-      "BenchmarkDeletionConfirm": {
-        "description": "The preview token one confirmation consumes.",
-        "properties": {
-          "preview_token": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Preview Token",
-            "type": "string"
-          }
-        },
-        "required": [
-          "preview_token"
-        ],
-        "title": "BenchmarkDeletionConfirm",
         "type": "object"
       },
       "BenchmarkDeletionPreviewRead": {
@@ -6448,8 +6493,8 @@
         "title": "DecisionCreate",
         "type": "object"
       },
-      "DeletionConfirmation": {
-        "description": "The expiring preview token, scoped to its owner and selected run IDs.",
+      "DeletionConfirm": {
+        "description": "The preview token one delete confirmation consumes.",
         "properties": {
           "preview_token": {
             "maxLength": 100,
@@ -6461,7 +6506,7 @@
         "required": [
           "preview_token"
         ],
-        "title": "DeletionConfirmation",
+        "title": "DeletionConfirm",
         "type": "object"
       },
       "DeletionPreview": {
@@ -6980,22 +7025,6 @@
           "expected_revision_id"
         ],
         "title": "DraftCriterionUpdate",
-        "type": "object"
-      },
-      "DraftDeletionConfirm": {
-        "description": "The preview token one confirmation consumes.",
-        "properties": {
-          "preview_token": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Preview Token",
-            "type": "string"
-          }
-        },
-        "required": [
-          "preview_token"
-        ],
-        "title": "DraftDeletionConfirm",
         "type": "object"
       },
       "DraftDeletionPreviewRead": {
@@ -23940,6 +23969,104 @@
         ]
       }
     },
+    "/analyses/{analysis_id}/delete": {
+      "post": {
+        "description": "Deletes the previewed set; refused (409) once the set has changed.",
+        "operationId": "confirmDeleteAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDeletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a previewed analysis, its comparisons and their files",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/delete/preview": {
+      "post": {
+        "description": "Lists what one confirmation deletes; nothing changes until confirmed.",
+        "operationId": "previewDeleteAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDeletionPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview deleting an analysis and the comparisons built on it",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/analyses/{analysis_id}/files/content": {
       "get": {
         "description": "One bounded, verified UTF-8 file of the analysis.",
@@ -24932,7 +25059,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BenchmarkDeletionConfirm"
+                "$ref": "#/components/schemas/DeletionConfirm"
               }
             }
           },
@@ -27522,7 +27649,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DraftDeletionConfirm"
+                "$ref": "#/components/schemas/DeletionConfirm"
               }
             }
           },
@@ -31651,7 +31778,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeletionConfirmation"
+                "$ref": "#/components/schemas/DeletionConfirm"
               }
             }
           },

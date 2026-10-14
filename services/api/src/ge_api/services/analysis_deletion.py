@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, AnalysisSource, DeletedAnalysisTree
-from ge_api.services.analyses import may_cancel
+from ge_api.services.analyses import may_cancel, may_delete
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
@@ -81,6 +81,8 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
             found.update({row.analysis_id: row for row in rows})
         frontier = list(fresh)
     for row in found.values():
+        if may_delete(row, principal):
+            continue
         if not may_cancel(row, principal):
             raise PluginRunRefused(
                 "only its launcher or an admin may delete this analysis"
@@ -88,22 +90,27 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
                 else "another user's comparison is built on this analysis",
                 code="forbidden",
             )
-        if row.status == AnalysisStatus.QUEUED:
-            raise PluginRunRefused(
-                "cancel this analysis before deleting it"
-                if row is root
-                else "a comparison built on this analysis is still running",
-                code="running",
-            )
-    followups = list(
-        await session.scalars(
-            sa.select(Analysis.analysis_id).where(
+        raise PluginRunRefused(
+            "cancel this analysis before deleting it"
+            if row is root
+            else "a comparison built on this analysis is still running",
+            code="running",
+        )
+    followups = (
+        await session.execute(
+            sa.select(Analysis.analysis_id, Analysis.status).where(
                 Analysis.previous_analysis_id.in_(list(found)),
                 Analysis.analysis_id.notin_(list(found)),
             )
         )
-    )
-    return _Plan(_dependents_first(found, parents), sorted(followups))
+    ).all()
+    # A queued follow-up stages its predecessor's recommendations when it starts
+    # (`plugin_inputs`), so clearing its link now would run it without them.
+    if any(status == AnalysisStatus.QUEUED for _, status in followups):
+        raise PluginRunRefused(
+            "a follow-up of this analysis is still running", code="running"
+        )
+    return _Plan(_dependents_first(found, parents), sorted(i for i, _ in followups))
 
 
 def _dependents_first(

@@ -339,6 +339,11 @@ def may_cancel(analysis: Analysis, principal: Principal) -> bool:
     return principal.is_admin or analysis.submitted_by == principal.user_id
 
 
+def may_delete(analysis: Analysis, principal: Principal) -> bool:
+    """Whether *principal* may delete *analysis*: its launcher or an admin, finished."""
+    return analysis.status != AnalysisStatus.QUEUED and may_cancel(analysis, principal)
+
+
 def may_read_analysis_metrics(analysis: Analysis, principal: Principal) -> bool:
     """Public round summaries do not expose private execution metrics."""
     return analysis.target_kind != AnalysisTarget.ROUND or may_cancel(
@@ -491,9 +496,7 @@ async def analysis_facts(
             if row.status == AnalysisStatus.QUEUED and may_cancel(row, principal)
         ),
         deletable=frozenset(
-            row.analysis_id
-            for row in rows
-            if row.status != AnalysisStatus.QUEUED and may_cancel(row, principal)
+            row.analysis_id for row in rows if may_delete(row, principal)
         ),
     )
 
