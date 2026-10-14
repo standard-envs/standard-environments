@@ -79,3 +79,31 @@
   status: pass
   method: "Re-read the edited criterion-step rule and the step-status rule against analysis-export.ts (criteria step column, isTrialReward, recordedStep) and run-observability.ts (errored step marking, null-prototype tool counters); the trial API reward and criterion rows were checked for a scope field and carry none. Nothing else in the section changed since the previous record."
   details: "Errored criteria keep their step; provenance limit stated."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the 'Where run files live' section's step-trajectory paragraph against web/src/data/run-observability.ts trajectoryArtifactPaths and trial-stream.ts fetchRecordedTrajectory (step path read whole or downloaded through the trial artifacts route). The rest of this long note was not read for this record."
+  details: "Where run files live names the per-step trajectory reads."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
+  details: "Dependency-only: per-step trajectory read sentence in run-submission.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
+  details: "Dependency-only: per-step trajectory read sentence in run-submission.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
+  details: "Dependency-only: per-step trajectory read sentence in run-submission.md."

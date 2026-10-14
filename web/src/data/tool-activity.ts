@@ -96,10 +96,16 @@ export function shellProgram(line: string): string | null {
   return programs.find((p) => !CONTEXT.has(p)) ?? programs[0] ?? null;
 }
 
+/** `table`'s own entry for a recorded name, never an inherited one such as `toString`. */
+function own(table: Readonly<Record<string, string>>, name: string): string | undefined {
+  return Object.hasOwn(table, name) ? table[name] : undefined;
+}
+
 /** Count recorded tools and shell programs; code-mode wrappers count the tools they call. */
 export function toolUsage(calls: readonly RecordedCall[]): { tools: Record<string, number>; commands: Record<string, number> } {
-  const tools: Record<string, number> = {};
-  const commands: Record<string, number> = {};
+  // No prototype, so a tool or program named `__proto__` or `toString` is counted like any other.
+  const tools: Record<string, number> = Object.create(null);
+  const commands: Record<string, number> = Object.create(null);
   /** Record one tool call and, for a shell tool, its program. */
   const count = (name: string, line: string | null) => {
     tools[name] = (tools[name] ?? 0) + 1;
@@ -109,13 +115,15 @@ export function toolUsage(calls: readonly RecordedCall[]): { tools: Record<strin
   for (const call of calls) {
     const name = typeof call.function_name === "string" ? call.function_name : "unknown";
     const args = call.arguments !== null && typeof call.arguments === "object" ? call.arguments as Record<string, unknown> : {};
-    const script = CODE_MODE_TOOLS[name] ? args[CODE_MODE_TOOLS[name]] : undefined;
+    const wrapper = own(CODE_MODE_TOOLS, name);
+    const script = wrapper ? args[wrapper] : undefined;
     const inner = typeof script === "string" ? innerCalls(script) : [];
-    if (!inner.length) { count(name, SHELL_TOOLS[name] ? commandLine(args[SHELL_TOOLS[name]]) : null); continue; }
+    const shell = own(SHELL_TOOLS, name);
+    if (!inner.length) { count(name, shell ? commandLine(args[shell]) : null); continue; }
     inner.forEach((found, index) => {
       const tool = found.name;
       const body = (script as string).slice(found.index, inner[index + 1]?.index ?? undefined);
-      const key = SHELL_TOOLS[tool];
+      const key = own(SHELL_TOOLS, tool);
       const at = key ? new RegExp(`["']?\\b${key}["']?\\s*:\\s*`).exec(body) : null;
       count(tool, at ? commandLine(literal(body, at.index + at[0].length)?.value) : null);
     });

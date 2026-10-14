@@ -125,6 +125,8 @@ function payloadDetail(payload: unknown) {
 function requestedTarget(group: Pick<RunGroup, "targets">, row: Pick<RunGroupAttemptExecution, "targetOrdinal">, frozen: Record<string, unknown>): Record<string, unknown> | undefined {
   const target = group.targets[row.targetOrdinal];
   if (!target) return undefined;
+  // `frozen` arrives with the job's `environment` already renamed to `execution_lane` by the caller
+  // (frozenConfiguration), so the export's execution_lane column reads it here.
   const fields = { ...Object.fromEntries(Object.entries(TARGET_FIELDS).map(([name, read]) => [name, read(target)])), ...frozen };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null));
 }
