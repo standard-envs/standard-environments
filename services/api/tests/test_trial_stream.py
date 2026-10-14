@@ -1525,3 +1525,16 @@ def test_a_bounded_terminal_document_says_how_many_steps_it_left_out(
     shown = len(cut["steps"]) - 1
     assert cut["extra"] == {"kept": 1, "_ge_elided_steps": 2000 - shown}
     assert kept["extra"] == {"kept": 1}
+
+
+def test_one_oversized_step_cut_to_its_marker_is_flagged(monkeypatch) -> None:
+    """A single step too large for the bound leaves only the marker; that is a cut."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 20_000)
+    calls = [{"function_name": "bash", "arguments": {"c": "y" * 900}}] * 100
+    step = {"step_id": 1, "source": "agent", "message": "big", "tool_calls": calls}
+
+    cut = trial_artifacts_module.bound_trajectory({"steps": [step]})
+
+    assert cut["extra"] == {"_ge_elided_steps": 1}

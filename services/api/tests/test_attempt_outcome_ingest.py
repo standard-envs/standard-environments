@@ -1848,3 +1848,30 @@ async def test_failed_attempt_retains_existing_conflicting_score_rewrite(
         ("judge/quality", None, "errored", "agent_failed"),
         ("reward", None, "errored", "agent_failed"),
     ]
+
+
+async def test_a_split_runs_failed_agent_step_ingests_as_a_failed_attempt(
+    session, users
+) -> None:
+    """A split Batch run's grader result has no agent steps; ingest reads them from
+    the agent-phase record and still fails the attempt."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    agent_record = _multi_step_result(trial_id, crashed)
+    grader = {**agent_record}
+    grader.pop("step_results")
+    await ingest_trial_result(
+        session,
+        grader,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].startswith(
+        "step tests:"
+    )
