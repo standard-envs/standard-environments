@@ -350,6 +350,9 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(trust, 2 * 1024 * 1024)).status).toBe(413);
     expect((await send(trust, 2 * 1024 * 1024, false)).status).toBe(413);
     expect((await send(trust, 4096)).status).toBe(200);
+    expect((await send(["harnesses", "versions"], 12 * 1024 * 1024)).status).toBe(200);
+    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024)).status).toBe(413);
+    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024, false)).status).toBe(413);
     expect((await send(["bundles"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill2env", "sources", "upload"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill-overlays"], 2 * 1024 * 1024)).status).toBe(200);

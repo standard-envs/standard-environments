@@ -39,7 +39,6 @@ from ge_api.db.session import (
 from ge_api.performance import TimedFastAPI
 from ge_api.routers import (
     agents,
-    harnesses,
     analyses,
     authoring,
     bundles,
@@ -50,6 +49,7 @@ from ge_api.routers import (
     diagnostics,
     draft_deletion,
     forks,
+    harnesses,
     health,
     identity,
     jobs,

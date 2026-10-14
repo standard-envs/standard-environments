@@ -21,9 +21,9 @@ import httpx
 import typer
 
 from ge_cli import _gate, _harbor, _profile, _push
-from ge_cli._harness import app as harness_app
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._gateway_smoke import run_gateway_smoke
+from ge_cli._harness import app as harness_app
 from ge_cli._profile import Finding
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (

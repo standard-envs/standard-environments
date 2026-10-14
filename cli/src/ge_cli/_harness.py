@@ -232,7 +232,7 @@ def pull(
                         headers=login.headers,
                     )
                     if not response.is_success:
-                        raise ValueError(_push._detail(response))
+                        raise ValueError(_push._detail(response)) from not_version
                     write_archive(destination, response.content)
                     typer.echo(
                         f"Downloaded {source} at {tree['revision']} to {destination}"
