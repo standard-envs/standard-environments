@@ -11,8 +11,9 @@ const catalog = vi.hoisted(/** Share catalog fixtures with hoisted mocks. */ () 
   initialData: true,
   fetch: vi.fn(),
   items: [
-    { id: "codex", name: "Codex", family: "harbor", origin: "harbor_native", description: "Native coding harness" },
-    { id: "archipelago-loop", name: "Archipelago Loop", family: "archipelago", origin: "benchmark_native", description: "Loop implementation" },
+    { id: "codex", name: "Codex", family: "harbor", origin: "harbor_native", description: "Native coding harness", benchmarkIds: [] },
+    { id: "archipelago-loop", name: "Archipelago Loop", family: "archipelago", origin: "benchmark_native", description: "Loop implementation", benchmarkIds: [] },
+    { id: "internal-tool-42", name: "Independent Tool", family: "custom", origin: "benchmark_native", description: "General implementation", benchmarkIds: ["swe-bench-verified"] },
   ],
 }));
 vi.mock("@/data/agent-catalog-hooks", /** Keep real query lifecycle behavior behind the catalog mock. */ async () => {
@@ -290,3 +291,18 @@ it("keeps a catalog failure out of the private-version view", /** Check catalog 
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+
+it.each(["  INTERNAL-TOOL-42  ", "  SWE-BENCH-VERIFIED  "])(
+  "finds catalog-only identifiers and benchmarks for %s",
+  /** Match hidden catalog metadata regardless of query casing and surrounding spaces. */
+  async (query) => {
+    renderLibrary();
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search harnesses" }), query);
+    expect(screen.getByRole("link", { name: /Independent Tool/ })).toHaveAttribute(
+      "href", "/harnesses/internal-tool-42",
+    );
+    expect(screen.queryByRole("heading", { name: "Codex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Archipelago Loop" })).not.toBeInTheDocument();
+  },
+);

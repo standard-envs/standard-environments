@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
+MAX_MEMBERS = 2 * MAX_FILES + 1
 MAX_PATH_BYTES = 1024
 MAX_COMPONENT_BYTES = 255
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -88,7 +89,7 @@ class _ArchiveReader(io.BufferedIOBase):
     def __init__(self, source: gzip.GzipFile) -> None:
         """Track one archive's remaining expansion budget."""
         self.source = source
-        self.remaining = MAX_UNPACKED + MAX_FILES * 1024
+        self.remaining = MAX_UNPACKED + MAX_MEMBERS * 1024
 
     def read(self, size: int | None = -1) -> bytes:
         """Refuse expansion before tarfile can accumulate oversized metadata."""
@@ -131,7 +132,7 @@ def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
     size = 0
     with source_archive(data) as archive:
         for count, member in enumerate(archive, start=1):
-            if count > MAX_FILES:
+            if count > MAX_MEMBERS:
                 raise SourceBudgetExceeded("Harness archive exceeds member count limit")
             name = member.name
             if repository:

@@ -88,19 +88,21 @@ def test_source_scan_refuses_platform_keys():
         scan_source({"main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"'})
 
 
-def test_directory_members_count_towards_archive_limit(monkeypatch):
+@pytest.mark.parametrize("repository", [False, True])
+def test_directory_members_count_towards_archive_limit(monkeypatch, repository):
     """Metadata-only archives cannot bypass the member budget."""
     from ge_core import harness_package
 
-    monkeypatch.setattr(harness_package, "MAX_FILES", 2)
+    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 2)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
         for index in range(3):
-            entry = tarfile.TarInfo(f"folder-{index}")
+            entry = tarfile.TarInfo(("root/" if repository else "") + f"folder-{index}")
             entry.type = tarfile.DIRTYPE
             archive.addfile(entry)
+    read = harness_package.unpack_repository if repository else harness_package.unpack
     with pytest.raises(ValueError, match="count"):
-        unpack(data.getvalue())
+        read(data.getvalue())
 
 
 def test_requirements_comments_and_hashes_are_exact_pins():
@@ -116,7 +118,7 @@ def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
     """PAX headers cannot allocate unbounded decompressed metadata."""
     from ge_core import harness_package
 
-    monkeypatch.setattr(harness_package, "MAX_FILES", 1)
+    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 1)
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 10)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
@@ -129,7 +131,7 @@ def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
 
 @pytest.mark.parametrize("setting", ["MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES"])
 def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
-    """Compressed bytes, expanded bytes and member counts each enforce their cap."""
+    """Compressed bytes, expanded bytes and regular files each enforce their cap."""
     from ge_core import harness_package
 
     data = pack({"first.py": b"1234", "second.py": b"5678"})
@@ -155,7 +157,7 @@ def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
     """Individually small metadata fields cannot reset the cumulative tar budget."""
     from ge_core import harness_package
 
-    monkeypatch.setattr(harness_package, "MAX_FILES", 20)
+    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 20)
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
@@ -459,3 +461,49 @@ def test_portable_collision_check_preserves_distinct_original_paths():
         "1.py": b"digit",
     }
     assert unpack(pack(files)) == files
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_directory_headers_do_not_spend_regular_file_budget(monkeypatch, repository):
+    """Upload and GitHub archives admit the same files despite explicit directories."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 3)
+    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 7, raising=False)
+    files = {f"folder{index}/source.py": b"x" for index in range(3)}
+    data = io.BytesIO()
+    prefix = "repository-commit/" if repository else ""
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        if repository:
+            root = tarfile.TarInfo("repository-commit")
+            root.type = tarfile.DIRTYPE
+            archive.addfile(root)
+        for path, content in files.items():
+            directory = tarfile.TarInfo(prefix + path.split("/", 1)[0])
+            directory.type = tarfile.DIRTYPE
+            archive.addfile(directory)
+            member = tarfile.TarInfo(prefix + path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    read = harness_package.unpack_repository if repository else harness_package.unpack
+    assert read(data.getvalue()) == files
+    assert unpack(pack(files)) == files
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, repository):
+    """A larger header allowance never admits more than MAX_FILES regular files."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 2)
+    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 5, raising=False)
+    prefix = "repository-commit/" if repository else ""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for number in range(3):
+            member = tarfile.TarInfo(f"{prefix}{number}.py")
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    read = harness_package.unpack_repository if repository else harness_package.unpack
+    with pytest.raises(ValueError, match="file count"):
+        read(data.getvalue())

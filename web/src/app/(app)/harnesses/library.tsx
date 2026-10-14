@@ -61,10 +61,12 @@ export function HarnessLibrary() {
     queryFn: /** Load the current page of matching private versions. */ ({ signal }) => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema, { signal }),
     enabled: mine,
   });
-  const items = (catalog.data?.items ?? []).filter(/** Match catalog names, families, and descriptions against the search. */ (item) =>
-    `${item.name} ${item.family} ${item.description}`
+  const search = query.trim().toLowerCase();
+  const items = (catalog.data?.items ?? []).filter(/** Match catalog identifiers, descriptions, and associated benchmarks. */ (item) =>
+    [item.name, item.id, item.family, item.description, ...item.benchmarkIds]
+      .join(" ")
       .toLowerCase()
-      .includes(query.toLowerCase()),
+      .includes(search),
   );
   /** Upload through the same bounded archive endpoint used by ge harness push. */
   async function upload(file: File) {
