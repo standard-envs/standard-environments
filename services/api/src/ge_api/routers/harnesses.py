@@ -262,8 +262,10 @@ async def file(
 async def version(
     principal: CurrentUser, session: DbSession, settings: ApiConfig, version_id: UUID
 ) -> HarnessVersion:
-    """Read one private version after rechecking its source access."""
-    return await owned(session, principal.user_id, version_id, settings)
+    """Read owner-scoped metadata without upstream I/O, like the version list."""
+    return await owned(
+        session, principal.user_id, version_id, settings, verify_source=False
+    )
 
 
 @router.get(

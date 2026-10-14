@@ -172,3 +172,9 @@
   kind: reread
   status: pass
   method: "Read source preview, CLI adapter errors, archive metadata and path bounds, shared credential inspection, upload ingress and source admission against the note. Security validation: 46 package/ingest/CLI tests, 6 admission tests, 27 existing API tests, custom-prefix upload/import integration, 5 source preview tests; touched Ruff, mypy, TypeScript and ESLint passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:49:39Z"
+  kind: reread
+  status: pass
+  method: "Read owner metadata route opt-out and default live permission checks on all source-content routes against the note; 15 versions/admission tests passed after two regression failures, 8 source UI tests and targeted ESLint passed including adapter switching."

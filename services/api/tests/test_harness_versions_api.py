@@ -44,9 +44,9 @@ async def test_upload_refuses_missing_entrypoint_module(client, users):
 
 
 async def test_import_provenance_and_disconnected_access(
-    session, bundle_storage, users
+    session, bundle_storage, users, client
 ):
-    """Equal bytes retain origin; disconnecting never grants archive access."""
+    """Disconnected source metadata remains owner-scoped while content stays denied."""
     from uuid import uuid4
 
     import pytest
@@ -93,6 +93,15 @@ async def test_import_provenance_and_disconnected_access(
         await owned(session, "dev-contributor", first.version_id, ApiSettings())
     assert refusal.value.status_code == 403
     assert "disconnected" in refusal.value.detail
+    metadata = await client.get(
+        f"/harnesses/versions/{first.version_id}", headers=as_user("dev-contributor")
+    )
+    assert metadata.status_code == 200, metadata.text
+    assert metadata.json()["upstream_revision"] == "a" * 40
+    stranger = await client.get(
+        f"/harnesses/versions/{first.version_id}", headers=as_user("dev-reviewer")
+    )
+    assert stranger.status_code == 404
 
 
 async def test_original_archive_targets_underlying_repository(client):
@@ -167,7 +176,7 @@ async def test_private_file_boundaries_and_src_entrypoint(client, users):
 async def test_import_downloads_one_archive_and_enforces_tree(
     client, users, session, api_app, bundle_storage, monkeypatch
 ):
-    """Imports retain modes and recheck source permission on every saved read."""
+    """Imports retain modes; only content reads require live source permission."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
     from uuid import uuid4
@@ -238,7 +247,15 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     )
     monkeypatch.setattr(harness_versions, "GithubApp", Mock(return_value=github))
     version_url = "/harnesses/versions/" + response.json()["version_id"]
-    read_paths = ("", "/tree", "/file?path=run.sh", "/archive")
+    github.can_read.reset_mock()
+    github.installation_token.reset_mock()
+    metadata = await client.get(version_url, headers=headers)
+    assert metadata.status_code == 200, metadata.text
+    github.can_read.assert_not_awaited()
+    github.installation_token.assert_not_awaited()
+    stranger_metadata = await client.get(version_url, headers=as_user("dev-reviewer"))
+    assert stranger_metadata.status_code == 404
+    read_paths = ("/tree", "/file?path=run.sh", "/archive")
     for suffix in read_paths:
         allowed = await client.get(version_url + suffix, headers=headers)
         assert allowed.status_code == 200, allowed.text
@@ -265,6 +282,11 @@ async def test_import_downloads_one_archive_and_enforces_tree(
         await client.post("/harnesses/imports", headers=headers, json=body)
     ).status_code == 403
     github.can_read.reset_mock()
+    github.installation_token.reset_mock()
+    metadata = await client.get(version_url, headers=headers)
+    assert metadata.status_code == 200, metadata.text
+    github.can_read.assert_not_awaited()
+    github.installation_token.assert_not_awaited()
     for suffix in read_paths:
         denied = await client.get(version_url + suffix, headers=headers)
         assert denied.status_code == 403, denied.text

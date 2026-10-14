@@ -28860,7 +28860,7 @@
     },
     "/harnesses/versions/{version_id}": {
       "get": {
-        "description": "Read one private version after rechecking its source access.",
+        "description": "Read owner-scoped metadata without upstream I/O, like the version list.",
         "operationId": "version",
         "parameters": [
           {

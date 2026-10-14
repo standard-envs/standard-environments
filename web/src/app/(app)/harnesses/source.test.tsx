@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HarnessSource } from "./source";
@@ -98,4 +98,81 @@ it("shows a recoverable error for malformed source metadata", async () => {
   expect(
     screen.queryByRole("link", { name: "Download harness source" }),
   ).not.toBeInTheDocument();
+});
+
+it("switches between original source and Harbor adapter with their own revisions", async () => {
+  const user = userEvent.setup();
+  const originalRevision = "a".repeat(40);
+  const adapterRevision = `sha256:${"b".repeat(64)}`;
+  const requests: URL[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const request = new URL(url, "http://localhost");
+    requests.push(request);
+    const adapter = request.searchParams.get("view") === "adapter";
+    const path = adapter ? "adapter/wrapper.py" : "src/main.py";
+    const content = adapter ? 'print("adapter")\n' : 'print("original")\n';
+    if (request.pathname.endsWith("/tree")) {
+      return Response.json({
+        kind: adapter ? "harbor" : "github",
+        repository: adapter ? "Installed Harbor source" : "https://github.com/example/source",
+        revision: adapter ? adapterRevision : originalRevision,
+        paths: [path],
+        sizes: { [path]: content.length },
+        entrypoints: [path],
+        view: adapter ? "adapter" : "original",
+      });
+    }
+    return new Response(content);
+  }));
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })}>
+      <HarnessSource name="test" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(container.querySelector("code.harness-code"))
+    .toHaveTextContent('print("original")'));
+  const originalDownload = `https://github.com/example/source/archive/${originalRevision}.tar.gz`;
+  expect(screen.getByRole("link", { name: "Download harness source" }))
+    .toHaveAttribute("href", originalDownload);
+
+  await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
+  await waitFor(() => expect(container.querySelector("code.harness-code"))
+    .toHaveTextContent('print("adapter")'));
+  expect(screen.getByRole("button", { name: "Harbor adapter" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("link", { name: "Download adapter source" }))
+    .toHaveAttribute("href", `/api/ge/harnesses/test/archive?${new URLSearchParams({
+      view: "adapter", revision: adapterRevision,
+    })}`);
+  expect(screen.getByRole("link", { name: "Raw / download" }))
+    .toHaveAttribute("href", `/api/ge/harnesses/test/file?${new URLSearchParams({
+      view: "adapter", revision: adapterRevision, path: "adapter/wrapper.py", raw: "true",
+    })}`);
+  expect(screen.queryByRole("link", { name: "Download harness source" }))
+    .not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Original source" }));
+  await waitFor(() => expect(container.querySelector("code.harness-code"))
+    .toHaveTextContent('print("original")'));
+  expect(screen.getByRole("button", { name: "Original source" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("link", { name: "Download harness source" }))
+    .toHaveAttribute("href", originalDownload);
+  expect(screen.getByRole("link", { name: "Raw / download" }))
+    .toHaveAttribute("href", `/api/ge/harnesses/test/file?${new URLSearchParams({
+      view: "original", revision: originalRevision, path: "src/main.py", raw: "true",
+    })}`);
+  expect(screen.queryByRole("link", { name: "Download adapter source" }))
+    .not.toBeInTheDocument();
+  expect(requests.filter((url) => url.pathname.endsWith("/tree"))
+    .map((url) => url.searchParams.get("view")))
+    .toEqual(["original", "adapter"]);
+  expect(requests.filter((url) => url.pathname.endsWith("/file"))
+    .map((url) => Object.fromEntries(url.searchParams)))
+    .toEqual(expect.arrayContaining([
+      { view: "original", revision: originalRevision, path: "src/main.py", raw: "false" },
+      { view: "adapter", revision: adapterRevision, path: "adapter/wrapper.py", raw: "false" },
+    ]));
 });

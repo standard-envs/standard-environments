@@ -71,13 +71,18 @@ async def ingest(
 
 
 async def owned(
-    session: AsyncSession, owner: str, version_id: UUID, settings: ApiSettings
+    session: AsyncSession,
+    owner: str,
+    version_id: UUID,
+    settings: ApiSettings,
+    *,
+    verify_source: bool = True,
 ) -> HarnessVersion:
-    """Recheck repository access before returning any private source-derived bytes."""
+    """Check ownership and, by default, live repository permission for content."""
     row = await session.get(HarnessVersion, version_id)
     if row is None or row.owner_id != owner:
         raise HTTPException(404, "Harness version not found")
-    if row.source_id:
+    if verify_source and row.source_id:
         import httpx
 
         source = await session.get(RepoSource, row.source_id)
