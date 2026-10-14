@@ -222,3 +222,10 @@
   status: pass
   method: "Read archive_tree and tree_sizes against the note and six new budget/fallback/cache tests; inspected 31 passing tests and two isolated guard-removal failures."
   details: "Added evidence for independent archive metadata limits and cache refusal."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:54:34Z"
+  kind: reread
+  status: pass
+  method: "Read root app registration and new CLI invocation test; inspected 14 passing CLI tests and the isolated registration-removal regression failure."
+  details: "Root ge harness commands and starter creation have entry-point coverage."

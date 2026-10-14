@@ -328,3 +328,21 @@ def test_local_files_refuses_special_files_before_reading(
             with pytest.raises(ValueError, match="not a regular file: special"):
                 _harness.local_files(tmp_path)
         assert all(call.args[0] != special for call in read.call_args_list)
+
+
+def test_root_harness_registration_exposes_authoring_commands(tmp_path):
+    """The root CLI dispatches every harness command and creates a starter."""
+    from ge_cli.main import app
+
+    runner = CliRunner()
+    group = runner.invoke(app, ["harness", "--help"])
+    assert group.exit_code == 0, group.output
+    for command in ("init", "validate", "push", "pull"):
+        help_result = runner.invoke(app, ["harness", command, "--help"])
+        assert help_result.exit_code == 0, help_result.output
+    result = runner.invoke(
+        app, ["harness", "init", str(tmp_path), "--name", "root-dispatch"]
+    )
+    assert result.exit_code == 0, result.output
+    assert 'name = "root-dispatch"' in (tmp_path / "ge.toml").read_text()
+    assert "NotImplementedError" in (tmp_path / "ge_harness.py").read_text()
