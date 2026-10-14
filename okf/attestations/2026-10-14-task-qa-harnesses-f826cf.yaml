@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read Task QA checkpoint and token-usage text plus the plugin result paragraph against required completion checkpoints and the shared Claude usage projection; checked API filing fields and existing native projection cache semantics. Unrelated lanes were not re-read."
   details: "Completed turns require a native checkpoint, while startup and error recovery remain optional. Both Claude plugin modes include cache reads/writes in prompt totals and expose normalized cache counters."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T04:33:17Z"
+  kind: reread
+  status: pass
+  method: "Read session checkpoint publication and adapter terminal behavior; verified restored and warm-turn retention with focused tests"
+  details: "Require changed masked native content before completed acknowledgement; retain optional startup/failure recovery and reject path/auth-only freshness"

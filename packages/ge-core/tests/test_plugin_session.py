@@ -100,11 +100,12 @@ async def test_stalled_turn_observes_stop_or_watcher_failure(watcher_fails):
 
 @pytest.mark.parametrize("failure", [False, True])
 @pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("session", ["new", "restored", "warm"])
 async def test_run_session_publishes_rotation_on_idle_and_failure(
-    tmp_path, monkeypatch, failure, native
+    tmp_path, monkeypatch, failure, native, session
 ):
     """Rotations outside successful turns remain recoverable by worker cleanup."""
-    state = {"asked": False, "rotated": False}
+    state = {"asked": 0, "rotated": False}
     events, rotations = [], []
     credential = json.dumps(
         {"tokens": {"access_token": "old-access", "refresh_token": "old-refresh"}}
@@ -122,11 +123,11 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
 
         async def post(self, path):
             """Issue one turn, then refresh the credential during idle polling."""
-            if not state["asked"]:
-                state["asked"] = True
+            if state["asked"] < (2 if session == "warm" else 1):
+                state["asked"] += 1
                 return {
                     "command": "turn",
-                    "turn_id": "turn",
+                    "turn_id": str(state["asked"]),
                     "message": "question",
                     "context": {},
                 }
@@ -151,14 +152,22 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
 
         async def turn(self, *args, **kwargs):
             """Fail after rotation, or complete before an idle rotation."""
-            if failure:
+            first_warm = session == "warm" and state["asked"] == 1
+            if failure and not first_warm:
                 state["rotated"] = True
                 raise RuntimeError("native process failed")
-            if native:
+            if native or first_warm:
                 trace = self.home / ".codex/sessions/thread.jsonl"
                 trace.parent.mkdir(parents=True, exist_ok=True)
-                trace.write_text('{"type":"session_meta","payload":{"id":"thread"}}\n')
+                with trace.open("a") as stream:
+                    stream.write(
+                        '{"type":"response_item","payload":{"text":"answer"}}\n'
+                    )
             else:
+                trace = self.home / ".codex/sessions/thread.jsonl"
+                if trace.exists():
+                    trace.rename(trace.with_name("relocated.jsonl"))
+                (self.home / "auth-change.json").write_text("rotated credential")
                 state["rotated"] = True
             yield {"kind": "completed", "payload": {}}
 
@@ -175,22 +184,35 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         runtime, "rotated_signin", lambda *args: refreshed if state["rotated"] else None
     )
     monkeypatch.setattr(runtime, "_converter", lambda *args: None)
+    storage = LocalFileStorage(tmp_path / "cas")
+    checkpoint_digest = None
+    if session == "restored":
+        previous = tmp_path / "previous"
+        trace = previous / ".codex/sessions/thread.jsonl"
+        trace.parent.mkdir(parents=True)
+        trace.write_text('{"type":"session_meta","payload":{"id":"thread"}}\n')
+        checkpoint_digest = (await storage.put_dir_layered(previous)).digest
     run = runtime.run_session(
-        order(),
+        order(
+            checkpoint_digest=checkpoint_digest,
+            thread_id="thread" if session == "restored" else None,
+        ),
         secret=json.dumps(
             {"credential": credential, "capability": "private-capability"}
         ),
-        storage=LocalFileStorage(tmp_path / "cas"),
+        storage=storage,
         work=tmp_path,
         binary=Path("codex"),
         on_rotation=rotated,
     )
     if failure or not native:
-        reason = "native process failed" if failure else "no native transcript"
+        reason = "native process failed" if failure else "native transcript"
         with pytest.raises(RuntimeError, match=reason):
             await run
         assert any(event[0] == "failed" for event in events)
-        assert not any(event[0] == "completed" for event in events)
+        assert sum(event[0] == "completed" for event in events) == (
+            1 if session == "warm" else 0
+        )
     else:
         await run
         assert any(event[0] == "completed" for event in events)

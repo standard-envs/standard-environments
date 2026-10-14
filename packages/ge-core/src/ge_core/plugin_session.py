@@ -136,6 +136,29 @@ def file_digest(path: Path) -> str:
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]:
+    """Fingerprint masked native contents independently of auth, paths and ATIF."""
+    row = pinned_cli(cli)
+    assert row is not None and row.run is not None
+    digests = set()
+    for pattern in row.run.traces:
+        for source in home.glob(pattern):
+            if not plain_file(home, source):
+                continue
+            with (
+                source.open(encoding="utf-8", errors="replace") as stream,
+                tempfile.TemporaryFile(mode="w+", encoding="utf-8") as masked,
+            ):
+                _mask_stream(stream, masked, material)
+                masked.flush()
+                masked.seek(0)
+                digest = hashlib.sha256()
+                while chunk := masked.read(65536):
+                    digest.update(chunk.encode("utf-8"))
+                digests.add("sha256:" + digest.hexdigest())
+    return digests
+
+
 def _stage_checkpoint(
     kept: Path,
     home: Path,
@@ -390,14 +413,19 @@ async def _publish_checkpoint(
     *,
     thread_id: str | None,
     required: bool = False,
+    previous: set[str] | None = None,
 ) -> None:
     """Retain artifacts before publishing the native thread and cumulative usage."""
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
     resumable = thread_id and any(item["format"] == "native" for item in artifacts)
-    if required and not resumable:
-        raise RuntimeError("Completed turn has no native transcript checkpoint")
+    fresh = any(
+        item["format"] == "native" and item["digest"] not in (previous or set())
+        for item in artifacts
+    )
+    if required and (not resumable or not fresh):
+        raise RuntimeError("Completed turn has no fresh native transcript checkpoint")
     if resumable:
         await broker.event(
             "checkpoint",
@@ -553,6 +581,8 @@ async def run_session(
         cwd=str(home),
     )
 
+    previous: set[str] = set()
+
     async def save_checkpoint(thread_id: str | None, *, required: bool = False) -> None:
         """Checkpoint this session with the credential material retained so far."""
         await _publish_checkpoint(
@@ -565,6 +595,7 @@ async def run_session(
             material,
             thread_id=thread_id,
             required=required,
+            previous=previous,
         )
 
     try:
@@ -596,6 +627,9 @@ async def run_session(
                 current = None
                 continue
 
+            previous = await asyncio.to_thread(
+                _native_digests, home, order.cli, refresh_material()
+            )
             await _run_turn(
                 harness,
                 broker,
