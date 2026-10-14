@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the first-push section (review receipt, hook, touched-surface selection) against CLAUDE.md Git rules 6 to 10 on this branch; the verifier and judge-failure sections were not re-read"
   details: "Added Git rule 10: prompt, docs and rules-only branches skip the headless review and gate, run their owning suites, push --no-verify and name the skip"
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/run-analysis-prompts"
+  at: "2026-10-14T17:04:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.4.2 paragraph against TASK-BRIEF, GROUP-BRIEF, MASTER-BRIEF, SKILL.md and the comparison brief in ra_compare.prepare on this branch; the rest of the note (dashboard, metrics, math audit) was not re-read"
+  details: "The 0.4.2 suggestion rules now name the comparison brief too"
