@@ -480,7 +480,7 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
   from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`tests/`, separate): a weighted sum of {weights}, from `rubric/criteria.toml`; each
   hazard found subtracts its weight{" (the hidden criteria are in the judges' shared workspace, for the hazards judge)" if keyed else ""}.
-- **Solution**: {f'recorded analysis {case["report"]} of the same target, replayed.' if case.get("report") else "none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`."}
+- **Solution**: {f"recorded analysis {case['report']} of the same target, replayed." if case.get("report") else "none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`."}
 
     harbor run -y -p <task> -a oracle
     harbor run -y -p <task> -a codex -m <model> --ae CODEX_AUTH_JSON_PATH=$HOME/.codex/auth.json

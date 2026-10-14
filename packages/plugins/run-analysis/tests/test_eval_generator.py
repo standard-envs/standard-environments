@@ -132,6 +132,7 @@ def test_a_dimension_with_no_criterion_is_refused(tmp_path: Path) -> None:
 
 def test_criteria_apply_by_what_the_case_stages() -> None:
     """Rows marked previous, keyed or multi_step apply only when the case stages that."""
+
     def names(dimension: str, **flags: bool) -> set[str]:
         """The criterion names one judge gets for a case with *flags*."""
         rows = generate.applicable(
@@ -410,6 +411,7 @@ def _tests(tmp_path: Path) -> Path:
 
 def test_a_report_that_failed_the_plugin_check_scores_zero_without_a_judge(tmp_path: Path) -> None:
     """A report failing the plugin's check scores 0.0 on every dimension, unjudged."""
+
     def judge(*_):
         """No judge may run on a report that failed the check."""
         raise AssertionError("no judge may run")
@@ -441,6 +443,7 @@ def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
 
 def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
     """A judge error leaves no reward, so Harbor records an error and retries."""
+
     def judge(rubric: Path, workspace: Path, output: Path) -> None:
         """Score every dimension but report one criterion's judge error."""
         output.write_text(json.dumps({"reward": 1.0} | dict.fromkeys(DIMENSIONS, 1.0)))
@@ -471,9 +474,7 @@ def _staged(tmp_path: Path, case: Path):
 
 #: Cases with a recorded report and their inputs written locally by snapshot.py.
 REPLAYED = sorted(
-    p.parent
-    for p in (GENERATOR / "cases").glob(f"*/{generate.REPORT}")
-    if (p.parent / generate.LOCAL_INPUTS).is_dir()
+    p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.REPORT}") if (p.parent / generate.LOCAL_INPUTS).is_dir()
 )
 
 
