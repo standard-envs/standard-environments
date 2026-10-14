@@ -394,7 +394,7 @@ that ID removed, including dependent comparisons; unrelated selections remain.
 Deleting from the detail page returns without that comparison parameter; its normal
 breadcrumb still selects the report while it exists. `POST
 /analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
-it changed. Rules, approved by the principal on 2026-10-14:
+it changed. Deletion rules:
 
 - Every comparison built on it, as a source or baseline, directly or through another
   comparison, goes with it.

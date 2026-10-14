@@ -199,3 +199,10 @@
   status: pass
   method: "Read known-root cleanup passages against delete_analysis transaction ordering and real-engine rollback tests; other sections not reread."
   details: "Observed result roots commit independently before any named prefix is removed, preserving roots after later file/commit failure while live-row deletion remains retryable."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:29:57Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules passage against current delete_analysis behavior and compared the wording diff; other sections not reread."
+  details: "Removed dated approval provenance while preserving current deletion behavior; approval history remains in PR928."
