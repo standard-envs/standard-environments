@@ -21,6 +21,8 @@ import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
 
+const MAX_METRICS_RUNS = 8;
+
 interface Candidate {
   id: string;
   target: AnalysisTarget;
@@ -162,10 +164,11 @@ interface WorkspaceProps {
 }
 
 /** Render run selection and baseline controls without owning their URL state. */
-function RunSelector({ items, selected, selectedCount, baseline, filter, select }: {
+function RunSelector({ items, selected, selectedCount, baseline, filter, select, limit }: {
   items: Candidate[];
   selected: string[];
   selectedCount: number;
+  limit?: number;
   baseline: string | undefined;
   filter: string;
   select: (ids: string[], baseline?: string) => void;
@@ -173,7 +176,7 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select 
   return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr><th>Select</th><th>Baseline</th><th>Run / configuration</th><th>Date</th><th>Analysis</th></tr></thead>
       <tbody>{items.filter((c) => `${c.label} ${c.date}`.toLowerCase().includes(filter.toLowerCase())).map((c) => <tr key={c.id} className="border-t border-border-soft">
-        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
+        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} disabled={!selected.includes(c.id) && limit !== undefined && selectedCount >= limit} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.id}`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
         <td className="max-w-xl py-3"><div className="break-words">{c.label}</div><details className="text-xs text-muted"><summary>{c.target.kind === "round" ? "Round" : "Run group"} {c.id.slice(0, 8)} · configuration</summary><pre className="overflow-auto">{JSON.stringify(c.configuration, null, 2)}</pre></details></td>
         <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
@@ -277,7 +280,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const requestedBaseline = params.get("baseline") ?? selected[0];
   const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id ?? requestedBaseline;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
-  const chosen = available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
+  const chosen = (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   useEffect(() => {
     // Write a fallback baseline back as select() would, dropping the replaced run's configuration.
     if (!list.data || !params.has("baseline") || params.get("baseline") === baseline) return;
@@ -375,7 +379,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {list.isPending ? <p>Loading runs…</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>No runs available to analyze yet.</p> : null}
-    <RunSelector items={list.data ?? []} selected={selected} selectedCount={chosen.length} baseline={baseline} filter={filter} select={select} />
+    {workspace === "metrics" ? <p className="text-sm text-muted">Compare up to {MAX_METRICS_RUNS} runs at a time.</p> : null}
+    {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer runs to load Metrics. Your {available.length} selected runs are kept below; remove runs to continue.</p> : null}
+    <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
     {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} /> : null}
   </section>;

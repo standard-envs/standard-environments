@@ -50,6 +50,7 @@ from ge_api.services.trace_metrics import (
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
 
 MAX_SNAPSHOT_ENTRIES = 50_000
@@ -301,7 +302,7 @@ def _project_jobs(
     routes: dict[UUID, JobGatewayRoute],
     principal: Principal,
 ) -> dict[str, Any]:
-    """Project job timing and owner-visible frozen configuration."""
+    """Project job timing and frozen configuration with public argument fingerprints."""
     trial_ids_by_job: dict[UUID, list[str]] = defaultdict(list)
     for trial in trials:
         if trial.job_id is not None:
@@ -318,7 +319,7 @@ def _project_jobs(
             "started_at": job.started_at,
             "finished_at": job.finished_at,
             **{
-                field: getattr(route, field, None) if own else None
+                field: getattr(route, field, None)
                 for field in (
                     "model_quantization",
                     "judge_model_quantization",
@@ -327,7 +328,13 @@ def _project_jobs(
                     "model_parallel_slots",
                 )
             },
-            "model_load_settings": route.model_load_settings if own and route else {},
+            "model_load_settings": (
+                route.model_load_settings
+                if own
+                else published_load_settings(route.model_load_settings)
+            )
+            if route
+            else {},
         }
     return job_reads
 

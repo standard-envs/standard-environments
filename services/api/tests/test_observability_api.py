@@ -312,8 +312,8 @@ async def test_round_snapshot_filters_stale_and_purged_projections(
     assert response.status_code == 200, response.text
     assert response.json()["projections"] == {str(trial.trial_id): projection}
     public_job = response.json()["jobs"][str(job.job_id)]
-    assert public_job["model_quantization"] is None
-    assert public_job["model_load_settings"] == {}
+    assert public_job["model_quantization"] == "q4"
+    assert public_job["model_load_settings"] == {"cache_type_kv": "q8"}
     payload = response.json()["trials"][str(trial.trial_id)]["harbor_payload"]
     assert payload == {}
     owner = await client.get(url, headers=as_user(RUNNER))

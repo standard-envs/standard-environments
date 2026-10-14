@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
+import { fetchRunGroups } from "@/data/run-groups-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
@@ -407,4 +408,28 @@ it.each([true, false])("shows a snapshot size refusal without saved-report fallb
   expect(fetchAnalysis).not.toHaveBeenCalled();
   expect(fetchAnalysisFile).not.toHaveBeenCalled();
   expect(screen.queryByText(/1 matched tasks/)).not.toBeInTheDocument();
+});
+
+/** Oversized links must not start snapshots; reducing selection resumes bounded loading. */
+it.each(["custom", "dataset"] as const)("bounds aggregate Metrics selections for %s benchmarks", async (kind) => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind, id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const items = Array.from({ length: 10 }, (_, index) => ({ ...page.items[0], groupId: `selected-${index}` }));
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  window.history.replaceState(null, "", `/?view=analyze&${items.slice(0, 9).map((item) => `compare=${item.groupId}`).join("&")}`);
+  const view = mount(kind);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select 8 or fewer runs to load Metrics");
+  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(loadRunTraces).not.toHaveBeenCalled();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+  const user = userEvent.setup();
+  await user.click(screen.getByText(/Choose runs and baseline/));
+  expect(screen.getByRole("checkbox", { name: "Select selected-9" })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: "Select selected-8" }));
+  view.rerender(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />);
+  await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledTimes(8));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select selected-8" })).toBeDisabled();
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
 });

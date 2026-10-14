@@ -40,6 +40,7 @@ from ge_core.scrubber import scrub
 
 EXTRACTOR_VERSION = 3
 METRIC_SLOTS = asyncio.Semaphore(2)
+_TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 
 
@@ -140,8 +141,10 @@ def compact_trajectory(
     ]
     agent = mapping(document.get("agent"))
     coverage = mapping(mapping(document.get("extra")).get("_ge_retained_metrics"))
-    eligible = coverage.get("total_trajectories", 1)
-    covered = coverage.get("observed_trajectories", 1)
+    total = metric_number(coverage.get("total_trajectories"), count=True)
+    observed = metric_number(coverage.get("observed_trajectories"), count=True)
+    eligible = int(total) if total is not None else 1
+    covered = min(int(observed) if observed is not None else 1, eligible)
     inner, commands = tool_usage(calls)
     # Only the reader supplies per-source costs; artifact extras are untrusted.
     costs = (
@@ -339,6 +342,26 @@ async def read_metrics(
     original_artifact_storage: ObjectStorage,
     lane_outputs: LaneOutputStorage,
 ) -> dict[str, Any] | None:
+    """Serialize each trial's cache fill with a fixed-size pool of lock stripes."""
+    async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
+        return await _read_metrics_locked(
+            session,
+            principal,
+            trial_id,
+            artifact_storage,
+            original_artifact_storage,
+            lane_outputs,
+        )
+
+
+async def _read_metrics_locked(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    artifact_storage: ObjectStorage,
+    original_artifact_storage: ObjectStorage,
+    lane_outputs: LaneOutputStorage,
+) -> dict[str, Any] | None:
     """Cache complete metrics while source identity and visibility remain unchanged."""
     authorized = await authorized_trial(session, principal, trial_id)
     if authorized is None:
@@ -399,4 +422,6 @@ async def read_metrics(
         }
     if current[0].finished_at is not None and document["trace_status"] == "available":
         await store_metrics(session, trial_id, revision, document)
+        # Publish the cache before releasing the stripe so waiting requests see it.
+        await session.commit()
     return {"state": "available", "revision": revision, "projection": document}

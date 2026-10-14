@@ -354,6 +354,9 @@ denominators. Cost labels retain sub-cent precision; a source table separates in
 cost from ATIF final cost without adding them together. Scored-zero and failed-attempt
 token shares remain separate derived signals, not claims of wasted spend.
 
+Metrics accepts at most eight selected runs across public and private benchmarks.
+Oversized URL selections remain visible but start no metric requests until reduced;
+the selector disables adding a ninth run.
 Metrics first requests one authorized indexed snapshot per selected run or round,
 including task names and current cached trace projections. Both target kinds authorize
 before a SQL admission check caps aggregate source rows at 50,000 and their encoded
