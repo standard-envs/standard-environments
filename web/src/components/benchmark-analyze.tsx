@@ -48,7 +48,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
     const page = await fetchAllDatasetLeaderboard(source.id, signal);
     rows.push(...(page?.items ?? []).flatMap((r) => r.roundId ? [{
       id: r.roundId, target: { kind: "round" as const, roundId: r.roundId },
-      label: `${configurationName(r.configuration as Record<string, unknown>)} · Round ${r.roundNumber}`,
+      label: `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: r.configuration.reasoningEffort })} · Round ${r.roundNumber}`,
       date: r.completedAt, configuration: r.configuration,
     }] : []));
   }

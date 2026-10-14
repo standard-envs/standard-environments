@@ -14,8 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Trial
-from ge_api.db.tables.harbor import TrialMetricProjection
+from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_tool_metrics import tool_usage
 from ge_api.services.trial_artifacts import (

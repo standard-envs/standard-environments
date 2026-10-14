@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
+import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
@@ -52,6 +53,33 @@ afterEach(cleanup);
 function mount(kind: "custom" | "dataset" = "custom") {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
 }
+
+it("labels and filters public rounds by their recorded model, harness version and reasoning effort", async () => {
+  const roundId = "33333333-3333-4333-8333-333333333333";
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValueOnce({
+    items: [{
+      configuration: { digest: "sha256:round", modelProvider: "openai", modelName: "round-model", modelQuantization: null,
+        harness: "round-harness", harnessVersion: "2.3.4", reasoningEffort: "medium", agentOptions: {}, judges: [] },
+      contributors: [], roundNumber: 7, score: .8, completedAt: "2026-10-13T12:00:00Z", taskCount: 6,
+      costUsd: null, costCoveredTasks: 0, runtimeSeconds: null, runtimeCoveredTasks: 0, attemptCount: 6,
+      importedTaskCount: 0, olderVersionTaskCount: 0, roundId, latestAnalysisId: null,
+    }],
+    total: 1, limit: 200, offset: 0, taskCount: 6, nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0,
+  });
+  const user = userEvent.setup();
+  mount("dataset");
+  const label = "round-model · round-harness@2.3.4 · medium · Round 7";
+  expect(await screen.findByText(label)).toBeInTheDocument();
+  await user.click(screen.getByText(/Choose runs and baseline/));
+  const filter = screen.getByRole("textbox", { name: "Filter runs by model, harness or date" });
+  for (const term of ["round-model", "round-harness@2.3.4", "medium"]) {
+    await user.clear(filter);
+    await user.type(filter, term);
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: `Select ${roundId}` })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: `Select ${FIRST}` })).not.toBeInTheDocument();
+  }
+});
 
 it("loads a saved report's multi-step traces with the steps the live projection recorded", async () => {
   // The saved metrics.json rows (fetchAnalysisFile above) carry no steps, as ra_metrics writes them.

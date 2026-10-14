@@ -20,9 +20,9 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialAnalysis,
+    TrialMetricProjection,
     User,
 )
-from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.services import jobs as grading
 from ge_api.services import owned_run_deletion as deletion
 from ge_api.services import trial_analysis as analysis

@@ -5,8 +5,7 @@ from datetime import UTC, datetime
 from run_groups_api_support import USER, _benchmark, _request
 from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
 
-from ge_api.db.tables import JobSubmission
-from ge_api.db.tables.harbor import TrialMetricProjection
+from ge_api.db.tables import JobSubmission, TrialMetricProjection
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility

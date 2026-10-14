@@ -22,9 +22,9 @@ from ge_api.db.tables import (
     RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
 )
-from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.services import run_group_lanes
 from ge_api.services import run_purge as run_purge_module
 from ge_api.services.run_outputs import LaneOutputUnavailable

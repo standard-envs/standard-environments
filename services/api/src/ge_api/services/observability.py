@@ -16,11 +16,11 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
 )
 from ge_api.db.tables.authoring import DraftRevisionRun
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
-from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.schemas import (
     JudgeSelectorsRead,
     RunGroupAttemptExecutionRead,

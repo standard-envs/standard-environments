@@ -23,10 +23,10 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
     TrialTranscriptProjection,
 )
-from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.run_group_retries import _recoverable_result_clause

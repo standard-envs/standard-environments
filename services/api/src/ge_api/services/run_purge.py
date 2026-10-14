@@ -27,9 +27,9 @@ from ge_api.db.tables import (
     RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
 )
-from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.services.run_outputs import (
     REMOTE_PHASE_LANES,
     LiveRelayStore,
