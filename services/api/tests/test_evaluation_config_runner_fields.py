@@ -269,3 +269,179 @@ def test_a_routed_regrade_of_an_unrouted_run_judges_the_agent_unrouted() -> None
 
     assert evaluation_config(payload, **regrade, agent_uses_gateway_route=False)
     assert evaluation_config(payload, **regrade, agent_uses_gateway_route=True) is None
+
+
+def test_an_antigravity_run_under_its_earlier_model_prefix_is_comparable() -> None:
+    """agy runs launched as `google/<model>` before the `antigravity/` prefix existed
+    resolve under the current name, given the arguments the backfill passes."""
+    payload = _payload("antigravity_google_prefix")
+
+    document = evaluation_config(
+        payload,
+        judge_env={},
+        credential_source=CredentialSource.BYO_OAUTH,
+        resolved_model_name="google/gemini-3.8-flash",
+    )
+
+    assert document is not None
+    assert (document[0]["model_provider"], document[0]["model_name"]) == (
+        "antigravity",
+        "gemini-3.8-flash",
+    )
+
+
+def _old_agy(payload: dict, **kwargs: object) -> tuple[dict[str, object], str] | None:
+    """The backfill's call for a pre-rename agy trial whose credential row is gone."""
+    kwargs.setdefault("judge_env", {})
+    return evaluation_config(
+        payload,
+        credential_source=CredentialSource.BYO_OAUTH,
+        resolved_model_name=payload["config"]["agent"]["model_name"],
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    ("vendor", "model"),
+    [
+        ("google", "gpt-oss-120b-medium"),
+        ("anthropic", "claude-sonnet-4-6"),
+        ("openai", "gpt-oss-120b-medium"),
+    ],
+)
+def test_every_vendor_prefix_agy_used_is_the_antigravity_provider(
+    vendor: str, model: str
+) -> None:
+    """agy named each model's vendor before `antigravity/`; one subscription ran all."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["agent"]["model_name"] = f"{vendor}/{model}"
+    payload["agent_info"]["model_info"] = {"name": model, "provider": vendor}
+
+    document = _old_agy(payload)
+
+    assert document is not None
+    assert document[0]["model_provider"] == "antigravity"
+
+
+def test_setup_time_limits_leave_a_run_comparable_and_task_time_does_not() -> None:
+    """More time to install or build changes nothing the agent does on the task."""
+    base = _payload("antigravity_google_prefix")
+    base["agent_setup_timeout_multiplier"] = None
+    setup = deepcopy(base)
+    setup["config"]["agent_setup_timeout_multiplier"] = 4.0
+    setup["config"]["environment_build_timeout_multiplier"] = 2.0
+    task = deepcopy(base)
+    task["config"]["agent_timeout_multiplier"] = 2.0
+    base["config"]["agent_setup_timeout_multiplier"] = None
+
+    plain, longer = _old_agy(base), _old_agy(setup)
+
+    assert plain is not None and longer is not None and plain[1] == longer[1]
+    assert _old_agy(task) is None
+
+
+@pytest.mark.parametrize("stored", ["****", "abcd****xyz", "${AGY_AUTH_JSON}"])
+def test_a_grader_secret_harbor_masked_is_redacted(stored: str) -> None:
+    """Harbor's `redact_sensitive_value` shapes hide a secret; a full value does not."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["verifier"]["env"]["AGY_AUTH_JSON"] = stored
+    leaked = deepcopy(payload)
+    leaked["config"]["verifier"]["env"]["AGY_AUTH_JSON"] = (
+        '{"refresh_token": "1//0abc"}'
+    )
+
+    assert _old_agy(payload) is not None
+    assert _old_agy(leaked) is None
+
+
+def test_a_deleted_binding_still_admits_the_harness_oauth_file() -> None:
+    """A masked absolute auth path needs the job's provider; agy has only one."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["agent"]["env"]["AGY_AUTH_JSON_PATH"] = "/run****ain"
+
+    assert _old_agy(payload, agent_credential_provider=None) is not None
+    assert (
+        _old_agy(payload, agent_credential_provider=CredentialProvider.OPENAI) is None
+    )
+
+
+def test_a_judge_named_only_in_the_grader_env_is_the_judge_identity() -> None:
+    """Runs before the job kept judge rows still record the judge that graded them."""
+    payload = _payload("antigravity_google_prefix")
+    env = payload["config"]["verifier"]["env"]
+    env.update(
+        REWARDKIT_JUDGE="agy",
+        REWARDKIT_MODEL="gemini-3.7-flash",
+        AGY_MODEL_EFFORT="low",
+    )
+    other = deepcopy(payload)
+    other["config"]["verifier"]["env"]["REWARDKIT_MODEL"] = "gemini-3.6-flash-low"
+
+    first, second = _old_agy(payload), _old_agy(other)
+
+    assert first is not None and second is not None
+    assert first[0]["judge"] == {
+        "backend": "agy",
+        "model": "gemini-3.7-flash",
+        "effort": "low",
+        "credential_source": "byo_oauth",
+    }
+    assert second[0]["judge"]["model"] == "gemini-3.6-flash-low"
+
+
+def test_an_unexpanded_auth_path_template_still_refuses_another_provider() -> None:
+    """The `${AGY_AUTH_JSON_PATH}` template is admitted only for agy's own provider."""
+    payload = _payload("antigravity_google_prefix")
+
+    assert _old_agy(payload) is not None
+    assert (
+        _old_agy(payload, agent_credential_provider=CredentialProvider.OPENAI) is None
+    )
+
+
+@pytest.mark.parametrize("grader_model", ["", "gemini-3.6-flash-low"])
+def test_a_grader_env_that_disagrees_with_the_job_judge_is_unresolved(
+    grader_model: str,
+) -> None:
+    """The job's judge rows say what graded only when the grader env did not differ."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["verifier"]["env"]["REWARDKIT_MODEL"] = grader_model
+    judge = {
+        "REWARDKIT_JUDGE": "agy",
+        "REWARDKIT_MODEL": "gemini-3.7-flash",
+        "AGY_MODEL_EFFORT": "low",
+    }
+    payload["config"]["verifier"]["env"]["REWARDKIT_JUDGE"] = "agy"
+    payload["config"]["verifier"]["env"]["AGY_MODEL_EFFORT"] = "low"
+
+    assert _old_agy(payload, judge_env=judge) is None
+
+
+def test_a_pre_isolation_gcp_judge_with_no_binding_is_not_inferred() -> None:
+    """Before 2026-09-22 a GCP agent could reach judge material, so a missing judge
+    binding there stays unproven instead of becoming the judge's one sign-in kind."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["verifier"]["env"].update(
+        REWARDKIT_JUDGE="agy",
+        REWARDKIT_MODEL="gemini-3.7-flash",
+        AGY_MODEL_EFFORT="low",
+    )
+
+    assert _old_agy(payload) is not None
+    assert _old_agy(payload, judge_isolation_unproven=True) is None
+
+
+def test_isolation_is_unproven_only_for_a_gcp_agent_run_before_the_boundary() -> None:
+    """The shared predicate behind the credential exposure check and the inference."""
+    from datetime import UTC, datetime
+
+    from ge_api.services.evaluation_config import predates_gcp_role_isolation
+
+    before, after = datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 10, 1, tzinfo=UTC)
+    agent = {"agents": [{"name": "antigravity-cli"}]}
+    regrade = {"source_jobs": ["j"]}
+
+    assert predates_gcp_role_isolation("gcpbatch", before, agent)
+    assert not predates_gcp_role_isolation("gcpbatch", after, agent)
+    assert not predates_gcp_role_isolation("docker", before, agent)
+    assert not predates_gcp_role_isolation("gcpbatch", before, regrade)

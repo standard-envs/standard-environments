@@ -3,15 +3,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { RepoImportCell, useRepoSources } from "@/components/repo-imports";
+import { RepoImportCell, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { orgKeys } from "@/data/orgs-hooks";
 import {
-  fetchRepoManifest,
   MAX_REPO_SOURCES,
   parseGithubConnection,
   removeRepoSource,
   type GithubConnection,
+  type RepoSet,
   type RepoSource,
 } from "@/data/repo-sources-client";
 
@@ -33,16 +33,30 @@ const MANIFEST_TEXT = {
   "no-access": "you no longer have access on GitHub",
 } as const;
 
-/** One connected repository with its manifest status at the default branch. */
+/** One eval set's manifest: found (with its path when away from the root), missing,
+ *  or invalid with the reason. */
+function SetStatus({ set, source }: { readonly set: RepoSet; readonly source: RepoSource }) {
+  return (
+    <span title={set.reason ?? undefined}>
+      {MANIFEST_TEXT[set.status]}
+      {/* A found or invalid set away from the source's path says where it is. */}
+      {set.status !== "missing" && set.path !== source.manifest_path ? (
+        <span className="block font-mono text-[10.5px] text-muted">{set.path}</span>
+      ) : null}
+      {set.reason && set.status === "invalid" ? (
+        <span className="block font-mono text-[10.5px] text-warn">{set.reason}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/** One connected repository, a row per eval set at the default branch. */
 function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
   const { identity, capabilities } = useIdentity();
   // Review note (PR 797): one manifest read per row is deliberate; a user's sources are
   // the handful they connected, and the list stops at 200 with a notice.
-  const manifest = useQuery({
-    queryKey: ["repo-manifest", identity.userId, source.source_id],
-    queryFn: ({ signal }) => fetchRepoManifest(source.source_id, signal),
-  });
+  const manifest = useQuery(repoManifestQuery(identity.userId, source, queryClient));
   const refreshed = manifest.data;
   const moved =
     refreshed !== undefined &&
@@ -58,55 +72,76 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
   });
+  // One row per eval set; before the read lands, or when the repository is
+  // unreadable, a single row says why.
+  const sets: readonly (RepoSet | null)[] = manifest.data?.sets.length
+    ? manifest.data.sets
+    : [null];
   return (
-    <tr className="border-b border-border-soft align-top">
-      <td className="px-3 py-1.5 font-mono text-[11.5px]">
-        {source.full_name}
-      </td>
-      <td className="px-3 py-1.5 font-mono text-[11px] text-muted">
-        {source.default_branch}
-      </td>
-      <td className="px-3 py-1.5 text-[11.5px]">
-        {manifest.data ? (
-          <span title={manifest.data.reason ?? undefined}>
-            {MANIFEST_TEXT[manifest.data.status]}
-            {/* Found away from the root (a plugin's ge.toml), so the row says where. */}
-            {manifest.data.status === "found" && manifest.data.path && manifest.data.path !== source.manifest_path ? (
-              <span className="block font-mono text-[10.5px] text-muted">
-                {manifest.data.path}
-              </span>
-            ) : null}
-            {manifest.data.reason && manifest.data.status === "invalid" ? (
-              <span className="block font-mono text-[10.5px] text-warn">
-                {manifest.data.reason}
-              </span>
-            ) : null}
-          </span>
-        ) : manifest.error ? (
-          <span className="text-warn">{manifest.error.message}</span>
-        ) : (
-          <span className="text-faint">reading…</span>
-        )}
-      </td>
-      <td className="px-3 py-1.5">
-        <RepoImportCell source={source} canWrite={capabilities.canWrite} />
-      </td>
-      <td className="px-3 py-1.5 text-right">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate()}
+    <>
+      {sets.map((set, index) => (
+        <tr
+          key={index === 0 ? "repository" : set?.path}
+          className={
+            index === sets.length - 1 ? "border-b border-border-soft align-top" : "align-top"
+          }
         >
-          Remove
-        </Button>
-        {remove.error ? (
-          <p role="alert" className="text-[11px] text-warn">
-            {remove.error.message}
-          </p>
-        ) : null}
-      </td>
-    </tr>
+          {index === 0 ? (
+            <>
+              <td rowSpan={sets.length} className="px-3 py-1.5 font-mono text-[11.5px]">
+                {source.full_name}
+              </td>
+              <td
+                rowSpan={sets.length}
+                className="px-3 py-1.5 font-mono text-[11px] text-muted"
+              >
+                {source.default_branch}
+              </td>
+            </>
+          ) : null}
+          <td className="px-3 py-1.5 text-[11.5px]">
+            {set ? (
+              <SetStatus set={set} source={source} />
+            ) : manifest.data ? (
+              <span title={manifest.data.reason ?? undefined}>
+                {MANIFEST_TEXT[manifest.data.status]}
+              </span>
+            ) : manifest.error ? (
+              <span className="text-warn">{manifest.error.message}</span>
+            ) : (
+              <span className="text-faint">reading…</span>
+            )}
+          </td>
+          <td className="px-3 py-1.5">
+            {set ? (
+              <RepoImportCell
+                key={set.path}
+                source={source}
+                manifestPath={set.path}
+                canWrite={capabilities.canWrite}
+              />
+            ) : null}
+          </td>
+          {index === 0 ? (
+            <td rowSpan={sets.length} className="px-3 py-1.5 text-right">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
+                Remove
+              </Button>
+              {remove.error ? (
+                <p role="alert" className="text-[11px] text-warn">
+                  {remove.error.message}
+                </p>
+              ) : null}
+            </td>
+          ) : null}
+        </tr>
+      ))}
+    </>
   );
 }
 
@@ -165,9 +200,10 @@ export function Repositories() {
       <p className="max-w-prose text-[12.5px] text-muted">
         Connect a repository through the platform&apos;s GitHub App. The
         platform reads it with a short-lived token for that repository alone.
-        Import evals reads every folder holding a <code>task.toml</code> under{" "}
-        <code>evals/</code>, or under the folder a <code>ge.toml</code> at its
-        root names, into your tasks.
+        Each <code>ge.toml</code> in it is an eval set, imported and kept on a
+        benchmark of its own: Import evals reads every folder holding a{" "}
+        <code>task.toml</code> under the folder it names (<code>evals/</code>{" "}
+        when the repository has none) into your tasks.
       </p>
       <Button onClick={() => void connect()}>Connect GitHub</Button>
       {error ? (

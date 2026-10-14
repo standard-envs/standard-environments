@@ -54,8 +54,10 @@ repository under the owner's GitHub account. Edits stay on the platform until th
 
 `ge.toml`'s optional `[prompts]` table names `skills`, folders whose child folders are
 skills, and `files`, other prompt paths or globs such as a generator's template
-(`ge_core/repo_manifest.py`). `GET /custom-benchmarks/{id}/prompts` reads the tree at
-the benchmark's imported commit once, through the source's access check, and returns
+(`ge_core/repo_manifest.py`). The table read is the one in the benchmark's own eval
+set's `ge.toml`, the set its import came from (`repo-imports.md`), so two plugins of
+one repository list their own prompts. `GET /custom-benchmarks/{id}/prompts` reads the
+tree at the benchmark's imported commit once, through the source's access check, and returns
 each skill folder with its files, the template files no skill folder holds, and each
 member task's `instruction.md`. Without `[prompts]` only the instructions are listed.
 
