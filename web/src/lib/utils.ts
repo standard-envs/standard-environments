@@ -10,6 +10,7 @@ export function formatDuration(ms: number): string {
   if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
   const total = Math.round(ms / 1000);
+  /** A clock field padded to two digits. */
   const two = (n: number) => String(n).padStart(2, "0");
   const hours = Math.floor(total / 3600), minutes = Math.floor(total / 60) % 60;
   return hours ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
