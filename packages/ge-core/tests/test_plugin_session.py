@@ -253,3 +253,26 @@ async def test_real_stdout_disconnect_records_failed_turn_and_checkpoint(
     assert all(client.is_closed for client in clients)
     assert not list(tmp_path.glob("ge-cli-*"))
     assert not list(tmp_path.glob("qa-*"))
+
+
+async def test_startup_failure_does_not_publish_an_unresumable_thread(tmp_path):
+    """A preallocated Claude UUID is not durable until a native transcript exists."""
+    events = []
+
+    async def event(kind, payload):
+        """Capture the checkpoint the next generation would try to resume."""
+        events.append((kind, payload))
+
+    home = tmp_path / "home"
+    home.mkdir()
+    await runtime._publish_checkpoint(
+        LocalFileStorage(tmp_path / "cas"),
+        home,
+        tmp_path,
+        order(cli="claude-code"),
+        SimpleNamespace(usage={}),
+        SimpleNamespace(event=event),
+        (),
+        thread_id="preallocated-but-not-created",
+    )
+    assert events == []

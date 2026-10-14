@@ -218,13 +218,19 @@ class PluginPick:
     picked_model: str | None = None
 
 
-def _check_route(agent: str | None, credential: UserCredential | None) -> None:
+def _check_route(
+    agent: str | None,
+    credential: UserCredential | None,
+    *,
+    conversational: bool = False,
+) -> None:
     """Refuse a CLI with no run instructions, or a credential it cannot run with."""
     if agent is None:
         return
-    if agent not in PLUGIN_CLIS:
+    allowed = plugin_clis(conversational=conversational)
+    if agent not in allowed:
         raise PluginRunRefused(
-            f"{agent} cannot run plugins yet; choose {', '.join(PLUGIN_CLIS)}",
+            f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
             code="cli_cannot_run",
         )
     provider = provider_for_harness(agent)
@@ -260,13 +266,7 @@ async def save_settings(
         credential = await read_credential(
             session, credential_id=pick.credential_id, user_id=principal.user_id
         )
-    _check_route(pick.agent, credential)
-    if pick.agent is not None and pick.agent not in plugin_clis(
-        conversational=found.manifest.conversational
-    ):
-        raise PluginRunRefused(
-            "This harness does not support conversations", code="cli_cannot_run"
-        )
+    _check_route(pick.agent, credential, conversational=found.manifest.conversational)
     row = await session.get(PluginSettings, name, with_for_update=True)
     if row is None:
         row = PluginSettings(plugin=name)

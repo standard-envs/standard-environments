@@ -283,3 +283,186 @@ def test_one_shot_usage_uses_final_claude_result_once(tmp_path):
     )
     assert parse_usage(path) == {"input_tokens": 10, "output_tokens": 5}
     assert last_message(path) == "Report written"
+
+
+async def test_failed_result_retains_claude_api_error(tmp_path):
+    """An expired credential produces an actionable terminal error, not an empty one."""
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+
+    async def write(_):
+        """The fixture feeds captured native events without launching a process."""
+
+    harness._write = write
+    await harness.events.put(
+        {"type": "result", "is_error": True, "result": "Invalid API key", "usage": {}}
+    )
+    events = await collect(harness, "question")
+    assert events[-1]["kind"] == "failed"
+    assert events[-1]["payload"]["error"] == "Invalid API key"
+
+
+async def test_separate_native_text_blocks_keep_paragraph_breaks(tmp_path):
+    """Narration and an answer after a tool call remain separate paragraphs."""
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+
+    async def write(_):
+        """The fixture feeds native stream events into an idle adapter."""
+
+    harness._write = write
+    for text in ["I will read the context.", "The selected task has eight steps."]:
+        await harness.events.put(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_start",
+                    "content_block": {"type": "text", "text": ""},
+                },
+            }
+        )
+        await harness.events.put(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "text_delta", "text": text},
+                },
+            }
+        )
+    await harness.events.put({"type": "result", "is_error": False})
+    events = await collect(harness, "question")
+    assert (
+        "".join(e["payload"]["text"] for e in events if e["kind"] == "text")
+        == "I will read the context.\n\nThe selected task has eight steps."
+    )
+
+
+async def test_launch_allowlist_effort_and_control_denials(tmp_path):
+    """Pin the CLI security arguments and deny native permission requests explicitly."""
+    captured = []
+
+    async def tool(*args):
+        """A broker exception must not expose its potentially sensitive message."""
+        raise ValueError("private-token")
+
+    server = (
+        "import json,sys; "
+        "print(json.dumps({'type':'argv','value':sys.argv[1:]}),flush=True)\n" + SERVER
+    )
+    row = pinned_cli("claude-code")
+    harness = ClaudeConversation(
+        [sys.executable, "-u", "-c", server, *row.run.session_argv],
+        tool,
+        cwd=str(tmp_path),
+    )
+    try:
+        thread = await harness.open(
+            thread_id=None,
+            model="fixture",
+            instructions="policy",
+            tools=TOOL_SPEC,
+            effort="high",
+        )
+        argv = (await asyncio.wait_for(harness.events.get(), 5))["value"]
+        assert argv[argv.index("--tools") + 1] == ""
+        assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
+        assert argv[argv.index("--allowedTools") + 1] == "mcp__ge__ge"
+        assert argv[argv.index("--session-id") + 1] == thread
+        assert "--resume" not in argv
+        assert argv[argv.index("--effort") + 1] == "high"
+        with pytest.raises(ValueError, match="frozen"):
+            await collect(harness, "wrong effort")
+    finally:
+        await harness.close()
+
+    async def write(event):
+        """Capture native permission and MCP refusal responses."""
+        captured.append(event["response"])
+
+    harness._write = write
+    await harness._control(
+        {
+            "request_id": "permission",
+            "request": {"subtype": "can_use_tool", "tool_name": "Bash"},
+        }
+    )
+    assert captured[-1]["response"]["behavior"] == "deny"
+    harness.active = True
+    await harness._control(
+        {
+            "request_id": "tool",
+            "request": {
+                "subtype": "mcp_message",
+                "server_name": "ge",
+                "message": {"method": "tools/call", "params": {"name": "ge"}},
+            },
+        }
+    )
+    assert captured[-1] == {
+        "request_id": "tool",
+        "subtype": "error",
+        "error": "ValueError",
+    }
+    assert "private-token" not in json.dumps(captured)
+
+
+@pytest.mark.parametrize("copies", [0, 2])
+def test_missing_or_ambiguous_established_session_is_refused(tmp_path, copies):
+    """Refuse missing history for a previously established conversation."""
+    for index in range(copies):
+        trace = tmp_path / f".claude/projects/{index}/session.jsonl"
+        trace.parent.mkdir(parents=True)
+        trace.write_text("{}")
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+    with pytest.raises(ValueError, match="missing or ambiguous"):
+        harness._restore("session")
+
+
+async def test_control_cancel_and_concurrency_limit(tmp_path):
+    """Cancel native handlers and refuse a ninth concurrent request."""
+    from types import SimpleNamespace
+
+    refused, cancelled = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def tool(name, args):
+        """Keep accepted requests alive until the CLI cancels or the adapter closes."""
+        calls.append(args["index"])
+        try:
+            await asyncio.Future()
+        finally:
+            if args["index"] == 0:
+                cancelled.set()
+
+    async def write(event):
+        """Observe the overload response while other handlers remain blocked."""
+        assert event["response"]["request_id"] == "8"
+        assert event["response"]["subtype"] == "error"
+        refused.set()
+
+    harness = ClaudeConversation([], tool, cwd=str(tmp_path))
+    stream = asyncio.StreamReader()
+    harness.process = SimpleNamespace(stdout=stream, returncode=0)
+    harness.tools, harness.active, harness._write = {"ge": TOOL_SPEC[0]}, True, write
+    harness.reader = asyncio.create_task(harness._read())
+    try:
+        for index in range(9):
+            event = {
+                "type": "control_request",
+                "request_id": str(index),
+                "request": {
+                    "subtype": "mcp_message",
+                    "server_name": "ge",
+                    "message": {
+                        "method": "tools/call",
+                        "params": {"name": "ge", "arguments": {"index": index}},
+                    },
+                },
+            }
+            stream.feed_data((json.dumps(event) + "\n").encode())
+        await asyncio.wait_for(refused.wait(), 5)
+        assert calls == list(range(8))
+        stream.feed_data(b'{"type":"control_cancel_request","request_id":"0"}\n')
+        await asyncio.wait_for(cancelled.wait(), 5)
+        assert harness.active
+    finally:
+        await harness.close()

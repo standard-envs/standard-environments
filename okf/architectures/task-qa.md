@@ -156,7 +156,10 @@ stdio. Claude disables built-in tools and accepts only the declared GE broker to
 Stop cancels pending tool handlers before another turn may use the process.
 Both adapters stay warm for ten idle minutes and checkpoint each turn. A later
 generation resumes the native thread; Claude restores its transcript under the new
-HOME's project path. Model and effort remain frozen for the session.
+HOME's project path. Model and effort remain frozen for the session. Empty checkpoints do not publish
+a preallocated native ID, so failure before the first transcript remains recoverable.
+A missing transcript for an established thread still refuses resume. Claude result
+errors retain their explanation, and successive text blocks retain paragraph breaks.
 API keys and raw Claude subscription tokens enter only the sandbox child's
 environment through a private credential file. Codex retains its auth.json flow.
 Claude subscription refresh is not implemented because the credential vault stores

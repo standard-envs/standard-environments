@@ -24,6 +24,7 @@ from types import MappingProxyType
 from typing import Protocol
 
 ROWS_PATH = Path(__file__).with_name("pinned_clis.toml")
+CONVERSATION_CLI_DIR = Path("/opt/ge/conversation-clis")
 #: Every per-call home is `<root>/ge-cli-*`; the sweep removes only these.
 HOME_PREFIX = "ge-cli-"
 #: A leftover home older than this belongs to a dead process, not a live call.
@@ -442,6 +443,14 @@ def sweep_homes(root: Path, *, older_than: float = STALE_HOME_SECONDS) -> None:
             and child.stat().st_mtime < cutoff
         ):
             shutil.rmtree(child, ignore_errors=True)
+
+
+def plugin_binary(name: str, *, conversational: bool = False) -> Path | None:
+    """Use pinned conversation binaries; one-shot runs prefer the base image."""
+    if not conversational and (installed := shutil.which(name)):
+        return Path(installed)
+    pinned = CONVERSATION_CLI_DIR / name
+    return pinned if pinned.is_file() else None
 
 
 def check(rows: Sequence[PinnedCli], bindir: Path, *, home_base: Path) -> None:

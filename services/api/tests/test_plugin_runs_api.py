@@ -1331,4 +1331,4 @@ async def test_conversational_settings_refuse_missing_adapter(
         headers=as_user(ADMIN),
     )
     assert saved.status_code == 422
-    assert "does not support conversations" in saved.json()["detail"]
+    assert saved.json()["detail"] == "claude-code cannot run plugins yet; choose codex"

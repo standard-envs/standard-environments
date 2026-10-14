@@ -238,6 +238,7 @@ class ClaudeConversation:
         if effort != self.effort:
             raise ValueError("Claude effort is frozen for this session")
         self.interrupted, self.active = False, True
+        has_text, new_text_block = False, False
         await self._write(
             {
                 "type": "user",
@@ -253,8 +254,15 @@ class ClaudeConversation:
                     raise RuntimeError("Claude Code disconnected during a turn")
                 if event.get("type") == "stream_event":
                     value = event.get("event", {})
+                    if value.get("type") == "content_block_start":
+                        new_text_block = (
+                            value.get("content_block", {}).get("type") == "text"
+                        )
                     delta = value.get("delta", {})
                     if delta.get("type") == "text_delta":
+                        if new_text_block and has_text:
+                            yield {"kind": "text", "payload": {"text": "\n\n"}}
+                        has_text, new_text_block = True, False
                         yield {"kind": "text", "payload": {"text": delta["text"]}}
                 elif event.get("type") == "assistant":
                     for block in event.get("message", {}).get("content", []):
@@ -288,7 +296,7 @@ class ClaudeConversation:
                         "kind": kind,
                         "payload": {
                             "usage": usage,
-                            "error": event.get("errors")
+                            "error": (event.get("errors") or event.get("result"))
                             if event.get("is_error")
                             else None,
                         },

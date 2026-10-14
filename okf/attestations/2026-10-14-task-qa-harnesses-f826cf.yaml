@@ -12,3 +12,10 @@
   status: pass
   method: "Read Task QA architecture and the plugin runtime, settings and Where run files live sections of run-submission against the changed adapters, credential handling and trace retention code; unrelated run lanes were not re-read."
   details: "Adds Claude Code conversation and one-shot adapters, capability-derived settings and explicit Harbor ATIF failure outcomes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T03:21:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA runtime/storage against review fixes in checkpoint publication, Claude result handling, shared binary lookup and credential-home setup."
+  details: "Empty native checkpoints cannot persist an unusable thread ID; native errors and paragraph boundaries remain visible."

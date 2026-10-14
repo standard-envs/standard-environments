@@ -191,3 +191,13 @@ worker activity suites passed 81. Settings and chat UI suites passed 16 tests.
 Ruff, scoped mypy, TypeScript, scoped ESLint and OKF impact checks passed. The API
 suite's stale run-analysis producer-version assertion reproduced on a fresh test
 database and was updated to the existing 0.4.1 manifest.
+
+Independent review found startup checkpoint, API-error and text-block regressions.
+All three tests failed before their fixes and passed afterward. Startup now publishes
+a native ID only with a retained transcript; it does not silently discard established
+history when a checkpoint is missing. Additional tests cover native permissions,
+credential-error masking, cancellation, concurrency limits and pinned binary lookup.
+
+After the review fixes, the core suites passed 158 tests and the API/worker suites
+passed 81 again. Scoped Ruff and mypy passed. The existing 16 passing web cases
+were unchanged by these backend fixes.

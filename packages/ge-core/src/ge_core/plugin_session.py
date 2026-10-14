@@ -22,7 +22,13 @@ from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.conversation_harness import ConversationHarness
 from ge_core.conversation_tools import TOOL_SPEC, TOOLS
-from ge_core.pinned_clis import PinnedCli, child_env, make_home, pinned_cli, plain_file
+from ge_core.pinned_clis import (
+    PinnedCli,
+    child_env,
+    pinned_cli,
+    plain_file,
+    plugin_binary,
+)
 from ge_core.plugin_exec import (
     SANDBOX,
     SANDBOX_PATH,
@@ -34,6 +40,7 @@ from ge_core.plugin_exec import (
     _masked,
     credential_command,
     credential_material,
+    plugin_home,
     sandboxed,
 )
 from ge_core.ports.storage import ObjectStorage
@@ -387,7 +394,7 @@ async def _publish_checkpoint(
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
-    if thread_id:
+    if thread_id and any(item["format"] == "native" for item in artifacts):
         await broker.event(
             "checkpoint",
             {
@@ -485,13 +492,7 @@ async def run_session(
     found = plugin("task-qa", root)
     if not order.skill_text and found.version != order.plugin_version:
         raise ValueError("Task QA plugin changed; start a new conversation")
-    home = make_home(
-        work,
-        row,
-        credential
-        if order.credential is CredentialKind.SIGNIN and not row.run.signin_env
-        else None,
-    )
+    home = plugin_home(work, row, order.credential, credential)
     scratch = Path(tempfile.mkdtemp(prefix="qa-", dir=work.resolve()))
     broker = Broker(order, envelope["capability"])
     current: str | None = None
@@ -622,8 +623,8 @@ def main() -> int:
     from ge_core.gcp_batch.client import read_secret_version
 
     order = SessionOrder.model_validate_json(os.environ.pop(SESSION_ORDER_ENV))
-    binary = Path("/opt/ge/conversation-clis") / order.cli
-    if not binary.is_file():
+    binary = plugin_binary(order.cli, conversational=True)
+    if binary is None:
         raise ValueError("The conversation CLI is missing")
     envelope = json.loads(read_secret_version(order.secret_version))
 

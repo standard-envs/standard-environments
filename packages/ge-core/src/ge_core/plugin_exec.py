@@ -27,11 +27,13 @@ from ge_core.bundle import skill_reference_parts
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
 from ge_core.pinned_clis import (
+    PinnedCli,
     PluginRun,
     child_env,
     make_home,
     pinned_cli,
     plain_file,
+    plugin_binary,
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
@@ -781,6 +783,19 @@ def _converter(
     )
 
 
+def plugin_home(
+    work: Path, row: PinnedCli, credential: CredentialKind, secret: str
+) -> Path:
+    """Seed file sign-ins; environment credentials stay in the private launcher."""
+    assert row.run is not None
+    signin = (
+        secret
+        if credential is CredentialKind.SIGNIN and not row.run.signin_env
+        else None
+    )
+    return make_home(work, row, signin)
+
+
 def credential_command(
     argv: list[str],
     *,
@@ -825,7 +840,7 @@ async def run_plugin(
     if skill is None:
         raise ValueError(f"not a skill reference: {order.skill!r}")
     signin = secret if order.credential is CredentialKind.SIGNIN else None
-    home = make_home(work, row, signin if not row.run.signin_env else None)
+    home = plugin_home(work, row, order.credential, secret)
     logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=work.resolve()))
     try:
         skills = home / row.run.skills_dir
@@ -1014,12 +1029,7 @@ def main(argv: list[str] | None = None) -> int:
     root = plugins_root()
     if root is None:
         raise SystemExit("this image carries no plugins")
-    binary = shutil.which(order.cli)
-    if (
-        binary is None
-        and (pinned := Path("/opt/ge/conversation-clis") / order.cli).is_file()
-    ):
-        binary = str(pinned)
+    binary = plugin_binary(order.cli)
     if binary is None:
         raise SystemExit(f"this image carries no {order.cli}")
     found = ordered_plugin(order, root)
