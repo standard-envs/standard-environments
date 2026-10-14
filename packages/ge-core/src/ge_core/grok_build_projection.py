@@ -11,6 +11,7 @@ from ge_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    join_loose_parts,
 )
 
 _NO_OUTPUT = "[no output recorded]"
@@ -49,6 +50,7 @@ class IncrementalGrokBuildProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.pending_text: list[str] = []
+        self.loose_text = 0  # deltas appended since `pending_text` was last joined
         #: Outstanding calls by id, in order: grok may open a second call before
         #: the first one's update arrives.
         self.pending_calls: dict[str, tuple[dict[str, Any], str]] = {}
@@ -81,6 +83,7 @@ class IncrementalGrokBuildProjector:
         if kind == "text" and isinstance(event.get("data"), str):
             self._flush_calls(steps)
             self.pending_text.append(event["data"])
+            self.loose_text = join_loose_parts(self.pending_text, self.loose_text + 1)
             return steps
         self._flush_text(steps)
         if kind == "tool_call" and isinstance(event.get("toolCallId"), str):
@@ -156,6 +159,7 @@ class IncrementalGrokBuildProjector:
             return
         message = "".join(self.pending_text)
         self.pending_text.clear()
+        self.loose_text = 0
         if message:
             self._emit(steps, source="agent", message=message)
 

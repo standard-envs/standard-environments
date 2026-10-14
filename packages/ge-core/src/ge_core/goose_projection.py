@@ -11,16 +11,13 @@ from ge_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    join_loose_parts,
 )
 
 logger = logging.getLogger(__name__)
 
 
 _FALLBACK_RESULT = "[no output recorded]"
-
-#: Deltas joined into one string at a time: 25 MB of 8-character deltas measured
-#: 172 MiB held separately (worker RSS +359 MiB) and 24 MiB joined.
-PENDING_JOIN_PARTS = 4096
 
 
 class GooseProjector:
@@ -168,11 +165,9 @@ class IncrementalGooseProjector:
         if not isinstance(value, str) or not value:
             return
         parts.append(value)
-        loose = self.loose_parts.get(id(parts), 0) + 1
-        if loose >= PENDING_JOIN_PARTS:
-            parts[-loose:] = ["".join(parts[-loose:])]
-            loose = 0
-        self.loose_parts[id(parts)] = loose
+        self.loose_parts[id(parts)] = join_loose_parts(
+            parts, self.loose_parts.get(id(parts), 0) + 1
+        )
         self.saw_content = True
 
     def _note_timestamp(self, created: Any) -> None:

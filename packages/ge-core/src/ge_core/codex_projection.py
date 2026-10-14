@@ -16,6 +16,19 @@ logger = logging.getLogger(__name__)
 ProjectionState = LiveStreamState
 CostEstimator = Callable[[str | None, dict[str, Any]], float | None]
 
+#: Deltas joined into one string at a time: 25 MB of 8-character deltas measured
+#: 172 MiB held separately (worker RSS +359 MiB) and 24 MiB joined.
+PENDING_JOIN_PARTS = 4096
+
+
+def join_loose_parts(parts: list[str], loose: int) -> int:
+    """Join the last *loose* pieces of *parts* into one once PENDING_JOIN_PARTS of
+    them have arrived; returns how many pieces stay loose."""
+    if loose < PENDING_JOIN_PARTS:
+        return loose
+    parts[-loose:] = ["".join(parts[-loose:])]
+    return 0
+
 
 @dataclass(slots=True)
 class Projection:

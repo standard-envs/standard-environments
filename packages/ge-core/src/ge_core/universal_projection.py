@@ -13,6 +13,7 @@ from ge_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    join_loose_parts,
 )
 
 _FALLBACK_RESULT = "[no result recorded in live preview]"
@@ -423,6 +424,9 @@ class UniversalProjector:
         self.total_tokens: int | None = None
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
+        # A short or whitespace-ended text piece: the text pieces join with no breaks.
+        self.text_fragments = False
+        self.loose_parts: dict[int, int] = {}  # pieces per list since its last join
         self.pending_calls: list[dict[str, Any]] = []
         self.pending_results: dict[str | None, str] = {}
         self.pending_usage: dict[str, Any] | None = None
@@ -575,8 +579,19 @@ class UniversalProjector:
         if delta:
             self.pending_delta = True
             parts.append(text)
+        elif parts and "".join(parts).strip():
+            parts.append(text)
         else:
-            parts[:] = [*parts, text] if parts and "".join(parts).strip() else [text]
+            parts[:] = [text]
+            self.loose_parts[id(parts)] = 0
+            self.text_fragments = self.text_fragments and parts is not self.pending_text
+        if parts is self.pending_text and (text.endswith((" ", "\n")) or len(text) < 4):
+            self.text_fragments = True
+        # Paragraph pieces stay apart until a fragment shows they join without breaks.
+        if parts is self.pending_thinking or self.text_fragments:
+            self.loose_parts[id(parts)] = join_loose_parts(
+                parts, self.loose_parts.get(id(parts), 0) + 1
+            )
         self.saw_content = True
 
     def _add_usage(self, usage: dict[str, Any]) -> None:
@@ -615,7 +630,7 @@ class UniversalProjector:
                 steps,
                 source="agent",
                 message="".join(self.pending_text).strip()
-                if any(p.endswith((" ", "\n")) or len(p) < 4 for p in self.pending_text)
+                if self.text_fragments
                 else "\n\n".join(p.strip() for p in self.pending_text if p.strip()),
                 reasoning="".join(self.pending_thinking).strip() or None,
                 tool_calls=list(self.pending_calls) or None,
@@ -624,6 +639,8 @@ class UniversalProjector:
             )
         self.pending_text = []
         self.pending_thinking = []
+        self.text_fragments = False
+        self.loose_parts = {}
         self.pending_calls = []
         self.pending_results = {}
         self.pending_usage = None

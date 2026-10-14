@@ -7,9 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from ge_core import codex_projection
 from ge_core.claude_code_projection import IncrementalClaudeCodeProjector
 from ge_core.codex_exec_projection import IncrementalCodexExecProjector
+from ge_core.goose_projection import IncrementalGooseProjector
 from ge_core.grok_build_projection import IncrementalGrokBuildProjector
+from ge_core.harness_shapes import HARNESS_SHAPES
+from ge_core.universal_projection import shaped
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BIG = 3 * 1024 * 1024  # larger than every cap the projectors used to carry
@@ -114,3 +118,92 @@ def test_grok_build_plain_line_unknown_event_and_result_are_carried_whole() -> N
     done = projector.feed_line(json.dumps(update))
     assert done[0]["observation"]["results"][0]["content"] == "o" * BIG
     assert done[0]["tool_calls"][0]["arguments"] == {"raw_arguments": "w" * BIG}
+
+
+STEPS = 10_001  # one past the old 10,000-step budget
+
+
+def _goose_message(msg_id: str, text: str) -> str:
+    """One goose stream-json assistant message with a single text block."""
+    content = [{"type": "text", "text": text}]
+    message = {"id": msg_id, "role": "assistant", "created": 1, "content": content}
+    return json.dumps({"type": "message", "message": message})
+
+
+def test_claude_code_has_no_step_count_limit() -> None:
+    """Past the old budget every assistant message is still a step."""
+    content = [{"type": "text", "text": "hi"}]
+    lines = [
+        json.dumps(
+            {"type": "assistant", "message": {"id": f"m{i}", "content": content}}
+        )
+        for i in range(STEPS)
+    ]
+    steps = IncrementalClaudeCodeProjector().feed(lines, finalize=True).steps
+    assert len(steps) == STEPS
+
+
+def test_goose_has_no_step_count_limit() -> None:
+    """Past the old budget every goose message is still a step."""
+    lines = [_goose_message(f"m{i}", "hi") for i in range(STEPS)]
+    steps = IncrementalGooseProjector().feed(lines, finalize=True).steps
+    assert len(steps) == STEPS
+
+
+def test_grok_build_has_no_step_count_limit() -> None:
+    """Past the old budget every grok error event is still a step."""
+    line = json.dumps({"type": "error", "message": "e"})
+    steps = IncrementalGrokBuildProjector().feed([line] * STEPS, finalize=True).steps
+    assert len(steps) == STEPS
+
+
+def test_universal_projector_has_no_step_count_limit() -> None:
+    """Past the old budget every kimi-code message is still a step."""
+    line = json.dumps({"role": "assistant", "content": "hi"})
+    projector = shaped(HARNESS_SHAPES["kimi-code"])()
+    assert len(projector.feed([line] * STEPS, finalize=True).steps) == STEPS
+
+
+def _kimi_delta(kind: str, text: str) -> str:
+    """One kimi-cli `ContentPart` delta, as the recorded stream writes it."""
+    params = {"type": "ContentPart", "payload": {"type": kind, kind: text}}
+    return json.dumps({"jsonrpc": "2.0", "method": "event", "params": params})
+
+
+def test_universal_deltas_are_joined_as_they_arrive(monkeypatch) -> None:
+    """Text and thinking deltas are joined in batches; the turn stays one whole step."""
+    monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)
+    projector = shaped(HARNESS_SHAPES["kimi-cli"])()
+    text = [f"word{index:02d} " for index in range(10)]
+    thinking = [f"thought{index:02d} " for index in range(10)]
+    for word, thought in zip(text, thinking, strict=True):
+        projector.feed_line(_kimi_delta("think", thought))
+        projector.feed_line(_kimi_delta("text", word))
+    assert len(projector.pending_text) == 4
+    assert len(projector.pending_thinking) == 4
+    [step] = projector.feed([], finalize=True).steps
+    assert step["message"] == "".join(text).strip()
+    assert step["reasoning_content"] == "".join(thinking).strip()
+
+
+def test_universal_whole_paragraphs_are_never_joined(monkeypatch) -> None:
+    """Whole paragraphs keep their blank-line breaks: only fragments are joined."""
+    monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 2)
+    projector = shaped(HARNESS_SHAPES["kimi-cli"])()
+    paragraphs = [f"Paragraph {index}." for index in range(5)]
+    for paragraph in paragraphs:
+        projector.feed_line(_kimi_delta("text", paragraph))
+    [step] = projector.feed([], finalize=True).steps
+    assert step["message"] == "\n\n".join(paragraphs)
+
+
+def test_grok_build_text_deltas_are_joined_as_they_arrive(monkeypatch) -> None:
+    """Grok's `text` events are deltas: joined in batches, one whole step."""
+    monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)
+    projector = IncrementalGrokBuildProjector()
+    deltas = [f"part{index:02d}-" for index in range(10)]
+    for delta in deltas:
+        assert projector.feed_line(json.dumps({"type": "text", "data": delta})) == []
+    assert len(projector.pending_text) == 4
+    [step] = projector.feed([], finalize=True).steps
+    assert step["message"] == "".join(deltas)

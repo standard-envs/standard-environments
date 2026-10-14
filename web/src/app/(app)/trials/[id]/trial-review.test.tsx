@@ -869,6 +869,24 @@ it("keeps an unparseable trace as raw text", async () => {
   ).toBeInTheDocument();
 });
 
+it("cancels an open trace's read when the list unmounts", async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    signals.push(init?.signal);
+    return new Promise<Response>(() => {});
+  }));
+  const user = userEvent.setup();
+  const view = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Traces trialId={TRIAL} devUserId="dev-contributor" rows={[{ ...ROW, sizeBytes: 9_000_000, truncated: true }]} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: /trajectory\.json/ }));
+  await waitFor(() => expect(signals).toHaveLength(1));
+  view.unmount();
+  await waitFor(() => expect(signals[0]?.aborted).toBe(true));
+});
+
 it("labels a cut row by what the view shows: a log's tail, an output's head, an agent trace whole", () => {
   // read_artifact serves a log's last MAX_ARTIFACT_BYTES and an output's first; agent traces load whole.
   const rows: TrialTrace[] = [

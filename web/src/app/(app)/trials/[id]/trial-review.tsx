@@ -424,7 +424,7 @@ export function Traces({
   const [open, setOpen] = useState<string | null>(null);
   const content = useQuery({
     queryKey: ["trial", trialId, "trace", open, devUserId],
-    queryFn: () => fetchTrialTrace(trialId, open as string),
+    queryFn: ({ signal }) => fetchTrialTrace(trialId, open as string, signal),
     enabled: open !== null,
   });
   const parsedTranscript = useMemo(() => {

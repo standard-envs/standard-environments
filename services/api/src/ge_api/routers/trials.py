@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -186,6 +186,9 @@ async def _analysis_read(
 def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
     """The sealed document, or its structured re-fold (181) when it is one
     oversized agent step."""
+    # Both inputs are already scrubbed: `publish_terminal` writes the `.ge-live`
+    # trajectory through `scrub_structure`, and `project_oversized_transcript` scrubs
+    # every folded step and field before it is stored or returned.
     if projected is None:
         return trajectory
     folded = projected.model_dump(mode="json")
@@ -1528,8 +1531,9 @@ async def _run_folder_of(
 _TRAJECTORY_DOWNLOAD_SECONDS = 60.0
 
 
-class _TrajectoryDownloadResponse(StreamingResponse):
-    """Keep download admission until completion, disconnect or the send deadline."""
+class _AttachmentResponse(StreamingResponse):
+    """A download that closes its chunks and the trial's bucket client however the
+    body ends; the combined trajectory download also has a send deadline."""
 
     def __init__(
         self, download: ArtifactDownload, resolved: ResolvedTrialArtifacts
@@ -1546,9 +1550,10 @@ class _TrajectoryDownloadResponse(StreamingResponse):
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Bound blocked sends as well as iteration, then release both resources."""
+        """Bound blocked sends when a deadline is set, then release both resources."""
+        deadline = _TRAJECTORY_DOWNLOAD_SECONDS if self.download.deadline else None
         try:
-            async with asyncio.timeout(_TRAJECTORY_DOWNLOAD_SECONDS):
+            async with asyncio.timeout(deadline):
                 await super().__call__(scope, receive, send)
         except TimeoutError:
             logger.info("Trajectory download exceeded its response deadline")
@@ -1565,25 +1570,9 @@ class _TrajectoryDownloadResponse(StreamingResponse):
 def _attachment(
     download: ArtifactDownload, resolved: ResolvedTrialArtifacts
 ) -> StreamingResponse:
-    """The download as an attachment; the trial's bucket client closes when the
-    body ends, fails or is abandoned."""
-
-    if download.deadline:
-        return _TrajectoryDownloadResponse(download, resolved)
-
-    async def body() -> AsyncIterator[str | bytes]:
-        """The chunks, read off the event loop, then the close."""
-        try:
-            async for chunk in iterate_in_threadpool(download.chunks):
-                yield chunk
-        finally:
-            await resolved.aclose()
-
-    return StreamingResponse(
-        body(),
-        media_type=download.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
-    )
+    """The download as an attachment; its file and the trial's bucket client close
+    when the body ends, fails or is abandoned."""
+    return _AttachmentResponse(download, resolved)
 
 
 @router.get(

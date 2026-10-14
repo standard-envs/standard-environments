@@ -37,6 +37,8 @@ _BOUNDARY_SUFFIX = ".restart.jsonl"
 #: finds a boundary past a full page with one read, whatever the listing caps.
 RESTART_POINTER_NAME = "restart.json"
 # A batch is a slice of the live stream file, so it can be as large as that file.
+# A batch past a smaller limit stalls the stream there, cutting the message; a read
+# loads at most one batch past MAX_READ_BYTES, and no viewer memory was measured.
 _MAX_BATCH_OBJECT_BYTES = MAX_LIVE_STREAM_BYTES
 _MAX_META_OBJECT_BYTES = 64 * 1024
 _MAX_INDEX_OBJECT_BYTES = 64 * 1024

@@ -725,6 +725,62 @@ async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
     assert json.loads(b"".join(body)) == document
 
 
+@pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
+async def test_direct_download_closes_its_file_when_the_client_leaves(
+    tmp_path, monkeypatch, asgi_version
+):
+    """A client gone mid-body closes the open trace file at once, not at GC."""
+    import asyncio
+    from contextlib import suppress
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import trials
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps({"steps": [{"message": "m" * 2000}] * 20}))
+    closed: list[bool] = []
+    original = trial_artifacts._LocalFile.close
+
+    def close(self):
+        """Record the close, then close."""
+        closed.append(True)
+        original(self)
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "close", close)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1000)
+    monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", AsyncMock())
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    response = trials._attachment(download, resolved)
+    gone = asyncio.Event()
+
+    async def receive():
+        """Report the disconnect once the first body chunk went out."""
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        """The client leaves after one body chunk."""
+        if message["type"] == "http.response.body":
+            if gone.is_set():
+                raise OSError("client gone")
+            gone.set()
+            await asyncio.sleep(0.05)
+
+    with suppress(Exception):
+        await asyncio.wait_for(
+            response(
+                {"type": "http", "asgi": {"spec_version": asgi_version}}, receive, send
+            ),
+            timeout=5,
+        )
+    assert closed, "the trace file stayed open after the client left"
+    assert download.chunks is not None
+
+
 async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
     """Cancellation cannot release admission while a worker still owns the document."""
     import asyncio
@@ -881,3 +937,88 @@ def test_sealed_metadata_streams_the_single_agent_step_shape(
     monkeypatch.setattr(trial_artifacts._LocalFile, "read_exact", whole_read)
     monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 97)
     assert trial_artifacts._single_agent_step_trajectory(trial, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ('{"steps": [{"source": "agent"}]} trailing', None),
+        ('{"steps": [{"source": "agent"}]}{"steps": []}', None),
+        ('{"steps": [{"source": "agent", "source": "user"}]}', None),
+        (
+            '{"steps": [{"source": "user", "source": "agent"}]}',
+            {"session_id": None, "final_metrics": None},
+        ),
+        ('{"steps": [{"source": "agent", "n": tru}]}', None),
+    ],
+)
+def test_sealed_metadata_reads_the_whole_document_as_json_does(
+    tmp_path, body, expected
+):
+    """Trailing data and bad literals refuse the fold; a repeated key's last wins."""
+    from ge_api.services import trial_artifacts
+
+    trial = tmp_path / "trial"
+    path = trial / "agent" / "trajectory.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(body)
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) == expected
+
+
+def test_invalid_utf8_refuses_the_download_and_the_fold(tmp_path):
+    """Undecodable bytes end the JSON stream instead of becoming U+FFFD evidence."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    body = b'{"steps": [{"source": "agent", "message": "ok \xff\xfe"}]}'
+    for relative in ("steps/first/agent/trajectory.json", "agent/trajectory.json"):
+        path = tmp_path / "trial" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    with pytest.raises(ValueError):
+        "".join(download.chunks)
+    trial = tmp_path / "trial"
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) is None
+
+
+def test_a_trace_rewritten_while_streaming_ends_the_download(tmp_path, monkeypatch):
+    """A local file that changes mid-read is refused, not served as mixed bytes."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps({"steps": [{"message": "m" * 400}] * 4}))
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    next(download.chunks)
+    with path.open("a") as handle:
+        handle.write(" ")
+    with pytest.raises(OSError):
+        for _ in download.chunks:
+            pass
+
+
+def test_a_growing_text_log_still_downloads_what_it_held_when_opened(
+    tmp_path, monkeypatch
+):
+    """Only a JSON document is refused for changing; an appended log serves its head."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial" / "steps/first/agent/codex.txt"
+    path.write_text("line\n" * 100)
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 32)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/codex.txt")
+    assert download is not None
+    first = next(download.chunks)
+    with path.open("a") as handle:
+        handle.write("appended\n")
+    assert first + "".join(download.chunks) == "line\n" * 100

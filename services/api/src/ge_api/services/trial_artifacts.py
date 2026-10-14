@@ -48,7 +48,7 @@ import threading
 import zlib
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath
 from typing import IO, Any
@@ -1544,7 +1544,8 @@ def _single_agent_step_trajectory(
         return None
     with opened:
         try:
-            return _sealed_metadata(iter(_JsonTokens(_decoded_chunks(opened))))
+            events = _json_events(_JsonTokens(_decoded_chunks(opened)))
+            return _sealed_metadata(token for _role, token, _value in events)
         except (OSError, ValueError, RecursionError):
             return None
 
@@ -1562,6 +1563,8 @@ def _sealed_metadata(stream: Iterator[str]) -> dict[str, Any] | None:
             raise ValueError("malformed sealed trajectory")
         key = json.loads(token)
         if key in kept:
+            # Kept whole like every field: the file stops at MAX_SOURCE_BYTES, which
+            # the former whole-document `json.loads` also read; no size was measured.
             kept[key] = json.loads("".join(_value_tokens(stream)))
         elif key == "steps":
             single_agent_step = _is_one_agent_step(stream)
@@ -1573,6 +1576,8 @@ def _sealed_metadata(stream: Iterator[str]) -> dict[str, Any] | None:
             token = next(stream, None)
         elif token != "}":
             raise ValueError("malformed sealed trajectory")
+    if next(stream, None) is not None:
+        raise ValueError("data after the sealed trajectory")
     return kept if single_agent_step else None
 
 
@@ -1619,23 +1624,26 @@ def _is_one_agent_step(stream: Iterator[str]) -> bool:
 
 
 def _object_source_is_agent(tokens: Iterator[str]) -> bool:
-    """Read an object's tokens (after its `{`) until its top-level `source` is known."""
+    """Read an object's tokens (after its `{`); True when its last top-level `source`
+    is "agent", as `json.loads` keeps a repeated key's last value."""
     depth = 1
-    expect_key = True
+    expect = "key"
     key = None
+    agent = False
     for token in tokens:
-        if depth == 1 and expect_key and token[:1] == '"':
+        if depth == 1 and token in (",", ":"):
+            expect = "key" if token == "," else "value"
+        elif depth == 1 and expect == "key" and token[:1] == '"':
             key = json.loads(token)
-            expect_key = False
-        elif depth == 1 and token == ",":
-            expect_key = True
-        elif depth == 1 and key == "source" and token not in (":", "{", "["):
-            return json.loads(token) == "agent"
+        elif depth == 1 and expect == "value":
+            if key == "source":
+                agent = token[:1] == '"' and json.loads(token) == "agent"
+            expect = "member-end"
         depth += token in ("{", "[")
         depth -= token in ("}", "]")
         if depth == 0:
-            return False
-    return False
+            break
+    return agent
 
 
 def download_filename(trial_id: UUID, name: str) -> str:
@@ -1665,6 +1673,8 @@ def open_artifact_download(
     if opened is None:
         return None
     if entry.kind == "agent-trajectory":
+        # No slot or deadline by design: it holds one JSON value at a time, the file
+        # stops at MAX_SOURCE_BYTES, and a limit here would cut messages again.
         return ArtifactDownload(
             name=entry.name,
             kind=entry.kind,
@@ -2445,16 +2455,19 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
     Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
     """
     try:
-        yield from _scrubbed_text_chunks(_decoded_chunks(opened))
+        yield from _scrubbed_text_chunks(_decoded_chunks(opened, document=False))
     finally:
         opened.close()
 
 
-def _decoded_chunks(opened: _Opened) -> Iterator[str]:
-    """The file's chunks as text, never splitting a UTF-8 sequence."""
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
+    """The file's chunks as text, never splitting a UTF-8 sequence. A JSON document
+    decodes strictly and raises ``OSError`` when a local file changed while read."""
+    decoder = codecs.getincrementaldecoder("utf-8")("strict" if document else "replace")
     for chunk in opened.chunks():
         yield decoder.decode(chunk)
+    if document and not opened.unchanged():
+        raise OSError("the file changed while it was read")
     yield decoder.decode(b"", final=True)
 
 
@@ -2555,72 +2568,97 @@ class _JsonTokens:
                 return literal
 
 
+_PUNCTUATION = frozenset("{}[],:")
+
+
+def _json_events(tokens: Iterable[str]) -> Iterator[tuple[str, str, Any]]:
+    """Each token as (role, raw text, decoded key or scalar), checked against JSON
+    grammar to the end of the document; anything else raises ``ValueError``."""
+    objects: list[bool] = []  # per open container: is it an object
+    expect = "value"
+    for token in tokens:
+        value: Any = None
+        if token in ("{", "[") and expect in ("value", "value-or-close"):
+            objects.append(token == "{")
+            role = "open"
+            expect = "key-or-close" if token == "{" else "value-or-close"
+        elif (
+            token in ("}", "]")
+            and objects
+            and objects[-1] == (token == "}")
+            and expect
+            in ("separator", "key-or-close" if token == "}" else "value-or-close")
+        ):
+            objects.pop()
+            role, expect = "close", "separator" if objects else "end"
+        elif token == "," and expect == "separator":
+            role, expect = ",", "key" if objects[-1] else "value"
+        elif token == ":" and expect == "colon":
+            role, expect = ":", "value"
+        elif token[:1] == '"' and expect in ("key", "key-or-close"):
+            role, expect, value = "key", "colon", json.loads(token)
+        elif token not in _PUNCTUATION and expect in ("value", "value-or-close"):
+            role, value = "value", json.loads(token)
+            expect = "separator" if objects else "end"
+        else:
+            raise ValueError(f"unexpected JSON token where a {expect} belongs")
+        yield role, token, value
+    if expect != "end":
+        raise ValueError("unterminated JSON document")
+
+
+@dataclass(slots=True)
+class _ScrubFrame:
+    """One open container of a streamed scrub."""
+
+    is_object: bool
+    containing: str | None  # the key this container is the value of
+    key: str | None = None  # an object's current member key
+    safe_keys: set[str] = field(default_factory=set)  # an object's emitted keys
+
+
 def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
     """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
 
     A token out of JSON grammar raises ``ValueError``; no value is read as a key."""
-    # Each frame: [is_object, containing key, current key, safe keys].
-    stack: list[list[Any]] = []
-    expect = "value"
+    stack: list[_ScrubFrame] = []
 
     def context() -> str | None:
         """The key a value at this position is scrubbed under."""
         if not stack:
             return None
-        is_object, containing, key = stack[-1][:3]
-        if not is_object:
-            return containing
-        return containing if containing and is_sensitive_key(containing) else key
-
-    def after_value() -> str:
-        """What may follow a complete value."""
-        return "separator" if stack else "end"
-
-    for token in tokens:
-        if token in ("{", "[") and expect in ("value", "value-or-close"):
-            stack.append([token == "{", context(), None, set()])
-            expect = "key-or-close" if token == "{" else "value-or-close"
-            yield token
-        elif (
-            token in ("}", "]")
-            and stack
-            and stack[-1][0] == (token == "}")
-            and expect
-            in ("separator", "key-or-close" if token == "}" else "value-or-close")
+        frame = stack[-1]
+        if not frame.is_object or (
+            frame.containing and is_sensitive_key(frame.containing)
         ):
-            stack.pop()
-            expect = after_value()
+            return frame.containing
+        return frame.key
+
+    for role, token, value in _json_events(tokens):
+        if role == "open":
+            stack.append(_ScrubFrame(token == "{", context()))
             yield token
-        elif token == "," and expect == "separator":
-            expect = "key" if stack[-1][0] else "value"
-            yield ", "
-        elif token == ":" and expect == "colon":
-            expect = "value"
-            yield ": "
-        elif token[:1] == '"' and expect in ("key", "key-or-close"):
-            raw_key = json.loads(token)
-            safe_key = scrub(raw_key)
-            seen = stack[-1][3]
-            # Collisions are named in arrival order: an emitted key cannot be renamed.
+        elif role == "close":
+            stack.pop()
+            yield token
+        elif role in (",", ":"):
+            yield f"{role} "
+        elif role == "key":
+            frame = stack[-1]
+            safe_key = scrub(value)
+            # Collisions are named in arrival order: an emitted key cannot be renamed,
+            # so the first colliding key keeps its marker where the parsed path renames
+            # all. Both mask every key; matching would take a second read of the file.
             rank = 1
-            while safe_key in seen:
+            while safe_key in frame.safe_keys:
                 safe_key = credential_key_name(rank)
                 rank += 1
-            seen.add(safe_key)
-            stack[-1][2] = raw_key
-            expect = "colon"
+            frame.safe_keys.add(safe_key)
+            frame.key = value
             yield json.dumps(safe_key, ensure_ascii=False)
-        elif token not in ("{", "}", "[", "]", ",", ":") and expect in (
-            "value",
-            "value-or-close",
-        ):
-            safe = scrub_structure(json.loads(token), scrub, containing_key=context())
-            expect = after_value()
-            yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
         else:
-            raise ValueError(f"unexpected JSON token where a {expect} belongs")
-    if expect != "end":
-        raise ValueError("unterminated JSON document")
+            safe = scrub_structure(value, scrub, containing_key=context())
+            yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
 
 def _scrubbed_json_chunks(document: dict[str, Any]) -> Generator[str, None, None]:
