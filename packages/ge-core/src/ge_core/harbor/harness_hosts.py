@@ -194,16 +194,17 @@ def runner_route_hosts(
     harness: str, model_name: str | None, hosts: list[str], *, routed: bool
 ) -> HarnessHosts | None:
     """The `run_hosts` result whose model hosts are exactly *hosts*, or None when the
-    runner would not have added them; only a routed run adds its endpoint's host."""
-    plain = run_hosts(harness, model_name)
-    if plain is None:
+    runner would not have added them; a routed run adds its one endpoint's host."""
+    row = harness_hosts(harness)
+    if row is None:
         return None
     if not routed:
-        return plain if plain.inference == tuple(hosts) else None
-    endpoints = tuple(
-        f"https://{host}" for host in hosts if host not in plain.inference
-    )
-    derived = run_hosts(harness, model_name, endpoints) if endpoints else None
+        plain = run_hosts(harness, model_name)
+        return plain if plain is not None and plain.inference == tuple(hosts) else None
+    endpoints = [host for host in hosts if host not in row.inference]
+    if len(endpoints) != 1:
+        return None
+    derived = run_hosts(harness, model_name, (f"https://{endpoints[0]}",))
     return (
         derived if derived is not None and derived.inference == tuple(hosts) else None
     )

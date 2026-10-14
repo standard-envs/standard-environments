@@ -545,7 +545,7 @@ def _without_runner_hosts(
     derived = runner_route_hosts(
         harness, _text(agent.get("model_name")), hosts, routed=routed
     )
-    # Runs before setup hosts were recorded (2026-10-11) carry an empty list.
+    # Runs ingested before setup hosts were recorded (2026-10-12) carry an empty list.
     if derived is None or setup not in ([], list(derived.setup)):
         return config
     return {

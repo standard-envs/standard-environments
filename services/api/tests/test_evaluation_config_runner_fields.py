@@ -136,3 +136,27 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
     payload = {"agent_info": captured["agent_info"], "config": config}
 
     assert _own_sign_in(payload, provider) is not None
+
+
+def test_a_routed_run_admits_only_its_one_endpoint_host() -> None:
+    """Review of this change: every unknown host was re-fed as an endpoint."""
+    signin = ["claude.ai", "platform.claude.com", "console.anthropic.com"]
+    hosts = [*signin, "gateway.example", "evil.example.org"]
+
+    assert (
+        runner_route_hosts(
+            "claude-code", "anthropic/claude-sonnet-5-5", hosts, routed=True
+        )
+        is None
+    )
+
+
+def test_a_routed_custom_harness_on_a_gateway_alias_is_reproduced() -> None:
+    """local_runner derives these from the route alone when the model has no vendor."""
+    model = "sh-a08ef901-unsloth-nemotron-ud-q4-k-xl"
+
+    derived = runner_route_hosts(
+        "enterpriseops-react", model, ["gateway.example"], routed=True
+    )
+
+    assert derived is not None and derived.inference == ("gateway.example",)

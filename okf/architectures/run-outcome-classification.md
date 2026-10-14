@@ -470,9 +470,9 @@ Controls the runner sets for itself are not identity (2026-10-14). On a source-b
 `local_runner` adds the agent's model hosts to `agent.extra_allowed_hosts` and its setup
 hosts to `environment.extra_allowed_hosts` (`harness_hosts.run_hosts`); Harbor 0.24 also
 writes `environment.stream: false`. `evaluation_config` removes both host lists only when
-`runner_route_hosts` reproduces them from the harness and model, with the route's one
-endpoint host allowed only on a gateway-routed run, and an empty environment list (runs
-before 2026-10-12) also accepted; any other host leaves the run unresolved, as does
+`runner_route_hosts` reproduces them from the harness and model; a gateway-routed run
+may add exactly one endpoint host (its gateway), and an empty environment list (runs
+ingested before 2026-10-12) is also accepted; any other host leaves the run unresolved, as does
 `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
