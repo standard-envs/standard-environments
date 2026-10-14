@@ -18,6 +18,7 @@ import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data
 import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
+import { displayModelName } from "@/lib/self-hosted";
 
 interface Candidate {
   id: string;
@@ -35,7 +36,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
     rows.push(...page.items.filter(hasAnalyzableSlots).map((g) => ({
       id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
-      label: g.targets.map((t) => `${t.modelName ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
+      label: g.targets.map((t) => `${displayModelName(t.modelName) ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
       date: g.createdAt,
       configuration: { targets: g.targets, environment: g.environment, skillOverlay: g.skillOverlay, taskSetDigest: g.taskSetDigest },
     })));

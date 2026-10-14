@@ -5,6 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { displayModelName } from "@/lib/self-hosted";
 import { Markdown } from "@/components/ui/markdown";
 import {
   fetchTrialAnalysis,
@@ -181,7 +182,7 @@ export function TrialAnalysisControl({
             {value.createdAt
               ? new Date(value.createdAt).toLocaleString()
               : "Time unavailable"}{" "}
-            · {value.agent} · {value.model}
+            · {value.agent} · {displayModelName(value.model)}
           </p>
           {active(value) ? (
             <p role="status">Harbor is analyzing the retained trajectory…</p>
@@ -223,7 +224,7 @@ export function TrialAnalysisControl({
                   {item.createdAt
                     ? new Date(item.createdAt).toLocaleString()
                     : "Time unavailable"}{" "}
-                  · {item.status} · {item.agent} · {item.model}
+                  · {item.status} · {item.agent} · {displayModelName(item.model)}
                 </button>
               </li>
             ))}

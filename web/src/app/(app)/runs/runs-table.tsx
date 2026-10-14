@@ -12,6 +12,7 @@ import { Chip, type ChipProps } from "@/components/ui/chip";
 import { STATUS_TONE, stageTone } from "./stage-tone";
 import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
+  displayRunModels,
   RUN_STATUSES,
   type Run,
   type RunQuery,
@@ -435,7 +436,7 @@ function RunRow({
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           {run.agent ?? "—"}
           <span className="block text-[10.5px] text-faint">
-            {run.model ?? "runtime default"}
+            {displayRunModels(run.model) ?? "runtime default"}
           </span>
         </td>
         <td

@@ -1,0 +1,55 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:29Z"
+  kind: reread
+  status: pass
+  method: "Read the self-hosted name bullet (line ~393) against model_shapes.self_hosted_canonical_model and the new displayModelName in web/src/lib/self-hosted.ts, with its unit test and the EntityChip render test (red then green). The rest of the note was not re-read."
+  details: "Added the sentence that the web shows the bare model name; stored values unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web tables/labels now render the model name through displayModelName (display only). Searched each body for model name, model label and self-hosted/ display claims; none states the shown model string. Not re-read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web tables/labels now render the model name through displayModelName (display only). Searched each body for model name, model label and self-hosted/ display claims; none states the shown model string. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web tables/labels now render the model name through displayModelName (display only). Searched each body for model name, model label and self-hosted/ display claims; none states the shown model string. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web tables/labels now render the model name through displayModelName (display only). Searched each body for model name, model label and self-hosted/ display claims; none states the shown model string. Not re-read otherwise."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web tables/labels now render the model name through displayModelName (display only). Searched each body for model name, model label and self-hosted/ display claims; none states the shown model string. Not re-read otherwise."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T04:35:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web tables/labels now render the model name through displayModelName (display only). Searched each body for model name, model label and self-hosted/ display claims; none states the shown model string. Not re-read otherwise."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T14:27:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because configurationName in web/src/data/observability.ts now shows a self-hosted model by its bare name. Searched the note for model name, label and configuration claims; the cohorts paragraph covers grouping fields, which configurationKey still keys on unchanged. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/display-bare-model-names"
+  at: "2026-10-14T14:27:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because skill2env-task-actions.tsx (sharing picker, quality-check header) now shows a self-hosted model by its bare name. Searched the note for self-hosted, model name, model id and display claims; none states the shown model string. Not re-read otherwise."

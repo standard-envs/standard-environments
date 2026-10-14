@@ -10,6 +10,7 @@ import {
 } from "@/data/custom-benchmarks-hooks";
 import { fetchTaskRuns } from "@/data/dataset-client";
 import { queryKeys } from "@/data/hooks";
+import { displayModelName } from "@/lib/self-hosted";
 import {
   appendGeneratedTask,
   fetchSkillSharingRequests,
@@ -263,7 +264,7 @@ export function Skill2EnvTaskActions({
                                 );
                               }}
                             />
-                            {run.agent} · {run.model} ·{" "}
+                            {run.agent} · {displayModelName(run.model)} ·{" "}
                             {run.reward ?? "unscored"}
                           </label>
                         </li>

@@ -1,5 +1,6 @@
 "use client";
 
+import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
@@ -171,7 +172,7 @@ function RoundRow({
         {round.fullMarksTasks}/{round.coveredTasks}
       </td>
       <td className="px-2 py-2">
-        {configuration.modelProvider}/{configuration.modelName}
+        {configurationModelLabel(configuration.modelProvider, configuration.modelName)}
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
         {frozenSuffix(configuration)}
       </td>

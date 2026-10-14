@@ -26,6 +26,7 @@ import {
 } from "@/data/plugin-settings-client";
 import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
+import { displayModelName } from "@/lib/self-hosted";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
@@ -221,7 +222,7 @@ function RunFiles({ run }: { run: PluginRun }) {
       <button type="button" className="flex w-full flex-wrap items-baseline gap-2 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="font-mono text-[11px] text-faint">{formatViewerDate(run.createdAt)}</span>
         <span>{run.targetKind.replace("_", " ")}</span>
-        <span className="font-mono text-[11px] text-muted">{run.model ?? run.producer}</span>
+        <span className="font-mono text-[11px] text-muted">{displayModelName(run.model) ?? run.producer}</span>
         <span className="ml-auto font-mono text-[11px]">{run.status}</span>
       </button>
       {open ? (

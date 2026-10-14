@@ -1,5 +1,6 @@
 "use client";
 
+import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -270,12 +271,12 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           </>
         ) : null}
         <Sep />
-        <span>{transcript.model}</span>
+        <span>{displayModelName(transcript.model)}</span>
         {transcript.resolvedModel && transcript.resolvedModel !== transcript.model ? (
           <>
             <Sep />
             <span title="The model the CLI actually ran, from its trajectory.">
-              → {transcript.resolvedModel}
+              → {displayModelName(transcript.resolvedModel)}
             </span>
           </>
         ) : null}
