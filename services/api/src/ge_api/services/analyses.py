@@ -329,6 +329,7 @@ class AnalysisFacts:
     current_revisions: dict[UUID, int]
     readable: frozenset[UUID]
     cancellable: frozenset[UUID] = frozenset()
+    deletable: frozenset[UUID] = frozenset()
     stale: frozenset[UUID] = frozenset()
     source_ids: dict[UUID, list[UUID]] = field(default_factory=dict)
 
@@ -488,6 +489,11 @@ async def analysis_facts(
             row.analysis_id
             for row in rows
             if row.status == AnalysisStatus.QUEUED and may_cancel(row, principal)
+        ),
+        deletable=frozenset(
+            row.analysis_id
+            for row in rows
+            if row.status != AnalysisStatus.QUEUED and may_cancel(row, principal)
         ),
     )
 

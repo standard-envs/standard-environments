@@ -944,6 +944,10 @@ class RunFiles(Protocol):
         """A reader over the object *name*; `NamedObjectMissing` when there is none."""
         ...
 
+    async def delete_prefix(self, prefix: str) -> int:
+        """Delete every object under *prefix*; how many went."""
+        ...
+
 
 async def plugin_run_files(services: CoreServices) -> AsyncIterator[RunFiles | None]:
     """The CAS bucket's named objects, where plugin runs keep their result and traces;

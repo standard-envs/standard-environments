@@ -199,3 +199,18 @@ class AnalysisSource(Base):
         sa.ForeignKey("analyses.analysis_id", ondelete="RESTRICT"),
         primary_key=True,
     )
+
+
+class DeletedAnalysisTree(Base):
+    """A deleted analysis's report root, kept until the content-store sweep reclaims
+    the files no live row still reaches."""
+
+    __tablename__ = "deleted_analysis_trees"
+    __table_args__ = (
+        # Not `digest_check`: that marks a live CAS root, and this one is being freed.
+        sa.CheckConstraint(
+            "manifest_digest ~ '^sha256:[a-f0-9]{64}$'", name="manifest_digest_shape"
+        ),
+    )
+    manifest_digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    deleted_at: Mapped[datetime] = created_at()

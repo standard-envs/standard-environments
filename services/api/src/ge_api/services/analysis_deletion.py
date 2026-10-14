@@ -1,0 +1,190 @@
+"""Delete a finished analysis and every comparison built on it, files included."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from typing import Protocol
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.tables import Analysis, AnalysisSource, DeletedAnalysisTree
+from ge_api.services.analyses import may_cancel
+from ge_api.services.plugin_runs import PluginRunRefused
+from ge_core.plugin_exec import run_files
+from ge_core.ports.identity import Principal
+
+
+class RunFilesDeleter(Protocol):
+    """The part of the named store that removes a plugin run's result and traces."""
+
+    async def delete_prefix(self, prefix: str) -> int:
+        """Delete every object under *prefix*; how many went."""
+        ...
+
+
+@dataclass(frozen=True)
+class AnalysisDeletionPreview:
+    """What one confirmation removes; the token names that exact set."""
+
+    preview_token: str
+    analysis_ids: list[UUID]
+    comparisons: int
+    cleared_followups: int
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """The analyses that go, dependents first, and follow-ups that only lose a link."""
+
+    ordered: list[Analysis]
+    followups: list[UUID]
+
+    @property
+    def token(self) -> str:
+        """A digest of the set, so a confirm refuses once that set has changed."""
+        parts = sorted(str(row.analysis_id) for row in self.ordered)
+        parts += ["followups"] + sorted(str(i) for i in self.followups)
+        return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> _Plan:
+    """*root* and every comparison that names it, directly or through another
+    comparison, as a source or baseline; refused when one may not go yet."""
+    found: dict[UUID, Analysis] = {root.analysis_id: root}
+    parents: dict[UUID, set[UUID]] = {}
+    frontier = [root.analysis_id]
+    while frontier:
+        links = await session.execute(
+            sa.select(AnalysisSource.analysis_id, AnalysisSource.source_analysis_id)
+            .where(AnalysisSource.source_analysis_id.in_(frontier))
+            .union(
+                sa.select(Analysis.analysis_id, Analysis.baseline_analysis_id).where(
+                    Analysis.baseline_analysis_id.in_(frontier)
+                )
+            )
+        )
+        fresh: set[UUID] = set()
+        for child, parent in links:
+            parents.setdefault(child, set()).add(parent)
+            if child not in found:
+                fresh.add(child)
+        if fresh:
+            rows = await session.scalars(
+                sa.select(Analysis).where(Analysis.analysis_id.in_(fresh))
+            )
+            found.update({row.analysis_id: row for row in rows})
+        frontier = list(fresh)
+    for row in found.values():
+        if not may_cancel(row, principal):
+            raise PluginRunRefused(
+                "only its launcher or an admin may delete this analysis"
+                if row is root
+                else "another user's comparison is built on this analysis",
+                code="forbidden",
+            )
+        if row.status == AnalysisStatus.QUEUED:
+            raise PluginRunRefused(
+                "cancel this analysis before deleting it"
+                if row is root
+                else "a comparison built on this analysis is still running",
+                code="running",
+            )
+    followups = list(
+        await session.scalars(
+            sa.select(Analysis.analysis_id).where(
+                Analysis.previous_analysis_id.in_(list(found)),
+                Analysis.analysis_id.notin_(list(found)),
+            )
+        )
+    )
+    return _Plan(_dependents_first(found, parents), sorted(followups))
+
+
+def _dependents_first(
+    found: dict[UUID, Analysis], parents: dict[UUID, set[UUID]]
+) -> list[Analysis]:
+    """Each analysis after every comparison naming it, so no `RESTRICT` key fires."""
+    depth = dict.fromkeys(found, 0)
+    for _ in found:
+        for child, named in parents.items():
+            for parent in named & found.keys():
+                depth[child] = max(depth[child], depth[parent] + 1)
+    return sorted(
+        found.values(), key=lambda row: (-depth[row.analysis_id], str(row.analysis_id))
+    )
+
+
+async def preview_analysis_deletion(
+    session: AsyncSession, root: Analysis, principal: Principal
+) -> AnalysisDeletionPreview:
+    """What deleting *root* removes; nothing changes until confirmed."""
+    plan = await _plan(session, root, principal)
+    return AnalysisDeletionPreview(
+        preview_token=plan.token,
+        analysis_ids=[row.analysis_id for row in plan.ordered],
+        comparisons=len(plan.ordered) - 1,
+        cleared_followups=len(plan.followups),
+    )
+
+
+async def delete_analysis(
+    session: AsyncSession,
+    root: Analysis,
+    principal: Principal,
+    preview_token: str,
+    run_files_store: RunFilesDeleter | None,
+) -> list[UUID]:
+    """Delete the previewed set: rows first (flushed, not committed), then each run's
+    named files, then commit; their report trees wait for the content-store sweep."""
+    plan = await _plan(session, root, principal)
+    # Locked rows make a new comparison or follow-up naming one wait for this delete.
+    await session.execute(
+        sa.select(Analysis.analysis_id)
+        .where(Analysis.analysis_id.in_([row.analysis_id for row in plan.ordered]))
+        .with_for_update()
+    )
+    plan = await _plan(session, root, principal)
+    if plan.token != preview_token:
+        raise PluginRunRefused(
+            "what this delete removes has changed; preview it again", code="stale"
+        )
+    deleted = [row.analysis_id for row in plan.ordered]
+    trees = {row.manifest_digest for row in plan.ordered if row.manifest_digest}
+    try:
+        # The predecessor key is deferred; checked here, a violation is refused before
+        # any file goes rather than failing the commit after.
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        # Follow-ups keep their report; links inside the set go with their rows.
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.previous_analysis_id.in_(deleted))
+            .values(previous_analysis_id=None)
+        )
+        for row in plan.ordered:
+            await session.execute(
+                sa.delete(Analysis).where(Analysis.analysis_id == row.analysis_id)
+            )
+        if trees:
+            await session.execute(
+                pg_insert(DeletedAnalysisTree)
+                .values([{"manifest_digest": digest} for digest in sorted(trees)])
+                .on_conflict_do_nothing()
+            )
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise PluginRunRefused(
+            "what this delete removes has changed; preview it again", code="stale"
+        ) from exc
+    # A failed file delete rolls the rows back, so Delete again retries both.
+    if run_files_store is not None:
+        for analysis_id in deleted:
+            await run_files_store.delete_prefix(run_files(analysis_id))
+    await session.commit()
+    return deleted

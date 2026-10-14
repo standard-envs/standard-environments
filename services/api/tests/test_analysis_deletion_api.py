@@ -1,0 +1,314 @@
+"""Deleting an analysis: its launcher or an admin deletes a finished one with every
+comparison built on it, follow-ups keep their report, and the files go too."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from test_analyses_api import OWNER, STRANGER, _custom_run_group
+
+from ge_api.db.tables import Analysis, AnalysisSource, DeletedAnalysisTree
+from ge_api.testing import as_user
+
+ADMIN = "dev-admin"
+TREE = "sha256:" + "d" * 64
+
+
+@pytest.fixture
+def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
+    """The bucket's named objects as a local folder, for the delete route."""
+    from ge_api.routers.settings import plugin_run_files
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    async def local():  # noqa: ANN202
+        """The local folder, in place of the CAS bucket."""
+        yield store
+
+    api_app.dependency_overrides[plugin_run_files] = local
+    yield store
+    api_app.dependency_overrides.pop(plugin_run_files, None)
+
+
+async def _analysis(
+    session, group_id: UUID, *, by: str = OWNER, status: str = "failed", **fields
+) -> Analysis:
+    """A run-group analysis as a launch files one; `ready` carries its report tree."""
+    tree = (
+        {"manifest_digest": TREE, "file_count": 3, "unpacked_bytes": 120}
+        if status == "ready"
+        else {}
+    )
+    row = Analysis(
+        target_kind="run_group",
+        group_id=group_id,
+        producer="run-analysis@0.4.0",
+        agent="codex",
+        submitted_by=by,
+        status=status,
+        **tree,
+        **fields,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def _comparison(session, *sources: Analysis, by: str = OWNER) -> Analysis:
+    """A saved comparison over *sources*, the first as its baseline."""
+    row = Analysis(
+        target_kind="comparison",
+        baseline_analysis_id=sources[0].analysis_id,
+        producer="run-analysis@0.4.0",
+        agent="codex",
+        submitted_by=by,
+        status="failed",
+    )
+    session.add(row)
+    await session.flush()
+    for source in sources:
+        session.add(
+            AnalysisSource(
+                analysis_id=row.analysis_id, source_analysis_id=source.analysis_id
+            )
+        )
+    await session.flush()
+    return row
+
+
+async def _preview(client, analysis_id: UUID, user: str = OWNER):  # noqa: ANN001, ANN202
+    """POST the delete preview as *user*."""
+    return await client.post(
+        f"/analyses/{analysis_id}/delete/preview", headers=as_user(user)
+    )
+
+
+async def _confirm(client, analysis_id: UUID, token: str, user: str = OWNER):  # noqa: ANN001, ANN202
+    """POST the delete confirmation as *user*."""
+    return await client.post(
+        f"/analyses/{analysis_id}/delete",
+        json={"preview_token": token},
+        headers=as_user(user),
+    )
+
+
+async def _exists(session, analysis_id: UUID) -> bool:
+    """Whether the row is still stored, read past the session's identity map."""
+    return bool(
+        await session.scalar(
+            sa.select(sa.func.count()).where(Analysis.analysis_id == analysis_id)
+        )
+    )
+
+
+async def test_the_launcher_deletes_a_finished_analysis(client, session, users) -> None:
+    """Preview names the one analysis; the confirm deletes it and reads say so."""
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    await session.commit()
+
+    read = await client.get(f"/analyses/{row.analysis_id}", headers=as_user(OWNER))
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert read.json()["can_delete"] is True
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["analysis_ids"] == [str(row.analysis_id)]
+    assert preview.json()["comparisons"] == 0
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["deleted_analysis_ids"] == [str(row.analysis_id)]
+    assert not await _exists(session, row.analysis_id)
+
+
+async def test_a_queued_analysis_is_cancelled_before_it_is_deleted(
+    client, session, users
+) -> None:
+    """A running analysis offers no delete and the preview refuses it."""
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id, status="queued")
+    await session.commit()
+
+    read = await client.get(f"/analyses/{row.analysis_id}", headers=as_user(OWNER))
+    preview = await _preview(client, row.analysis_id)
+
+    assert read.json()["can_delete"] is False
+    assert preview.status_code == 409, preview.text
+    assert preview.json()["detail"]["code"] == "running"
+    assert await _exists(session, row.analysis_id)
+
+
+async def test_only_its_launcher_or_an_admin_deletes_it(client, session, users) -> None:
+    """An admin's launch on the owner's group reads for the owner but is not theirs to
+    delete; a stranger cannot read it at all; the admin deletes it."""
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id, by=ADMIN)
+    await session.commit()
+
+    owner = await _preview(client, row.analysis_id, OWNER)
+    stranger = await _preview(client, row.analysis_id, STRANGER)
+    admin = await _preview(client, row.analysis_id, ADMIN)
+
+    assert owner.status_code == 403, owner.text
+    assert stranger.status_code == 404, stranger.text
+    assert admin.status_code == 200, admin.text
+    deleted = await _confirm(
+        client, row.analysis_id, admin.json()["preview_token"], ADMIN
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert not await _exists(session, row.analysis_id)
+
+
+async def test_comparisons_built_on_it_go_with_it(client, session, users) -> None:
+    """A comparison naming it as baseline, one naming it as a source, and one built on
+    that comparison all go; an unrelated source analysis stays."""
+    group = await _custom_run_group(session, OWNER)
+    other = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    kept = await _analysis(session, other.group_id)
+    as_baseline = await _comparison(session, row, kept)
+    as_source = await _comparison(session, kept, row)
+    nested = await _comparison(session, as_source, kept)
+    await session.commit()
+
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    gone = {
+        row.analysis_id,
+        as_baseline.analysis_id,
+        as_source.analysis_id,
+        nested.analysis_id,
+    }
+    assert preview.status_code == 200, preview.text
+    assert {UUID(i) for i in preview.json()["analysis_ids"]} == gone
+    assert preview.json()["comparisons"] == 3
+    assert confirm.status_code == 200, confirm.text
+    for analysis_id in gone:
+        assert not await _exists(session, analysis_id)
+    assert await _exists(session, kept.analysis_id)
+    left = await session.scalar(sa.select(sa.func.count()).select_from(AnalysisSource))
+    assert left == 0
+
+
+async def test_another_users_comparison_refuses_the_owners_delete(
+    client, session, users
+) -> None:
+    """The owner cannot remove an admin's comparison by deleting its source; the admin
+    may delete both."""
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    theirs = await _comparison(session, row, by=ADMIN)
+    await session.commit()
+
+    owner = await _preview(client, row.analysis_id, OWNER)
+    admin = await _preview(client, row.analysis_id, ADMIN)
+
+    assert owner.status_code == 403, owner.text
+    assert "another user's comparison" in owner.json()["detail"]["message"]
+    assert admin.status_code == 200, admin.text
+    assert admin.json()["comparisons"] == 1
+    assert await _exists(session, theirs.analysis_id)
+
+
+async def test_a_follow_up_keeps_its_report_and_loses_only_the_link(
+    client, session, users
+) -> None:
+    """Principal (2026-10-14): links stay until removed; a deleted predecessor clears
+    the follow-up's link and leaves its report."""
+    group = await _custom_run_group(session, OWNER)
+    later = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    followup = await _analysis(
+        session, later.group_id, previous_analysis_id=row.analysis_id
+    )
+    await session.commit()
+
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert preview.json()["cleared_followups"] == 1
+    assert confirm.status_code == 200, confirm.text
+    assert await _exists(session, followup.analysis_id)
+    link = await session.scalar(
+        sa.select(Analysis.previous_analysis_id).where(
+            Analysis.analysis_id == followup.analysis_id
+        )
+    )
+    assert link is None
+
+
+async def test_a_confirm_refuses_once_the_set_has_changed(
+    client, session, users
+) -> None:
+    """A comparison saved after the preview would go unseen, so the confirm refuses
+    and deletes nothing."""
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    await session.commit()
+    token = (await _preview(client, row.analysis_id)).json()["preview_token"]
+    late = await _comparison(session, row)
+    await session.commit()
+
+    confirm = await _confirm(client, row.analysis_id, token)
+
+    assert confirm.status_code == 409, confirm.text
+    assert confirm.json()["detail"]["code"] == "stale"
+    assert await _exists(session, row.analysis_id)
+    assert await _exists(session, late.analysis_id)
+
+
+async def test_a_delete_frees_the_reports_tree_and_run_files(
+    client, session, users, run_files
+) -> None:
+    """The report root waits for the content-store sweep; the run's result and traces
+    under `plugin-runs/<id>/` go at once, and another run's stay."""
+    from ge_core.plugin_exec import run_files as run_prefix
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id, status="ready")
+    other = await _analysis(session, group.group_id)
+    await session.commit()
+    await run_files.write(run_prefix(row.analysis_id) + "result.json", b"{}")
+    await run_files.write(run_prefix(row.analysis_id) + "traces/codex.jsonl", b"{}")
+    await run_files.write(run_prefix(other.analysis_id) + "result.json", b"{}")
+
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    recorded = await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest))
+    assert list(recorded) == [TREE]
+    assert not await run_files.exists(run_prefix(row.analysis_id) + "result.json")
+    assert not await run_files.exists(
+        run_prefix(row.analysis_id) + "traces/codex.jsonl"
+    )
+    assert await run_files.exists(run_prefix(other.analysis_id) + "result.json")
+
+
+async def test_a_follow_up_saved_after_the_preview_refuses_the_confirm(
+    client, session, users
+) -> None:
+    """The preview counted the links it clears; a new one makes the confirm stale."""
+    group = await _custom_run_group(session, OWNER)
+    later = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    await session.commit()
+    token = (await _preview(client, row.analysis_id)).json()["preview_token"]
+    followup = await _analysis(
+        session, later.group_id, previous_analysis_id=row.analysis_id
+    )
+    await session.commit()
+
+    confirm = await _confirm(client, row.analysis_id, token)
+
+    assert confirm.status_code == 409, confirm.text
+    assert await _exists(session, row.analysis_id)
+    link = await session.scalar(
+        sa.select(Analysis.previous_analysis_id).where(
+            Analysis.analysis_id == followup.analysis_id
+        )
+    )
+    assert link == row.analysis_id

@@ -7,8 +7,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 
-from ge_api.db.tables import JobProviderPhase, JobSubmission, Task
+from ge_api.db.tables import (
+    Analysis,
+    DeletedAnalysisTree,
+    JobProviderPhase,
+    JobSubmission,
+    Task,
+)
 from ge_api.services.content_store_sweep import (
     SweepRefused,
     live_root_digests,
@@ -574,3 +581,96 @@ async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
     names = [name async for name, _ in configured_content_stores(settings, Mock())]
 
     assert len(names) == stores and names[0] == "default"
+
+
+def _report_row(manifest_digest: str, status: str = "ready") -> Analysis:
+    """A live analysis whose report is *manifest_digest*, as `store_report` files it."""
+    ready = status == "ready"
+    return Analysis(
+        target_kind="jobs",
+        producer="run-analysis@0.4.0",
+        submitted_by=RUNNER,
+        status=status,
+        manifest_digest=manifest_digest if ready else None,
+        file_count=1 if ready else None,
+        unpacked_bytes=1 if ready else None,
+    )
+
+
+async def test_sweep_delete_frees_a_deleted_analysiss_report_and_keeps_a_shared_leaf(
+    session, users, tmp_path
+) -> None:
+    """A deleted analysis's own files go; a page a live report shares stays."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    shared = b"## Summary\nshared by two reports\n"
+    deleted = await storage.put_dir_layered(
+        _tree(
+            tmp_path / "gone",
+            ("index.md", b"only the deleted report"),
+            ("summary.md", shared),
+        )
+    )
+    live = await storage.put_dir_layered(
+        _tree(tmp_path / "live", ("summary.md", shared))
+    )
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    entries = decode_layer_manifest(await storage.get_bytes(deleted.digest))
+    own = next(e.digest for e in entries if e.path == "index.md")
+    kept = next(e.digest for e in entries if e.path == "summary.md")
+    session.add(DeletedAnalysisTree(manifest_digest=deleted.digest))
+    session.add(_report_row(live.digest))
+    await session.flush()
+
+    report = await sweep_content_store(session, storage, delete=True)
+
+    assert {deleted.digest, own} <= set(report.deleted)
+    assert await storage.exists(kept)
+    assert await storage.exists(live.digest)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DeletedAnalysisTree)
+        )
+        == 0
+    )
+
+
+async def test_a_delete_recorded_during_the_sweep_waits_for_the_next_one(
+    session, users, tmp_path
+) -> None:
+    """Security review: clearing every row after the scan would drop a root recorded
+    mid-sweep that this pass never read, leaving its files unreclaimable."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    first = await storage.put_dir_layered(
+        _tree(tmp_path / "a", ("a.md", b"first report"))
+    )
+    late = "sha256:" + "e" * 64
+    session.add(DeletedAnalysisTree(manifest_digest=first.digest))
+    await session.flush()
+    scan = storage.iter_digests
+
+    async def recording_midway():  # noqa: ANN202
+        """List the store as usual, recording another delete once the scan began."""
+        session.add(DeletedAnalysisTree(manifest_digest=late))
+        await session.flush()
+        async for digest in scan():
+            yield digest
+
+    storage.iter_digests = recording_midway  # type: ignore[method-assign]
+
+    await sweep_content_store(session, storage, delete=True)
+
+    left = list(await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest)))
+    assert left == [late]
+
+
+async def test_delete_is_refused_while_an_analysis_is_queued(
+    session, users, tmp_path
+) -> None:
+    """A report filed mid-sweep may reuse a leaf the sweep is about to delete."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    session.add(_report_row("", status="queued"))
+    await session.flush()
+
+    with pytest.raises(SweepRefused, match="1 run"):
+        await sweep_content_store(session, storage, delete=True)

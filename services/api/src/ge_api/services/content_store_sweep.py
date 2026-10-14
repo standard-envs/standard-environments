@@ -16,8 +16,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import PG_DIGEST_REGEX, Base
-from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.db.tables import (
+    Analysis,
+    DeletedAnalysisTree,
+    JobProviderPhase,
+    JobSubmission,
+)
 from ge_api.db.tables.skill2env import Skill2EnvGeneration
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
@@ -296,20 +302,25 @@ class SweepRefused(RuntimeError):
 
 
 async def active_job_count(session: AsyncSession) -> int:
-    return (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(JobSubmission)
-            .where(JobSubmission.status.notin_(_TERMINAL))
-        )
-        or 0
+    """Runs and analyses still writing: a report filed mid-sweep may reuse a leaf."""
+    runs = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(JobSubmission.status.notin_(_TERMINAL))
     )
+    reports = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(Analysis.status == AnalysisStatus.QUEUED)
+    )
+    return (runs or 0) + (reports or 0)
 
 
 async def _purged_run_leaves(
     session: AsyncSession, storage: ObjectStorage, *, store: str = "default"
 ) -> tuple[frozenset[str], dict[str, None]]:
-    """Purged jobs' root manifests in *storage*, and every digest they name."""
+    """Purged jobs' and deleted analyses' root manifests in *storage*, and every
+    digest they name."""
     owned: dict[str, None] = {}
     roots: set[str] = set()
     try:
@@ -330,6 +341,16 @@ async def _purged_run_leaves(
             roots.add(root)
             for leaf in await expand_manifest_leaves(storage, root):
                 owned.setdefault(leaf, None)
+    if store == "default":
+        # Deleted analyses' reports live only in the default store (`store_report`).
+        for root in await session.scalars(
+            sa.select(DeletedAnalysisTree.manifest_digest)
+        ):
+            if root not in owned:
+                owned[root] = None
+                roots.add(root)
+                for leaf in await expand_manifest_leaves(storage, root):
+                    owned.setdefault(leaf, None)
     return frozenset(roots), owned
 
 
@@ -342,9 +363,12 @@ async def sweep_content_store(
     delete: bool = False,
 ) -> SweepReport:
     """Report every `sha256/` object in *storage* no live reference reaches;
-    `delete` removes purged runs' leaves, then their roots after a full scan."""
+    `delete` removes purged runs' and deleted analyses' leaves, then their roots
+    after a full scan."""
     if delete and (active := await active_job_count(session)):
-        raise SweepRefused(f"{active} run(s) are not terminal; sweep when idle")
+        raise SweepRefused(
+            f"{active} run(s) or queued analyses are not terminal; sweep when idle"
+        )
     reachable = await reachable_digests(session, storage, exclude_purged=True)
     purged_roots, purged_owned = await _purged_run_leaves(session, storage, store=store)
     report = SweepReport(store=store)
@@ -385,6 +409,14 @@ async def sweep_content_store(
             if await storage.delete(digest):
                 report.deleted.append(digest)
                 report.deleted_bytes += size
+        if delete and store == "default":
+            # Only roots this pass read; a delete recorded since waits for the next.
+            await session.execute(
+                sa.delete(DeletedAnalysisTree).where(
+                    DeletedAnalysisTree.manifest_digest.in_(purged_roots)
+                )
+            )
+            await session.flush()
     if delete:
         report.staging_deleted = await storage.sweep_staging(
             older_than=STAGING_SWEEP_AGE
