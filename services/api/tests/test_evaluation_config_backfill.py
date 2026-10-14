@@ -1430,3 +1430,121 @@ async def test_backfill_does_not_overwrite_resolved_model_changed_after_its_read
             sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
         )
         await verify.commit()
+
+
+def _old_agy_trial(job_id: UUID | None) -> Trial:
+    """A real pre-rename agy payload whose grader env names an agy judge."""
+    import json
+    from pathlib import Path
+
+    payload = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "evaluation_config"
+            / "antigravity_google_prefix.json"
+        ).read_text()
+    )
+    payload["config"]["verifier"]["env"].update(
+        REWARDKIT_JUDGE="agy",
+        REWARDKIT_MODEL="gemini-3.7-flash",
+        AGY_MODEL_EFFORT="low",
+    )
+    return Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name="old-agy",
+        task_name="org/task",
+        agent_name="antigravity-cli",
+        model_name="gemini-3.8-flash",
+        model_provider="google",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+        resolved_model_name="google/gemini-3.8-flash",
+        harbor_payload=payload,
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "projected"), [("gcpbatch", False), ("docker", True)]
+)
+async def test_backfill_keeps_a_pre_isolation_gcp_judge_with_no_binding_unproven(
+    session, users, environment: str, projected: bool
+) -> None:
+    """With no judge binding, a GCP agent run before 2026-09-22 gets no inferred
+    judge sign-in; the same run on docker does."""
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment=environment,
+            submitted_at=datetime(2026, 9, 21, tzinfo=UTC),
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    trial = _old_agy_trial(job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session, job_id=job_id)
+
+    assert (trial.trial_id in report.projected_trial_ids) is projected
+
+
+async def test_backfill_keeps_a_detached_trials_judge_unproven(session, users) -> None:
+    """A trial whose job row is gone has no proof of isolation, as live ingest holds."""
+    trial = _old_agy_trial(None)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert trial.trial_id in report.unresolved_trial_ids
+
+
+@pytest.mark.parametrize(
+    ("environment", "configured"), [("gcpbatch", False), ("docker", True)]
+)
+async def test_live_ingest_keeps_a_pre_isolation_gcp_judge_with_no_binding_unproven(
+    session, users, environment: str, configured: bool
+) -> None:
+    """Live ingest derives the same isolation flag the backfill does."""
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment=environment,
+            submitted_at=datetime(2026, 9, 21, tzinfo=UTC),
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial_id = uuid4()
+    payload = _old_agy_trial(job_id).harbor_payload
+    payload["id"] = str(trial_id)
+    payload["trial_name"] = "live-old-agy"
+    payload["task_name"] = "org/task"
+
+    await ingest_trial_result(
+        session,
+        payload,
+        job_id=job_id,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert (trial.evaluation_config is not None) is configured

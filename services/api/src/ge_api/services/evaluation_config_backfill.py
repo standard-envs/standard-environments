@@ -283,10 +283,11 @@ async def backfill_evaluation_configs(
                     if trial.job_id is not None
                     else False
                 ),
+                # No job row proves nothing about isolation, as live ingest reads it.
                 judge_isolation_unproven=(
                     predates_gcp_role_isolation(*execution)
                     if execution is not None
-                    else False
+                    else True
                 ),
                 judge_credential_exposed=(
                     judge_credential_exposed_to_agent(
