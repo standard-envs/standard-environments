@@ -1103,6 +1103,9 @@ def _read_checkpoint(descriptor: int, offset: int) -> str:
 def _final_record_complete(tail: bytes) -> bool:
     """Complete JSON, or text that can never be a JSON record in flight (a banner).
     A record without its closing brace yet is not parsed, so growth costs no reparse."""
+    # A string whose every poll ends on a `}` would still parse each time; agents
+    # write whole records, so a write landing on a quoted `}` every poll is not a case
+    # here, and incremental string state would add a lexer to the tail for it.
     first = _edge_byte(tail, range(len(tail)))
     if first != ord("{"):
         return True
