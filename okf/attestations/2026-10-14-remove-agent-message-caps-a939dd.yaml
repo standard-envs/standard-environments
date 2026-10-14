@@ -1,0 +1,6 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T17:46:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the Streaming Trajectory Console and trajectory download paragraphs against trial_artifacts.py (_decoded_chunks, _json_events, _sealed_metadata, _object_source_is_agent), routers/trials.py (_AttachmentResponse) and the goose, grok-build and universal projectors' join_loose_parts calls after the PR 939 round-2 fixes"
