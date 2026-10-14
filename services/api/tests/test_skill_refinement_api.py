@@ -438,8 +438,9 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
     )
 
 
+@pytest.mark.parametrize("terminal", ["failed", "cancelled"])
 async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
-    client, session, refinement
+    client, session, refinement, terminal
 ):
     """Explicit launch queues exactly one ordinary plugin execution for the snapshot."""
     from test_plugin_runs_api import CODEX_PICK
@@ -471,6 +472,40 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     assert str(target.spec.refinement_id) == record["refinement_id"]
     assert analysis.producer == "trace-to-skill@0.1.0"
     assert not analysis.public_inputs
+    analysis.status = terminal
+    await session.commit()
+    retry = await client.post(route, headers=as_user(ADMIN))
+    assert retry.status_code == 409, retry.text
+    assert "Create a revision" in retry.text
+    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert refreshed.json()[0]["status"] == terminal
+    child = await client.post(
+        base,
+        headers=as_user(ADMIN),
+        json={
+            **refinement[2],
+            "request_id": str(uuid4()),
+            "parent_id": record["refinement_id"],
+        },
+    )
+    assert child.status_code == 200, child.text
+    launched = await client.post(
+        base + f"/{child.json()['refinement_id']}/launch", headers=as_user(ADMIN)
+    )
+    assert launched.status_code == 200, launched.text
+    assert launched.json()["analysis_id"] != str(analysis.analysis_id)
+    await session.refresh(stored)
+    assert stored.analysis_id == analysis.analysis_id
+    from ge_api.services.analyses import analysis_facts
+
+    owner = await analysis_facts(
+        session, [analysis], Principal(user_id=ADMIN, role=Role.ADMIN)
+    )
+    stranger = await analysis_facts(
+        session, [analysis], Principal(user_id="dev-reviewer", role=Role.ADMIN)
+    )
+    assert analysis.analysis_id in owner.readable
+    assert analysis.analysis_id not in stranger.readable
 
 
 async def test_staged_inputs_include_complete_baseline(
@@ -563,7 +598,7 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
     response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
     assert response.json()[0]["status"] == "no_candidate"
-    assert response.json()[0]["feedback"][-1]["reason"] == text.decode()
+    assert response.json()[0]["feedback"][-1]["outcome"] == text.decode()
 
 
 def evaluation_group(*, scored=1):
@@ -1068,6 +1103,18 @@ async def test_revision_inputs_retain_prior_candidate_without_sql_file_text(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
     )
     assert "content" not in stored.candidate["changes"][0]
+    stored.feedback = [
+        {"decision": "reject", "reason": "Check evidence", "actor": ADMIN},
+        {"decision": "no_candidate", "reason": "Legacy agent summary"},
+        {"decision": "validation_failed", "reason": "Legacy validator error"},
+        {
+            "decision": "rollback",
+            "reason": "Human rollback",
+            "actor": ADMIN,
+            "outcome": "System fallback",
+        },
+    ]
+    await session.commit()
     response = await client.post(
         base,
         headers=as_user(ADMIN),
@@ -1080,6 +1127,11 @@ async def test_revision_inputs_retain_prior_candidate_without_sql_file_text(
         Principal(user_id=ADMIN, role=Role.ADMIN),
         UUID(response.json()["refinement_id"]),
     )
+    packet_entry = next(entry for entry in entries if entry.path == "packet.json")
+    packet = Packet.model_validate_json(
+        await bundle_storage.get_bytes(packet_entry.digest)
+    )
+    assert packet.feedback == ["Check evidence", "Human rollback"]
     previous = next(
         entry for entry in entries if entry.path == "previous-candidate.json"
     )

@@ -1,6 +1,5 @@
 "use client";
 
-import { SkillActivations } from "@/components/task-qa/skill-activations";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -60,7 +59,9 @@ export function Plugins() {
         model and credential its runs use: one of your own sign-ins or API keys. Each run&apos;s agent
         holds the credential while it reads the run&apos;s files, which their launcher wrote.
       </p>
-      <SkillActivations />
+      <a href="/settings?section=skill-revisions" className="block text-sm underline">
+        Manage private skill revisions
+      </a>
       {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
       {plugins.data?.map((plugin) => (
         <PluginForm key={plugin.plugin} plugin={plugin} />

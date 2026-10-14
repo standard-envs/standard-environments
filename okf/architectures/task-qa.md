@@ -321,6 +321,10 @@ replace trusted checker code. The panel shows diffs, claims, counterexamples and
 retained source excerpts. Rejection records feedback; another attempt links to the
 rejected revision and carries that feedback forward. An insufficient-evidence result
 retains SUMMARY.md with `no_candidate` status; it produces no adoptable overlay.
+System summaries and validator errors use `outcome`; only reasons with an authenticated
+actor enter the next packet as human feedback, including when reading older history.
+Failed or cancelled induction marks the revision terminal. Relaunch refuses with
+a create-revision instruction; Revise preserves the prior execution and its access checks.
 
 Evaluation uses the existing comparison launcher with two frozen skill overlays.
 For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst

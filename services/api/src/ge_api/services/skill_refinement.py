@@ -502,7 +502,11 @@ async def refinement_inputs(
         base_digest=baseline.manifest_digest,
         files=files,
         sources=sources,
-        feedback=[item["reason"] for item in row.feedback if item.get("reason")],
+        feedback=[
+            item["reason"]
+            for item in row.feedback
+            if item.get("reason") and item.get("actor")
+        ],
     )
     data = packet.model_dump_json().encode()
     if len(data) > 16 * 1024 * 1024:
@@ -548,6 +552,9 @@ async def collect_candidate(
     ):
         return row
     analysis = await db.get(Analysis, row.analysis_id)
+    if analysis and analysis.status in {"failed", "cancelled"}:
+        row.status = analysis.status
+        return row
     if analysis is None or analysis.status != "ready":
         return row
     if not row.packet_digest:
@@ -563,7 +570,7 @@ async def collect_candidate(
         row.status = "no_candidate"
         row.feedback = [
             *row.feedback,
-            {"decision": "no_candidate", "reason": summary.content},
+            {"decision": "no_candidate", "outcome": summary.content},
         ]
         return row
     document = await read_analysis_file(storage, analysis, "candidate.json")

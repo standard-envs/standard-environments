@@ -478,6 +478,7 @@ function BenchmarkRunLauncherIntent({
     setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
+  // This event helper invokes the callback directly; it is not a React state updater.
   function changeIntent(change: () => void) {
     idempotencyKey.current = null;
     setError(null);
@@ -1070,7 +1071,10 @@ function BenchmarkRunLauncherIntent({
               compare={skillOverlay.compare}
               canCompare={comparedVersions <= 1}
               disabled={isSubmitting}
-              onChange={(next) => changeIntent(() => setSkillOverlay(next))}
+              onChange={(next) => changeIntent(() => {
+                setSkillOverlay(next);
+                setUseActiveSkill(false);
+              })}
             />
           )}
           <div data-launch-step="run-on" className="sm:col-span-2 lg:col-span-3">

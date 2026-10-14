@@ -555,11 +555,19 @@ async def _active_launch(
         from ge_api.db.tables.skill_refinements import SkillRefinement
 
         refinement = await session.get(SkillRefinement, spec.refinement_id)
-        return (
+        linked = (
             await session.get(Analysis, refinement.analysis_id)
             if refinement and refinement.analysis_id
             else None
         )
+        if linked and linked.status in {
+            AnalysisStatus.FAILED,
+            AnalysisStatus.CANCELLED,
+        }:
+            raise PluginRunRefused(
+                "Create a revision to run refinement again", code="refinement_finished"
+            )
+        return linked
     candidates = await session.scalars(
         sa.select(Analysis)
         .where(

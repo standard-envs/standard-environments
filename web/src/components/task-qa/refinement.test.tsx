@@ -59,6 +59,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
   mount();
   await user.click(screen.getByText("Refine a skill"));
   await screen.findByRole("option", { name: "Analysis" });
+  expect(screen.getByRole("link", { name: "Settings → Plugins → Skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
   expect(qaRequest).toHaveBeenCalledWith(
     "/sessions/session/refinements/refresh", "POST", undefined, expect.any(AbortSignal),
   );
@@ -164,7 +165,7 @@ it("reuses the prepare request after response loss", async () => {
   expect(requests[0].request_id).toBe(requests[1].request_id);
 });
 
-it("offers revision after a cancelled execution", async () => {
+it.each(["failed", "cancelled"])("offers revision after a %s execution", async (status) => {
   vi.mocked(qaRequest).mockImplementation(async (path) =>
     path.endsWith("refinement-targets")
       ? []
@@ -174,7 +175,7 @@ it("offers revision after a cancelled execution", async () => {
             objective: "Cancelled refinement",
             target: { key: "plugin:run-analysis", paths: [], request: {} },
             status: "queued",
-            execution_status: "cancelled",
+            execution_status: status,
             candidate: {},
             feedback: [],
             evaluation: {},

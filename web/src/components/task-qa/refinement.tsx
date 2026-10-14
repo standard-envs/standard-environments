@@ -49,7 +49,7 @@ type Revision = {
     }[];
   };
   diffs?: { path: string; diff: string }[];
-  feedback: { reason: string; outcome?: string }[];
+  feedback: { reason?: string; outcome?: string }[];
   evidence_unavailable?: boolean;
   artifact_unavailable?: boolean;
   proposal_id: string | null;
@@ -229,7 +229,7 @@ export function Refinement({
               : "Configure Skill refinement before launching."}
           </p>
           <p className="text-xs">
-            <a href="/settings" className="underline">
+            <a href="/settings?section=plugins" className="underline">
               Settings → Plugins → Skill refinement
             </a>{" "}
             controls the harness, model and credential used when you launch.

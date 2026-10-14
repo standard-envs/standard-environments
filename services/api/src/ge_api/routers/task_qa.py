@@ -722,7 +722,8 @@ async def read_cited_source(
     return result
 
 
-# Refinement routes share the conversation scope; repository rules impose no line cap.
+# Refinement routes share conversation authorization; orchestration lives in services.
+# CLAUDE.md's size guideline concerns PRs; splitting adds no contract boundary.
 @router.get("/sessions/{session_id}/refinement-targets")
 async def refinement_targets(
     session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
@@ -804,7 +805,9 @@ async def refresh_refinements(
                 SkillRefinement.session_id == session_id,
                 SkillRefinement.candidate_overlay_id.is_(None),
                 SkillRefinement.analysis_id.is_not(None),
-                SkillRefinement.status.not_in(["rejected", "invalid", "no_candidate"]),
+                SkillRefinement.status.not_in(
+                    ["rejected", "invalid", "no_candidate", "failed", "cancelled"]
+                ),
             )
         )
     )
@@ -838,7 +841,7 @@ async def refresh_refinements(
             row.feedback = [
                 *row.feedback,
                 {
-                    "reason": str(
+                    "outcome": str(
                         exc.detail if isinstance(exc, HTTPException) else exc
                     ),
                     "decision": "validation_failed",
