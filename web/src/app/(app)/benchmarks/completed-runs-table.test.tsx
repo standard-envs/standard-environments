@@ -233,6 +233,8 @@ it("hides the Configuration column when no run has a recorded configuration or a
   const recorded = { digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
   renderTable(<CompletedRunsTable ariaLabel="Unresolved runs" runs={[
     run({ jobId: "unresolved", evaluationConfigurationUnresolvedCount: 1 }), run({ jobId: "unavailable" }),
+    // Resolved configurations beside unresolved trials still read "Not comparable".
+    run({ jobId: "partly", evaluationConfigurationUnresolvedCount: 1, evaluationConfigurations: [recorded] }),
   ]} />);
   const unresolved = screen.getByRole("table", { name: "Unresolved runs" });
   expect(within(unresolved).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
