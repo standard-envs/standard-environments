@@ -29,7 +29,7 @@ function hasRecordedCost(cost: number | null, metrics?: RetainedMetrics | null):
 /** Label retained costs; includeCoverage=false omits coverage only for estimates. */
 export function retainedCostLabel(cost: number | null, metrics?: RetainedMetrics | null, missing = "Not recorded", includeCoverage = true): string {
   if (hasRecordedCost(cost, metrics)) {
-    return `$${cost.toFixed(2)}${metrics?.recorded_cost_scope === "job" ? " recorded · aggregate" : ""}`;
+    return `$${cost.toFixed(2)}`;
   }
   if (metrics?.estimated_cost_usd != null) {
     if (!includeCoverage) return `$${metrics.estimated_cost_usd.toFixed(4)} estimated`;
@@ -76,5 +76,6 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   const hasMissingRuns = known.length < runs.length;
   const partial = hasMissingRuns || coveredRuns.some(hasPartialCostCoverage);
   const sum = known.reduce((total, value) => total + value, 0);
-  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : " recorded"}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
+  // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
+  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
 }
