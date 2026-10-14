@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     ADMIN,
+    COMMIT,
     REPO,
     SET_A,
     SET_B,
@@ -154,6 +155,58 @@ async def test_a_read_at_another_ref_names_no_row(client, session, users, repo) 
 
     assert read.status_code == 200, read.text
     assert await _link_set(session, benchmark_id) is None
+
+
+async def test_a_truncated_tree_names_no_row_from_before_eval_sets(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): a tree GitHub truncates lists only the root manifest, so it
+    cannot say which set an older import or link read; both stay unnamed."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    await _unname(session, source_id)
+    tree = f"GET {REPO}/git/trees/{COMMIT}"
+    repo.install(
+        {**manifests, tree: (200, {"sha": COMMIT, "tree": [], "truncated": True})}
+    )
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert (named, await _link_set(session, benchmark_id)) == (None, None)
+
+
+async def test_an_import_from_before_a_path_change_keeps_no_set(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): a source's one set names an older import only when the import's
+    folders lie under it, so a path the owner moved since does not relabel it."""
+    two_sets(repo)
+    source_id = await _source(client)
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    await _unname(session, source_id)
+    assert (await _add(client, manifest_path=SET_A)).status_code == 201
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert named is None
 
 
 async def test_rows_from_before_eval_sets_are_named_by_the_folders_they_read(

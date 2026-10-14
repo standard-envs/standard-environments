@@ -14,17 +14,12 @@ RELATIVE = (
 
 
 def upgrade() -> None:
-    """Key imports and links by set; a source with its own path backfills exactly."""
+    """Key imports and links by set; every row starts unnamed, since a source's path may
+    have moved since its imports, and the next sets read names it by its folders."""
     for table in ("repo_imports", "repo_benchmarks"):
         op.add_column(table, sa.Column("manifest_path", sa.Text(), nullable=True))
         op.create_check_constraint(
             op.f(f"ck_{table}_manifest_path_relative"), table, RELATIVE
-        )
-        # A source the owner pointed at one file only ever read that file.
-        op.execute(
-            f"UPDATE {table} AS t SET manifest_path = s.manifest_path"
-            " FROM repo_sources AS s"
-            " WHERE s.source_id = t.source_id AND s.manifest_path <> 'ge.toml'"
         )
     op.drop_index("one_running_import_per_source", table_name="repo_imports")
     op.create_index(

@@ -70,3 +70,17 @@
   status: pass
   method: "Review fixes: re-read the manifest-read status sentence against read_source_manifest's headline, the legacy-naming sentence against its ref guard, the stale-import sentence against _supersede_stale, and the import-list sentence against list_imports and read_imports; tests test_several_sets_none_usable_read_as_the_first_ones_status, test_a_read_at_another_ref_names_no_row, test_every_dead_import_of_a_repository_is_superseded and test_the_imports_list_takes_its_newest_window_per_eval_set each fail before and pass after"
   details: "Several sets read found only when one is; only a default-branch read names legacy rows; every stale import of a repository is superseded; the imports list takes a manifest_path to window one set"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:31:20Z"
+  kind: reread
+  status: pass
+  method: "PR 945 review fixes: re-read the legacy-naming paragraph against resolve_legacy (no-tree guard, folder-only import naming) and the migration upgrade (backfill removed); repo-sources.md's discovery note against eval_sets; tests test_a_truncated_tree_names_no_row_from_before_eval_sets, test_an_import_from_before_a_path_change_keeps_no_set and test_eval_sets_migration_leaves_every_import_unnamed each fail before and pass after"
+  details: "Legacy imports are named only by their folders; nothing is named from a truncated tree; the migration names no row"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:31:20Z"
+  kind: reread
+  status: pass
+  method: "PR 945 review fixes: re-read the legacy-naming paragraph against resolve_legacy (no-tree guard, folder-only import naming) and the migration upgrade (backfill removed); repo-sources.md's discovery note against eval_sets; tests test_a_truncated_tree_names_no_row_from_before_eval_sets, test_an_import_from_before_a_path_change_keeps_no_set and test_eval_sets_migration_leaves_every_import_unnamed each fail before and pass after"
+  details: "Legacy imports are named only by their folders; nothing is named from a truncated tree; the migration names no row"

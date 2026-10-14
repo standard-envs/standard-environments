@@ -484,11 +484,11 @@ def test_catalog_app_slug_has_one_uniqueness_rule(migrated_database: str) -> Non
     assert unique_columns == {("slug",)}
 
 
-def test_eval_sets_migration_names_only_imports_of_a_named_manifest(
+def test_eval_sets_migration_leaves_every_import_unnamed(
     migrated_database: str,
 ) -> None:
-    """A source the owner pointed at one file gets that set on its imports; one left at
-    the default path stays unnamed until its sets are read; downgrade drops both."""
+    """Review (PR 945): an owner may have moved a source's path since an import, so no
+    import is named from the path stored now; downgrade drops the column."""
     config = _alembic_config(migrated_database)
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     user, named, default = f"eval-sets-{uuid4()}", uuid4(), uuid4()
@@ -536,7 +536,7 @@ def test_eval_sets_migration_names_only_imports_of_a_named_manifest(
                     {"n": named, "d": default},
                 ).all()
             )
-        assert paths == {named: "config/ge.toml", default: None}
+        assert paths == {named: None, default: None}
         command.downgrade(config, "b38ca917f052")
         with engine.connect() as connection:
             columns = set(

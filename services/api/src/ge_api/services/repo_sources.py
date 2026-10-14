@@ -318,9 +318,9 @@ async def eval_sets(
             await _read_set(source, github, token, commit, source.manifest_path, None)
         ]
     tree = await _tree_or_none(github, token, source.full_name, commit)
-    # Review note (eval sets): no cap on sets read. Each is one 64 KiB read, one at a
-    # time, of the owner's own repository, as PR 804 reads its folders; flooding it
-    # takes an invited user's repository, and a cap is a new refusal the principal sets.
+    # Review note (eval sets): every set is read, one at a time, with no cap or pool.
+    # Each is one 64 KiB read of the owner's own repository, which holds a few sets;
+    # a cap is a new refusal, and none is added without a measured reason.
     # A truncated tree lists nothing, so only the root manifest is read.
     paths = (
         [DEFAULT_MANIFEST_PATH]

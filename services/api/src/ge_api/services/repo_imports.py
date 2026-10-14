@@ -58,7 +58,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE
+from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 from ge_core.repo_tasks import bounded, folder_files, packed, task_folders, under
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 from ge_core.storage_stream import TooLarge
@@ -115,8 +115,12 @@ async def chosen_set(
 async def resolve_legacy(
     session: AsyncSession, source_id: UUID, reports: Sequence[ManifestReport]
 ) -> None:
-    """Name the set of finished imports and links made before eval sets: a repository's
-    only set, else the one whose tasks folder holds every folder the import read."""
+    """Name the set of finished imports and links made before eval sets: an import by
+    the one set holding every folder it read, a link without one by the only set."""
+    # A default-path read with no tree (truncated, unlisted, or no commit) hides the
+    # other sets, so it names nothing.
+    if any(r.path == DEFAULT_MANIFEST_PATH and r.tree is None for r in reports):
+        return
     roots = {
         report.path: report.tasks_root()
         for report in reports
@@ -143,7 +147,7 @@ async def resolve_legacy(
         matches = [
             path
             for path, root in roots.items()
-            if len(roots) == 1 or (folders and all(under(root, f) for f in folders))
+            if folders and all(under(root, f) for f in folders)
         ]
         if len(matches) == 1:
             imported.manifest_path = matches[0]
