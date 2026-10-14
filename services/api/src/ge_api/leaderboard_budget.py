@@ -57,6 +57,8 @@ class ReadBudget:
         count, size = (await session.execute(sa.select(metrics))).one()
         if count > rows_left or size > bytes_left:
             raise capacity_error()
+        if count == 0:
+            return []
         # Recheck inside the read statement: concurrent writes cannot bypass admission.
         guarded = limited.add_columns(
             metrics.c.budget_rows, metrics.c.budget_bytes
@@ -65,7 +67,7 @@ class ReadBudget:
             metrics.c.budget_rows <= rows_left, metrics.c.budget_bytes <= bytes_left
         )
         result = list((await session.execute(guarded)).all())
-        if not result and count:
+        if not result:
             raise capacity_error()
         self.rows += len(result)
         self.bytes += int(result[0][-1]) if result else 0

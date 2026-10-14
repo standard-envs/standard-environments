@@ -159,3 +159,10 @@
   status: pass
   method: "Read snapshot schema against the merged eval-set migration: f6b8a02d913c follows 5e7a1c2d9b40 and remains the runtime head. Other note sections were not reread."
   details: "Preserve one migration chain after the main-branch eval-set change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:45:37Z"
+  kind: reread
+  status: pass
+  method: "Read empty-probe behavior against ReadBudget.read and the concurrent-insert regression, which failed before the early return. Other note sections were not reread."
+  details: "An empty probe finishes the read without a second database snapshot."

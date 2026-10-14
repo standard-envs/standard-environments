@@ -56,3 +56,25 @@ async def test_read_rechecks_growth_after_preflight(session, monkeypatch):
     with pytest.raises(LeaderboardCapacityExceeded):
         await budget.read(session, sa.select(source))
     assert budget.rows == 0
+
+
+async def test_empty_probe_finishes_without_a_second_snapshot(session, monkeypatch):
+    """An empty probe is the result, not a later guarded read of concurrent inserts."""
+    await session.execute(sa.text("CREATE TEMP TABLE budget_empty (value integer)"))
+    source = sa.table("budget_empty", sa.column("value", sa.Integer))
+    original = session.execute
+    calls = 0
+
+    async def growing_execute(statement, *args, **kwargs):
+        """Insert an oversized population after the empty probe finishes."""
+        nonlocal calls
+        result = await original(statement, *args, **kwargs)
+        calls += 1
+        if calls == 1:
+            await original(sa.text("INSERT INTO budget_empty VALUES (1), (2), (3)"))
+        return result
+
+    monkeypatch.setattr(session, "execute", growing_execute)
+    monkeypatch.setattr(leaderboard_budget, "MAX_READ_ROWS", 2)
+    assert await ReadBudget().read(session, sa.select(source)) == []
+    assert calls == 1

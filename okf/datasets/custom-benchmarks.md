@@ -653,7 +653,8 @@ Reads share public leaderboard admission: one request per principal, four per pr
 and a ten-second deadline including the queue and ownership read. A timeout returns
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
-read statement. Snapshot reconstruction and scoring each allow at most 250,000
+read statement. An empty size probe returns immediately at that read snapshot.
+Snapshot reconstruction and scoring each allow at most 250,000
 membership cells. Serialization stays inside admission and responses cap at 8 MiB.
 Exceeding capacity returns 503 without Retry-After, never partial rankings; individual
 Run scores remain available. These limits apply to every private execution lane.
