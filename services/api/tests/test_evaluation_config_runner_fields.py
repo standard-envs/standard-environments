@@ -415,3 +415,33 @@ def test_a_grader_env_that_disagrees_with_the_job_judge_is_unresolved(
     payload["config"]["verifier"]["env"]["AGY_MODEL_EFFORT"] = "low"
 
     assert _old_agy(payload, judge_env=judge) is None
+
+
+def test_a_pre_isolation_gcp_judge_with_no_binding_is_not_inferred() -> None:
+    """Before 2026-09-22 a GCP agent could reach judge material, so a missing judge
+    binding there stays unproven instead of becoming the judge's one sign-in kind."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["verifier"]["env"].update(
+        REWARDKIT_JUDGE="agy",
+        REWARDKIT_MODEL="gemini-3.7-flash",
+        AGY_MODEL_EFFORT="low",
+    )
+
+    assert _old_agy(payload) is not None
+    assert _old_agy(payload, judge_isolation_unproven=True) is None
+
+
+def test_isolation_is_unproven_only_for_a_gcp_agent_run_before_the_boundary() -> None:
+    """The shared predicate behind the credential exposure check and the inference."""
+    from datetime import UTC, datetime
+
+    from ge_api.services.evaluation_config import predates_gcp_role_isolation
+
+    before, after = datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 10, 1, tzinfo=UTC)
+    agent = {"agents": [{"name": "antigravity-cli"}]}
+    regrade = {"source_jobs": ["j"]}
+
+    assert predates_gcp_role_isolation("gcpbatch", before, agent)
+    assert not predates_gcp_role_isolation("gcpbatch", after, agent)
+    assert not predates_gcp_role_isolation("docker", before, agent)
+    assert not predates_gcp_role_isolation("gcpbatch", before, regrade)

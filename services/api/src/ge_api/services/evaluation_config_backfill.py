@@ -22,6 +22,7 @@ from ge_api.services.evaluation_config import (
     evaluation_config,
     judge_credential_exposed_to_agent,
     judge_model_exposed_to_agent,
+    predates_gcp_role_isolation,
 )
 from ge_api.services.evaluation_config_lineage import (
     FROZEN_COMPACTION,
@@ -280,6 +281,11 @@ async def backfill_evaluation_configs(
                 uses_gateway_route=(
                     trial.job_id in quantizations_by_job
                     if trial.job_id is not None
+                    else False
+                ),
+                judge_isolation_unproven=(
+                    predates_gcp_role_isolation(*execution)
+                    if execution is not None
                     else False
                 ),
                 judge_credential_exposed=(

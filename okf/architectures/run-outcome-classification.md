@@ -477,7 +477,9 @@ An Antigravity run launched before the `antigravity/` route prefix, as
 `google/`, `anthropic/` or `openai/<model>`, is the Antigravity provider's model
 (`ModelProvider.earlier_prefixes`). A run whose job has no judge rows takes its judge
 from the judge selectors in its grader env; an empty selector there means unset, and
-a direct judge whose provider has one sign-in kind (agy) is read as signed in with it.
+a direct judge whose provider has one sign-in kind (agy) is read as signed in with it,
+except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), where
+a missing judge binding stays unproven and the run unresolved.
 Distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain

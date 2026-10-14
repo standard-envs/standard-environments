@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: model_providers.py gained ModelProvider.earlier_prefixes (set only on the antigravity row). Searched the note for harbor_model_prefix, antigravity and provider-row fields; it describes none of them. Note body not otherwise read."
   details: "Dependency only: a new provider-row field this note does not describe."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agy-historic-model-names"
+  at: "2026-10-14T17:34:50Z"
+  kind: reread
+  status: pass
+  method: "Codex security round: read the judge-inference sentence against predates_gcp_role_isolation, judge_credential_exposed_to_agent and the judge_isolation_unproven guard in evaluation_config.py, results.py and evaluation_config_backfill.py. Nothing else re-read."
+  details: "The one-sign-in judge inference never applies to a pre-isolation GCP agent run."

@@ -166,14 +166,11 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def judge_credential_exposed_to_agent(
-    environment: str,
-    submitted_at: datetime,
-    harbor_job_config: Mapping[str, object],
-    *,
-    has_distinct_judge_credential: bool,
+def predates_gcp_role_isolation(
+    environment: str, submitted_at: datetime, harbor_job_config: Mapping[str, object]
 ) -> bool:
-    """Whether a GCP run predates the agent-container isolation boundary."""
+    """Whether a GCP run with an agent phase predates the agent-container isolation
+    boundary, so its agent could have reached judge material."""
     source_jobs = harbor_job_config.get("source_jobs")
     grading_only = (
         isinstance(source_jobs, list)
@@ -182,9 +179,21 @@ def judge_credential_exposed_to_agent(
     )
     return (
         environment == "gcpbatch"
-        and has_distinct_judge_credential
         and submitted_at < GCP_ROLE_ISOLATION_ENFORCED_AT
         and not grading_only
+    )
+
+
+def judge_credential_exposed_to_agent(
+    environment: str,
+    submitted_at: datetime,
+    harbor_job_config: Mapping[str, object],
+    *,
+    has_distinct_judge_credential: bool,
+) -> bool:
+    """Whether a distinct judge credential sat in a run before GCP role isolation."""
+    return has_distinct_judge_credential and predates_gcp_role_isolation(
+        environment, submitted_at, harbor_job_config
     )
 
 
@@ -942,6 +951,7 @@ def evaluation_config(
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
     agent_uses_gateway_route: bool | None = None,
+    judge_isolation_unproven: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None. A
     routed run passes what its job froze; a regrade names its agent job's route."""
@@ -1058,6 +1068,7 @@ def evaluation_config(
     )
     if (
         direct_judge
+        and not judge_isolation_unproven
         and judge_provider is not None
         and judge_credential_source in (None, CredentialSource.UNKNOWN)
         and judge_provider.credential_kinds == (CredentialKind.OAUTH_SUBSCRIPTION,)
