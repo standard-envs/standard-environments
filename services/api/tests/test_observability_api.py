@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+import pytest
 from httpx import Response
 from run_groups_api_support import USER, _benchmark, _request
 from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
@@ -392,3 +393,118 @@ async def test_source_change_or_purge_during_extraction_is_not_cached(
         if not purge:
             assert response.json()["state"] == "pending"
         assert await session.get(TrialMetricProjection, trial_id) is None
+
+
+def test_job_projection_groups_trials_in_one_pass():
+    """Job membership keeps trial order without rescanning trials for every job."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.observability import _project_jobs
+    from ge_core.ports.identity import Principal, Role
+
+    class CountedTrials(list):
+        """Count visited members to detect quadratic job projection work."""
+
+        visits = 0
+
+        def __iter__(self):
+            """Record each trial consumed by the projection."""
+            for trial in super().__iter__():
+                self.visits += 1
+                yield trial
+
+    jobs = [
+        JobSubmission(job_id=uuid4(), submitted_by=RUNNER, status="completed")
+        for _ in range(3)
+    ]
+    first, second, third, orphan = [uuid4() for _ in range(4)]
+    trials = CountedTrials(
+        [
+            Trial(trial_id=first, job_id=jobs[0].job_id),
+            Trial(trial_id=second, job_id=jobs[1].job_id),
+            Trial(trial_id=third, job_id=jobs[0].job_id),
+            Trial(trial_id=orphan, job_id=None),
+        ]
+    )
+    result = _project_jobs(
+        {job.job_id: job for job in jobs},
+        trials,
+        {},
+        {},
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+    )
+    assert [result[str(job.job_id)]["trial_ids"] for job in jobs] == [
+        [str(first), str(third)],
+        [str(second)],
+        [],
+    ]
+    assert trials.visits == len(trials)
+
+
+@pytest.mark.parametrize("changed_field", ["artifacts_digest", "output_dir"])
+async def test_artifact_identity_change_invalidates_snapshot_and_trace_cache(
+    client, session, users, tmp_path, monkeypatch, changed_field
+):
+    """Both reads reject a previously warm projection when retained artifacts move."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import CompletedRound
+
+    dataset, _ = await _benchmark(session, count=1)
+    task = await _task(session, name="moved-cache", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    round_id = uuid4()
+    session.add(
+        CompletedRound(
+            round_id=round_id,
+            dataset_id=dataset,
+            config_digest="moved-cache",
+            round_pool="community",
+            round_number=1,
+            member_trial_ids=[trial.trial_id],
+            membership_digest="sha256:" + "a" * 64,
+            completed_at=datetime.now(UTC),
+        )
+    )
+    projection = {"trace_status": "available", "trace_steps": []}
+    session.add(
+        TrialMetricProjection(
+            trial_id=trial.trial_id,
+            source_revision=source_revision(trial, job),
+            extractor_version=EXTRACTOR_VERSION,
+            document=projection,
+        )
+    )
+    await session.flush()
+    snapshot_url = f"/observability/round/{round_id}"
+    trace_url = f"/observability/trials/{trial.trial_id}/trace-metrics"
+    warm_snapshot = await client.get(snapshot_url, headers=as_user(RUNNER))
+    assert warm_snapshot.status_code == 200, warm_snapshot.text
+    assert warm_snapshot.json()["projections"] == {str(trial.trial_id): projection}
+    warm_trace = await client.get(trace_url, headers=as_user(RUNNER))
+    assert warm_trace.status_code == 200, warm_trace.text
+    assert warm_trace.json()["projection"] == projection
+
+    if changed_field == "artifacts_digest":
+        trial.artifacts_digest = "sha256:" + "b" * 64
+    else:
+        job.output_dir = str(tmp_path / "replacement-output")
+    await session.flush()
+    reads = []
+
+    async def absent(*args, **kwargs):
+        """Record that the endpoint tries the new artifact location."""
+        reads.append(True)
+        return None
+
+    monkeypatch.setattr("ge_api.services.trace_metrics.resolve_trial_artifacts", absent)
+    snapshot = await client.get(snapshot_url, headers=as_user(RUNNER))
+    assert snapshot.status_code == 200, snapshot.text
+    assert snapshot.json()["projections"] == {}
+    trace = await client.get(trace_url, headers=as_user(RUNNER))
+    assert trace.status_code == 200, trace.text
+    assert trace.json()["state"] == "unavailable"
+    assert "projection" not in trace.json()
+    assert reads == [True]

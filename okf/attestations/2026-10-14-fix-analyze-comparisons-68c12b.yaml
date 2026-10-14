@@ -124,3 +124,10 @@
   status: pass
   method: "Re-read the indexed/trace route contract against main._apply_private_cache_boundary and response-header API regressions."
   details: "Document private no-store cache boundaries for user-scoped comparison responses."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:00:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read compact transport against TraceProjectionRead, both response models, and current_projection cache validation; explicit null and absent-field semantics are covered by router tests."
+  details: "Document typed compact responses and malformed-cache cold recovery."

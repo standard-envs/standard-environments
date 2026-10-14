@@ -19,7 +19,11 @@ from ge_api.services.observability import indexed_snapshot
 router = APIRouter(prefix="/observability", tags=["observability"])
 
 
-@router.get("/{kind}/{target_id}", response_model=ObservabilitySnapshotRead)
+@router.get(
+    "/{kind}/{target_id}",
+    response_model=ObservabilitySnapshotRead,
+    response_model_exclude_unset=True,
+)
 async def read_observability(
     principal: CurrentUser,
     session: DbSession,
@@ -33,7 +37,7 @@ async def read_observability(
 @router.get(
     "/trials/{trial_id}/trace-metrics",
     response_model=TraceMetricsRead,
-    response_model_exclude_none=True,
+    response_model_exclude_unset=True,
 )
 async def read_trace_metrics(
     principal: CurrentUser,

@@ -1352,8 +1352,8 @@ def read_sealed_trajectory(
     stream_ref: str | None = None,
     step_names: list[str] | None = None,
 ) -> dict[str, Any] | None:
-    """The trial's final document, unscrubbed: the stored `.ge-live` trajectory for
-    *stream_ref*, else `agent/trajectory.json`; None when absent. Blocking."""
+    """Read an unscrubbed root/live trace, or combine validated step trajectories.
+    Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
     entries = _agent_trajectory_entries(resolved)
     if step_names:
         if len(step_names) > 1000 or any(not is_step_name(name) for name in step_names):

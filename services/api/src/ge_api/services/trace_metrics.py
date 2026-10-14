@@ -11,10 +11,12 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
+from ge_api.schemas import TraceProjectionRead
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_tool_metrics import tool_usage
 from ge_api.services.trial_artifacts import (
@@ -56,7 +58,12 @@ def current_projection(
         and cached.source_revision == revision
         and cached.extractor_version == EXTRACTOR_VERSION
     ):
-        return cached.document
+        try:
+            return TraceProjectionRead.model_validate(cached.document).model_dump(
+                exclude_unset=True
+            )
+        except ValidationError:
+            return None
     return None
 
 

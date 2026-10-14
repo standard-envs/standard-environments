@@ -4004,6 +4004,54 @@ class ObservedTaskRead(BaseModel):
     digest: str | None = None
 
 
+class TraceTurnRead(BaseModel):
+    """Recorded numeric usage for one agent turn; missing measurements stay null."""
+
+    turn: int = Field(ge=1)
+    input_tokens: float | None = Field(ge=0, allow_inf_nan=False)
+    output_tokens: float | None = Field(ge=0, allow_inf_nan=False)
+    cached_tokens: float | None = Field(ge=0, allow_inf_nan=False)
+    cost_usd: float | None = Field(ge=0, allow_inf_nan=False)
+
+
+class TraceMetadataRead(BaseModel):
+    """Recorded trajectory format and agent identity without transcript content."""
+
+    schema_version: str
+    agent: str
+    version: str | None
+    model: str | None
+
+
+class TraceMeasurementRead(BaseModel):
+    """A trace measurement with its source and observed versus eligible coverage."""
+
+    value: float | None = Field(ge=0, allow_inf_nan=False)
+    source: str
+    covered: int = Field(ge=0)
+    eligible: int = Field(ge=0)
+
+
+class TraceStepMetricsRead(BaseModel):
+    """Observed turn and tool-call counts for a retained task step."""
+
+    turns: int = Field(ge=0)
+    tool_calls: int = Field(ge=0)
+
+
+class TraceProjectionRead(BaseModel):
+    """Compact trace fields shared by cold reads and cached snapshot entries."""
+
+    trace_status: Literal["available", "unavailable"]
+    trace_steps: list[TraceTurnRead] = Field(default_factory=list)
+    trace_metadata: TraceMetadataRead | None = None
+    metrics: dict[str, TraceMeasurementRead] = Field(default_factory=dict)
+    tools: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    inner_tools: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    commands: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
+
+
 class ObservabilitySnapshotRead(BaseModel):
     """Authorized indexed records and current numeric trace projections."""
 
@@ -4012,7 +4060,7 @@ class ObservabilitySnapshotRead(BaseModel):
     jobs: dict[str, ObservedJobRead]
     trials: dict[str, TrialDetail]
     tasks: dict[str, ObservedTaskRead]
-    projections: dict[str, dict[str, Any]]
+    projections: dict[str, TraceProjectionRead]
 
 
 class TraceMetricsRead(BaseModel):
@@ -4020,4 +4068,4 @@ class TraceMetricsRead(BaseModel):
 
     state: Literal["available", "unavailable", "pending"]
     revision: str
-    projection: dict[str, Any] | None = None
+    projection: TraceProjectionRead | None = None

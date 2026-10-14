@@ -140,6 +140,10 @@ def _project_jobs(
     principal: Principal,
 ) -> dict[str, Any]:
     """Project job timing and owner-visible frozen configuration."""
+    trial_ids_by_job: dict[UUID, list[str]] = defaultdict(list)
+    for trial in trials:
+        if trial.job_id is not None:
+            trial_ids_by_job[trial.job_id].append(str(trial.trial_id))
     job_reads = {}
     for job_id, job in jobs.items():
         route = routes.get(job_id)
@@ -147,7 +151,7 @@ def _project_jobs(
         job_reads[str(job_id)] = {
             "status": str(job.status),
             "environment": job.environment,
-            "trial_ids": [str(t.trial_id) for t in trials if t.job_id == job_id],
+            "trial_ids": trial_ids_by_job.get(job_id, []),
             "draft_revision_id": str(drafts[job_id]) if job_id in drafts else None,
             "started_at": job.started_at,
             "finished_at": job.finished_at,
