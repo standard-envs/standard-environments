@@ -195,6 +195,12 @@ Launching individual analyses no longer automatically launches a comparison. The
 existing Prompts tab remains the prompt editor; the duplicate Edit prompts link is
 removed from Analyze.
 
+Both views list only run groups with something to analyze. A group whose every slot
+was cancelled before it ran (`hasAnalyzableSlots`) is left out of the run list even when
+the URL names it, and the Runs view offers no GE analyze on it, so a cancelled group
+cannot produce an empty report with every task under "never ran". Partly cancelled
+groups stay and are analyzed over the slots that ran.
+
 Saved reports are read without regeneration: results.csv supplies error causes,
 failure modes, strengths, weaknesses and task improvements; recommendations.json
 supplies proposed changes, expected outcomes and follow-up verdicts. The master
