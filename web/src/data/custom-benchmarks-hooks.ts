@@ -24,6 +24,8 @@ export const customBenchmarkKeys = {
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
   rounds: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
+  leaderboard: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "leaderboard"] as const,
   taxonomy: () => ["custom-benchmarks", "taxonomy"] as const,
 };
 
@@ -100,7 +102,7 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     })),
   });
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["custom-benchmark-leaderboard", devUserId, benchmarkId] });
+    void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
     for (const queryKey of [
       customBenchmarkKeys.members(devUserId, benchmarkId),
       customBenchmarkKeys.rounds(devUserId, benchmarkId),

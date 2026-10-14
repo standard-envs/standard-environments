@@ -656,4 +656,4 @@ No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and
 returns incomplete coverage and unresolved group references separately. The view
-polls while runs are active and refreshes when they settle.
+polls while runs are active and refreshes when they settle or membership changes.

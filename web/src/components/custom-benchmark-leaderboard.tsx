@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { frozenSuffix, judgesText, optionsText } from "@/app/(app)/benchmarks/leaderboard-cells";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 
 /** Show the model's frozen sampling, quantization and load settings. */
@@ -52,7 +53,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const [revision, setRevision] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const query = useQuery({
-    queryKey: ["custom-benchmark-leaderboard", devUserId, benchmarkId, revision, offset],
+    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), revision, offset],
     queryFn: ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, revision, offset, signal),
     refetchInterval: working ? 10_000 : false,
     placeholderData: (previous) => previous,

@@ -75,3 +75,10 @@
   status: pass
   method: "Read the overall leaderboard paragraph against BenchmarkRevisionNotFound and the route catch; the regression test proves unrelated ValueError is not converted to 404. Other sections were not reread."
   details: "Narrowed the missing-revision error mapping after PR feedback."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:29:02Z"
+  kind: reread
+  status: pass
+  method: "Read the final leaderboard refresh sentence against customBenchmarkKeys.leaderboard, the component query key, the detail membership refresh and settlement invalidation. Other sections were not reread."
+  details: "Repository membership changes now invalidate the active leaderboard query."

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 
@@ -32,7 +33,7 @@ function mount(handler: (url: string) => object | Promise<object> = () => page()
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
-  return fetch;
+  return Object.assign(fetch, { client });
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -102,4 +103,12 @@ it("keeps navigation and evidence mounted while a new page loads", async () => {
   expect(details.open).toBe(true);
   finish(page({ total: 51, offset: 50 }));
   await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
+});
+
+it("refreshes the current leaderboard when repository membership changes", async () => {
+  let reads = 0;
+  const fetch = mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
+  await screen.findAllByText("0.1400");
+  await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
+  expect(await screen.findByText("0.4200")).toBeInTheDocument();
 });
