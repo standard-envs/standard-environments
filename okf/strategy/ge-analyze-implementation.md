@@ -222,6 +222,20 @@ metadata, and the results view can display it. No historical findings are invent
 This plugin change is local and requires the normal release before hosted analyses
 use it. The existing task/capability/master narrative structure is retained.
 
+Run-analysis 0.4.2 keeps the grader's answers out of suggestions. The task brief's
+"Keep the grader's answers out" section forbids any `change`, `expect` or
+`improvement` that names, lists or paraphrases what a hidden criterion checks;
+each suggestion must read the same for another task of the benchmark. A grader
+suggestion is allowed only when the grader scores a correct output wrong or two
+criteria check the same thing. The brief also forbids hand-made counts and asks the
+analyst to open every locator it cites. The suggestion rules are stated once, in
+`scripts/templates/SUGGESTION-RULES.md`: `ra_common.render` fills them into the task,
+group and master briefs, and `ra_compare.prepare` appends them to the comparison
+brief, so every brief carries the same text. Cause: four of six recorded 0.4.1 analyses of the
+Code Review Evals runs restated hidden criteria (the ge-x666 Compose rules, the
+ge-d07 fourth-row defect). These are prompt rules only; nothing refuses a leaking
+suggestion yet.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and

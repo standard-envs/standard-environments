@@ -71,7 +71,9 @@ Rules for the block, which a script checks:
 - `suggestions` holds at most three changes, most useful first, each tied to something you
   observed. `where` is one of `task_prompt` (the instruction the agent reads), `grader`,
   `environment` or `agent_setup`. A `task_prompt` suggestion says exactly what to add, remove
-  or reword, so the task's author can edit the prompt and run it again. It may be empty.
+  or reword in how the agent works, so the task's author can edit the prompt and run it again;
+  it never says what the agent should find (see "Keep the grader's answers out"). It may be
+  empty, and empty is the right answer when no general change would help.
 - `verdicts` judges the earlier suggestions listed for the task, one entry per id, and is
   empty when none are listed. `verdict` is `improved`, `no_change`, `worse` or `cant_tell`:
   compare this run with what the suggestion expected, and say in `evidence` what shows it.
@@ -80,7 +82,17 @@ Rules for the block, which a script checks:
 
 Evidence rule: every claim about a failure points at the downloaded file it rests on, as a
 path relative to `{{out}}`, with a step number or a short quote. Do not state a cause you
-cannot point at. If the files do not show the cause, say so and use `unknown`.
+cannot point at. If the files do not show the cause, say so and use `unknown`. Open every
+locator you cite and check that it says what you claim, including any number you quote from it.
+
+Numbers rule: write only numbers the facts file gives you (rewards, tokens, costs, times, counts)
+or that you quote from a cited file. Do not count anything yourself, such as files changed,
+findings of a kind or steps taken; describe it in words instead ("most findings asked for
+docstrings"). A missing value is unknown, never zero.
+
+## Keep the grader's answers out
+
+{{suggestion_rules}}
 
 ## Error types
 
