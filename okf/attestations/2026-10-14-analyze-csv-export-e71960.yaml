@@ -58,3 +58,10 @@
   status: pass
   method: "Re-read the three edited rules (observed configuration columns for rows with no requested target, grading-error message and criterion error, criterion step proof) against analysis-export.ts (asCell, OBSERVED, observedSetting, the criterion step and error columns), run-observability.ts (findings.weaknesses, criterion_results error) and observability.ts criterion schema, plus the trial wire schema's reward and criterion error fields. The rest of the section was re-read at the previous record and not changed since."
   details: "Observed configuration fallback; grading errors kept; criterion step proof."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:09:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reward-provenance rule ('leaves out a <step>/<key> dimension only when that recorded step's own rewards hold <key>') and the criterion step rule against analysis-export.ts isTrialReward after 98fa55e8b switched to Object.hasOwn; the text already says 'own', so no note edit was needed. Nothing else in the section changed since the previous record."
+  details: "Own-key check for step rewards."
