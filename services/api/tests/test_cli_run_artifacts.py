@@ -3201,3 +3201,29 @@ def test_analysis_selection_skips_a_newer_attempt_whose_step_failed(
     assert cli_run_artifacts._newest_non_errored_candidate(
         (("older", "analysis-0", older.trial_candidate), ("newer", "analysis-1", newer))
     ) == ("older", "analysis-0", older.trial_candidate)
+
+
+def test_analysis_selection_reads_a_split_candidates_agent_record(
+    tmp_path: Path,
+) -> None:
+    """A newer split-run analyzer whose failed step is only in its agent record is
+    passed over for the older clean one."""
+    from dataclasses import replace
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    older = _publication_inventory(catalog, jobs).datasets[0].trials[0].analysis
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    newer = replace(
+        older.trial_candidate,
+        result={**older.trial_candidate.result, "finished_at": "2026-09-15T12:01:00Z"},
+        evidence=replace(
+            older.trial_candidate.evidence,
+            agent_record={
+                "step_results": [{"step_name": "review", "exception_info": crashed}]
+            },
+        ),
+    )
+
+    assert cli_run_artifacts._newest_non_errored_candidate(
+        (("older", "analysis-0", older.trial_candidate), ("newer", "analysis-1", newer))
+    ) == ("older", "analysis-0", older.trial_candidate)

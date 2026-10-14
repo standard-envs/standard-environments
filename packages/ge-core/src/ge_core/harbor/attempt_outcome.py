@@ -24,6 +24,7 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.retry_policy import (
+    NONRETRYABLE_AGENT_EXCEPTIONS,
     NONRETRYABLE_GRADING_EXCEPTIONS,
     RETRYABLE_GRADING_EXCEPTIONS,
 )
@@ -385,7 +386,7 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
         return None
     image = classify_verifier_phase(step, None)  # grader images are named by path
     if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
-        return image or classify_agent_record(step)
+        return image or _agent_step_failure(step, kind)
     if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
         message = " ".join(str(info.get("exception_message") or "").split())
         return AttemptFailure(
@@ -394,7 +395,19 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
             f"{kind}: {message}",
             kind in RETRYABLE_GRADING_EXCEPTIONS,
         )
-    return classify_agent_record(step)
+    return _agent_step_failure(step, kind)
+
+
+def _agent_step_failure(step: Mapping[str, Any], kind: object) -> AttemptFailure | None:
+    """The agent-side mapping; retry_policy's non-retryable types stay non-retryable."""
+    failure = classify_agent_record(step)
+    if (
+        failure is not None
+        and isinstance(kind, str)
+        and kind in NONRETRYABLE_AGENT_EXCEPTIONS
+    ):
+        return failure._replace(retryable=False)
+    return failure
 
 
 def classify_verifier_phase(

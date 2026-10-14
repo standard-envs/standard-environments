@@ -1146,3 +1146,14 @@ def test_several_failed_steps_decide_phase_and_retry_together() -> None:
         "verifier",
         False,
     )
+
+
+@pytest.mark.parametrize("kind", ["AgentAuthenticationError", "ModelNotFoundError"])
+def test_a_steps_nonretryable_agent_exception_is_not_retried(kind):
+    """retry_policy's non-retryable agent exceptions stay non-retryable in a step."""
+    info = {"exception_type": kind, "exception_message": "no"}
+    trial = {"step_results": [_step("security", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None and failure.retryable is False
