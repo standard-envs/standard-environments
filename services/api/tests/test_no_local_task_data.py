@@ -246,13 +246,18 @@ async def test_single_submit_reads_only_admission_files(
         liveness.assert_awaited_once_with({expected})
 
 
-async def test_single_submit_refuses_an_unavailable_mirror(tmp_path, monkeypatch):
-    """Probe the selected mirror and refuse admission when its digest is missing."""
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_single_submit_refuses_an_unavailable_mirror(
+    tmp_path, monkeypatch, malformed
+):
+    """Refuse malformed mirror configuration or a missing mirror digest at admission."""
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_api.services.sandbox import resolve_sandbox
 
     settings = _source_settings()
-    settings.runner.source_image_mirrors = {"registry.example": "mirror.example/cache"}
+    settings.runner.source_image_mirrors = {
+        "registry.example": "https://bad/path" if malformed else "mirror.example/cache"
+    }
     expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
     storage = LocalFileStorage(tmp_path / "cas")
     digest = await _stored(storage, _source_root(tmp_path / "source"))
@@ -261,9 +266,12 @@ async def test_single_submit_refuses_an_unavailable_mirror(tmp_path, monkeypatch
     )
     liveness = AsyncMock(return_value={expected})
 
-    with pytest.raises(
-        JobSubmissionRefused, match="source image approval is no longer available"
-    ):
+    reason = (
+        "source image mirror:"
+        if malformed
+        else "source image approval is no longer available"
+    )
+    with pytest.raises(JobSubmissionRefused, match=reason):
         await resolve_sandbox(
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
             settings=settings,
@@ -272,7 +280,10 @@ async def test_single_submit_refuses_an_unavailable_mirror(tmp_path, monkeypatch
             session=AsyncMock(scalars=AsyncMock(return_value=[])),
             image_liveness=liveness,
         )
-    liveness.assert_awaited_once_with({expected})
+    if malformed:
+        liveness.assert_not_awaited()
+    else:
+        liveness.assert_awaited_once_with({expected})
 
 
 async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> None:
