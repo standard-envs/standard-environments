@@ -61,7 +61,6 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
                 page: batchRuns.data?.get(taskId),
                 unavailable: batchRuns.data === null,
                 error: batchRuns.error,
-                isFetching: batchRuns.isFetching,
                 updatedAt: batchRuns.dataUpdatedAt,
                 retry: batchRuns.refetch,
               }
@@ -120,7 +119,6 @@ export function TaskRunExpansion({
     page?: TaskRunBatchPage;
     unavailable: boolean;
     error: Error | null;
-    isFetching: boolean;
     updatedAt?: number;
     retry?: () => unknown;
   };
@@ -201,9 +199,9 @@ export function TaskRunExpansion({
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />
         {runs.isFetchingNextPage && <p role="status" className="text-faint">Loading older runs…</p>}
-        {(error || pages.some((page) => page === null)) && (
+        {error && (
           <div role="alert" className="text-err">
-            <span>{error?.message ?? "Graded runs unavailable."}</span>
+            <span>{error.message}</span>
             <Button size="sm" disabled={isFetching} onClick={() => {
               if (batchResult?.error) { void batchResult.retry?.(); return; }
               void (runs.isFetchNextPageError ? fetchNextPage({ cancelRefetch: false }) : refetch());

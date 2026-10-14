@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import type { Run } from "@/data/runs-client";
 import * as api from "@/data/runs-client";
 import { TaskRunExpansion } from "./task-graded-runs";
@@ -58,7 +58,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("keeps all ten batch-started runs accessible without paging controls", async () => {
   const first = page(0, 5, 10);
   const load = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(5, 5, 10));
-  setup({ batchResult: { page: { ...first, limit: 5, hasMore: true }, unavailable: false, error: null, isFetching: false } });
+  setup({ batchResult: { page: { ...first, limit: 5, hasMore: true }, unavailable: false, error: null } });
   const region = await screen.findByRole("region");
   expect(region).toHaveAttribute("tabindex", "0");
   expect(load).not.toHaveBeenCalled();
@@ -134,7 +134,7 @@ it("refreshes loaded pages without replacing the scroll viewport", async () => {
 
 it("refreshes older batch-loaded rows even when the first page is unchanged", async () => {
   const firstPage = { ...page(0, 5, 6), limit: 5, hasMore: true };
-  const batch = { page: firstPage, unavailable: false, error: null, isFetching: false, updatedAt: 1 };
+  const batch = { page: firstPage, unavailable: false, error: null, updatedAt: 1 };
   const load = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(5, 1, 6));
   const { client, rerender } = setup({ batchResult: batch });
   const region = await screen.findByRole("region");
@@ -147,4 +147,41 @@ it("refreshes older batch-loaded rows even when the first page is unchanged", as
   expect(await screen.findByText("Updated model")).toBeInTheDocument();
   expect(load).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("region")).toBe(region);
+});
+
+
+it("loads older runs only for the task being scrolled", async () => {
+  const load = vi.spyOn(api, "fetchRuns").mockImplementation(async (query) =>
+    query?.offset ? page(20, 1, 21) : page(0, 20, 21));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}>
+    <TaskRunExpansion taskId="first" devUserId="viewer" />
+    <TaskRunExpansion taskId="second" devUserId="viewer" />
+  </QueryClientProvider>);
+  const first = await screen.findByRole("region", { name: "Graded runs for task first" });
+  const second = await screen.findByRole("region", { name: "Graded runs for task second" });
+  fireEvent.scroll(first);
+  await waitFor(() => expect(within(first).getAllByRole("row")).toHaveLength(22));
+  expect(within(second).getAllByRole("row")).toHaveLength(21);
+  expect(load).not.toHaveBeenCalledWith(expect.objectContaining({ taskId: "second", offset: 20 }), expect.anything());
+});
+
+it("can collapse and reopen after loading older runs", async () => {
+  vi.spyOn(api, "fetchRuns").mockImplementation(async (query) =>
+    query?.offset ? page(20, 1, 21) : page(0, 20, 21));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Toggle the expansion without replacing the page's query cache. */
+  function Toggle() {
+    const [expanded, setExpanded] = useState(true);
+    return <><button onClick={() => setExpanded(!expanded)}>Toggle task</button>
+      {expanded && <TaskRunExpansion taskId="task" devUserId="viewer" />}</>;
+  }
+  render(<QueryClientProvider client={client}><Toggle /></QueryClientProvider>);
+  fireEvent.scroll(await screen.findByRole("region"));
+  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(22));
+  fireEvent.click(screen.getByRole("button", { name: "Toggle task" }));
+  expect(screen.queryByRole("region")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Toggle task" }));
+  expect(await screen.findByRole("region")).toHaveAttribute("tabindex", "0");
+  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(22));
 });
