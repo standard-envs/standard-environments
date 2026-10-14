@@ -394,8 +394,8 @@ in import status and replay (`_status`), and in analyzer selection. The protecte
 grader's own numbers, and this grader wrote none. Missing evidence, failed graders and
 proven zero-model-call attempts still fail the existing completion checks. Since
 2026-10-14 so does a multi-step run in which any step raised other than an agent timeout
-(`classify_step_failures`): import status is `failed` and grade admission refuses it, as
-live ingest does ("failed attempt (step)" in run-outcome-classification.md).
+(`classify_step_failures`, including a step only the agent-phase record holds): import
+status is `failed` and grade admission refuses it, as live ingest does ("failed attempt (step)" in run-outcome-classification.md).
 Replaying that retained timeout evidence also repairs a formerly failed imported
 job when its completed grade passes these checks, clearing its stored error and
 failure fields. Cancelled imports keep their cancellation status, fields and

@@ -51,3 +51,24 @@
   status: pass
   method: "Review fixes: read the step row's verifier-exception clause against STEP_VERIFIER_EXCEPTIONS and classify_step_failures. Nothing else re-read."
   details: "A step's grader exception is a verifier failure, retryable only on a timeout."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:43:17Z"
+  kind: reread
+  status: pass
+  method: "Bot review round (2026-10-14): read the step row's split-run clause against classify_step_failures(agent_record=) and its callers in results.py, cli_run_artifacts.py and cli_run_import.py; attempt_outcome_backfill reads only the stored payload. Nothing else re-read."
+  details: "A split Batch run's agent-phase step failures fail the attempt."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:43:36Z"
+  kind: reread
+  status: pass
+  method: "Bot review round (2026-10-14): read the multi-step sentence against cli_run_import._status and cli_run_artifacts' grade admission, both now passing agent_record to classify_step_failures. Nothing else re-read."
+  details: "Import and grade admission read the agent-phase record's steps too."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because dataset-loading-pipeline.md changed (one sentence on CLI import of multi-step runs). Searched this note for classify_step_failures, step_results, agent_record and CLI import; none describes them. The note was not otherwise read."
+  details: "Dependency-only: upstream sentence on step failures in CLI import."

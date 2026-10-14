@@ -13,6 +13,7 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     AGENT_TIMEOUT,
     TASK_IMAGE_BUILD_FAILED,
+    TASK_IMAGE_BUILD_SETUP_FAILED,
     VERIFIER_NOT_SCORED,
     classify_agent_phase,
     classify_step_failures,
@@ -1010,6 +1011,7 @@ def test_a_step_whose_grader_image_did_not_build_fails_the_verifier_phase() -> N
 
 
 def test_clean_steps_and_a_step_agent_timeout_still_score() -> None:
+    """A real 0 and a graded agent timeout in a step are scores, not failures."""
     timeout = {"exception_type": AGENT_TIMEOUT, "exception_message": "timed out"}
     clean = {"step_results": [_step("security"), _step("tests", reward=0.0)]}
     timed_out = {"step_results": [_step("security"), _step("tests", timeout, 0.0)]}
@@ -1033,3 +1035,37 @@ def test_a_step_whose_grader_raised_fails_the_verifier_phase(exception_type, ret
     assert failure is not None
     assert (failure.phase, failure.code) == ("verifier", VERIFIER_NOT_SCORED)
     assert failure.retryable is retryable
+
+
+def test_a_step_grader_image_setup_failure_keeps_its_phase_and_retry() -> None:
+    """A step grader image whose setup failed is a retryable verifier failure."""
+    info = {**_VALIDATOR_IMAGE, "exception_type": "TaskImageBuildSetupError"}
+    trial = {"step_results": [_step("security"), _step("validator", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("verifier", TASK_IMAGE_BUILD_SETUP_FAILED)
+    assert failure.retryable is True
+
+
+def test_a_step_with_a_malformed_exception_type_is_still_classified() -> None:
+    """An `exception_type` that is not text cannot crash ingest or the backfill."""
+    info = {"exception_type": ["NonZeroAgentExitCodeError"], "exception_message": "x"}
+    trial = {"step_results": [_step("security"), _step("tests", info, 0.0)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None and failure.phase == "agent"
+
+
+def test_a_split_runs_agent_record_carries_its_step_failures() -> None:
+    """On a split Batch run the grader's result has no agent steps; the agent phase's
+    record does, so a crashed agent step still fails the attempt."""
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    agent_record = {"step_results": [_step("security"), _step("tests", crashed, None)]}
+    grader_result = {"verifier_result": {"rewards": {"reward": 0.0}}}
+
+    failure = classify_step_failures(grader_result, agent_record=agent_record)
+
+    assert failure is not None and failure.message.startswith("step tests:")

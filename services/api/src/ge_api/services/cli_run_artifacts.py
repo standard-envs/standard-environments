@@ -1257,7 +1257,7 @@ def _completed_grade_attempt_failure(
     evidence = candidate.evidence
     return (
         (None if graded_timeout else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(payload)
+        or classify_step_failures(payload, agent_record=evidence.agent_record)
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
             final_message=evidence.agent_final_message,

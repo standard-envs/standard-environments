@@ -1658,7 +1658,7 @@ async def ingest_trial_result(
     )
     attempt_failure = (
         (None if scored_timeout else classify_agent_record(evidence.agent_record))
-        or classify_step_failures(scrubbed_trial)
+        or classify_step_failures(scrubbed_trial, agent_record=evidence.agent_record)
         or classify_agent_phase(
             evidence.agent_record
             if evidence.agent_record is not None

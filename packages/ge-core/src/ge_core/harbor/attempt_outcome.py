@@ -348,35 +348,38 @@ def classify_agent_record(
     return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
 
 
-def classify_step_failures(trial_result: Mapping[str, Any]) -> AttemptFailure | None:
+def classify_step_failures(
+    trial_result: Mapping[str, Any], *, agent_record: Mapping[str, Any] | None = None
+) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than an agent
-    timeout: that step's agent or grader never ran through, so its 0 is not a score."""
-    steps = trial_result.get("step_results")
-    if not isinstance(steps, list):
-        return None
-    for step in steps:
-        if not isinstance(step, Mapping):
-            continue
-        info = step.get("exception_info")
-        if not isinstance(info, Mapping) or info.get("exception_type") == AGENT_TIMEOUT:
-            continue
-        kind = info.get("exception_type")
-        message = " ".join(str(info.get("exception_message") or "").split())
-        failure = (
-            AttemptFailure(
-                "verifier",
-                VERIFIER_NOT_SCORED,
-                f"{kind}: {message}",
-                STEP_VERIFIER_EXCEPTIONS[kind],
-            )
-            if kind in STEP_VERIFIER_EXCEPTIONS
-            else classify_verifier_phase(step, None) or classify_agent_record(step)
-        )
-        if failure is not None:
-            name = step.get("step_name") or "unnamed"
-            message = f"step {name}: {failure.message or ''}"[:MAX_MESSAGE_CHARS]
-            return failure._replace(message=message)
+    timeout; on a split run the agent steps are in the agent-phase record."""
+    for record in (agent_record, trial_result):
+        steps = record.get("step_results") if record is not None else None
+        for step in steps if isinstance(steps, list) else ():
+            failure = _step_failure(step) if isinstance(step, Mapping) else None
+            if failure is not None:
+                name = step.get("step_name") or "unnamed"
+                message = f"step {name}: {failure.message or ''}"[:MAX_MESSAGE_CHARS]
+                return failure._replace(message=message)
     return None
+
+
+def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
+    """One step's failure: a Harbor verifier exception, a grader image that did not
+    build, or the agent-side mapping; None for a clean step or an agent timeout."""
+    info = step.get("exception_info")
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    if not isinstance(info, Mapping) or kind == AGENT_TIMEOUT:
+        return None
+    if isinstance(kind, str) and kind in STEP_VERIFIER_EXCEPTIONS:
+        message = " ".join(str(info.get("exception_message") or "").split())
+        return AttemptFailure(
+            "verifier",
+            VERIFIER_NOT_SCORED,
+            f"{kind}: {message}",
+            STEP_VERIFIER_EXCEPTIONS[kind],
+        )
+    return classify_verifier_phase(step, None) or classify_agent_record(step)
 
 
 def classify_verifier_phase(

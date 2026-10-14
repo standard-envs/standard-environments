@@ -367,7 +367,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
     """Successful grading makes an agent time limit a completed imported run."""
     agent_record = evidence.agent_record if evidence else None
     reward_errors = evidence.reward_errors if evidence else None
-    if classify_step_failures(payload) is not None:
+    if classify_step_failures(payload, agent_record=agent_record) is not None:
         return RunStatus.FAILED
     scored_timeout = scored_agent_timeout(
         payload, agent_record=agent_record, reward_errors=reward_errors

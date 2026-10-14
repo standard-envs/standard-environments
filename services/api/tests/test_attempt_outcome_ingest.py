@@ -157,6 +157,7 @@ async def test_a_step_that_crashed_in_agent_setup_ingests_as_a_failed_attempt(
 
 
 async def test_clean_steps_with_a_real_zero_stay_scored(session, users) -> None:
+    """An 8-step run whose steps all ran keeps its 0 as a score."""
     trial_id = uuid4()
     await ingest_trial_result(
         session, _multi_step_result(trial_id, None), submitted_by="dev-admin"
