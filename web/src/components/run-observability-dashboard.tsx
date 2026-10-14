@@ -15,6 +15,7 @@ import { ObservabilityLabel } from "./observability-label";
 import { ResourcePanels } from "./observability-resources";
 
 export interface ObservedRun { loading?: boolean; error?: string; traceLoading?: boolean; color?: string; id: string; label: string; date: string; revision?: string | number; report: MetricsReport }
+type LabeledRun = ObservedRun & { displayLabel: string };
 
 /** Numeric quantiles ignore absent telemetry without turning it into zero. */
 function percentile(rows: ExecutionMetrics[], key: string, q: number): number | null {
@@ -22,7 +23,7 @@ function percentile(rows: ExecutionMetrics[], key: string, q: number): number | 
 }
 
 /** Compare chronologically ordered runs without implying their task sets are identical. */
-function Trend({ runs, metric }: { runs: ObservedRun[]; metric: string }) {
+function Trend({ runs, metric }: { runs: LabeledRun[]; metric: string }) {
   const ordered = [...runs].sort((a, b) => a.date.localeCompare(b.date));
   const values = ordered.map((r) => metric === "reward" ? scoredMean(r.report.executions) : metricSummary(r.report.executions, metric).value);
   const measured = values.filter((n): n is number => n != null);
@@ -35,12 +36,12 @@ function Trend({ runs, metric }: { runs: ObservedRun[]; metric: string }) {
   const y = (value: number) => 185 - (value - min) / span * 150;
   return <><svg viewBox="0 0 560 240" role="img" aria-label={`${metric} across selected runs`} className="w-full text-muted">
     {[0, .5, 1].map((v) => <g key={v}><line x1="45" x2="530" y1={185 - v * 150} y2={185 - v * 150} stroke="var(--border-soft)" /><text x="35" y={189 - v * 150} textAnchor="end" fill="currentColor" fontSize="10">{format((min + v * span) * (metric in JUDGE_RATES ? 100 : 1), metric === "cost_usd")}{metric in JUDGE_RATES ? "%" : ""}</text></g>)}
-    {values.map((v, i) => v != null ? <g key={ordered[i].id}>{i > 0 && values[i - 1] != null ? <line x1={x(i - 1)} y1={y(values[i - 1]!)} x2={x(i)} y2={y(v)} stroke={COLORS[0]} strokeWidth="2" /> : null}<circle cx={x(i)} cy={y(v)} r="5" fill={ordered[i].color}><title>{`${runLabel(ordered[i])}: ${v} · ${metric === "reward" ? `${ordered[i].report.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${ordered[i].report.executions.length} scored` : `${metricTotal(ordered[i].report.executions, metric).covered}/${metricTotal(ordered[i].report.executions, metric).eligible} complete`}`}</title></circle><text x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="11">{new Date(ordered[i].date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</text><text x={x(i)} y="226" textAnchor="middle" fill="currentColor" fontSize="10">{new Date(ordered[i].date).toLocaleDateString()}</text></g> : <text key={ordered[i].id} x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="10">No data</text>)}
-  </svg><div className="mt-3 grid gap-3 sm:grid-cols-2">{ordered.map((run) => <div key={run.id} className="flex min-w-0 gap-2 text-xs"><span aria-hidden="true" className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: run.color }} /><ObservabilityLabel label={runLabel(run)} /></div>)}</div></>;
+    {values.map((v, i) => v != null ? <g key={ordered[i].id}>{i > 0 && values[i - 1] != null ? <line x1={x(i - 1)} y1={y(values[i - 1]!)} x2={x(i)} y2={y(v)} stroke={COLORS[0]} strokeWidth="2" /> : null}<circle cx={x(i)} cy={y(v)} r="5" fill={ordered[i].color}><title>{`${ordered[i].displayLabel}: ${v} · ${metric === "reward" ? `${ordered[i].report.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${ordered[i].report.executions.length} scored` : `${metricTotal(ordered[i].report.executions, metric).covered}/${metricTotal(ordered[i].report.executions, metric).eligible} complete`}`}</title></circle><text x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="11">{new Date(ordered[i].date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</text><text x={x(i)} y="226" textAnchor="middle" fill="currentColor" fontSize="10">{new Date(ordered[i].date).toLocaleDateString()}</text></g> : <text key={ordered[i].id} x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="10">No data</text>)}
+  </svg><div className="mt-3 grid gap-3 sm:grid-cols-2">{ordered.map((run) => <div key={run.id} className="flex min-w-0 gap-2 text-xs"><span aria-hidden="true" className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: run.color }} /><ObservabilityLabel label={run.displayLabel} /></div>)}</div></>;
 }
 
 /** Compare token totals and turn-level usage with explicit, changing sample counts. */
-function TokenComparison({ runs }: { runs: ObservedRun[] }) {
+function TokenComparison({ runs }: { runs: LabeledRun[] }) {
   const [metric, setMetric] = useState("input_tokens");
   const [relative, setRelative] = useState(false);
   const series = runs.map((run) => {
@@ -70,9 +71,9 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
         {[0, .25, .5, .75, 1].map((v) => <g key={v}><line x1="60" x2="790" y1={y(v * maxY)} y2={y(v * maxY)} stroke="var(--border-soft)" /><text x="50" y={y(v * maxY) + 4} textAnchor="end" fill="currentColor" fontSize="11">{format(v * maxY)}{relative ? "%" : ""}</text></g>)}
         {[1, Math.ceil(maxTurn / 2), maxTurn].filter((v, i, a) => a.indexOf(v) === i).map((turn) => <text key={turn} x={x(turn)} y="245" textAnchor="middle" fill="currentColor" fontSize="11">{turn}</text>)}
         <text x="425" y="265" textAnchor="middle" fill="currentColor" fontSize="11">Agent turn</text>
-        {series.map((s) => <g key={s.run.id}><path fill="none" stroke={s.color} strokeWidth="2" d={s.points.map((p, i) => p.plotted == null ? "" : `${i === 0 || s.points[i - 1].plotted == null ? "M" : "L"}${x(p.turn)},${y(p.plotted)}`).join(" ")} />{s.points.map((p) => p.plotted == null ? null : <g key={p.turn}><circle tabIndex={0} aria-label={`${runLabel(s.run)}, turn ${p.turn}: ${p.value} tokens, ${p.n} trials`} cx={x(p.turn)} cy={y(p.plotted)} r="5" className="opacity-0 hover:opacity-100 focus:opacity-100" fill={s.color}><title>{`${runLabel(s.run)}\nTurn ${p.turn}: ${p.value?.toLocaleString()} tokens\n${p.n} measured trials`}</title></circle></g>)}</g>)}
+        {series.map((s) => <g key={s.run.id}><path fill="none" stroke={s.color} strokeWidth="2" d={s.points.map((p, i) => p.plotted == null ? "" : `${i === 0 || s.points[i - 1].plotted == null ? "M" : "L"}${x(p.turn)},${y(p.plotted)}`).join(" ")} />{s.points.map((p) => p.plotted == null ? null : <g key={p.turn}><circle tabIndex={0} aria-label={`${s.run.displayLabel}, turn ${p.turn}: ${p.value} tokens, ${p.n} trials`} cx={x(p.turn)} cy={y(p.plotted)} r="5" className="opacity-0 hover:opacity-100 focus:opacity-100" fill={s.color}><title>{`${s.run.displayLabel}\nTurn ${p.turn}: ${p.value?.toLocaleString()} tokens\n${p.n} measured trials`}</title></circle></g>)}</g>)}
       </svg> : <p className="py-16 text-center text-sm text-muted">{runs.some((r) => r.loading || r.traceLoading) ? "Loading per-turn metrics… Indexed totals are available below." : "No per-turn token measurements recorded for these runs."}</p>}
-      <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2">{series.map((s) => <div key={s.run.id} className="flex min-w-0 items-start gap-2"><span className="mt-1 h-2 w-4 shrink-0 rounded" style={{ background: s.color }} /><div className="min-w-0 flex-1"><ObservabilityLabel label={runLabel(s.run)} /><p className="mt-1 text-muted">{s.run.loading || s.run.traceLoading ? "Loading · " : s.run.error ? "Failed · " : ""}{s.run.report.executions.filter((e) => e.trace_steps?.some((p) => p[metric as "input_tokens"] != null)).length}/{s.run.report.executions.length} traces with this metric</p></div></div>)}</div>
+      <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2">{series.map((s) => <div key={s.run.id} className="flex min-w-0 items-start gap-2"><span className="mt-1 h-2 w-4 shrink-0 rounded" style={{ background: s.color }} /><div className="min-w-0 flex-1"><ObservabilityLabel label={s.run.displayLabel} /><p className="mt-1 text-muted">{s.run.loading || s.run.traceLoading ? "Loading · " : s.run.error ? "Failed · " : ""}{s.run.report.executions.filter((e) => e.trace_steps?.some((p) => p[metric as "input_tokens"] != null)).length}/{s.run.report.executions.length} traces with this metric</p></div></div>)}</div>
     </Panel>
     <div className="grid gap-5 xl:grid-cols-2">{[["input_tokens", "Input token history"], ["output_tokens", "Output token history"], ["cached_tokens", "Cached input history"]].map(([key, title]) => <Panel key={key} title={title} detail="Total recorded tokens · ordered by run date" method="Sum of recorded trial tokens per run, ordered by submission date; all attempts included. Cached input is a subset of input. Missing totals break the line."><Trend runs={runs} metric={key} /></Panel>)}</div>
     <Panel title="Token spend versus evaluation outcome" detail="Share of measured total tokens (input + output) spent on scored-zero attempts, and on execution failures, separately. Includes only attempts with both token counts. These signals describe this evaluation; they do not establish that every token was wasted."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Run</th><th>Tokens on scored zero</th><th>Tokens on failed executions</th><th>Token coverage</th></tr></thead><tbody>{runs.map((run) => {
@@ -80,13 +81,13 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
       const total = measured.reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0);
       /** Share of measured tokens for the specified outcome. */
       const share = (kind: "zero" | "failed") => total ? measured.filter((e) => kind === "zero" ? e.outcome === "scored" && e.reward === 0 : e.outcome === "failed").reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0) / total * 100 : null;
-      return <tr key={run.id} className="border-t border-border-soft"><td className="py-3">{runLabel(run)}</td><td>{format(share("zero"))}%</td><td>{format(share("failed"))}%</td><td>{measured.length}/{run.report.executions.length} attempts</td></tr>;
+      return <tr key={run.id} className="border-t border-border-soft"><td className="py-3">{run.displayLabel}</td><td>{format(share("zero"))}%</td><td>{format(share("failed"))}%</td><td>{measured.length}/{run.report.executions.length} attempts</td></tr>;
     })}</tbody></table></div></Panel>
   </>;
 }
 
 /** Pair immutable tasks only within explicitly identified run configurations. */
-function PairedComparison({ base, candidate }: { base: ObservedRun; candidate: ObservedRun }) {
+function PairedComparison({ base, candidate }: { base: LabeledRun; candidate: LabeledRun }) {
   const [baseKey, setBaseKey] = useState("");
   const [candidateKey, setCandidateKey] = useState("");
   const baseKeys = [...new Set(base.report.executions.map(configurationKey))];
@@ -95,7 +96,7 @@ function PairedComparison({ base, candidate }: { base: ObservedRun; candidate: O
   const selectedCandidate = candidateKeys.includes(candidateKey) ? candidateKey : candidateKeys.length === 1 ? candidateKeys[0] : "";
   const pairs = selectedBase && selectedCandidate ? matchedTasks(base.report.executions.filter((e) => configurationKey(e) === selectedBase), candidate.report.executions.filter((e) => configurationKey(e) === selectedCandidate)) : [];
   const max = Math.max(.01, ...pairs.map((p) => Math.abs(p.delta)));
-  return <Panel title={`${runLabel(base)} → ${runLabel(candidate)}`} detail={!selectedBase || !selectedCandidate ? "Choose a configuration from each run to calculate paired changes." : `${pairs.length} shared scored tasks · ${pairs.filter((p) => p.delta > 0).length} improved · ${pairs.filter((p) => p.delta < 0).length} regressed · mean paired change ${format(pairs.length ? pairs.reduce((s, p) => s + p.delta, 0) / pairs.length : null)}`}>
+  return <Panel title={`${base.displayLabel} → ${candidate.displayLabel}`} detail={!selectedBase || !selectedCandidate ? "Choose a configuration from each run to calculate paired changes." : `${pairs.length} shared scored tasks · ${pairs.filter((p) => p.delta > 0).length} improved · ${pairs.filter((p) => p.delta < 0).length} regressed · mean paired change ${format(pairs.length ? pairs.reduce((s, p) => s + p.delta, 0) / pairs.length : null)}`}>
     <div className="mb-4 grid gap-3 text-xs md:grid-cols-2">{[
       { label: "Baseline configuration", keys: baseKeys, labels: configurationLabels(base.report), value: selectedBase, select: setBaseKey },
       { label: "Candidate configuration", keys: candidateKeys, labels: configurationLabels(candidate.report), value: selectedCandidate, select: setCandidateKey },
@@ -124,11 +125,19 @@ function byTask(executions: ExecutionMetrics[]): Group[] {
 }
 
 /** Executions grouped per run and, where a run mixes them, per recorded configuration. */
-function byRunConfiguration(runs: ObservedRun[]): Group[] {
-  return runs.flatMap((run) => [...configurationLabels(run.report)].map(([key, label]) => ({
-    id: `${run.id}:${key}`, label: `${label} · ${new Date(run.date).toLocaleString()}`,
-    executions: run.report.executions.filter((e) => configurationKey(e) === key), color: run.color,
-  })));
+function byRunConfiguration(runs: ObservedRun[], labels: ReadonlyMap<string, string>): Group[] {
+  return runs.flatMap((run) => {
+    const configurations = new Map<string, ExecutionMetrics[]>();
+    for (const execution of run.report.executions) {
+      const key = configurationKey(execution);
+      const rows = configurations.get(key);
+      if (rows) rows.push(execution); else configurations.set(key, [execution]);
+    }
+    return [...configurations].map(([key, executions]) => ({
+      id: `${run.id}:${key}`, label: `${labels.get(key)} · ${new Date(run.date).toLocaleString()}`,
+      executions, color: run.color,
+    }));
+  });
 }
 
 /** Whether any execution carries answer-key measurements (a recall reward and a findings count). */
@@ -152,7 +161,7 @@ function ReviewAccuracy({ executions }: { executions: ExecutionMetrics[] }) {
 }
 
 /** Review accuracy over the selected runs, one trend per answer-key rate. */
-function ReviewTrend({ runs }: { runs: ObservedRun[] }) {
+function ReviewTrend({ runs }: { runs: LabeledRun[] }) {
   return <Panel title="Review accuracy · vs answer key" detail="Per-trial rates averaged per run, in submission order. Shown only for runs whose tasks carry an answer key.">
     <div className="grid gap-5 md:grid-cols-2">{Object.entries(JUDGE_RATES).map(([key, spec]) => <div key={key}><h4 className="text-sm">{spec.label}<Method text={`${spec.method} Run summaries are macro averages of per-trial rates, not pooled counts or F1 recomputed from averages.`} /></h4><Trend runs={runs} metric={key} /></div>)}</div>
   </Panel>;
@@ -190,7 +199,9 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const traceQueries = useQueries({ queries: sourceRuns.map((run) => ({ ...runTracesQuery(identity.userId, run.id, run.revision, run.report, client), enabled: !run.loading && !run.error })) });
   const progress = useQueries({ queries: sourceRuns.map((run) => ({ queryKey: runTracesQuery(identity.userId, run.id, run.revision, run.report).progressKey, queryFn: () => run.report, enabled: false })) });
   const colors = runColors(sourceRuns.map((run) => run.id));
-  const runs = sourceRuns.map((run, index) => ({ ...run, color: colors.get(run.id), traceLoading: traceQueries[index].isFetching, report: (traceQueries[index].isFetching ? progress[index].data : traceQueries[index].data) ?? run.report }));
+  const observedRuns = sourceRuns.map((run, index) => ({ ...run, color: colors.get(run.id), traceLoading: traceQueries[index].isFetching, report: (traceQueries[index].isFetching ? progress[index].data : traceQueries[index].data) ?? run.report }));
+  const sharedLabels = configurationLabels({ executions: observedRuns.flatMap((run) => run.report.executions) });
+  const runs = observedRuns.map((run) => ({ ...run, displayLabel: runLabel(run, sharedLabels) }));
   const active = runs.find((r) => r.id === activeId) ?? runs.find((r) => r.id === baselineId) ?? runs[0];
   if (!active) return null;
   const traces = traceQueries[runs.findIndex((r) => r.id === active.id)];
@@ -228,7 +239,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   ];
   const base = runs.find((r) => r.id === baselineId) ?? runs[0];
   return <section aria-label="Run observability dashboard" className="space-y-5">
-    <div className="flex flex-wrap items-end justify-between gap-4"><div><h2 className="mt-1 text-2xl font-semibold">Performance, cost & behavior</h2><p className="mt-1 text-sm text-muted">Explore each run, then measure what changed.</p></div><label className="min-w-0 w-full text-xs text-muted sm:max-w-xl">Inspect run<select aria-label="Inspect run" className="mt-1 block w-full min-w-0 rounded-lg border border-border-soft bg-panel p-2 text-sm" value={active.id} onChange={(e) => { setActiveId(e.target.value); setFilter(""); }}>{runs.map((r) => <option key={r.id} value={r.id}>{runLabel(r)}</option>)}</select></label></div>
+    <div className="flex flex-wrap items-end justify-between gap-4"><div><h2 className="mt-1 text-2xl font-semibold">Performance, cost & behavior</h2><p className="mt-1 text-sm text-muted">Explore each run, then measure what changed.</p></div><label className="min-w-0 w-full text-xs text-muted sm:max-w-xl">Inspect run<select aria-label="Inspect run" className="mt-1 block w-full min-w-0 rounded-lg border border-border-soft bg-panel p-2 text-sm" value={active.id} onChange={(e) => { setActiveId(e.target.value); setFilter(""); }}>{runs.map((r) => <option key={r.id} value={r.id}>{r.displayLabel}</option>)}</select></label></div>
     <div role="tablist" aria-label="Observability views" className="flex gap-1 border-b border-border-soft">{[["overview", "Overview"], ["compare", "Compare runs"], ["trials", "Trial explorer"]].map(([key, title]) => <button key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)} className={`border-b-2 px-4 py-3 text-sm ${view === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{title}</button>)}</div>
     <p role="status" className="text-xs text-muted">{runs.some((run) => run.loading || run.traceLoading) ? "Loading trace metrics for selected runs…" : `Trace metrics loaded · ${runs.reduce((n, r) => n + r.report.executions.filter((e) => e.trace_status === "available").length, 0)} / ${runs.reduce((n, r) => n + r.report.executions.length, 0)} executions have readable traces. Indexed trial totals are available independently of traces.`}</p>
     {runs.some((r) => r.error || r.report.executions.some((e) => e.trace_error)) && <div role="alert" className="flex items-center justify-between gap-3 text-sm"><div><p>Some metrics could not be loaded. Available measurements remain visible.</p>{[...new Set(runs.flatMap((r) => [r.error, ...r.report.executions.map((e) => e.trace_error)]).filter((message): message is string => Boolean(message)))].map((message) => <p key={message} className="mt-1 text-muted">{message}</p>)}</div><button type="button" className="text-accent underline" onClick={() => { void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); traceQueries.forEach((query) => void query.refetch()); }}>Retry metrics</button></div>}
@@ -258,12 +269,12 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
       </div>
     </> : null}
     {view === "compare" ? <>
-      <div className="rounded-lg border border-border-soft p-4 text-sm">Baseline: <strong>{runLabel(base)}</strong> · Select other runs in the run picker above. Paired score changes use shared task IDs or recorded draft lineage. Different models, graders and task sets remain visible; trends alone do not prove improvement.</div>
+      <div className="rounded-lg border border-border-soft p-4 text-sm">Baseline: <strong>{base.displayLabel}</strong> · Select other runs in the run picker above. Paired score changes use shared task IDs or recorded draft lineage. Different models, graders and task sets remain visible; trends alone do not prove improvement.</div>
       <TokenComparison runs={runs} />
       {runs.some((r) => hasAnswerKey(r.report.executions)) ? <ReviewTrend runs={runs} /> : null}
-      <div className="grid gap-5 lg:grid-cols-2"><Panel title="Run history" detail="Selected runs in submission order. Overall means can differ because task sets differ."><label className="text-xs">Plot <select className="mb-3 ml-2 rounded border border-border-soft bg-panel p-1" value={trendMetric} onChange={(e) => setTrendMetric(e.target.value)}><option value="reward">Mean reward</option><option value="cost_usd">Reported cost</option><option value="input_tokens">Input tokens</option><option value="output_tokens">Output tokens</option><option value="cached_tokens">Cached input tokens</option><option value="tool_calls">Tool calls</option><option value="agent_execution_seconds">Agent time</option><option value="wall_seconds">Total duration</option></select></label><Trend runs={runs} metric={trendMetric} /></Panel><Panel title="Mean reward by run" detail="Scored executions only; execution failures are shown separately."><Bars signed rows={runs.flatMap((r) => { const n = scoredMean(r.report.executions); return n == null ? [] : [{ id: r.id, label: runLabel(r), value: n, color: r.color }]; })} maximum={1} /></Panel></div>
-      <ResourcePanels groups={byRunConfiguration(runs)} unit="run" />
-      <Panel title="Run-to-run summary" detail="Per-task values are means over executions that recorded them. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / task</th><th>Total cost</th><th>Tokens / task</th><th>Cache hit</th><th>Agent time / task</th><th>Turns / task</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{runLabel(r)}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
+      <div className="grid gap-5 lg:grid-cols-2"><Panel title="Run history" detail="Selected runs in submission order. Overall means can differ because task sets differ."><label className="text-xs">Plot <select className="mb-3 ml-2 rounded border border-border-soft bg-panel p-1" value={trendMetric} onChange={(e) => setTrendMetric(e.target.value)}><option value="reward">Mean reward</option><option value="cost_usd">Reported cost</option><option value="input_tokens">Input tokens</option><option value="output_tokens">Output tokens</option><option value="cached_tokens">Cached input tokens</option><option value="tool_calls">Tool calls</option><option value="agent_execution_seconds">Agent time</option><option value="wall_seconds">Total duration</option></select></label><Trend runs={runs} metric={trendMetric} /></Panel><Panel title="Mean reward by run" detail="Scored executions only; execution failures are shown separately."><Bars signed rows={runs.flatMap((r) => { const n = scoredMean(r.report.executions); return n == null ? [] : [{ id: r.id, label: r.displayLabel, value: n, color: r.color }]; })} maximum={1} /></Panel></div>
+      <ResourcePanels groups={byRunConfiguration(runs, sharedLabels)} unit="run" />
+      <Panel title="Run-to-run summary" detail="Per-task values are means over executions that recorded them. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / task</th><th>Total cost</th><th>Tokens / task</th><th>Cache hit</th><th>Agent time / task</th><th>Turns / task</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{r.displayLabel}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
       {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} />)}
     </> : null}
     {view === "trials" ? <Panel title="Trial explorer" detail="Inspect the score, resource use and failure evidence behind every point."><input aria-label="Filter trials" placeholder="Filter task, outcome or failure…" className="mb-4 w-full rounded-lg border border-border-soft bg-background p-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} /><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-border-soft text-xs text-muted"><th className="py-3">Task / evidence</th><th>Outcome</th><th>Reward</th><th>Cost</th><th>Input</th><th>Output</th><th>Agent time</th></tr></thead><tbody>{own.filter((e) => `${e.task_name} ${e.outcome} ${e.findings.error_type}`.toLowerCase().includes(filter.toLowerCase())).map((e) => <tr key={e.execution_id} className="border-b border-border-soft"><td className="max-w-md py-3">{e.trial_id ? <Link className="text-accent" href={`/trials/${e.trial_id}`}>{e.task_name ?? "Task name unavailable"}</Link> : e.task_name ?? "Task name unavailable"}<p className="text-xs text-muted">{e.findings.error_type}</p></td><td>{e.outcome}</td><td>{format(e.reward)}</td><td>{format(e.metrics.cost_usd?.value ?? null, true)}</td><td>{format(e.metrics.input_tokens?.value ?? null)}</td><td>{format(e.metrics.output_tokens?.value ?? null)}</td><td>{agentTimeCell(e)}</td></tr>)}</tbody></table></div></Panel> : null}

@@ -373,14 +373,15 @@ Completed traces over chart limits cache a small source-versioned refusal, so re
 unchanged evidence does not reread the full artifact; changed sources remain retryable.
 
 Chart labels lead with model, harness/version and reasoning effort, followed by
-submission time. Mixed configurations show their differing recorded fields rather
+submission time. Differences across selected runs and mixed configurations show their recorded fields rather
 than config ordinals. UUIDs remain technical identities, not chart labels. Run colors
 stay distinct within a selection and stable when that selection is reordered. Truncated configuration labels expose their
 full text on hover and keyboard focus; distribution labels use responsive HTML rows.
 
 Metrics and GE Analyze are distinct subviews within Analyze. The former loads
 observations automatically; the latter explicitly launches per-run analysis and
-shows saved master prose, CSV findings and recommendation/verdict metadata. Saved
+shows saved master prose, CSV findings and recommendation/verdict metadata. Its status
+queries fetch report metadata only, not unused live snapshots or metric files. Saved
 findings are labeled with analysis provenance. Individual launches do not implicitly
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.

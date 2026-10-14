@@ -551,11 +551,9 @@ Saved `metrics.json` rows have no requested target and keep keying on recorded f
 A trial of a task that declares steps, even one, keeps its trajectories at
 `steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
 `MultiStepTrial`). The compact metrics reader reads each recorded step in order, so turns and
-tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
-records no steps, so the dashboard takes each saved row's steps from the live projection's
-row for the same trial (`withIndexedSteps`) before it loads traces; that live read is
-best-effort, and the trace cache key adds that live read's time when it supplied the steps,
-so a refresh with newer step records reloads the traces. A failed slot's `auth_route` is
+tool calls fill for them in the dashboard and `steps.csv`. The indexed snapshot supplies
+step records; a saved metrics fallback retains only the step records it contains.
+A failed slot's `auth_route` is
 its launch target's credential route when one target is unambiguous. A harness that folds a
 whole run into one agent step (goose) is re-folded from its raw transcript only for a root
 trajectory through the shared native projector; a step trajectory is read as recorded.
@@ -591,6 +589,9 @@ completion publishes the full result immediately, and cancellation clears queued
 Public rounds and private run groups omit copied job-wide gateway counters unless the
 full job has one trial; per-trial counters remain, and sibling trial IDs are not exposed.
 
+GE Analyze status reads report metadata without live snapshots or metric-file downloads;
+the Metrics fallback alone reads saved metric files after ordinary live-read failures.
+Charts derive differing configuration fields across the whole selected run set.
 Charts show model, harness/version, effort and submission time. Configuration rows
 name the recorded fields that differ rather than assigning config ordinals. Task
 names come from the batched task map when the trial has none. Full labels are

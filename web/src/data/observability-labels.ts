@@ -32,8 +32,8 @@ export function configurationLabels(report: Pick<MetricsReport, "executions">): 
 }
 
 /** Model, harness and reasoning lead; submission time distinguishes repeated runs. */
-export function runLabel(run: RunIdentity): string {
-  const labels = [...new Set(configurationLabels(run.report).values())];
+export function runLabel(run: RunIdentity, sharedLabels: ReadonlyMap<string, string> = configurationLabels(run.report)): string {
+  const labels = [...new Set(run.report.executions.map((entry) => sharedLabels.get(configurationKey(entry))).filter((label): label is string => label != null))];
   const parts = labels.map((label) => label.split(" · "));
   let shared = 0;
   while (parts.length > 1 && parts[0][shared] != null && parts.every((part) => part[shared] === parts[0][shared])) shared++;

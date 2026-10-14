@@ -8,7 +8,7 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability, ObservabilitySizeError, withIndexedSteps } from "@/data/run-observability";
+import { fetchRunObservability, ObservabilitySizeError } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
@@ -58,36 +58,26 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
 }
 
 /** Load live metrics or saved analysis; explicit size refusals never use stale fallback. */
-async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, metricsOnly = false) {
-  if (metricsOnly && (target.kind === "run_group" || target.kind === "round")) {
+async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis") {
+  if (mode === "metrics" && (target.kind === "run_group" || target.kind === "round")) {
     const query = indexedObservability(userId, target);
     let metrics: MetricsReport;
     try { metrics = await client.fetchQuery(query); }
-    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(target, signal, client, userId); }
+    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(target, signal, client, userId, "saved"); }
     return { newest: undefined, ready: undefined, metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
   const analyses = (await fetchAnalyses(target, signal)).filter((a) => a.agent != null && a.producer.startsWith("run-analysis@"));
   const ready = analyses.find((a) => a.status === "ready");
-  const saved = ready ? await client.fetchQuery({
+  const detail = ready ? await fetchAnalysis(ready.analysisId, signal) : null;
+  const hasMetrics = detail?.files.some((file) => file.path === "metrics.json") ?? false;
+  if (mode === "analysis") return { newest: analyses[0], ready, metrics: null, metricsRevision: ready?.analysisId, comparable: hasMetrics && analyses[0]?.status !== "queued" };
+  const saved = ready && hasMetrics ? await client.fetchQuery({
     queryKey: ["analysis-metric-file", userId, ready.analysisId], staleTime: Infinity,
     queryFn: async ({ signal }) => {
-      const detail = await fetchAnalysis(ready.analysisId, signal);
-      return detail.files.some((f) => f.path === "metrics.json")
-        ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
+      return metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content));
     },
   }) : null;
-  /** The run group's live projection (the cached query the export reads too); null for a dataset target. */
-  const live = () => (target.kind === "run_group" || target.kind === "round" ? client.fetchQuery(indexedObservability(userId, target)) : Promise.resolve(null));
-  // A saved row records no steps; the live projection supplies them so multi-step traces load.
-  // That is best-effort: a failed live read leaves the saved report as it was.
-  const needsSteps = saved?.executions.some((e) => e.trial_id && !e.steps);
-  const indexed = !saved ? await live()
-    : needsSteps ? await live().catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
-  const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
-  // The trace cache keys on the revision: the live read's time joins a saved report's id whenever
-  // the live projection supplied its steps, so newer step records reload the traces.
-  const liveAt = target.kind === "run_group" || target.kind === "round" ? client.getQueryState(indexedObservability(userId, target).queryKey)?.dataUpdatedAt : undefined;
-  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? (indexed ? `${ready!.analysisId}:${liveAt}` : ready!.analysisId) : liveAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
+  return { newest: analyses[0], ready, metrics: saved, metricsRevision: ready?.analysisId, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */
@@ -107,8 +97,7 @@ function total(executions: readonly ExecutionMetrics[], key: string): string {
 function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]; baseline?: ExecutionMetrics[] }) {
   const models = [...new Set(executions.map((e) => configurationKey(e)))];
   const baseModels = [...new Set(baseline?.map((e) => configurationKey(e)))];
-  const labels = configurationLabels({ executions });
-  const baselineLabels = configurationLabels({ executions: baseline ?? [] });
+  const labels = configurationLabels({ executions: [...executions, ...(baseline ?? [])] });
   const params = useSearchParams();
   const baselineConfiguration = params.get("baseline_configuration") ?? "";
   return <>{baseModels.length > 1 ? <label className="block text-sm">Baseline configuration<select className="block w-full rounded border border-border-soft bg-panel p-2" value={baselineConfiguration} onChange={(e) => {
@@ -116,7 +105,7 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
     if (e.target.value) url.searchParams.set("baseline_configuration", e.target.value);
     else url.searchParams.delete("baseline_configuration");
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-  }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{baselineLabels.get(model)}</option>)}</select></label> : null}{models.map((model) => {
+  }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{labels.get(model)}</option>)}</select></label> : null}{models.map((model) => {
     const own = executions.filter((e) => configurationKey(e) === model);
     const base = baseline?.filter((e) => baseModels.length === 1 || configurationKey(e) === baselineConfiguration) ?? [];
     const pairs = matchedTasks(base, own);
@@ -292,7 +281,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   }, [list.data, params, baseline]);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target, workspace],
-    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics"),
+    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis"),
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
   const histories = useQueries({ queries: chosen.map((c) => ({

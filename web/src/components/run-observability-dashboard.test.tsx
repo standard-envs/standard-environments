@@ -394,3 +394,26 @@ it("shows trace and run size refusals with access to raw evidence", async () => 
   expect(screen.getByRole("alert")).toHaveTextContent(message);
   expect(screen.getByRole("alert")).toHaveTextContent(runMessage);
 });
+
+/** The selected-run context supplies distinguishing settings to every run label. */
+it("shows singleton-run quantization differences in the selector and resource charts", async () => {
+  const runs: ObservedRun[] = ["q4", "q8"].map((model_quantization, index) => ({
+    id: `configuration-${index}`, label: "same-model", date: "2026-10-12T12:00:00Z",
+    report: { schema: 1, extractor_version: 1, scope: "test", executions: [{
+      ...row(`quantized-${index}`, .5), configuration: { model_quantization },
+    }] },
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId={runs[0].id} /></QueryClientProvider>);
+  const selector = screen.getByRole("combobox", { name: "Inspect run" });
+  expect(within(selector).getByRole("option", { name: /model quantization: q4/ })).toBeInTheDocument();
+  expect(within(selector).getByRole("option", { name: /model quantization: q8/ })).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
+  expect(await cost.findByRole("group", { name: /model quantization: q4/ })).toBeVisible();
+  expect(cost.getByRole("group", { name: /model quantization: q8/ })).toBeVisible();
+  await user.click(cost.getByRole("tab", { name: "Cost distribution" }));
+  const distribution = within(cost.getByRole("group", { name: "Cost distribution" }));
+  expect(distribution.getAllByText(/model quantization: q4/).length).toBeGreaterThan(0);
+  expect(distribution.getAllByText(/model quantization: q8/).length).toBeGreaterThan(0);
+});

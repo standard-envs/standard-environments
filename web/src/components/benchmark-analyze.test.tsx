@@ -433,3 +433,23 @@ it.each(["custom", "dataset"] as const)("bounds aggregate Metrics selections for
   expect(screen.getByRole("checkbox", { name: "Select selected-8" })).toBeDisabled();
   expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
 });
+
+/** Analysis status does not load unused live snapshots, even for an oversized shared selection. */
+it.each([true, false])("reads Analysis status without live snapshots; saved report: %s", async (savedExists) => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const analyses = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  const page = await original({ kind: "custom", id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const items = Array.from({ length: 9 }, (_, index) => ({ ...page.items[0], groupId: `analysis-${index}` }));
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
+  if (!savedExists) vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); vi.mocked(fetchAnalyses).mockImplementation(analyses); });
+  window.history.replaceState(null, "", `/?view=analyze&${items.map((item) => `compare=${item.groupId}`).join("&")}`);
+  mount();
+  await screen.findByRole("alert");
+  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
+  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report for this run yet/)).toHaveLength(9));
+  expect(fetchAnalysisFile).not.toHaveBeenCalled();
+  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(loadRunTraces).not.toHaveBeenCalled();
+});

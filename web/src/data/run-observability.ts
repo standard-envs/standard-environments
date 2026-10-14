@@ -295,13 +295,6 @@ export async function projectRunObservability({ groupId, group, rows, records, k
   return { schema: 1, extractor_version: 1, scope: "Current indexed trial observations", executions };
 }
 
-/** A saved report with each row's missing `steps` taken from the live projection's row for that
- *  trial, so multi-step trace paths resolve; ra_metrics's metrics.json records no steps. */
-export function withIndexedSteps(saved: MetricsReport, indexed: MetricsReport): MetricsReport {
-  const steps = new Map(indexed.executions.flatMap((e) => (e.trial_id && e.steps?.length ? [[e.trial_id, e.steps] as const] : [])));
-  return { ...saved, executions: saved.executions.map((e) => (e.steps || !e.trial_id || !steps.has(e.trial_id) ? e : { ...e, steps: steps.get(e.trial_id) })) };
-}
-
 /** Batch cold trace reads, coalesce progress, and publish the complete report without replacing indexed usage. */
 export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal, progress?: (report: MetricsReport) => void): Promise<MetricsReport> {
   const current = new Map<string, ExecutionMetrics>();

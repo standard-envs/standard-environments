@@ -65,3 +65,21 @@ it("keeps differing fields local to each display name and preserves missing-valu
     'gpt-6-luna · codex@0.162.1 · high · model sampling: {"temperature":0.2}',
   ]);
 });
+
+/** Singleton runs still need their differences named in a comparison. */
+it("uses shared configuration labels to distinguish singleton runs", () => {
+  const runs = ["q4", "q8"].map((model_quantization, index) => ({
+    id: `technical-id-${index}`, label: "legacy", date: "2026-10-12T12:00:00Z",
+    report: { ...report(), executions: [{ ...report().executions[0],
+      configuration: { ...report().executions[0].configuration, model_quantization, model_sampling: { temperature: index / 2 } },
+    }] },
+  }));
+  const shared = configurationLabels({ executions: runs.flatMap((run) => run.report.executions) });
+  const labels = runs.map((run) => runLabel(run, shared));
+  expect(labels[0]).toContain("model quantization: q4");
+  expect(labels[1]).toContain("model quantization: q8");
+  expect(labels[0]).toContain('model sampling: {"temperature":0}');
+  expect(labels[1]).toContain('model sampling: {"temperature":0.5}');
+  expect(labels.every((label) => label.includes(new Date(runs[0].date).toLocaleString()))).toBe(true);
+  expect(labels.join(" ")).not.toContain("technical-id");
+});

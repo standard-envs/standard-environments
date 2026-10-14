@@ -124,3 +124,17 @@
   status: pass
   method: "Read terminal refusal cache admission and reuse against source/extractor identity, completed state, authorization and purge behavior; transient traces remain uncached."
   details: "Cache only small completed-trace projection-limit refusals so unchanged oversized evidence is not repeatedly read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:40:49Z"
+  kind: reread
+  status: pass
+  method: "Read report status/fallback paths and shared selected-run label mapping against Analyze documentation; removed obsolete saved/live step merge description after its caller was removed."
+  details: "Analysis status uses metadata only; selected runs share configuration differences across charts and resource comparisons."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:40:49Z"
+  kind: reread
+  status: pass
+  method: "Read report status/fallback paths and shared selected-run label mapping against Analyze documentation; removed obsolete saved/live step merge description after its caller was removed."
+  details: "Analysis status uses metadata only; selected runs share configuration differences across charts and resource comparisons."
