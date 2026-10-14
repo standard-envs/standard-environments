@@ -14,6 +14,16 @@ RETRYABLE_GRADING_EXCEPTIONS = frozenset(
         "TaskImageBuildSetupError",
     }
 )
+#: Harbor's grader exceptions a retry cannot fix (`harbor.verifier.verifier`).
+NONRETRYABLE_GRADING_EXCEPTIONS = frozenset(
+    {
+        "AddTestsDirError",
+        "DownloadVerifierDirError",
+        "RewardFileEmptyError",
+        "RewardFileNotFoundError",
+        "VerifierOutputParseError",
+    }
+)
 NONRETRYABLE_AGENT_EXCEPTIONS = frozenset(
     {"AgentAuthenticationError", "AgentSafetyRefusalError", "ModelNotFoundError"}
 )

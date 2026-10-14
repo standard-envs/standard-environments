@@ -96,3 +96,10 @@
   status: pass
   method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
   details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T17:38:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the runtime-schema and derived-cache notes against schema_revision.py and both existing migrations plus their merge revision; earlier architecture review remains recorded in this PR."
+  details: "Join metric cache and identity recovery migrations under c3e8b2f49016."

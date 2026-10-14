@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,11 @@ from ge_core.harbor.reward_errors import (
     parse_reward_errors,
 )
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
+from ge_core.retry_policy import (
+    NONRETRYABLE_AGENT_EXCEPTIONS,
+    NONRETRYABLE_GRADING_EXCEPTIONS,
+    RETRYABLE_GRADING_EXCEPTIONS,
+)
 from ge_core.task_tree import TaskPath
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
@@ -40,6 +46,8 @@ ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
+#: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
+_TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -335,6 +343,73 @@ def classify_agent_record(
     return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
 
 
+def classify_step_failures(
+    trial_result: Mapping[str, Any], *, agent_record: Mapping[str, Any] | None = None
+) -> AttemptFailure | None:
+    """A multi-step trial is a failed attempt when a step raised other than an agent
+    timeout or a cancellation; a split run's agent steps are in its agent record."""
+    if _cancelled(trial_result.get("exception_info")):
+        return None  # the run's cancellation outranks any step's earlier failure
+    failed = [
+        (step.get("step_name") or "unnamed", failure)
+        for record in (agent_record, trial_result)
+        if record is not None and isinstance(record.get("step_results"), list)
+        for step in record["step_results"]
+        if isinstance(step, Mapping) and (failure := _step_failure(step)) is not None
+    ]
+    if not failed:
+        return None
+    # An agent failure reruns its grading too; a retry helps only if every step's would.
+    phase = "agent" if any(f.phase == "agent" for _, f in failed) else "verifier"
+    name, first = next((n, f) for n, f in failed if f.phase == phase)
+    others = f" ({len(failed)} steps failed)" if len(failed) > 1 else ""
+    return first._replace(
+        message=f"step {name}: {first.message or ''}{others}",
+        retryable=all(f.retryable for _, f in failed),
+    )
+
+
+def _cancelled(info: object) -> bool:
+    """A cancellation, as CLI import reads the trial level: its type says cancel."""
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    return isinstance(kind, str) and "cancel" in kind.lower()
+
+
+def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
+    """One step's failure: a Harbor verifier exception, a grader image that did not
+    build, or the agent-side mapping; None for a clean step or an agent timeout."""
+    info = step.get("exception_info")
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    if not isinstance(info, Mapping) or kind == AGENT_TIMEOUT:
+        return None
+    if _cancelled(info):
+        return None
+    image = classify_verifier_phase(step, None)  # grader images are named by path
+    if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
+        return image or _agent_step_failure(step, kind)
+    if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
+        message = " ".join(str(info.get("exception_message") or "").split())
+        return AttemptFailure(
+            "verifier",
+            VERIFIER_NOT_SCORED,
+            f"{kind}: {message}",
+            kind in RETRYABLE_GRADING_EXCEPTIONS,
+        )
+    return _agent_step_failure(step, kind)
+
+
+def _agent_step_failure(step: Mapping[str, Any], kind: object) -> AttemptFailure | None:
+    """The agent-side mapping; retry_policy's non-retryable types stay non-retryable."""
+    failure = classify_agent_record(step)
+    if (
+        failure is not None
+        and isinstance(kind, str)
+        and kind in NONRETRYABLE_AGENT_EXCEPTIONS
+    ):
+        return failure._replace(retryable=False)
+    return failure
+
+
 def classify_verifier_phase(
     trial_result: Mapping[str, Any], verifier_stdout: str | None
 ) -> AttemptFailure | None:
@@ -346,7 +421,7 @@ def classify_verifier_phase(
         "TaskImageBuildSetupError",
     ):
         message = str(info.get("exception_message") or "")
-        if message.startswith("tests:"):
+        if _TESTS_IMAGE.match(message):
             setup = info.get("exception_type") == "TaskImageBuildSetupError"
             return AttemptFailure(
                 "verifier",

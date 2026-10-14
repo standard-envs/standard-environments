@@ -1,0 +1,117 @@
+{
+  "agent_info": {
+    "model_info": {
+      "name": "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+      "provider": "self-hosted"
+    },
+    "name": "claude-code",
+    "version": "2.1.299"
+  },
+  "config": {
+    "agent": {
+      "concurrency_group": null,
+      "env": {
+        "ANTHROPIC_API_KEY": "[redacted:keyed-secret]",
+        "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-runtime-c6na6kiwtq-ue.a.run.app"
+      },
+      "extra_allowed_hosts": [
+        "claude.ai",
+        "platform.claude.com",
+        "console.anthropic.com",
+        "ge-litellm-poc-runtime-c6na6kiwtq-ue.a.run.app"
+      ],
+      "import_path": null,
+      "kwargs": {
+        "version": "2.1.299"
+      },
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "mcp_servers": [],
+      "model_name": "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+      "n_concurrent": null,
+      "name": "claude-code",
+      "override_setup_timeout_sec": null,
+      "override_timeout_sec": null,
+      "resume_trajectory": false,
+      "skills": []
+    },
+    "agent_setup_timeout_multiplier": null,
+    "agent_timeout_multiplier": null,
+    "artifacts": [],
+    "environment": {
+      "cpu_enforcement_policy": "auto",
+      "delete": true,
+      "extra_allowed_hosts": [
+        "deb.debian.org",
+        "debian.map.fastlydns.net",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "ports.ubuntu.com",
+        "dl-cdn.alpinelinux.org",
+        "raw.githubusercontent.com",
+        "github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "nodejs.org",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "astral.sh",
+        "downloads.claude.ai"
+      ],
+      "extra_docker_compose": [],
+      "force_build": false,
+      "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+      "kwargs": {
+        "source_build_gcp_registry_host": null,
+        "source_build_images": {
+          "node:22-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392": "docker.io/library/node@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392",
+          "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c": "docker.io/library/python@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+        },
+        "source_build_registry_hosts": [],
+        "source_build_registry_token_path": null,
+        "source_build_state": "/Users/djb/Projects/general-environments/.ge-data/runs/.image-builds/18b6246b-eed1-4951-9abf-ff499a98b608"
+      },
+      "memory_enforcement_policy": "auto",
+      "mounts": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "override_storage_mb": null,
+      "override_tpu": null,
+      "stream": false,
+      "type": "docker"
+    },
+    "environment_build_timeout_multiplier": null,
+    "extra_instruction_paths": [],
+    "extra_instructions": [],
+    "install_only": false,
+    "job_id": "85b2bd90-3af5-4412-8c34-1ec2badefc93",
+    "source_trial": null,
+    "task": {
+      "download_dir": null,
+      "git_commit_id": null,
+      "git_url": null,
+      "name": null,
+      "overwrite": false,
+      "path": "/Users/djb/Projects/general-environments/.ge-data/bundles/sha256-f75fa4c8344ecee657284cafae425a69e2d1c930477dd90d331080f8e492ca1c",
+      "ref": null,
+      "source": null
+    },
+    "timeout_multiplier": 1.0,
+    "trial_name": "sha256-f75fa4c8344ecee657284cafa__XqdGEN4",
+    "trials_dir": "jobs/18b6246b-eed1-4951-9abf-ff499a98b608",
+    "user_agent": null,
+    "verifier": {
+      "disable": false,
+      "env": {
+        "CLAUDE_CODE_OAUTH_TOKEN": "[redacted:keyed-secret]"
+      },
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+    },
+    "verifier_timeout_multiplier": null
+  }
+}

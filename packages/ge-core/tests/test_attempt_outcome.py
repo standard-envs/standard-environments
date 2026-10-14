@@ -9,8 +9,14 @@ from pathlib import Path
 import pytest
 
 from ge_core.harbor.attempt_outcome import (
+    AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
+    AGENT_TIMEOUT,
+    TASK_IMAGE_BUILD_FAILED,
+    TASK_IMAGE_BUILD_SETUP_FAILED,
+    VERIFIER_NOT_SCORED,
     classify_agent_phase,
+    classify_step_failures,
     collect_agent_final_message,
     collect_agent_model_calls,
     trajectory_final_message,
@@ -942,3 +948,212 @@ def test_a_grouped_dimension_that_never_judged_is_still_no_answer() -> None:
         }
     }
     assert classify_score_reason(details) == NO_ANSWER
+
+
+def _step(name: str, exception: dict | None = None, reward: float | None = 1.0) -> dict:
+    """One `step_results` entry as Harbor 0.24 writes it (shared database)."""
+    return {
+        "step_name": name,
+        "exception_info": exception,
+        "agent_execution": {"finished_at": "2026-10-14T03:00:00Z"},
+        "agent_result": {"n_input_tokens": 10, "n_output_tokens": 5},
+        "verifier": {"started_at": "2026-10-14T03:00:01Z"},
+        "verifier_result": None if reward is None else {"rewards": {"reward": reward}},
+    }
+
+
+_AGY_HOOKS = {
+    "exception_type": "NonZeroAgentExitCodeError",
+    "exception_message": (
+        'Command failed (exit 1): h="$HOME/.gemini/config/hooks.json" && mkdir -p'
+        " ... rm: cannot remove '/home/reviewer/.gemini/config/hooks.json':"
+        " Permission denied"
+    ),
+}
+_VALIDATOR_IMAGE = {
+    "exception_type": "TaskImageBuildError",
+    "exception_message": (
+        "steps/validator/tests: docker buildx failed (exit 1); see "
+        "image-build-steps-validator-tests.jsonl"
+    ),
+}
+
+
+def test_a_step_whose_agent_crashed_fails_the_attempt_instead_of_scoring_0() -> None:
+    """Trial 3c1d5ae3: steps 2-8 of antigravity-cli failed in agent setup, scored 0."""
+    trial = {
+        "exception_info": None,
+        "step_results": [
+            _step("security"),
+            *(_step(name, _AGY_HOOKS, 0.0) for name in ("tests", "validator")),
+        ],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("agent", AGENT_ENVIRONMENT_ERROR)
+    assert failure.message is not None and failure.message.startswith("step tests:")
+
+
+def test_a_step_whose_grader_image_did_not_build_fails_the_verifier_phase() -> None:
+    """Trial 9936ea3f: the validator step's grader image failed to build."""
+    trial = {
+        "exception_info": None,
+        "step_results": [_step("security"), _step("validator", _VALIDATOR_IMAGE, None)],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("verifier", TASK_IMAGE_BUILD_FAILED)
+    assert failure.message is not None and "step validator:" in failure.message
+
+
+def test_clean_steps_and_a_step_agent_timeout_still_score() -> None:
+    """A real 0 and a graded agent timeout in a step are scores, not failures."""
+    timeout = {"exception_type": AGENT_TIMEOUT, "exception_message": "timed out"}
+    clean = {"step_results": [_step("security"), _step("tests", reward=0.0)]}
+    timed_out = {"step_results": [_step("security"), _step("tests", timeout, 0.0)]}
+
+    assert classify_step_failures(clean) is None
+    assert classify_step_failures(timed_out) is None
+    assert classify_step_failures({"step_results": []}) is None
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "retryable"),
+    [("VerifierTimeoutError", True), ("RewardFileNotFoundError", False)],
+)
+def test_a_step_whose_grader_raised_fails_the_verifier_phase(exception_type, retryable):
+    """Harbor records a step's grader exception in the step; it is not an agent's."""
+    info = {"exception_type": exception_type, "exception_message": "no reward"}
+    trial = {"step_results": [_step("security"), _step("validator", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("verifier", VERIFIER_NOT_SCORED)
+    assert failure.retryable is retryable
+
+
+def test_a_step_grader_image_setup_failure_keeps_its_phase_and_retry() -> None:
+    """A step grader image whose setup failed is a retryable verifier failure."""
+    info = {**_VALIDATOR_IMAGE, "exception_type": "TaskImageBuildSetupError"}
+    trial = {"step_results": [_step("security"), _step("validator", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("verifier", TASK_IMAGE_BUILD_SETUP_FAILED)
+    assert failure.retryable is True
+
+
+def test_a_step_with_a_malformed_exception_type_is_still_classified() -> None:
+    """An `exception_type` that is not text cannot crash ingest or the backfill."""
+    info = {"exception_type": ["NonZeroAgentExitCodeError"], "exception_message": "x"}
+    trial = {"step_results": [_step("security"), _step("tests", info, 0.0)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None and failure.phase == "agent"
+
+
+def test_a_split_runs_agent_record_carries_its_step_failures() -> None:
+    """On a split Batch run the grader's result has no agent steps; the agent phase's
+    record does, so a crashed agent step still fails the attempt."""
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    agent_record = {"step_results": [_step("security"), _step("tests", crashed, None)]}
+    grader_result = {"verifier_result": {"rewards": {"reward": 0.0}}}
+
+    failure = classify_step_failures(grader_result, agent_record=agent_record)
+
+    assert failure is not None and failure.message.startswith("step tests:")
+
+
+def test_a_cancelled_step_is_not_an_attempt_failure() -> None:
+    """A step Harbor cancelled keeps the run's cancellation, as at the trial level."""
+    cancelled = {"exception_type": "CancelledError", "exception_message": ""}
+    trial = {"step_results": [_step("security"), _step("tests", cancelled, None)]}
+
+    assert classify_step_failures(trial) is None
+
+
+def test_a_step_name_with_a_space_still_names_its_grader_image() -> None:
+    """A step name may hold spaces (`phase one`); its grader image is the verifier's."""
+    info = {**_VALIDATOR_IMAGE}
+    info["exception_message"] = info["exception_message"].replace(
+        "steps/validator/", "steps/phase one/"
+    )
+    trial = {"step_results": [_step("phase one", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None and failure.phase == "verifier"
+
+
+def test_a_split_runs_grader_step_failure_counts_beside_a_clean_agent_record() -> None:
+    """With a clean agent record, a step grader failure in the result still counts."""
+    info = {"exception_type": "VerifierTimeoutError", "exception_message": "slow"}
+    agent_record = {"step_results": [_step("security"), _step("validator")]}
+    grader = {"step_results": [_step("security"), _step("validator", info, None)]}
+
+    failure = classify_step_failures(grader, agent_record=agent_record)
+
+    assert failure is not None and failure.phase == "verifier"
+
+
+def test_a_run_cancelled_after_a_failed_step_stays_cancelled() -> None:
+    """A trial-level cancellation outranks an earlier step's failure."""
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    trial = {
+        "exception_info": {"exception_type": "CancelledError"},
+        "step_results": [_step("security", crashed, None), _step("tests")],
+    }
+
+    assert classify_step_failures(trial) is None
+
+
+@pytest.mark.parametrize("kind", ["VerifierTransportError", "ApiUsageLimitError"])
+def test_every_registered_grading_exception_fails_a_steps_verifier_phase(kind):
+    """The step classifier reads retry_policy's grading registry, not its own table."""
+    info = {"exception_type": kind, "exception_message": "judge unreachable"}
+    trial = {"step_results": [_step("validator", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.retryable) == ("verifier", True)
+
+
+def test_several_failed_steps_decide_phase_and_retry_together() -> None:
+    """A retryable grader timeout first and an agent crash later: the attempt is an
+    agent failure, retried only if every failed step could be."""
+    timeout = {"exception_type": "VerifierTimeoutError", "exception_message": "slow"}
+    parse = {"exception_type": "VerifierOutputParseError", "exception_message": "bad"}
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+
+    mixed = classify_step_failures(
+        {"step_results": [_step("a", timeout, None), _step("b", crashed, None)]}
+    )
+    graders = classify_step_failures(
+        {"step_results": [_step("a", timeout, None), _step("b", parse, None)]}
+    )
+
+    assert mixed is not None and mixed.phase == "agent"
+    assert mixed.message is not None and "2 steps failed" in mixed.message
+    assert graders is not None and (graders.phase, graders.retryable) == (
+        "verifier",
+        False,
+    )
+
+
+@pytest.mark.parametrize("kind", ["AgentAuthenticationError", "ModelNotFoundError"])
+def test_a_steps_nonretryable_agent_exception_is_not_retried(kind):
+    """retry_policy's non-retryable agent exceptions stay non-retryable in a step."""
+    info = {"exception_type": kind, "exception_message": "no"}
+    trial = {"step_results": [_step("security", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None and failure.retryable is False
