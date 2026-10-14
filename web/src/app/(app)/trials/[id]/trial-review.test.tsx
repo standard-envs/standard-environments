@@ -869,6 +869,23 @@ it("keeps an unparseable trace as raw text", async () => {
   ).toBeInTheDocument();
 });
 
+it("labels a cut row by what the view shows: a log's tail, an output's head, an agent trace whole", () => {
+  // read_artifact serves a log's last MAX_ARTIFACT_BYTES and an output's first; agent traces load whole.
+  const rows: TrialTrace[] = [
+    { ...ROW, name: "harbor.log", kind: "harbor-log", mediaType: "text/plain", sizeBytes: 9_000_000, truncated: true },
+    { ...ROW, name: "outputs/report.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 9_000_000, truncated: true },
+    { ...ROW, sizeBytes: 9_000_000, truncated: true },
+  ];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Traces trialId={TRIAL} devUserId="dev-contributor" rows={rows} isPending={false} transcript={BASE_TRANSCRIPT} capabilities={CAPS} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("button", { name: /harbor\.log/ })).toHaveTextContent(/last 4 MiB/);
+  expect(screen.getByRole("button", { name: /report\.md/ })).toHaveTextContent(/first 4 MiB/);
+  expect(screen.getByRole("button", { name: /trajectory\.json/ })).not.toHaveTextContent(/4 MiB/);
+});
+
 it.each([false, true])("uses the readiness credential unless explicitly overridden (override=%s)", async (override) => {
   const user = userEvent.setup();
   const credentialId = "7634aa87-8086-4c1a-9b1b-6c81bce40462";

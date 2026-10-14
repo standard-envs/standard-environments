@@ -21,6 +21,7 @@ from ge_core.codex_projection import (
     TailLimitError,
 )
 from ge_core.live_trajectory import (
+    MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
     LiveTailCursor,
     read_latest_step_batch,
@@ -34,10 +35,8 @@ from ge_core.native_projection_registry import (
 )
 from ge_core.universal_projection import UniversalProjector
 
-# The live stream file's budget (live_trajectory._MAX_TRAJECTORY_BYTES). Each publish
-# re-reads that file under lock; measured 2026-10-14 with 20 KB steps: 99 ms and
-# 2.2 GiB peak RSS at 64 MiB, 296 ms and 4.4 GiB at 257 MiB. Past it the view pauses.
-MAX_SOURCE_BYTES = 64 * 1024 * 1024
+# A source past the live stream budget pauses the view (measured in live_trajectory).
+MAX_SOURCE_BYTES = MAX_LIVE_STREAM_BYTES
 # Pacing, never a cut: a poll takes this much of the source and a longer line or
 # message is carried whole to the next poll.
 MAX_READ_BYTES_PER_POLL, MAX_EVENTS_PER_POLL = 1024 * 1024, 10_000

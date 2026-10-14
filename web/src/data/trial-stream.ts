@@ -803,8 +803,20 @@ export async function fetchTrialTraces(
   return z.array(artifactSchema).parse(payload).map(toTrace);
 }
 
+/** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set. */
+async function fetchTracePreview(trialId: string, name: string, signal?: AbortSignal) {
+  const payload = await traceJson(
+    `/trials/${encodeURIComponent(trialId)}/artifacts/${name
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`,
+    signal,
+  );
+  return payload === null ? null : artifactContentSchema.parse(payload);
+}
+
 /** Agent messages, which are always shown whole; other kinds keep the server's preview. */
-const AGENT_MESSAGE_KINDS = new Set(["agent-transcript", "agent-trajectory"]);
+export const AGENT_MESSAGE_KINDS: ReadonlySet<string> = new Set(["agent-transcript", "agent-trajectory"]);
 
 /** One trace, scrubbed by the server; an agent trace past one JSON read is read
  *  whole through the streaming download. `null` when it is gone. */
@@ -813,15 +825,8 @@ export async function fetchTrialTrace(
   name: string,
   signal?: AbortSignal,
 ): Promise<TrialTraceContent | null> {
-  const payload = await traceJson(
-    `/trials/${encodeURIComponent(trialId)}/artifacts/${name
-      .split("/")
-      .map(encodeURIComponent)
-      .join("/")}`,
-    signal,
-  );
-  if (payload === null) return null;
-  const wire = artifactContentSchema.parse(payload);
+  const wire = await fetchTracePreview(trialId, name, signal);
+  if (wire === null) return null;
   if (wire.truncated && AGENT_MESSAGE_KINDS.has(wire.kind)) {
     const whole = await fetchTrialTraceDownload(trialId, name, signal);
     return { ...toTrace(wire), truncated: false, text: await whole.blob.text() };
@@ -1093,9 +1098,18 @@ export async function fetchRecordedTrajectory(
   const withMetrics = (trajectory: AtifTrajectory): AtifTrajectory => retained.success ? { ...trajectory, extra: { ...trajectory.extra, _ge_retained_metrics: retained.data } } : trajectory;
   const embedded = root ? embeddedTrajectory(detail) : null;
   if (embedded) return { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, embedded, signal)) };
-  const artifact = await fetchTrialTrace(trialId, artifactPath, signal);
-  if (artifact === null) return null;
-  const trajectory = parseRecordedTrajectoryText(artifact.text);
+  const preview = await fetchTracePreview(trialId, artifactPath, signal);
+  if (preview === null) return null;
+  if (preview.truncated && root) {
+    // A cut trajectory is usually goose's one huge folded step (181): the server's
+    // kilobyte fold comes before downloading and parsing the whole document.
+    const projected = await fetchProjectedTranscript(trialId, signal).catch(() => { signal?.throwIfAborted(); return null; });
+    if (projected) return { kind: "trajectory", trajectory: withMetrics(projected) };
+  }
+  const text = preview.truncated
+    ? await (await fetchTrialTraceDownload(trialId, artifactPath, signal)).blob.text()
+    : preview.text;
+  const trajectory = parseRecordedTrajectoryText(text);
   return trajectory
     ? { kind: "trajectory", trajectory: withMetrics(root ? await refolded(trialId, trajectory, signal) : trajectory) }
     : null;

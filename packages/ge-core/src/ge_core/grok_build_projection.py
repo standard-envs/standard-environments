@@ -131,6 +131,7 @@ class IncrementalGrokBuildProjector:
         self._emit(steps, source="system", message=message)
 
     def _open_call(self, event: dict[str, Any]) -> None:
+        """Start a pending tool call from its opening event, keeping its input whole."""
         name = event.get("toolName")
         raw_input = event.get("rawInput")
         if isinstance(raw_input, dict):
@@ -206,6 +207,8 @@ class IncrementalGrokBuildProjector:
 
 
 def _update_output(event: dict[str, Any]) -> str:
+    """A tool update's output, whole: a string `rawOutput` as is, else
+    `rawOutput` or `content` as JSON."""
     raw = event.get("rawOutput")
     if isinstance(raw, str):
         return raw

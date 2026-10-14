@@ -37,6 +37,7 @@ import {
 } from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import {
+  AGENT_MESSAGE_KINDS,
   fetchTrialTrace,
   fetchTrialTraceDownload,
   fetchTrialTraces,
@@ -391,6 +392,12 @@ const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "output-file": "retained output",
 };
 
+/** What a cut row shows: an agent trace loads whole; a retained output its head, any other file its tail. */
+function previewLabel(row: TrialTrace): string {
+  if (!row.truncated || AGENT_MESSAGE_KINDS.has(row.kind)) return "";
+  return row.kind === "output-file" ? " · first 4 MiB" : " · last 4 MiB";
+}
+
 /**
  * Every file the run left on disk, clickable.
  *
@@ -455,7 +462,7 @@ export function Traces({
                 <span className="min-w-0 flex-1 font-mono text-[12px]">{row.name}</span>
                 <span className="shrink-0 font-mono text-[10.5px] text-muted">
                   {KIND_LABEL[row.kind]} · {formatBytes(row.sizeBytes)}
-                  {row.truncated ? " · first 4 MiB" : ""}
+                  {previewLabel(row)}
                 </span>
               </button>
               <DownloadTrace

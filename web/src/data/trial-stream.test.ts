@@ -882,6 +882,28 @@ describe("trial traces", () => {
     expect(source.trajectory.agent.version).toBe("unknown");
   });
 
+  it("takes a cut trajectory from the server's fold without downloading the whole document", async () => {
+    // A cut preview is read_artifact's last 4 MiB; goose's one folded step is what makes it that large.
+    const fetchMock = routed({
+      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+        name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
+        size_bytes: 25_000_000, modified_at: null, truncated: true, text: "…tail of a 25 MB document",
+      },
+      [`/trials/${TRIAL}/artifacts/projected-transcript`]: {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "goose", version: "unknown", model_name: null, extra: {} },
+        steps: [{ step_id: 1, source: "agent", message: "folded turn" }],
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL);
+
+    expect(source?.trajectory.steps[0]?.message).toBe("folded turn");
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/download"), expect.anything());
+  });
+
   it("keeps a single-step trajectory when no projection exists, and never asks for a structured one", async () => {
     const single = routed({
       [`/trials/${TRIAL}`]: { harbor_payload: null },

@@ -1834,8 +1834,7 @@ function transcriptFromAtifView(
     }
     if (raw) {
       // The whole chunk, both times: `detail` is the inline text, `payload`
-      // is what a step-row renderer expands. Redaction is applied here as it
-      // is everywhere else on this path.
+      // is what a step-row renderer expands. The viewer masks it when the row mounts.
       const text = step.message ? step.message : "";
       const preview = visibleText(text);
       converted.push({
