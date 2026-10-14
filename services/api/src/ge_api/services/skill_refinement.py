@@ -464,18 +464,20 @@ async def refinement_inputs(
         # Private instruction bundles still require credential-owner agreement.
         body = await storage.get_prefix(entry.digest, min(entry.size or 0, 16000))
         text = body.decode("utf-8", errors="replace")
+        if entry.path == "previous-candidate.json":
+            kind = "previous_proposal"
+        elif entry.path.startswith("analyst-traces/"):
+            kind = "analyst_execution"
+        elif entry.path.startswith("executed-skills/"):
+            kind = "executed_skill"
+        elif entry.path.startswith("reports/"):
+            kind = "analysis_report"
+        else:
+            kind = "benchmark_execution"
         sources.append(
             Source(
                 id=content_digest(entry.path.encode()) + ":" + entry.digest,
-                kind="previous_proposal"
-                if entry.path == "previous-candidate.json"
-                else "analyst_execution"
-                if entry.path.startswith("analyst-traces/")
-                else "executed_skill"
-                if entry.path.startswith("executed-skills/")
-                else "analysis_report"
-                if entry.path.startswith("reports/")
-                else "benchmark_execution",
+                kind=kind,
                 digest=entry.digest,
                 path=entry.path,
                 locator="file prefix; full file staged at this path",

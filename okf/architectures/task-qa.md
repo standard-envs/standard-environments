@@ -349,7 +349,9 @@ incompatible revisions and lets the owner reset any active pointer
 without reading its source evidence. Every signed-in owner can also reset through
 Settings → Private skill revisions after losing the admin role; ownership and the
 expected active pointer are still checked. Benchmark activation supplies the overlay only
-when the user opts into `use_active_skill` and supplies no explicit overlay. Frozen
+when the user opts into `use_active_skill` and supplies no explicit overlay.
+The submit route freezes the resolved overlay in the saved launch request and each
+child job configuration; omitting the opt-in retains the image default. Frozen
 QA experiments refuse that opt-in so the approved arms cannot change. Request replay retains the original run. Rollback restores
 the previous pointer or the shipped default. Cross-version fallback records a visible
 system outcome separate from the unchanged human reason; incompatible predecessors remain superseded and stale candidates must be

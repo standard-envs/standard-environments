@@ -883,6 +883,60 @@ async def test_benchmark_default_is_explicit_and_preserves_frozen_arms(
     ).run.skill_overlay_id == row.base_overlay_id
 
 
+@pytest.mark.parametrize("opt_in", [False, True])
+async def test_benchmark_active_skill_is_frozen_through_submit_route(
+    client, session, bundle_storage, refinement, opt_in
+):
+    """HTTP launches freeze the active overlay only when the caller opts in."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import JobSubmission, RunGroup
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    await service.collect_candidate(
+        session, bundle_storage, Principal(user_id=ADMIN, role=Role.ADMIN), row
+    )
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=f"benchmark:{benchmark['benchmark_id']}",
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    run = {"agents": ["nop"], "sandbox": {"provider": "docker"}}
+    if opt_in:
+        run["use_active_skill"] = True
+    response = await client.post(
+        "/run-groups",
+        headers=as_user(ADMIN),
+        json={
+            "custom_benchmark_id": benchmark["benchmark_id"],
+            "idempotency_key": str(uuid4()),
+            "selection": {"mode": "all"},
+            "run": run,
+        },
+    )
+    assert response.status_code == 202, response.text
+    group = response.json()
+    stored = await session.get(RunGroup, UUID(group["group_id"]))
+    expected = str(row.candidate_overlay_id) if opt_in else None
+    assert stored.launch_request["run"]["skill_overlay_id"] == expected
+    for child in group["children"]:
+        job = await session.get(JobSubmission, UUID(child["job_id"]))
+        overlay = job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY)
+        assert (overlay["overlay_id"] if overlay else None) == expected
+
+
 async def test_benchmark_deletion_preserves_active_skill_history(
     client, session, bundle_storage, refinement
 ):
