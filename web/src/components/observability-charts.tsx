@@ -65,7 +65,7 @@ export function Distribution({ groups, value, label, money = false }: { groups: 
   const max = Math.max(1e-6, ...rows.flatMap((g) => g.points.map((p) => p.v)));
   /** Map measurements to the shared plot scale. */
   const x = (v: number) => 8 + v / max * 314;
-  return <div role="img" aria-label={`${label} distribution`} className="space-y-4 text-muted">
+  return <div role="group" aria-label={`${label} distribution`} className="space-y-4 text-muted">
     {rows.map((g) => {
       const [lo, q1, med, q3, hi] = fiveNumber(g.points.map((p) => p.v))!;
       return <div key={g.id ?? g.label} className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:items-center">

@@ -234,6 +234,17 @@ def test_missing_or_single_step_trace_keeps_native_projection(
     assert [step["input_tokens"] for step in result["trace_steps"]] == [10, 20]
 
 
+@pytest.mark.parametrize("value", [None, "1.2.3", 42, False, ["model"], {"version": 2}])
+def test_trace_metadata_matches_nullable_string_contract(value):
+    """Agent metadata remains nullable strings even when the source types differ."""
+    payload = document([])
+    payload["agent"] = {"name": "codex", "version": value, "model_name": value}
+    metadata = compact_trajectory(payload)["trace_metadata"]
+    expected = None if value is None else str(value)
+    assert metadata["version"] == expected
+    assert metadata["model"] == expected
+
+
 def test_malformed_optional_trace_objects_do_not_break_extraction():
     """Agent output with malformed optional metadata remains countable."""
     result = compact_trajectory(

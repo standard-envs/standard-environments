@@ -408,6 +408,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/jobs/")
         or path == "/run-groups"
         or path.startswith("/run-groups/")
+        or path.startswith("/observability/")
         or path == "/skill-overlays"
         or path.startswith("/skill-overlays/")
         # One URL, per-user bodies: runs and trials are visibility-scoped

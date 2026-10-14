@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from httpx import Response
 from run_groups_api_support import USER, _benchmark, _request
 from test_trial_artifacts_api import RUNNER, STRANGER, _run, _task
 
@@ -9,6 +10,14 @@ from ge_api.db.tables import JobSubmission, TrialMetricProjection
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
+
+
+def _assert_private_cache_boundary(response: Response) -> None:
+    """Authorized bodies and refusals must not be reused for another principal."""
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "x-dev-user" in {
+        item.strip().casefold() for item in response.headers["vary"].split(",")
+    }
 
 
 async def test_indexed_snapshot_contains_lineage_and_task_names(client, session, users):
@@ -34,6 +43,8 @@ async def test_indexed_snapshot_contains_lineage_and_task_names(client, session,
         f"/observability/run_group/{group['group_id']}", headers=as_user(STRANGER)
     )
     assert refused.status_code == 404
+    _assert_private_cache_boundary(result)
+    _assert_private_cache_boundary(refused)
 
 
 async def test_indexed_snapshot_keeps_jobs_and_tasks_after_first_lineage_page(
@@ -107,7 +118,10 @@ async def test_warm_cache_authorization_revision_and_purge(
     response = await client.get(url, headers=as_user(RUNNER))
     assert response.status_code == 200, response.text
     assert response.json()["projection"] == projection
-    assert (await client.get(url, headers=as_user(STRANGER))).status_code == 404
+    refused = await client.get(url, headers=as_user(STRANGER))
+    assert refused.status_code == 404
+    _assert_private_cache_boundary(response)
+    _assert_private_cache_boundary(refused)
     job.purged_at = datetime.now(UTC)
     await session.flush()
     assert (await client.get(url, headers=as_user(RUNNER))).status_code == 404

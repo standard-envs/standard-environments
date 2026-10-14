@@ -30,7 +30,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2
 METRIC_SLOTS = asyncio.Semaphore(2)
 
 
@@ -137,8 +137,12 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
         "trace_metadata": {
             "schema_version": str(document.get("schema_version", "unknown")),
             "agent": str(agent.get("name", "unknown")),
-            "version": agent.get("version"),
-            "model": agent.get("model_name"),
+            "version": str(agent["version"])
+            if agent.get("version") is not None
+            else None,
+            "model": str(agent["model_name"])
+            if agent.get("model_name") is not None
+            else None,
         },
     }
     groups: dict[str, list[dict[str, Any]]] = {}

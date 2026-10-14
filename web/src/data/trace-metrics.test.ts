@@ -96,3 +96,40 @@ it("keeps exports waiting for the complete report while chart progress is publis
   await loading;
   client.clear();
 });
+
+it.each([
+  { trace_metadata: { schema_version: "ATIF-v1.7", agent: "codex", version: 42, model: null } },
+  { trace_metadata: { schema_version: "ATIF-v1.7", agent: "codex", version: null, model: { name: "model" } } },
+  { step_metrics: { root: { turns: "invalid", tool_calls: 0 } } },
+])("isolates a malformed warm projection and retries only its indexed trial: %j", async (malformed) => {
+  const validId = "11111111-1111-4111-8111-111111111111";
+  const invalidId = "22222222-2222-4222-8222-222222222222";
+  const snapshot = { group: null, lineage: [], jobs: {}, tasks: {},
+    projections: { [validId]: projection, [invalidId]: { ...projection, ...malformed } },
+    trials: Object.fromEntries([validId, invalidId].map((trial_id) => [trial_id, {
+      trial_id, task_id: "33333333-3333-4333-8333-333333333333", exception_type: null, started_at: null, finished_at: null,
+      cost_usd: .5, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [],
+    }])),
+  };
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith("/trace-metrics") ? { state: "available", projection } : snapshot));
+  vi.stubGlobal("fetch", fetcher);
+  const indexed = await fetchRunObservability("round", new AbortController().signal, "round");
+  expect(metricsReportSchema.safeParse(indexed).success).toBe(true);
+  expect(indexed.executions).toHaveLength(2);
+  const valid = indexed.executions.find((entry) => entry.trial_id === validId)!;
+  const invalid = indexed.executions.find((entry) => entry.trial_id === invalidId)!;
+  expect(valid.trace_status).toBe("available");
+  expect(valid.trace_steps).toEqual(projection.trace_steps);
+  expect(invalid.trace_status).toBe("unavailable");
+  expect(invalid.trace_error).toContain("retry");
+  expect(invalid.metrics.cost_usd.value).toBe(.5);
+  expect(invalid.trace_metadata).toBeUndefined();
+  expect(invalid.trace_steps).toBeUndefined();
+  const recovered = (await loadRunTraces(indexed)).executions.find((entry) => entry.trial_id === invalidId)!;
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining(`/observability/trials/${invalidId}/trace-metrics`), { signal: undefined });
+  expect(recovered.trace_status).toBe("available");
+  expect(recovered.trace_error).toBeUndefined();
+  expect(recovered.trace_steps).toEqual(projection.trace_steps);
+  expect(recovered.metrics.cost_usd.value).toBe(.5);
+});

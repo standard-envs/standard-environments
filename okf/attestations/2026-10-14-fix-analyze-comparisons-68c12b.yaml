@@ -117,3 +117,10 @@
   status: pass
   method: "Re-read the batched-read and compact-transport sections against the snapshot loader and trace extractor; removed dates from current-state headings without changing the recorded metric contract."
   details: "Keep comparison transport documentation in timeless headings."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T17:52:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the indexed/trace route contract against main._apply_private_cache_boundary and response-header API regressions."
+  details: "Document private no-store cache boundaries for user-scoped comparison responses."

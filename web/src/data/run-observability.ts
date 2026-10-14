@@ -166,10 +166,13 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
 
 /** Merge only trace measurements into the indexed execution, retaining source provenance. */
 function enrichTrace(entry: ExecutionMetrics, raw: unknown): ExecutionMetrics {
-  const projection = metricsReportSchema.shape.executions.element.pick({ trace_status: true, trace_steps: true, trace_metadata: true, metrics: true, tools: true, inner_tools: true, commands: true }).partial().parse(raw);
-  const stepMetrics = z.object({ step_metrics: z.record(z.string(), z.object({ turns: z.number(), tool_calls: z.number() })).optional() }).parse(raw).step_metrics;
+  const parsed = metricsReportSchema.shape.executions.element.pick({ trace_status: true, trace_steps: true, trace_metadata: true, metrics: true, tools: true, inner_tools: true, commands: true }).partial().extend({
+    step_metrics: z.record(z.string(), z.object({ turns: z.number(), tool_calls: z.number() })).optional(),
+  }).safeParse(raw);
+  if (!parsed.success) return { ...entry, trace_status: "unavailable", trace_error: "Trace metrics were invalid; retry metrics" };
+  const { step_metrics: stepMetrics, ...projection } = parsed.data;
   const steps = entry.steps?.map((step) => ({ ...step, ...(stepMetrics?.[step.step_name] ?? (entry.steps?.length === 1 ? stepMetrics?.root : undefined)) }));
-  return { ...entry, ...projection, ...(steps ? { steps } : {}), metrics: { ...entry.metrics, ...projection.metrics } };
+  return { ...entry, ...projection, trace_error: undefined, ...(steps ? { steps } : {}), metrics: { ...entry.metrics, ...projection.metrics } };
 }
 
 /** Project a batched snapshot using the established execution and configuration semantics. */
@@ -282,7 +285,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal,
       const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional() }).parse(await response.json());
       if (wire.state === "available") {
         enriched = enrichTrace(entry, wire.projection);
-        if (enriched.trace_status !== "available") enriched.trace_error = "Some step traces are not available yet";
+        if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
       } else {
         enriched = { ...entry, trace_error: wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
       }

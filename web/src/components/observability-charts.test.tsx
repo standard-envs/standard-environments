@@ -2,7 +2,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { Bars } from "./observability-charts";
+import type { ExecutionMetrics } from "@/data/observability";
+import { Bars, Distribution } from "./observability-charts";
 
 afterEach(cleanup);
 
@@ -43,4 +44,20 @@ it("keeps selectable bars as a single keyboard stop with working Enter and Space
   expect(onSelect).toHaveBeenNthCalledWith(2, label);
   await user.tab();
   expect(screen.getByRole("button", { name: "Next control" })).toHaveFocus();
+});
+
+
+it("exposes distribution labels and evidence links outside an image role", async () => {
+  const user = userEvent.setup();
+  const execution: ExecutionMetrics = {
+    execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,
+    configuration: {}, harness: "codex", model: "model", outcome: "scored", reward: 1,
+    metrics: {}, tools: {}, findings: {}, criteria: [], trace_status: "unavailable",
+  };
+  render(<Distribution groups={[{ label, executions: [execution] }]} value={() => 2} label="Cost" />);
+  const chart = screen.getByRole("group", { name: "Cost distribution" });
+  expect(chart).not.toHaveAttribute("role", "img");
+  await user.tab();
+  expect(document.activeElement).toHaveAttribute("aria-describedby", within(chart).getByRole("tooltip").id);
+  expect(within(chart).getByRole("link", { name: "org/task: 2" })).toHaveAttribute("href", "/trials/trial-one");
 });
