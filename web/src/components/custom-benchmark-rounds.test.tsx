@@ -42,6 +42,7 @@ it("marks the best complete row overall and per run group, and links each run gr
 
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows[0]).toHaveTextContent("0.900 ★ best");
+  expect(rows[0]).toHaveTextContent("3:00");
   expect(rows[1]).toHaveTextContent("0.700 ★");
   expect(rows[1]).not.toHaveTextContent("best");
   expect(rows[2]).not.toHaveTextContent("★");

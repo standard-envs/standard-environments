@@ -163,6 +163,7 @@ Shared token labels use fixed en-US formatting so server and browser locale defa
 Run elapsed measures job start to completion, including setup, waits, and grading;
 queue time is submission to job start. Durations past a minute read `m:ss`, and past an
 hour `h:mm:ss` with hours counting on past a day (`formatDuration`, shared by run groups,
+benchmark rounds and cards, dataset imports,
 observability and the trajectory viewer); missing or reversed timestamps remain unknown
 rather than becoming zero.
 

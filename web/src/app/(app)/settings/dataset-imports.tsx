@@ -21,7 +21,7 @@ import {
   useSyncDatasetCatalog,
 } from "@/data/dataset-pipeline-hooks";
 import { useIdentity } from "@/lib/identity";
-import { formatViewerTimestamp } from "@/lib/utils";
+import { formatSeconds, formatViewerTimestamp } from "@/lib/utils";
 
 const DEFINITION_PAGE_SIZE = 50;
 const RUN_PAGE_SIZE = 25;
@@ -409,7 +409,7 @@ function RunRow({
         ) : null}
         {hasTiming ? (
           <span className="block">
-            {metric(run.walkSeconds, "s")} walk · {metric(run.uploadSeconds, "s")} upload
+            {formatSeconds(run.walkSeconds)} walk · {formatSeconds(run.uploadSeconds)} upload
           </span>
         ) : null}
         {run.manifestDigest ? (

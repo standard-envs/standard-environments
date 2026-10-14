@@ -36,7 +36,7 @@ import {
 import { useSpendLimit } from "@/data/spend-limit-hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
-import { formatViewerDate } from "@/lib/utils";
+import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 import { frozenSuffix, judgesText, optionsText } from "./leaderboard-cells";
@@ -338,7 +338,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {retainedCostLabel(row.costUsd, row.retainedMetrics, "—")} · {costCoverage}
                     </td>
                     <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
-                      {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}
+                      {formatSeconds(row.runtimeSeconds)} · {runtimeCoverage}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
                     <td className="whitespace-nowrap px-2 py-2">
