@@ -142,3 +142,9 @@
   status: pass
   method: "Read source location handling and source UI against the source-library note; verified both Hugging Face catalog entries are refused with actionable upstream locations and external HTTPS provider UI omits GitHub-only actions. Red-before and green-after: 19 source service tests and 6 source UI tests pass."
   details: "Non-GitHub originals remain externally browsable, with explicit in-app limitation and separate adapter views."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:08:20Z"
+  kind: reread
+  status: pass
+  method: "Read the source-library archive download description against the API bridge allowlist and its authentication and unsafe-redirect regressions; 55 transport tests passed after a red-before and green-after regression."
