@@ -71,8 +71,14 @@ function ProfileForm({ userId }: { userId: string }) {
     <form
       className="mx-auto max-w-6xl space-y-4 p-4"
       onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        // Save only after native required-field validation allows submission.
         event.preventDefault();
-        write.mutate(draft, { onSuccess: () => setEdited({}) });
+        write.mutate(draft, {
+          onSuccess: () => {
+            // Clear local edits so the persisted profile supplies the form values.
+            setEdited({});
+          },
+        });
       }}
     >
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">

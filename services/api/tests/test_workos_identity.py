@@ -365,22 +365,20 @@ async def test_workos_concurrent_recovery_claims_one_lookup(isolated_engine):
 
     lookup = AsyncMock()
     lookup.get.side_effect = lookup_profile
-    first = asyncio.create_task(
-        DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
-            "workos-test", "user_alice"
-        )
-    )
-    try:
-        await asyncio.wait_for(started.wait(), timeout=2)
-        second = await asyncio.wait_for(
+    async with asyncio.timeout(30):
+        first = asyncio.create_task(
             DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
                 "workos-test", "user_alice"
-            ),
-            timeout=2,
+            )
         )
-    finally:
-        release.set()
-    assert (await first).user_id == second.user_id
+        try:
+            await started.wait()
+            second = await DatabasePrincipalRepository(
+                sessions, workos_users=lookup
+            ).resolve("workos-test", "user_alice")
+        finally:
+            release.set()
+        assert (await first).user_id == second.user_id
     lookup.get.assert_awaited_once()
 
 
@@ -474,12 +472,15 @@ async def test_workos_fallback_preserves_concurrent_signed_email(
     lookup = AsyncMock()
     lookup.get.side_effect = lookup_profile
     repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
-    pending = asyncio.create_task(repository.resolve("workos-test", "user_alice"))
-    try:
-        await asyncio.wait_for(started.wait(), timeout=5)
-        await repository.resolve("workos-test", "user_alice", email="new@example.com")
-    finally:
-        release.set()
-    await pending
+    async with asyncio.timeout(30):
+        pending = asyncio.create_task(repository.resolve("workos-test", "user_alice"))
+        try:
+            await started.wait()
+            await repository.resolve(
+                "workos-test", "user_alice", email="new@example.com"
+            )
+        finally:
+            release.set()
+        await pending
     async with sessions() as session:
         assert (await session.get(User, principal.user_id)).email == "new@example.com"

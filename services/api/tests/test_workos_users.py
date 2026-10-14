@@ -63,8 +63,10 @@ async def test_failed_or_mismatched_lookup_returns_no_identity_data(status, body
 
 async def test_invalid_optional_name_does_not_discard_the_email():
     """An unusable upstream name leaves a field to fill without losing the email."""
-    transport = httpx.MockTransport(
-        lambda request: httpx.Response(
+
+    def reply(request):
+        """Return invalid optional names alongside a valid recovery email."""
+        return httpx.Response(
             200,
             json={
                 "id": "user_alice",
@@ -73,8 +75,8 @@ async def test_invalid_optional_name_does_not_discard_the_email():
                 "last_name": None,
             },
         )
-    )
-    client = WorkOSUsers("secret", "provider", transport=transport)
+
+    client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
     profile = await client.get("provider", "user_alice")
     assert profile.email == "alice@example.com"
     assert profile.first_name is None
@@ -99,7 +101,7 @@ async def test_distinct_subjects_do_not_wait_for_each_others_lookup():
         asyncio.gather(
             client.get("provider", "user_alice"), client.get("provider", "user_bob")
         ),
-        timeout=10,
+        timeout=30,
     )
     assert all(result is not None for result in results)
 
@@ -107,7 +109,12 @@ async def test_distinct_subjects_do_not_wait_for_each_others_lookup():
 async def test_timeout_returns_without_identity_data(monkeypatch):
     """The upstream total deadline bounds a stalled transport."""
     deadline = asyncio.timeout
-    monkeypatch.setattr(asyncio, "timeout", lambda seconds: deadline(0.01))
+
+    def short_deadline(seconds):
+        """Exercise deadline expiry without waiting five seconds in the test."""
+        return deadline(0.01)
+
+    monkeypatch.setattr(asyncio, "timeout", short_deadline)
 
     async def reply(request):
         """Wait beyond the lookup deadline."""

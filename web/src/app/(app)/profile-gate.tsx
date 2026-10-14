@@ -49,7 +49,10 @@ export function ProfileGate({ children }: { children: ReactNode }) {
       {profile.isError ? (
         <div role="alert" className="mt-4 space-y-2">
           <p>{profile.error.message}</p>
-          <Button onClick={() => void profile.refetch()}>Try again</Button>
+          <Button onClick={() => {
+            // Retry loading the profile while the protected page stays hidden.
+            void profile.refetch();
+          }}>Try again</Button>
         </div>
       ) : profile.data ? <Profile /> : null}
     </main>
