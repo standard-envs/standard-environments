@@ -480,7 +480,9 @@ resolved configuration labels, keeping unresolved targets visible without
 repeating targets already represented by resolved configurations. Its Configuration
 column shows only when some listed run has a resolved configuration, a continuation
 or a skill overlay (`completed-runs-table.tsx`, every lane); when every run would read
-"Not comparable" or "Configuration unavailable", the column is left out.
+"Not comparable" or "Configuration unavailable", the column is left out. The table only
+receives one page of a paginated graded-runs list, so it decides per page: a page holding
+a resolved run shows the column and one without it does not.
 
 A self-hosted run resolves an evaluation configuration since 2026-10-06, on every
 lane: the Configuration column no longer reads "Not comparable" for it. Its identity is
