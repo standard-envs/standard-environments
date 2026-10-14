@@ -103,3 +103,17 @@
   status: pass
   method: "Re-read profile recovery passages against DatabasePrincipalRepository.resolve and WorkOSUsers after review fixes; other runbook sections were not re-read."
   details: "Recovery reads saved fields first, skips populated accounts, and uses independent bounded lookups without a process-local profile cache."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read recovery paragraphs against the atomic Identity.profile_lookup_at claim, migration upgrade/downgrade and focused retry/concurrency tests; other passages not re-read."
+  details: "Persist five-minute recovery cooldown across processes for missing names and failed requests, releasing transaction before HTTP I/O."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read recovery paragraphs against the atomic Identity.profile_lookup_at claim, migration upgrade/downgrade and focused retry/concurrency tests; other passages not re-read."
+  details: "Persist five-minute recovery cooldown across processes for missing names and failed requests, releasing transaction before HTTP I/O."

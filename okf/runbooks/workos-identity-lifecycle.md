@@ -118,6 +118,8 @@ WorkOS email reaches `users.email` through signed email claims, with a user look
 as fallback while the account has missing identity fields
 ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
+Migration `b38ca917f052` adds nullable `identities.profile_lookup_at` for an atomic five-minute recovery cooldown, including failed or empty WorkOS responses. Existing identities start eligible; downgrade removes only that timestamp. Apply the migration before running the updated API.
+
 Migration 212 only advances the schema head after migration 456 and adds a partial
 recent-run index for bounded task-result reads. It changes no WorkOS subject, user
 mapping, session, deletion, role, or ownership behavior.

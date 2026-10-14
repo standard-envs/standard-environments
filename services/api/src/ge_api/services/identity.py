@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -36,20 +37,7 @@ class DatabasePrincipalRepository:
         self, provider: str, subject: str, *, email: str | None = None
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
-        profile = None
-        if self._workos_users:
-            async with self._sessions() as session:
-                stored = await session.scalar(
-                    sa.select(User)
-                    .join(Identity, Identity.user_id == User.user_id)
-                    .where(Identity.provider == provider, Identity.subject == subject)
-                )
-                needs_profile = stored is None or not (
-                    (email or stored.email) and stored.first_name and stored.last_name
-                )
-            if needs_profile:
-                profile = await self._workos_users.get(provider, subject)
-        email = email or (profile.email if profile else None)
+        lookup_due = False
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
                 return None
@@ -78,6 +66,40 @@ class DatabasePrincipalRepository:
                 )
                 await session.flush()
             user_id = identity.user_id
+            if self._workos_users:
+                stored = await session.get(User, user_id)
+                if stored is None:
+                    return None
+                if not (
+                    (email or stored.email) and stored.first_name and stored.last_name
+                ):
+                    now = datetime.now(UTC)
+                    lookup_due = (
+                        await session.scalar(
+                            sa.update(Identity)
+                            .where(
+                                Identity.provider == provider,
+                                Identity.subject == subject,
+                                sa.or_(
+                                    Identity.profile_lookup_at.is_(None),
+                                    Identity.profile_lookup_at
+                                    <= now - timedelta(minutes=5),
+                                ),
+                            )
+                            .values(profile_lookup_at=now)
+                            .returning(Identity.subject)
+                        )
+                        is not None
+                    )
+        profile = (
+            await self._workos_users.get(provider, subject)
+            if lookup_due and self._workos_users
+            else None
+        )
+        email = email or (profile.email if profile else None)
+        async with self._sessions() as session, session.begin():
+            if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                return None
             if email is not None:
                 # The signed token or verified WorkOS lookup supplies the account email.
                 await session.execute(

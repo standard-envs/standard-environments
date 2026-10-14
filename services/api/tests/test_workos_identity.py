@@ -293,3 +293,92 @@ async def test_workos_recovers_missing_claim_and_names_without_replacing_edits(
     lookup.get.assert_awaited_once()
     await repository.resolve("workos-test", "user_alice")
     lookup.get.assert_awaited_once()
+
+
+@pytest.mark.parametrize("missing_profile", [False, True])
+async def test_workos_missing_fields_do_not_repeat_lookup_per_request(
+    isolated_engine, missing_profile
+):
+    """Empty names and upstream failures retain a durable lookup cooldown."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lookup = AsyncMock()
+    lookup.get.return_value = (
+        None
+        if missing_profile
+        else WorkOSUser(id="user_alice", email="alice@example.com")
+    )
+    first = await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+        "workos-test", "user_alice"
+    )
+    second = await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+        "workos-test", "user_alice"
+    )
+    assert second.user_id == first.user_id
+    lookup.get.assert_awaited_once()
+
+
+async def test_workos_retries_missing_names_after_cooldown(isolated_engine):
+    """An existing account can recover upstream names after an empty lookup."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lookup = AsyncMock()
+    lookup.get.return_value = WorkOSUser(id="user_alice", email="alice@example.com")
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    principal = await repository.resolve("workos-test", "user_alice")
+    async with sessions() as session, session.begin():
+        identity = await session.get(Identity, ("workos-test", "user_alice"))
+        assert identity.profile_lookup_at is not None
+        identity.profile_lookup_at = datetime.now(UTC) - timedelta(minutes=6)
+    lookup.get.return_value = WorkOSUser(
+        id="user_alice",
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Smith",
+    )
+    recovered = await repository.resolve("workos-test", "user_alice")
+    assert recovered.user_id == principal.user_id
+    assert recovered.display_name == "Alice Smith"
+    assert lookup.get.await_count == 2
+
+
+async def test_workos_concurrent_recovery_claims_one_lookup(isolated_engine):
+    """A pending lookup does not serialize or repeat across repository instances."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def lookup_profile(provider, subject):
+        """Hold one upstream request until another authentication completes."""
+        started.set()
+        await release.wait()
+        return None
+
+    lookup = AsyncMock()
+    lookup.get.side_effect = lookup_profile
+    first = asyncio.create_task(
+        DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+            "workos-test", "user_alice"
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        second = await asyncio.wait_for(
+            DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+                "workos-test", "user_alice"
+            ),
+            timeout=2,
+        )
+    finally:
+        release.set()
+    assert (await first).user_id == second.user_id
+    lookup.get.assert_awaited_once()
