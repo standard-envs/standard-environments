@@ -22,20 +22,22 @@ export function isSelfHostedAlias(providerModelId: string): boolean {
 /** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes`. */
 const SELF_HOSTED_MODEL_PREFIX = "self-hosted/";
 
-/** A run's model name for display: `self-hosted/<provider>/<model>` shows as
- * `<model>`; every other id is returned unchanged. Display only, never a key. */
-export function displayModelName<T>(name: T): T {
-  if (typeof name !== "string" || !name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name;
-  const rest = name.slice(SELF_HOSTED_MODEL_PREFIX.length);
-  const slash = rest.indexOf("/");
-  return (slash > 0 && slash < rest.length - 1 ? rest.slice(slash + 1) : rest) as T;
+/** The last path segment of a self-hosted server's model id (`unsloth/<model>` → `<model>`). */
+function bareModel(id: string): string {
+  return id.split("/").filter(Boolean).at(-1) ?? id;
 }
 
-/** `provider/name` for a frozen configuration; a self-hosted name stands alone. */
+/** A run's model name for display: `self-hosted/<server model id>` shows as the model alone;
+ * every other id is returned unchanged. Display only, never a key. */
+export function displayModelName<T>(name: T): T {
+  if (typeof name !== "string" || !name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name;
+  return bareModel(name.slice(SELF_HOSTED_MODEL_PREFIX.length)) as T;
+}
+
+/** `provider/name` for a frozen configuration; a self-hosted one shows the model alone. */
 export function configurationModelLabel(provider: string, name: string): string {
-  return name.startsWith(SELF_HOSTED_MODEL_PREFIX)
-    ? displayModelName(name)
-    : `${provider}/${name}`;
+  if (name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return displayModelName(name);
+  return `${provider}/` === SELF_HOSTED_MODEL_PREFIX ? bareModel(name) : `${provider}/${name}`;
 }
 
 export const SERVER_KIND_LABEL: Record<KnownServerKind, string> = {

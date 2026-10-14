@@ -274,6 +274,11 @@ describe("displayModelName", () => {
     expect(displayModelName("self-hosted/gpt-oss:20b")).toBe("gpt-oss:20b");
   });
 
+  it("shows only the model, however deep the server's own id is", () => {
+    // The slug is the server's model id (a Hugging Face repo such as unsloth/<model>), so it may nest.
+    expect(displayModelName(`self-hosted/models/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+  });
+
   it("leaves every other id alone so distinct models stay distinct", () => {
     for (const id of ["openrouter/anthropic/claude-x", "anthropic/claude-x", "sh-1a2b3c4d-qwen"]) {
       expect(displayModelName(id)).toBe(id);
@@ -283,6 +288,8 @@ describe("displayModelName", () => {
 
   it("labels a frozen configuration without repeating the provider", () => {
     expect(configurationModelLabel("self-hosted", `self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    // A self-hosted configuration whose name carries no prefix still shows the bare model.
+    expect(configurationModelLabel("self-hosted", `unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
     expect(configurationModelLabel("openrouter", "anthropic/claude-x")).toBe(
       "openrouter/anthropic/claude-x",
     );

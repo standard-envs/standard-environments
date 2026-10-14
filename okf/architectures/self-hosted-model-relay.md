@@ -399,9 +399,10 @@ rows are never rewritten.
   (`.notes/plans/probes/2026-10-06-self-hosted-real-name/`): both protocols answer
   200 under the name and 403 under the alias. `self-hosted/` is no provider's
   namespace, so a server cannot claim a platform model's name. The web shows that
-  name as the bare model (`displayModelName` in `web/src/lib/self-hosted.ts` drops
-  `self-hosted/<server>/`; `EntityChip` and the run tables apply it, the full name
-  stays in the badge title); stored values, keys, URLs and exports keep it whole. Code that needs the
+  name as the bare model (`displayModelName` in `web/src/lib/self-hosted.ts` keeps the
+  last segment of the server's model id, so `self-hosted/unsloth/<model>` reads `<model>`;
+  `EntityChip` and the run tables apply it, the full name stays in the badge title); stored
+  values, keys, URLs and exports keep it whole. Code that needs the
   entry reads `JobGatewayRoute.entry_model` (`coalesce(deployment_alias, model)`),
   which also resolves a route admitted before the change, whose model is the alias.
   Whether a route is self-hosted is decided from that entry too (platform spend, the
