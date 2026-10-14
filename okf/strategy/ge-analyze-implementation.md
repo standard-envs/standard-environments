@@ -402,7 +402,8 @@ Deletion rules:
 - Every comparison built on it, as a source or baseline, directly or through another
   comparison, goes with it.
 - The delete is refused (403) when one of those comparisons is another user's,
-  unless the viewer is an admin.
+  unless the viewer is an admin. Preview and confirmation use a generic refusal
+  message so private comparison ownership and dependency metadata are not disclosed.
 - A follow-up that named it as `previous_analysis_id` keeps its report; only that
   link is cleared. A queued follow-up refuses the delete (409 `running`) until it
   finishes, since it reads its predecessor's recommendations when it starts

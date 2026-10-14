@@ -205,9 +205,19 @@ async def test_another_users_comparison_refuses_the_owners_delete(
 
     owner = await _preview(client, row.analysis_id, OWNER)
     admin = await _preview(client, row.analysis_id, ADMIN)
+    hidden = await client.get(f"/analyses/{theirs.analysis_id}", headers=as_user(OWNER))
+    confirm = await _confirm(
+        client, row.analysis_id, admin.json()["preview_token"], OWNER
+    )
 
+    assert hidden.status_code == 404, hidden.text
     assert owner.status_code == 403, owner.text
-    assert "another user's comparison" in owner.json()["detail"]["message"]
+    assert confirm.status_code == 403, confirm.text
+    for response in (owner, confirm):
+        assert response.json()["detail"] == {
+            "code": "forbidden",
+            "message": "this analysis cannot be deleted",
+        }
     assert admin.status_code == 200, admin.text
     assert admin.json()["comparisons"] == 1
     assert await _exists(session, theirs.analysis_id)

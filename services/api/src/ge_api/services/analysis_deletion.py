@@ -93,7 +93,7 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
             raise PluginRunRefused(
                 "only its launcher or an admin may delete this analysis"
                 if row is root
-                else "another user's comparison is built on this analysis",
+                else "this analysis cannot be deleted",
                 code="forbidden",
             )
         raise PluginRunRefused(

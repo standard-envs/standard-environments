@@ -367,3 +367,10 @@
   status: unknown
   method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
   details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:26:58Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules against planner authorization and preview/confirmation regression; checked private comparison readability."
+  details: "Generic dependency refusal hides private comparison ownership and dependency metadata on both deletion routes."
