@@ -33,7 +33,7 @@ export function deletionQuestion(preview: AnalysisDeletionPreview): string {
 
 /** A ⋯ menu on an analysis the viewer may delete (its launcher or an admin, once it has
     finished): Delete analysis…, previewed then confirmed in place; *onDeleted* runs after. */
-export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis; onDeleted?: () => void }) {
+export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis; onDeleted?: (analysisIds: readonly string[]) => void }) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const [preview, setPreview] = useState<AnalysisDeletionPreview | null>(null);
@@ -61,7 +61,7 @@ export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis
     setBusy(true);
     try {
       const deleted = await deleteAnalysis(analysis.analysisId, preview.previewToken);
-      onDeleted?.();
+      onDeleted?.(deleted);
       for (const id of deleted) {
         queryClient.removeQueries({ queryKey: ["analyses", identity.userId, id] });
         queryClient.removeQueries({ queryKey: ["analysis-metric-file", identity.userId, id] });

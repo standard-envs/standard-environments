@@ -388,7 +388,9 @@ under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour
 An analysis's launcher or an admin deletes a finished one (ready, failed or
 cancelled; a queued one must be cancelled first) from the ⋯ menu on its page header or
 on a Saved comparisons row (`AnalysisDeleteMenu`). `POST /analyses/{id}/delete/preview`
-lists what goes and returns a token that digests that exact set. `POST
+lists what goes and returns a token that digests that exact set. Deleting a saved
+comparison clears the selected `comparison` URL parameter when the API reports
+that ID removed, including dependent comparisons; unrelated selections remain. `POST
 /analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
 it changed. Rules, approved by the principal on 2026-10-14:
 

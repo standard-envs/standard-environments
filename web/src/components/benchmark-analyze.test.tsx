@@ -254,7 +254,12 @@ function savedAnalysis(fields: Partial<Analysis>): Analysis {
 }
 
 // Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
-it("offers a delete menu on each saved comparison its viewer may delete", async () => {
+it.each([
+  ["33333333-3333-4333-8333-333333333333", true],
+  ["55555555-5555-4555-8555-555555555555", true],
+  ["66666666-6666-4666-8666-666666666666", false],
+])("deleting a saved comparison clears selection %s only when removed", async (selected, cleared) => {
+  window.history.replaceState(null, "", `${window.location.href}&comparison=${selected}#reports`);
   const user = userEvent.setup();
   const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
@@ -267,7 +272,7 @@ it("offers a delete menu on each saved comparison its viewer may delete", async 
     ];
   });
   vi.mocked(previewAnalysisDeletion).mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
-  vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333"]; });
+  vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333", "55555555-5555-4555-8555-555555555555"]; });
   mount();
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
   await user.click(await screen.findByText("Saved comparisons (1)"));
@@ -276,6 +281,12 @@ it("offers a delete menu on each saved comparison its viewer may delete", async 
   await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
 
   await waitFor(() => expect(screen.queryByText(/Saved comparisons/)).not.toBeInTheDocument());
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("comparison")).toBe(cleared ? null : selected);
+  expect(params.getAll("compare")).toEqual([FIRST, SECOND]);
+  expect(params.get("baseline")).toBe(FIRST);
+  expect(window.location.hash).toBe("#reports");
+  expect(Boolean(screen.queryByRole("link", { name: /Comparison synthesis/ }))).toBe(!cleared);
 });
 
 it("exports only the ticked runs of a custom benchmark, adding criterion text only when asked", async () => {

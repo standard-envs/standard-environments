@@ -157,3 +157,10 @@
   status: unknown
   method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
   details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:53:03Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion passage against AnalysisDeleteMenu.confirm and BenchmarkAnalyze.dismissDeletedComparison; direct, cascaded and unrelated selected-comparison tests exercise the URL and rendered banner. Other note sections were not re-read."
+  details: "Deletion passes the complete removed-ID set to its callback; the Analyze workspace clears only selected comparisons in that set, preserving other URL state."

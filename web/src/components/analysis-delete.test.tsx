@@ -57,6 +57,7 @@ it("previews, then deletes on confirm and tells the caller", async () => {
 
   expect(remove).toHaveBeenCalledWith(ID, "t");
   expect(onDeleted).toHaveBeenCalledOnce();
+  expect(onDeleted).toHaveBeenCalledWith([ID]);
 });
 
 it("keeps the analysis when the viewer chooses Keep", async () => {
