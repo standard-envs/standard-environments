@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: Named because packages/plugins/code-review/generator/generate.py and bundle.toml changed: the grader's uv is pinned from a new [images] uv row, and test_sh's Codex login block moved to the CODEX_LOGIN_SH constant with byte-identical output (regenerating evals/team-tasks changed only the uv line in 10 Dockerfiles). Searched the note for uv and the Codex login: it names neither. The rest was not re-read."
   details: "uv pinned; Codex login block shared with the run-analysis evals"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:00:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: [tool.ruff] extend-exclude gains packages/plugins/run-analysis/evals/tasks (generated eval tasks). Searched both note bodies for ruff, extend-exclude and lint: neither names them. The notes' other claims were not re-read."
+  details: "Ruff skips the generated run-analysis eval tasks; nothing these notes describe changed"
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:00:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: [tool.ruff] extend-exclude gains packages/plugins/run-analysis/evals/tasks (generated eval tasks). Searched both note bodies for ruff, extend-exclude and lint: neither names them. The notes' other claims were not re-read."
+  details: "Ruff skips the generated run-analysis eval tasks; nothing these notes describe changed"
