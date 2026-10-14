@@ -23,6 +23,35 @@ export const metricsReportSchema = z.object({
     })).optional(),
     trace_metadata: z.object({ schema_version: z.string(), agent: z.string(), version: z.string().nullable(), model: z.string().nullable() }).optional(),
     criteria: z.array(z.object({ dimension: z.string().nullable().optional(), criterion_id: z.string().nullable().optional(), name: z.string(), score: z.number().nullable(), description: z.string().optional() })).default([]),
+    /** The requested target (harness, version, model, provider, effort, judge, lane); it keys the configuration. */
+    requested: z.record(z.string(), z.unknown()).optional(),
+    /** Run-group slot position of the execution (task, target, repeat and retry ordinals). */
+    lineage: z.object({ run_group_id: z.string(), job_id: z.string(), task_ordinal: z.number().nullish(), target_ordinal: z.number().nullish(), sample_ordinal: z.number().nullish(), attempt_number: z.number().nullish() }).optional(),
+    /** Every recorded reward by dimension, including per-step `<step>/<key>` dimensions. */
+    rewards: z.record(z.string(), z.number().nullable()).optional(),
+    /** Per-step records from Harbor's step results; turns and tool calls come from the step trajectory. */
+    steps: z.array(z.object({
+      step_name: z.string(), status: z.string(), exception_type: z.string().nullable(),
+      input_tokens: z.number().nullable(), cached_tokens: z.number().nullable(), output_tokens: z.number().nullable(), cost_usd: z.number().nullable(),
+      agent_seconds: z.number().nullable(), verifier_seconds: z.number().nullable(),
+      rewards: z.record(z.string(), z.number()), turns: z.number().nullable().optional(), tool_calls: z.number().nullable().optional(),
+    })).optional(),
+    /** Every criterion result, errored ones included, with its judge. */
+    criterion_results: z.array(z.object({
+      dimension: z.string(), criterion_id: z.string(), weight: z.number().nullable(), score: z.number().nullable(), status: z.string(),
+      kind: z.string().nullable(), judge_agent: z.string().nullable(), judge_model: z.string().nullable(), attempts: z.number().nullable(),
+      description: z.string().nullable(), error: z.string().nullable().optional(),
+    })).optional(),
+    /** Fields shown beside the measurements that no dashboard metric carries. */
+    detail: z.object({
+      credential_source: z.string().nullable(), reported_agent: z.string().nullable(), reported_agent_version: z.string().nullable(),
+      resolved_model: z.string().nullable(), estimated_cost_usd: z.number().nullable(), estimate_coverage: z.string().nullable(), pricing_basis: z.string().nullable(),
+      setup_seconds: z.number().nullable(), agent_setup_seconds: z.number().nullable(), verifier_seconds: z.number().nullable(),
+      gateway_requests: z.number().nullable(), gateway_failed_requests: z.number().nullable(), failure_reason: z.string().nullable(),
+      // The dimension `reward` was read from (the trial read's reward_dimension): `reward` when the verifier wrote one,
+      // otherwise the dimension chosen in its place; null only when nothing scored.
+      reward_dimension: z.string().nullable().optional(),
+    }).optional(),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),
     task_name: z.string().nullable(),
@@ -91,8 +120,18 @@ function canonicalConfiguration(value: unknown): unknown {
   return value;
 }
 
-/** Keep model and harness revisions distinct while leaving task digests to the task matcher. */
+/** "model · harness@version · effort" for a configuration key's fields; the requested version first, then what the agent reported. */
+export function configurationName(c: Record<string, unknown>): string {
+  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"}`;
+}
+
+/** Key on the requested target so a failed launch slot and its scored trials share one configuration; saved rows without it keep their recorded fields. */
 export function configurationKey(e: ExecutionMetrics): string {
+  if (e.requested) return JSON.stringify(canonicalConfiguration(e.requested));
+  // A row with no requested target (saved metrics.json, or a job packing several targets) keys on every
+  // recorded field, reported ones included, so it never shares a key with a requested-target row of the
+  // same target. Renaming it to the requested shape would drop the reported split saved rows rely on;
+  // that grouping change is the principal's call.
   const configuration = Object.fromEntries(Object.entries(e.configuration).filter(([key]) => key !== "task_digest"));
   return JSON.stringify(canonicalConfiguration({ harness: e.harness, model: e.model, ...configuration }));
 }

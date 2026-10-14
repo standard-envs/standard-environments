@@ -1,0 +1,123 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:50:52Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against web/src/data/analysis-export.ts, run-observability.ts, observability.ts, zip.ts and benchmark-analyze.tsx after the change; did not read the run-analysis plugin or the API services."
+  details: "Added CSV export, requested-target configuration key and step-aware trajectory sections."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:51:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:51:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:51:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T03:21:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CSV export section against analysis-export.ts and run-observability.ts after the review round."
+  details: "Export section: REQUESTED_FIELDS drives the requested-target columns; per-step reward keys only on steps.csv; only failed jobs with no trial get a row; turns and verifier_seconds empty unless every step recorded them; multi-slot jobs leave unshared slot fields empty."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T04:55:00Z"
+  kind: reread
+  status: pass
+  method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head. Web: analysis-export.ts (columns, csvCell formula guard, isTrialReward, step and criterion rows, manifest), requested-target.ts, run-observability.ts (detail, gateway scope, failed-slot rows, trajectoryArtifactPaths, loadRunTraces), observability.ts, zip.ts, trial-stream.ts (refolded root only). API and ingest: JobSubmissionRead fields in schemas.py, reward_dimension in schemas.py and trial_projection.pick_reward, the scope 'job' gateway projection in ge_core ports/gateway_route.py, project_oversized_transcript (root agent/<log> only) in trial_artifacts.py. Harbor: Task.has_steps (bool(config.steps)) and MultiStepTrial selection in the pinned harbor package. Not read: the run-analysis plugin."
+  details: "Supersedes the earlier pass records for this section: reward_dimension column, requested fields moved to requested-target.ts, folded step trajectories read as recorded, one-step tasks under steps/, one-based round, criterion step, slash rewards, job-scoped gateway counts."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T07:11:52Z"
+  kind: reread
+  status: pass
+  method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head, after the last note edits (reward_dimension wording, failed-row task digest and auth route, saved-row steps and the trace cache key). Read against analysis-export.ts, requested-target.ts, run-observability.ts (nameFromTasks, the failed-slot base detail, withIndexedSteps, loadRunTraces), benchmark-analyze.tsx report(), trial-stream.ts (root-only refold, step download), and on the API side TaskRead.digest, trial_projection.pick_reward and run_groups' target credential_source. Not read: the run-analysis plugin."
+  details: "Supersedes the earlier pass records for this section."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T07:29:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three edited rules (reward provenance by the step's own rewards map, failed-row job timestamps, failed single-step row status) against analysis-export.ts isTrialReward/recordedStep and the synthetic step row, run-observability.ts jobSchema and the failed-slot return, ge_core harbor/reward_dimensions.collect_reward_dimensions and JobSubmissionRead.started_at/finished_at. The rest of the section was re-read at the previous record and not changed since."
+  details: "Reward provenance by recorded step rewards; failed-row times; failed single-step row errored."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T07:47:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three edited rules (observed configuration columns for rows with no requested target, grading-error message and criterion error, criterion step proof) against analysis-export.ts (asCell, OBSERVED, observedSetting, the criterion step and error columns), run-observability.ts (findings.weaknesses, criterion_results error) and observability.ts criterion schema, plus the trial wire schema's reward and criterion error fields. The rest of the section was re-read at the previous record and not changed since."
+  details: "Observed configuration fallback; grading errors kept; criterion step proof."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:09:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reward-provenance rule ('leaves out a <step>/<key> dimension only when that recorded step's own rewards hold <key>') and the criterion step rule against analysis-export.ts isTrialReward after 98fa55e8b switched to Object.hasOwn; the text already says 'own', so no note edit was needed. Nothing else in the section changed since the previous record."
+  details: "Own-key check for step rewards."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:25:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited step-status rule against run-observability.ts (payloadDetail step status and the trial loop's errored <step>/ reward check), ge_core harbor/reward_errors.collect_reward_errors (step sidecars namespaced <step>/<dimension>) and ge_api services/results.py (errored rows stored in trial rewards). Nothing else in the section changed since the previous record."
+  details: "Step status errored from step grading errors."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:42:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited criterion-step rule and the step-status rule against analysis-export.ts (criteria step column, isTrialReward, recordedStep) and run-observability.ts (errored step marking, null-prototype tool counters); the trial API reward and criterion rows were checked for a scope field and carry none. Nothing else in the section changed since the previous record."
+  details: "Errored criteria keep their step; provenance limit stated."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the 'Where run files live' section's step-trajectory paragraph against web/src/data/run-observability.ts trajectoryArtifactPaths and trial-stream.ts fetchRecordedTrajectory (step path read whole or downloaded through the trial artifacts route). The rest of this long note was not read for this record."
+  details: "Where run files live names the per-step trajectory reads."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
+  details: "Dependency-only: per-step trajectory read sentence in run-submission.md."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
+  details: "Dependency-only: per-step trajectory read sentence in run-submission.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:59:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
+  details: "Dependency-only: per-step trajectory read sentence in run-submission.md."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T09:17:56Z"
+  kind: reread
+  status: pass
+  method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head. Read against analysis-export.ts, run-observability.ts (phaseTotal whole-run-first verifier time, step status, null-prototype counters), tool-activity.ts toolUsage after 996e6d3 (null-prototype counters, own-entry SHELL_TOOLS and CODE_MODE_TOOLS lookups), and ge_core declared_step_names and is_step_name. Edited the verifier_seconds and turns rule to match phaseTotal. Not read: the run-analysis plugin."
+  details: "Final record for the export section, covering the tool-count fix and the verifier time wording."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T10:13:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the export section after 7edb200 (dashboard tally made prototype-free; reward_dimension schema comment corrected). Read against run-observability-dashboard.tsx tally, observability.ts detail schema and the reward_dimension rule; the note says nothing about the tally's container and its reward_dimension rule already matched, so no note text changed. Nothing else in the section changed since the previous record."
+  details: "Re-read after the dashboard tally fix."

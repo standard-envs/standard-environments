@@ -1,13 +1,13 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { loadRunTraces } from "@/data/run-observability";
+import { runTracesQuery } from "@/data/run-traces-query";
 import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
 import { useState } from "react";
 import Link from "next/link";
-import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { cacheHitRate, completeValue, configurationKey, configurationName, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
 import { ResourcePanels } from "./observability-resources";
 
@@ -84,8 +84,7 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
 
 /** Name configurations while retaining their full measured fields in the selector disclosure. */
 function pairedConfigurationLabel(key: string): string {
-  const configuration = JSON.parse(key) as Record<string, unknown>;
-  return `${configuration.model ?? "Unresolved model"} · ${configuration.harness ?? "Unknown harness"}@${configuration.reported_agent_version ?? configuration.agent_version ?? "unknown version"} · ${configuration.reasoning_effort ?? "unknown effort"}`;
+  return configurationName(JSON.parse(key) as Record<string, unknown>);
 }
 
 /** Pair immutable tasks only within explicitly identified run configurations. */
@@ -192,10 +191,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const [trendMetric, setTrendMetric] = useState("reward");
   const { identity } = useIdentity();
   // Selected traces load automatically by request; cancellation stops further reads after the bounded in-flight batch.
-  const traceQueries = useQueries({ queries: sourceRuns.map((run) => ({
-    queryKey: ["observability-traces", identity.userId, run.id, run.revision ?? run.report],
-    queryFn: ({ signal }: { signal: AbortSignal }) => loadRunTraces(run.report, signal), staleTime: 300_000,
-  })) });
+  const traceQueries = useQueries({ queries: sourceRuns.map((run) => runTracesQuery(identity.userId, run.id, run.revision, run.report)) });
   const runs = sourceRuns.map((run, index) => ({ ...run, report: traceQueries[index].data ?? run.report }));
   const active = runs.find((r) => r.id === activeId) ?? runs.find((r) => r.id === baselineId) ?? runs[0];
   if (!active) return null;
@@ -203,8 +199,8 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const own = active.report.executions;
   const scored = own.filter((e) => e.outcome === "scored" && e.reward != null);
   const cost = metricMean(own, "cost_usd"), agentTime = metricMean(own, "agent_execution_seconds"), mix = tokenMix(own);
-  /** Sum recorded counts across executions into one tally. */
-  const tally = (pick: (e: ExecutionMetrics) => Record<string, number> | undefined) => Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(pick(e) ?? {}).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, {})).sort((a, b) => b[1] - a[1]);
+  /** Sum recorded counts across executions into one tally; no prototype, so a tool named `toString` sums like any other. */
+  const tally = (pick: (e: ExecutionMetrics) => Record<string, number> | undefined) => Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(pick(e) ?? {}).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, Object.create(null))).sort((a, b) => b[1] - a[1]);
   const tools = tally((e) => e.inner_tools ?? e.tools), commands = tally((e) => e.commands);
   const outcomes = [...new Set(own.map((e) => e.outcome))].map((label) => ({ label, value: own.filter((e) => e.outcome === label).length, color: label === "scored" ? COLORS[0] : label === "failed" ? "var(--err)" : COLORS[1] }));
   const errors = [...new Set(own.flatMap((e) => e.findings.error_type ? [e.findings.error_type] : []))].map((label) => ({ label, value: own.filter((e) => e.findings.error_type === label).length, color: "var(--err)" }));

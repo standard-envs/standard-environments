@@ -1960,7 +1960,10 @@ See [Task QA](task-qa.md) for the separate conversation runtime.
 
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
-Analysis-only projections continue to exclude agent evidence.
+Analysis-only projections continue to exclude agent evidence. The run dashboard and CSV
+export read a trial with recorded steps one trajectory per step, through the trial
+artifacts route at `steps/<step>/agent/trajectory.json` (`trajectoryArtifactPaths`); a
+trial without recorded steps reads `agent/trajectory.json`.
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
