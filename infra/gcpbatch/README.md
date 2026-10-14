@@ -257,8 +257,10 @@ in the `ge-source-mirror` remote repository without an age-based cleanup policy.
 Set `GE_RUNNER__SOURCE_IMAGE_MIRRORS` to
 `{"docker.io":"us-east1-docker.pkg.dev/<project>/ge-source-mirror"}` on the control
 plane. New source-build admissions freeze that address with the approved digest;
-existing jobs keep their frozen references. Task builders and validators pull
-from Artifact Registry using the runner's existing reader identity.
+existing jobs keep their frozen references. GCP Batch environment and verifier images pull
+from Artifact Registry using the runner's existing reader identity. Local Docker
+operators must configure their daemon's Artifact Registry credentials before
+enabling this mapping; worker credentials are not granted to new repositories.
 
 The repository caches requested manifests and layers on first use. Prewarm needed
 platforms by pulling the digest from the mirror on Cloud Build; Macs are not part

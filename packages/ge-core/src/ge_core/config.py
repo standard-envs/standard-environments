@@ -220,6 +220,7 @@ class IdentitySettings(BaseModel):
 
 class RunnerSettings(BaseModel):
     #: Upstream registry host -> owned mirror repository prefix; digests stay fixed.
+    #: Local Docker uses the host's registry credentials for these repositories.
     source_image_mirrors: dict[str, str] = Field(default_factory=dict)
     environment: RunnerEnvironment = RunnerEnvironment.DOCKER
     harbor_bin: str = "harbor"
