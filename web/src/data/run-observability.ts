@@ -254,8 +254,10 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
     if (!entry.trial_id) return entry;
     try {
       const paths = trajectoryArtifactPaths(entry);
+      // Each step read settles alone: one failed step leaves the others' traces and frees its slot.
       const parts = (await Promise.all(paths.map(async ({ step, path }) => {
-        const recorded = await withTraceSlot(signal, () => fetchRecordedTrajectory(entry.trial_id!, signal, path));
+        const recorded = await withTraceSlot(signal, () => fetchRecordedTrajectory(entry.trial_id!, signal, path))
+          .catch((error: unknown) => { if (signal?.aborted) throw error; return null; });
         signal?.throwIfAborted();
         if (recorded?.kind !== "trajectory") return [];
         const trajectory = { ...recorded.trajectory, steps: recorded.trajectory.steps.filter((s) => !("is_copied_context" in s && s.is_copied_context)) };

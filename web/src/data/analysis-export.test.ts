@@ -154,6 +154,12 @@ it("text cells a spreadsheet would run as formulas get a leading quote, numbers 
   expect([csvCell(-0.09), csvCell("a-b"), csvCell("a,b")]).toEqual(["-0.09", "a-b", '"a,b"']);
 });
 
+it("leading spaces do not hide a formula from the guard; plain text with inner spaces is untouched", () => {
+  expect(csvCell(" =1+1")).toBe("' =1+1");
+  expect(csvCell("\n@SUM(A1)")).toBe(`"'\n@SUM(A1)"`);
+  expect(csvCell("a = b")).toBe("a = b");
+});
+
 it("csv escaping keeps commas, quotes and newlines inside one cell", () => {
   expect(csvCell("a,b")).toBe('"a,b"');
   expect(csvCell('say "hi"')).toBe('"say ""hi"""');

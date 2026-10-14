@@ -745,6 +745,28 @@ describe("trial traces", () => {
     ).toBe("recorded");
   });
 
+  it("reads a step's own trajectory artifact, never the embedded root one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}`]: {
+          harbor_payload: { agent_result: { rollout_details: {
+            schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", message: "embedded root" }],
+          } } },
+        },
+        [`/trials/${TRIAL}/artifacts/steps/security/agent/trajectory.json`]: {
+          name: "steps/security/agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
+          size_bytes: 120, modified_at: "2026-08-26T22:20:00Z", truncated: false,
+          text: JSON.stringify({ schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", message: "security step" }] }),
+        },
+      }),
+    );
+
+    const source = await fetchRecordedTrajectory(TRIAL, undefined, "steps/security/agent/trajectory.json");
+
+    expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe("security step");
+  });
+
   it("prefers a trajectory embedded in harbor_payload when one exists", async () => {
     vi.stubGlobal(
       "fetch",

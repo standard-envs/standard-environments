@@ -359,6 +359,29 @@ it("a missing step trajectory leaves turns unknown, and a one-step trial's root 
   }
 });
 
+it("keeps the steps that read when another step's read fails", async () => {
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
+  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => {
+    if (path.includes("tests")) throw new Error("artifact read failed");
+    return { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", tool_calls: [] }] } };
+  }) as never);
+  /** A recorded Harbor step result with no timings. */
+  const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
+  try {
+    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+      execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+      outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
+    }] });
+    const [result] = (await loadRunTraces(report)).executions;
+    expect(result.trace_status).toBe("available");
+    expect(result.steps!.map((s) => [s.step_name, s.turns ?? null])).toEqual([["security", 1], ["tests", null]]);
+    expect(result.metrics.steps).toMatchObject({ covered: 1, eligible: 2 });
+  } finally {
+    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
+  }
+});
+
 it("unwraps Codex code-mode exec into its tools and shell programs", async () => {
   const { default: cases } = await import("../../../packages/plugins/run-analysis/tests/fixtures/tool_usage.json");
   const { fetchRecordedTrajectory } = await import("./trial-stream");

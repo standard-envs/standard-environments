@@ -471,8 +471,9 @@ leaves out the per-step `<step>/<key>` dimensions, which are on that step's `ste
 row. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
-- A text cell starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading
-  single quote so spreadsheets do not run it as a formula; numbers are written as is.
+- A text cell starting with `=`, `+`, `-` or `@` (after any leading whitespace), or with a
+  tab or carriage return, gets a leading single quote so spreadsheets do not run it as a
+  formula; numbers are written as is.
 - A failed job with no trial is one `executions.csv` row with status `failed` and its
   `failure_reason`, with no `steps.csv` rows; a queued, running or cancelled job with
   no trial has no row yet.

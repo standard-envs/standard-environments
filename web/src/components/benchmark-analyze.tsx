@@ -206,13 +206,13 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
   })}</div>;
 }
 
-/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
 /** The dashboard's query for a run group's live indexed metrics; the export reads the same cache entry. */
 function indexedObservability(userId: string | null, groupId: string) {
   return { queryKey: ["indexed-observability", userId, groupId], staleTime: 300_000,
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal) };
 }
 
+/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
 function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter: string; userId: string | null }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
