@@ -674,3 +674,35 @@ async def test_delete_is_refused_while_an_analysis_is_queued(
 
     with pytest.raises(SweepRefused, match="1 run"):
         await sweep_content_store(session, storage, delete=True)
+
+
+async def test_a_renewed_tombstone_survives_the_sweep(session, users, tmp_path) -> None:
+    """Deleting the last report sharing a root mid-scan preserves its cleanup marker."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    tree = await storage.put_dir_layered(
+        _tree(tmp_path / "shared-report", ("summary.md", b"shared report"))
+    )
+    session.add(DeletedAnalysisTree(manifest_digest=tree.digest))
+    session.add(_report_row(tree.digest))
+    await session.flush()
+    scan = storage.iter_digests
+
+    async def renew_midway():
+        """Renew the shared root after this sweep decided it was still reachable."""
+        await session.execute(sa.delete(Analysis))
+        await session.execute(
+            sa.update(DeletedAnalysisTree).values(deleted_at=sa.func.clock_timestamp())
+        )
+        async for digest in scan():
+            yield digest
+
+    storage.iter_digests = renew_midway
+    await sweep_content_store(session, storage, delete=True)
+
+    assert (
+        await session.scalar(sa.select(DeletedAnalysisTree.manifest_digest))
+        == tree.digest
+    )
+    assert await storage.exists(tree.digest)
+    await sweep_content_store(session, storage, delete=True)
+    assert not await storage.exists(tree.digest)

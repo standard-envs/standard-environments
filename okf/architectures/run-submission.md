@@ -1073,8 +1073,9 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   sample), never deleted by this command. A deleted analysis's report root is
   reclaimed the same way: the analysis delete records it in `deleted_analysis_trees`
   (no `digest_check`, so it never counts as live), and the default-store pass traces its
-  leaves. A complete `--delete` pass then drops only the rows it read, so a delete
-  recorded mid-sweep waits for the next pass. `--delete` is refused while any run is
+  leaves. Each repeat delete renews the root's `deleted_at` from the database clock.
+  A complete `--delete` pass drops only matching root and timestamp pairs captured
+  before tracing live references, so a new or renewed delete waits for the next pass. `--delete` is refused while any run is
   not terminal or any analysis is queued, since a live run's or report's publisher
   skips an upload whose digest already exists and would then reference a blob the
   sweep just removed. The storage port gained `stat` and

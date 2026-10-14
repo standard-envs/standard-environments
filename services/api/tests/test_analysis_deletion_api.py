@@ -387,3 +387,23 @@ async def test_a_cancelled_launch_becomes_deletable(client, session, users) -> N
     assert preview.status_code == 200, preview.text
     assert confirm.status_code == 200, confirm.text
     assert not await _exists(session, row.analysis_id)
+
+
+async def test_deleting_a_shared_report_renews_its_cleanup_marker(
+    client, session, users
+) -> None:
+    """A second delete cannot be forgotten by a sweep holding the first marker."""
+    from datetime import UTC, datetime
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id, status="ready")
+    before = datetime(2020, 1, 1, tzinfo=UTC)
+    session.add(DeletedAnalysisTree(manifest_digest=TREE, deleted_at=before))
+    await session.commit()
+
+    preview = await _preview(client, row.analysis_id)
+    confirm = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    renewed = await session.scalar(sa.select(DeletedAnalysisTree.deleted_at))
+    assert renewed is not None and renewed > before

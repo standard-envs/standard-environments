@@ -178,7 +178,10 @@ async def delete_analysis(
             await session.execute(
                 pg_insert(DeletedAnalysisTree)
                 .values([{"manifest_digest": digest} for digest in sorted(trees)])
-                .on_conflict_do_nothing()
+                .on_conflict_do_update(
+                    index_elements=[DeletedAnalysisTree.manifest_digest],
+                    set_={"deleted_at": sa.func.clock_timestamp()},
+                )
             )
         await session.flush()
     except IntegrityError as exc:

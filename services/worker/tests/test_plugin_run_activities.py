@@ -78,6 +78,7 @@ class FakeJobs:
     async def cancel(self, name: str) -> None:
         """Stop the execution."""
         self.cancelled.append(name)
+        self.state = ExecutionState.CANCELLED
 
 
 class FakeSecrets:
@@ -920,8 +921,8 @@ async def test_staging_holds_no_transaction_while_it_reads_and_uploads(
 async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
     sessions, store, tmp_path
 ) -> None:
-    """CodeRabbit (PR 827): when looking at the run failed, finish cancels the
-    execution without looking again, so the CLI does not keep the credential."""
+    """A polling outage still cancels and revokes the secret; finish retries until
+    it can verify the execution stopped before cleaning its files."""
     analysis_id = await _seed(sessions, store)
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
@@ -932,11 +933,12 @@ async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
         raise RuntimeError("503 Service Unavailable")
 
     jobs.get = outage  # type: ignore[method-assign]
-    await activities.finish(
-        str(analysis_id),
-        Seen(state=ExecutionState.FAILED, message="503 Service Unavailable"),
-        launched,
-    )
+    with pytest.raises(RuntimeError, match="503 Service Unavailable"):
+        await activities.finish(
+            str(analysis_id),
+            Seen(state=ExecutionState.FAILED, message="503 Service Unavailable"),
+            launched,
+        )
 
     assert jobs.cancelled == [EXECUTION]
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
@@ -1330,3 +1332,35 @@ async def test_a_finish_clears_the_files_of_an_analysis_deleted_while_it_ran(
     assert not await deps.named.exists(run_files(analysis_id) + "traces/codex.jsonl")
     assert not await deps.named.exists(result_name(analysis_id))
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+async def test_finish_waits_for_a_stopping_execution_before_cleaning_deleted_files(
+    sessions, store, tmp_path
+) -> None:
+    """Cancellation acknowledgment is not terminal: retry cleanup after late uploads."""
+    analysis_id = await _seed(sessions, store)
+    jobs = FakeJobs()
+    deps = _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    activities = PluginRunActivities(deps)
+    launched = Launched(execution=EXECUTION, secret_version="", secret_ref="")
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+        )
+
+    async def still_stopping(name: str) -> None:
+        """Acknowledge cancellation while the execution still writes its trace."""
+        jobs.cancelled.append(name)
+
+    jobs.cancel = still_stopping
+    with pytest.raises(RuntimeError, match="still stopping"):
+        await activities.finish(
+            str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+        )
+
+    await deps.named.write(run_files(analysis_id) + "late.jsonl", b"late trace")
+    jobs.state = ExecutionState.CANCELLED
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+    assert not await deps.named.exists(run_files(analysis_id) + "late.jsonl")

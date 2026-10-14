@@ -386,7 +386,10 @@ it changed. Rules, approved by the principal on 2026-10-14:
 - Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
   immediately, and its report tree is reclaimed by `ge-ingest content-store-sweep`. A
   cancelled run whose container is still stopping may upload traces after the delete; the
-  worker's `plugin_run_finish` removes `plugin-runs/<id>/` when no row names it. The benchmark run's
+  worker's `plugin_run_finish` verifies the execution has ended before removing
+  `plugin-runs/<id>/` when no row names it. A cancellation acknowledgment alone is
+  insufficient: the activity retries while the execution is running or its state
+  cannot be read, and still revokes the run's secret on each attempt. The benchmark run's
   trajectories and trials are never part of an analysis (`ra_publish` leaves out `raw/`).
 
 ## Indexed and saved measurement parity

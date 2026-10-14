@@ -80,3 +80,38 @@
   status: pass
   method: "Re-read 'Where run files live' and the GE Analyze delete section against analysis_deletion.py and ge_worker/plugin_runs.py finish."
   details: "run-submission: plugin-runs/<id>/ is removed by the analysis delete and again by plugin_run_finish when the row is gone. ge-analyze-implementation: the delete section names the worker's late-trace cleanup."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:32:27Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and content-store sweep passages against delete_analysis, sweep_content_store and PluginRunActivities.finish, and their new regression tests. Other sections were not re-read."
+  details: "Repeat deletes renew tombstones; a sweep only clears exact versions observed before reachability tracing. Worker finish retries until cancellation is terminal before deleted-analysis file cleanup. Automatic shared-CAS cleanup remains unresolved in the PR."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:32:27Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and content-store sweep passages against delete_analysis, sweep_content_store and PluginRunActivities.finish, and their new regression tests. Other sections were not re-read."
+  details: "Repeat deletes renew tombstones; a sweep only clears exact versions observed before reachability tracing. Worker finish retries until cancellation is terminal before deleted-analysis file cleanup. Automatic shared-CAS cleanup remains unresolved in the PR."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:33:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin runs section against PluginRunActivities.finish, CloudRunJobs.get and PluginRunWorkflow finish retry policy; other sections were not re-read."
+  details: "Finish verifies terminal execution after cancellation and retries cleanup while still running or state lookup fails, while retaining secret revocation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:33:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis, delete, sweep and finish and read the Temporal PluginRunWorkflow paragraph. No Task QA or workflow sequencing implementation changed; the full notes were not re-read."
+  details: "Shared run-submission note now documents renewed tombstones and retrying terminal-state proof before deleted plugin trace cleanup."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:33:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis, delete, sweep and finish and read the Temporal PluginRunWorkflow paragraph. No Task QA or workflow sequencing implementation changed; the full notes were not re-read."
+  details: "Shared run-submission note now documents renewed tombstones and retrying terminal-state proof before deleted plugin trace cleanup."

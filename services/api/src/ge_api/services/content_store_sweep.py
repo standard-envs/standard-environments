@@ -372,6 +372,17 @@ async def sweep_content_store(
         raise SweepRefused(
             f"{active} run(s) or queued analyses are not terminal; sweep when idle"
         )
+    deleted_trees = (
+        (
+            await session.execute(
+                sa.select(
+                    DeletedAnalysisTree.manifest_digest, DeletedAnalysisTree.deleted_at
+                )
+            )
+        ).all()
+        if delete and store == "default"
+        else []
+    )
     reachable = await reachable_digests(session, storage, exclude_purged=True)
     purged_roots, purged_owned = await _purged_run_leaves(session, storage, store=store)
     report = SweepReport(store=store)
@@ -412,11 +423,14 @@ async def sweep_content_store(
             if await storage.delete(digest):
                 report.deleted.append(digest)
                 report.deleted_bytes += size
-        if delete and store == "default":
-            # Only roots this pass read; a delete recorded since waits for the next.
+        if deleted_trees:
+            # A renewed root waits for another pass, even when its digest is shared.
             await session.execute(
                 sa.delete(DeletedAnalysisTree).where(
-                    DeletedAnalysisTree.manifest_digest.in_(purged_roots)
+                    sa.tuple_(
+                        DeletedAnalysisTree.manifest_digest,
+                        DeletedAnalysisTree.deleted_at,
+                    ).in_(deleted_trees)
                 )
             )
             await session.flush()

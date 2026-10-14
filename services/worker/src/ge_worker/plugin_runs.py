@@ -488,15 +488,17 @@ class PluginRunActivities:
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.
                 await deps.jobs.cancel(execution)
+                stopped = await deps.jobs.get(execution)
+                if stopped is not None and stopped.state is ExecutionState.RUNNING:
+                    raise RuntimeError(
+                        "plugin execution is still stopping; retry finish"
+                    )
             async with deps.sessions() as session:
                 kept = await session.scalar(
                     sa.select(Analysis.analysis_id).where(
                         Analysis.analysis_id == UUID(analysis_id)
                     )
                 )
-            # Review (PR 928), edge case: finish runs once polling saw the execution
-            # end, so nothing uploads after it; only a 30-minute poll outage or an
-            # operator's workflow cancel reaches here with a container still stopping.
             if kept is None:
                 # Deleted while it ran: drop anything the run uploaded after the delete.
                 await deps.named.delete_prefix(run_files(UUID(analysis_id)))
