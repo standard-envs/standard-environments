@@ -44,3 +44,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because dataset-loading-pipeline.md, which it depends on, gained one sentence on CLI import status for failed steps; searched this note for import status, cli_run_import and step and found no claim the sentence changes. Not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:28:37Z"
+  kind: reread
+  status: pass
+  method: "Review fixes: read the step row's verifier-exception clause against STEP_VERIFIER_EXCEPTIONS and classify_step_failures. Nothing else re-read."
+  details: "A step's grader exception is a verifier failure, retryable only on a timeout."

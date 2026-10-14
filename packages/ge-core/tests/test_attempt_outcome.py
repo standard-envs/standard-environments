@@ -13,6 +13,7 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     AGENT_TIMEOUT,
     TASK_IMAGE_BUILD_FAILED,
+    VERIFIER_NOT_SCORED,
     classify_agent_phase,
     classify_step_failures,
     collect_agent_final_message,
@@ -1016,3 +1017,19 @@ def test_clean_steps_and_a_step_agent_timeout_still_score() -> None:
     assert classify_step_failures(clean) is None
     assert classify_step_failures(timed_out) is None
     assert classify_step_failures({"step_results": []}) is None
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "retryable"),
+    [("VerifierTimeoutError", True), ("RewardFileNotFoundError", False)],
+)
+def test_a_step_whose_grader_raised_fails_the_verifier_phase(exception_type, retryable):
+    """Harbor records a step's grader exception in the step; it is not an agent's."""
+    info = {"exception_type": exception_type, "exception_message": "no reward"}
+    trial = {"step_results": [_step("security"), _step("validator", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("verifier", VERIFIER_NOT_SCORED)
+    assert failure.retryable is retryable

@@ -41,6 +41,16 @@ ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
+#: Harbor's verifier exceptions (`harbor.verifier.verifier`, `harbor.trial.errors`):
+#: in a step they mean its grader failed, and only a timeout may pass on a retry.
+STEP_VERIFIER_EXCEPTIONS = {
+    "AddTestsDirError": False,
+    "DownloadVerifierDirError": False,
+    "RewardFileEmptyError": False,
+    "RewardFileNotFoundError": False,
+    "VerifierOutputParseError": False,
+    "VerifierTimeoutError": True,
+}
 #: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/\s]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
@@ -350,7 +360,18 @@ def classify_step_failures(trial_result: Mapping[str, Any]) -> AttemptFailure | 
         info = step.get("exception_info")
         if not isinstance(info, Mapping) or info.get("exception_type") == AGENT_TIMEOUT:
             continue
-        failure = classify_verifier_phase(step, None) or classify_agent_record(step)
+        kind = info.get("exception_type")
+        message = " ".join(str(info.get("exception_message") or "").split())
+        failure = (
+            AttemptFailure(
+                "verifier",
+                VERIFIER_NOT_SCORED,
+                f"{kind}: {message}",
+                STEP_VERIFIER_EXCEPTIONS[kind],
+            )
+            if kind in STEP_VERIFIER_EXCEPTIONS
+            else classify_verifier_phase(step, None) or classify_agent_record(step)
+        )
         if failure is not None:
             name = step.get("step_name") or "unnamed"
             message = f"step {name}: {failure.message or ''}"[:MAX_MESSAGE_CHARS]
