@@ -75,3 +75,17 @@
   status: unknown
   method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
   details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:16:19Z"
+  kind: reread
+  status: pass
+  method: "Read Flow 1 and implemented sign-in flow against ProfileGate and require_complete_profile; other flows were not re-read."
+  details: "Require first name, last name and LinkedIn before browsing or returning to the launcher."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:16:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for profile, Profile, identity and sign-in; read matching decision D02. Did not re-read the full review ledger."
+  details: "Upstream security specification adds profile completion; pending identity provider decisions are unchanged."
