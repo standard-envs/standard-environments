@@ -123,3 +123,9 @@
   status: pass
   method: "Read final source transport and package limits against notes; checked public archive fallback, bounded metadata cache, GitHub archive redirects, and shared entrypoint/kind handling. Regression tests cover worktree uploads, archive limits, private source authorization and UI source states."
   details: "Public file clicks avoid REST quota; oversized public archives use cached recursive metadata. Private import uses one bounded archive."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T19:46:40Z"
+  kind: reread
+  status: pass
+  method: "Read the source-library note against streaming archive parsing, public metadata limits, route-specific admission and source-link resolution. Verified 53 related Python tests and 9 source UI tests, including red-before/green-after regressions."

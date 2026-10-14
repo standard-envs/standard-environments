@@ -87,9 +87,7 @@ export function HarnessSource({
   const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
   const repository = tree.data?.repository.startsWith("https://github.com/")
     ? tree.data.repository
-    : harness?.upstreamUrl?.startsWith("https://")
-      ? harness.upstreamUrl
-      : null;
+    : null;
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
     await navigator.clipboard.writeText(value);

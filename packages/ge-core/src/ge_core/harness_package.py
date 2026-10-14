@@ -6,7 +6,6 @@ import gzip
 import io
 import re
 import tarfile
-import tempfile
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -61,26 +60,36 @@ def safe_path(value: str) -> str:
     return value
 
 
+class _ArchiveReader(io.BufferedIOBase):
+    """Limit all decompressed tar bytes, including hidden extension headers."""
+
+    def __init__(self, source: gzip.GzipFile) -> None:
+        """Track one archive's remaining expansion budget."""
+        self.source = source
+        self.remaining = MAX_UNPACKED + MAX_FILES * 1024
+
+    def read(self, size: int | None = -1) -> bytes:
+        """Refuse expansion before tarfile can accumulate oversized metadata."""
+        limit = self.remaining + 1
+        data = self.source.read(limit if size is None or size < 0 else min(size, limit))
+        self.remaining -= len(data)
+        if self.remaining < 0:
+            raise SourceBudgetExceeded(
+                "Harness archive exceeds expanded metadata limit"
+            )
+        return data
+
+
 @contextmanager
 def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
-    """Bound decompressed content and hidden tar metadata on temporary disk."""
+    """Stream bounded tar content without temporary disk or path extraction."""
     if len(data) > MAX_ARCHIVE:
         raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
-    budget = MAX_UNPACKED + MAX_FILES * 1024
     with (
         gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
-        tempfile.TemporaryFile() as expanded,
+        tarfile.open(fileobj=_ArchiveReader(zipped), mode="r|") as archive,
     ):
-        while chunk := zipped.read(min(1024 * 1024, budget + 1)):
-            budget -= len(chunk)
-            if budget < 0:
-                raise SourceBudgetExceeded(
-                    "Harness archive exceeds expanded metadata limit"
-                )
-            expanded.write(chunk)
-        expanded.seek(0)
-        with tarfile.open(fileobj=expanded, mode="r:") as archive:
-            yield archive
+        yield archive
 
 
 def unpack(data: bytes) -> SourceFiles:

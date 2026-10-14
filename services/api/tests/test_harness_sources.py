@@ -212,3 +212,31 @@ async def test_large_public_tree_uses_cached_metadata_fallback(monkeypatch):
             ) == {"main.py": 9}
     assert hosts == ["codeload.github.com", "api.github.com"]
     harness_upstream._TREES.clear()
+
+
+async def test_public_tree_fallback_bounds_metadata_entries(monkeypatch):
+    """Oversized metadata trees are refused before constructing or caching paths."""
+    from ge_api.services import harness_upstream
+
+    harness_upstream._TREES.clear()
+    monkeypatch.setattr(harness_upstream, "MAX_ARCHIVE", 1)
+    monkeypatch.setattr(harness_upstream, "MAX_TREE_ENTRIES", 1, raising=False)
+
+    def answer(request):
+        """Require metadata fallback, with more entries than its browsing budget."""
+        if request.url.host == "codeload.github.com":
+            return httpx.Response(200, content=b"too big")
+        return httpx.Response(
+            200,
+            json={
+                "tree": [
+                    {"path": "one.py", "type": "blob", "mode": "100644", "size": 1},
+                    {"path": "two.py", "type": "blob", "mode": "100644", "size": 1},
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        with pytest.raises(ValueError, match="count"):
+            await harness_upstream.tree_sizes(client, "example/large", "a" * 40)
+    assert not harness_upstream._TREES

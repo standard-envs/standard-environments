@@ -18,6 +18,9 @@ from ge_core.harness_package import (
     source_archive,
 )
 
+# Browsing retains metadata, so its entry budget exceeds private upload limits.
+MAX_TREE_ENTRIES = 100_000
+
 _TREES: OrderedDict[tuple[str, str], dict[str, int]] = OrderedDict()
 
 
@@ -94,6 +97,10 @@ async def tree_sizes(
         if tree.get("truncated"):
             raise ValueError(
                 "Upstream file tree is incomplete; open its repository"
+            ) from exc
+        if len(tree["tree"]) > MAX_TREE_ENTRIES:
+            raise SourceBudgetExceeded(
+                "Source exceeds the browsing entry count limit"
             ) from exc
         sizes = {
             safe_path(row["path"]): row.get("size", 0)

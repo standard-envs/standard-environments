@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HarnessSource } from "./source";
+
+const catalog = vi.hoisted(() => ({ upstreamUrl: "javascript:alert(1)" }));
+beforeEach(() => { catalog.upstreamUrl = "javascript:alert(1)"; });
 
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner" } }) }));
 vi.mock("@/data/agent-catalog-hooks", () => ({
-  useAgentCatalog: () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: "javascript:alert(1)", blockers: [], license: "MIT" }] } }),
+  useAgentCatalog: () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl, blockers: [], license: "MIT" }] } }),
 }));
 afterEach(() => vi.unstubAllGlobals());
 
@@ -35,4 +38,15 @@ it("shows a refused file while keeping its archive downloadable", async () => {
   renderSource("github", 422);
   expect(await screen.findByRole("alert")).toHaveTextContent("File is binary");
   expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
+});
+
+
+it("does not offer Harbor as an unavailable original project", async () => {
+  catalog.upstreamUrl = "https://github.com/example/harbor";
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "Original source unavailable" }, { status: 404 })));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Original source unavailable");
+  expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Fork" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Copy clone command" })).not.toBeInTheDocument();
 });

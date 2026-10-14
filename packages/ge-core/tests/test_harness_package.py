@@ -136,3 +136,16 @@ def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
     monkeypatch.setattr(harness_package, setting, 1)
     with pytest.raises(ValueError, match="exceeds"):
         unpack(data)
+
+
+def test_unpack_does_not_require_temporary_disk(monkeypatch):
+    """Source ingestion works without an operating-system temporary directory."""
+    import tempfile
+
+    def refuse_disk(*args, **kwargs):
+        """Simulate a deployment without writable temporary disk."""
+        raise OSError("no temporary disk")
+
+    data = pack({"main.py": b"print(1)"})
+    monkeypatch.setattr(tempfile, "TemporaryFile", refuse_disk)
+    assert unpack(data) == {"main.py": b"print(1)"}
