@@ -341,7 +341,9 @@ launches still work for shipped plugin instructions. Before staging any private
 override, the installed plugin name/version must match the admitted producer; a
 deployment change refuses the queued override and requires a fresh launch.
 New admissions use the shipped bundle until a compatible revision is prepared.
-Settings shows incompatible revisions and lets the owner reset any active pointer
+Settings treats plugin compatibility as unverified when registry discovery fails
+on an invalid package; owned pointers and reset remain available. It shows
+incompatible revisions and lets the owner reset any active pointer
 without reading its source evidence. Every signed-in owner can also reset through
 Settings → Private skill revisions after losing the admin role; ownership and the
 expected active pointer are still checked. Benchmark activation supplies the overlay only

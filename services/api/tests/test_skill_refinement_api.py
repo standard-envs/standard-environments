@@ -735,8 +735,16 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
 
 
 @pytest.mark.parametrize("downgraded", [False, True])
+@pytest.mark.parametrize("broken_package", [None, "target", "unrelated"])
 async def test_reset_and_stale_version_remain_recoverable(
-    client, session, bundle_storage, refinement, downgraded
+    client,
+    session,
+    bundle_storage,
+    refinement,
+    downgraded,
+    broken_package,
+    tmp_path,
+    monkeypatch,
 ):
     """Settings can clear a stale revision without exposing any source content."""
     from ge_api.db.tables.skill_refinements import SkillActivation
@@ -780,8 +788,22 @@ async def test_reset_and_stale_version_remain_recoverable(
         },
     )
     assert denied.status_code in {403, 404}
+    if broken_package:
+        import shutil
+
+        root = tmp_path / "broken-registry"
+        shutil.copytree(service.plugins_root() / "run-analysis", root / "run-analysis")
+        if broken_package == "target":
+            service.plugin("run-analysis", root).skill_entry.unlink()
+        else:
+            broken = root / "invalid-plugin"
+            broken.mkdir()
+            (broken / "plugin.toml").write_text("[invalid TOML")
+        monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
     response = await client.get("/task-qa/skill-activations", headers=as_user(user))
+    assert response.status_code == 200, response.text
     assert response.json()[0]["refinement_id"] == str(row.refinement_id)
+    assert response.json()[0]["compatible"] is (not broken_package)
     assert (
         await client.get("/task-qa/skill-activations", headers=as_user("dev-lab"))
     ).json() == []

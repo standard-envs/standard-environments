@@ -980,12 +980,16 @@ async def skill_activations(
 ) -> list[dict[str, Any]]:
     """Expose only ownership metadata so revoked evidence never prevents recovery."""
     from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
-    from ge_core.run_plugins import load_plugins, plugins_root
+    from ge_core.run_plugins import PluginManifestError, load_plugins, plugins_root
 
     root = plugins_root()
-    installed = (
-        {found.name: found.version for found in load_plugins(root)} if root else {}
-    )
+    try:
+        installed = (
+            {found.name: found.version for found in load_plugins(root)} if root else {}
+        )
+    except PluginManifestError:
+        # Registry failure prevents compatibility claims, not ownership-only recovery.
+        installed = {}
     rows = await db.execute(
         sa.select(SkillActivation, SkillRefinement)
         .outerjoin(
