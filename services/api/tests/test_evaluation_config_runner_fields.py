@@ -292,9 +292,9 @@ def test_an_antigravity_run_under_its_earlier_model_prefix_is_comparable() -> No
 
 def _old_agy(payload: dict, **kwargs: object) -> tuple[dict[str, object], str] | None:
     """The backfill's call for a pre-rename agy trial whose credential row is gone."""
+    kwargs.setdefault("judge_env", {})
     return evaluation_config(
         payload,
-        judge_env={},
         credential_source=CredentialSource.BYO_OAUTH,
         resolved_model_name=payload["config"]["agent"]["model_name"],
         **kwargs,  # type: ignore[arg-type]
@@ -397,3 +397,21 @@ def test_an_unexpanded_auth_path_template_still_refuses_another_provider() -> No
     assert (
         _old_agy(payload, agent_credential_provider=CredentialProvider.OPENAI) is None
     )
+
+
+@pytest.mark.parametrize("grader_model", ["", "gemini-3.6-flash-low"])
+def test_a_grader_env_that_disagrees_with_the_job_judge_is_unresolved(
+    grader_model: str,
+) -> None:
+    """The job's judge rows say what graded only when the grader env did not differ."""
+    payload = _payload("antigravity_google_prefix")
+    payload["config"]["verifier"]["env"]["REWARDKIT_MODEL"] = grader_model
+    judge = {
+        "REWARDKIT_JUDGE": "agy",
+        "REWARDKIT_MODEL": "gemini-3.7-flash",
+        "AGY_MODEL_EFFORT": "low",
+    }
+    payload["config"]["verifier"]["env"]["REWARDKIT_JUDGE"] = "agy"
+    payload["config"]["verifier"]["env"]["AGY_MODEL_EFFORT"] = "low"
+
+    assert _old_agy(payload, judge_env=judge) is None

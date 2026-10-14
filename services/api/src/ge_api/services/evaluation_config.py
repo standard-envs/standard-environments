@@ -911,7 +911,8 @@ def _recorded_judge_env(config: Mapping[str, Any]) -> dict[str, str]:
 def _grader_judge_env(
     config: Mapping[str, Any], judge_env: Mapping[str, str]
 ) -> dict[str, str]:
-    """Grader env judge selectors that agree with the judge identity, or are unset."""
+    """Grader env judge selectors that agree with the judge identity, or are unset in
+    both: an empty one beside a job row naming a value means the grader lacked it."""
     verifier = config.get("verifier")
     env = verifier.get("env") if isinstance(verifier, Mapping) else None
     if not isinstance(env, Mapping):
@@ -919,7 +920,7 @@ def _grader_judge_env(
     return {
         name: value
         for name, value in env.items()
-        if name in JUDGE_ENV_NAMES and (value == "" or judge_env.get(name) == value)
+        if name in JUDGE_ENV_NAMES and judge_env.get(name, "") == value
     }
 
 
