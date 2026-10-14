@@ -638,7 +638,7 @@ The snapshot ignores task display order but includes each task id and exact cont
 digest. New launches retain the full membership in `run_groups.benchmark_snapshot`,
 with executed revision overrides applied. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
-launch; unresolved groups are disclosed and remain available in Run scores.
+launch, using typed run-group task slots; unresolved groups are disclosed and remain available in Run scores.
 
 The current revision opens by default; historical revisions remain selectable.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.

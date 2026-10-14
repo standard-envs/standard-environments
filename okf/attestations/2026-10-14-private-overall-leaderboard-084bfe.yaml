@@ -103,3 +103,10 @@
   status: pass
   method: "Read the shared formatter paragraph against leaderboard-format and its four consumers; other note sections were not reread."
   details: "Shared leaderboard formatting no longer imports route components."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:01:01Z"
+  kind: reread
+  status: pass
+  method: "Read historical snapshot proof against the typed RunGroupTask slot collection; other note sections were not reread."
+  details: "Preserve static field checking during historical snapshot reconstruction."

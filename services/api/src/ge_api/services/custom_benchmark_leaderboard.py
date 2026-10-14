@@ -83,7 +83,7 @@ async def leaderboard_snapshots(
             .order_by(RunGroup.created_at, RunGroup.group_id)
         )
     ).all()
-    slots: dict[UUID, list[Any]] = defaultdict(list)
+    slots: dict[UUID, list[RunGroupTask]] = defaultdict(list)
     overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
     if groups:
         ids = [g.group_id for g in groups]
