@@ -86,3 +86,10 @@
   status: pass
   method: "Bot review (2026-10-14): read the multi-step sentence's cancellation clause against _cancelled and classify_step_failures (a trial-level cancellation returns None first). Nothing else re-read."
   details: "Cancelled steps and cancelled runs are not step failures."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T15:49:30Z"
+  kind: reread
+  status: pass
+  method: "Codex round (2026-10-14): read the step row's grading-exception and several-steps clauses against _step_failure, classify_step_failures and retry_policy's two grading registries. Nothing else re-read."
+  details: "Step grader failures read retry_policy; several failed steps decide phase and retry together."

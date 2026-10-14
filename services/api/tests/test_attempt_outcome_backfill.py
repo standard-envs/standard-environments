@@ -1329,3 +1329,60 @@ async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trial
                 == "AgentTimeoutError"
             )
             assert await _reward_rows(verify, trial_id) == [(0.0, "scored", None)]
+
+
+async def test_timeout_repair_leaves_a_trial_whose_step_failed(session, users):
+    """A graded timeout with an earlier failed step is a failed attempt, so the timeout
+    repair must not promote its job to succeeded."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 10, 14, tzinfo=UTC)
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=finished,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+    await session.flush()
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+            "step_results": [
+                {"step_name": "security", "exception_info": crashed},
+                {"step_name": "tests", "exception_info": None},
+            ],
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "AgentTimeoutError"
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.repaired_job_ids == []
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == RunStatus.FAILED

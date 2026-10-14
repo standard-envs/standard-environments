@@ -23,6 +23,10 @@ from ge_core.harbor.reward_errors import (
     parse_reward_errors,
 )
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
+from ge_core.retry_policy import (
+    NONRETRYABLE_GRADING_EXCEPTIONS,
+    RETRYABLE_GRADING_EXCEPTIONS,
+)
 from ge_core.task_tree import TaskPath
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
@@ -41,16 +45,6 @@ ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
-#: Harbor's verifier exceptions (`harbor.verifier.verifier`, `harbor.trial.errors`):
-#: in a step they mean its grader failed, and only a timeout may pass on a retry.
-STEP_VERIFIER_EXCEPTIONS = {
-    "AddTestsDirError": False,
-    "DownloadVerifierDirError": False,
-    "RewardFileEmptyError": False,
-    "RewardFileNotFoundError": False,
-    "VerifierOutputParseError": False,
-    "VerifierTimeoutError": True,
-}
 #: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
@@ -355,15 +349,23 @@ def classify_step_failures(
     timeout or a cancellation; a split run's agent steps are in its agent record."""
     if _cancelled(trial_result.get("exception_info")):
         return None  # the run's cancellation outranks any step's earlier failure
-    for record in (agent_record, trial_result):
-        steps = record.get("step_results") if record is not None else None
-        for step in steps if isinstance(steps, list) else ():
-            failure = _step_failure(step) if isinstance(step, Mapping) else None
-            if failure is not None:
-                name = step.get("step_name") or "unnamed"
-                message = f"step {name}: {failure.message or ''}"
-                return failure._replace(message=message)
-    return None
+    failed = [
+        (step.get("step_name") or "unnamed", failure)
+        for record in (agent_record, trial_result)
+        if record is not None and isinstance(record.get("step_results"), list)
+        for step in record["step_results"]
+        if isinstance(step, Mapping) and (failure := _step_failure(step)) is not None
+    ]
+    if not failed:
+        return None
+    # An agent failure reruns its grading too; a retry helps only if every step's would.
+    phase = "agent" if any(f.phase == "agent" for _, f in failed) else "verifier"
+    name, first = next((n, f) for n, f in failed if f.phase == phase)
+    others = f" ({len(failed)} steps failed)" if len(failed) > 1 else ""
+    return first._replace(
+        message=f"step {name}: {first.message or ''}{others}",
+        retryable=all(f.retryable for _, f in failed),
+    )
 
 
 def _cancelled(info: object) -> bool:
@@ -381,15 +383,18 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
         return None
     if _cancelled(info):
         return None
-    if isinstance(kind, str) and kind in STEP_VERIFIER_EXCEPTIONS:
+    image = classify_verifier_phase(step, None)  # grader images are named by path
+    if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
+        return image or classify_agent_record(step)
+    if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
         message = " ".join(str(info.get("exception_message") or "").split())
         return AttemptFailure(
             "verifier",
             VERIFIER_NOT_SCORED,
             f"{kind}: {message}",
-            STEP_VERIFIER_EXCEPTIONS[kind],
+            kind in RETRYABLE_GRADING_EXCEPTIONS,
         )
-    return classify_verifier_phase(step, None) or classify_agent_record(step)
+    return classify_agent_record(step)
 
 
 def classify_verifier_phase(

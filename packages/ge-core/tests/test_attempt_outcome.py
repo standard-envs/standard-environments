@@ -1112,3 +1112,37 @@ def test_a_run_cancelled_after_a_failed_step_stays_cancelled() -> None:
     }
 
     assert classify_step_failures(trial) is None
+
+
+@pytest.mark.parametrize("kind", ["VerifierTransportError", "ApiUsageLimitError"])
+def test_every_registered_grading_exception_fails_a_steps_verifier_phase(kind):
+    """The step classifier reads retry_policy's grading registry, not its own table."""
+    info = {"exception_type": kind, "exception_message": "judge unreachable"}
+    trial = {"step_results": [_step("validator", info, None)]}
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.retryable) == ("verifier", True)
+
+
+def test_several_failed_steps_decide_phase_and_retry_together() -> None:
+    """A retryable grader timeout first and an agent crash later: the attempt is an
+    agent failure, retried only if every failed step could be."""
+    timeout = {"exception_type": "VerifierTimeoutError", "exception_message": "slow"}
+    parse = {"exception_type": "VerifierOutputParseError", "exception_message": "bad"}
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+
+    mixed = classify_step_failures(
+        {"step_results": [_step("a", timeout, None), _step("b", crashed, None)]}
+    )
+    graders = classify_step_failures(
+        {"step_results": [_step("a", timeout, None), _step("b", parse, None)]}
+    )
+
+    assert mixed is not None and mixed.phase == "agent"
+    assert mixed.message is not None and "2 steps failed" in mixed.message
+    assert graders is not None and (graders.phase, graders.retryable) == (
+        "verifier",
+        False,
+    )

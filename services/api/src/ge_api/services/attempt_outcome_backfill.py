@@ -140,6 +140,8 @@ async def backfill_attempt_outcomes(
     no_answers: list[UUID] = []
     for trial in trials:
         payload = dict(trial.harbor_payload or {})
+        # The timeout repair above never promotes a step-failed trial: its
+        # `_finished_agent_timeout` rejects any step exception but a timeout.
         failure = classify_step_failures(payload) or classify_agent_phase(
             payload, gateway_requests=_gateway_requests(payload)
         )
