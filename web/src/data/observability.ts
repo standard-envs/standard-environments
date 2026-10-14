@@ -16,6 +16,8 @@ export const metricsReportSchema = z.object({
   executions: z.array(z.object({
     execution_id: z.string(),
     trial_id: z.string().nullable(),
+    /** False only when the snapshot knows this trial has no readable trace source. */
+    trace_readable: z.boolean().optional(),
     started_at: z.string().nullable().optional(),
     finished_at: z.string().nullable().optional(),
     trace_steps: z.array(z.object({

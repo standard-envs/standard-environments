@@ -82,3 +82,17 @@
   status: pass
   method: "Read runtime schema revision, both migration histories and run-submission schema/lifecycle note against the exact-base merge."
   details: "Join metrics and identity head c3e8b2f49016 with eval sets head 5e7a1c2d9b40 at d6a3f2189b07."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T19:47:37Z"
+  kind: reread
+  status: pass
+  method: "Read batched comparison sections against explicit jobless-round trace eligibility in snapshot mapping and cold trace loading."
+  details: "Jobless public-round trials retain indexed measurements and unavailable trace coverage without impossible trace requests or retry alerts."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T19:47:37Z"
+  kind: reread
+  status: pass
+  method: "Read batched comparison sections against explicit jobless-round trace eligibility in snapshot mapping and cold trace loading."
+  details: "Jobless public-round trials retain indexed measurements and unavailable trace coverage without impossible trace requests or retry alerts."

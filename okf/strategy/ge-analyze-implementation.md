@@ -574,6 +574,8 @@ fetch full trajectory bodies. Both responses share a typed compact projection co
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
 Missing or temporarily unreadable traces remain retryable without a permanent negative
 cache, since files can become readable without a database revision change.
+Public-round trials without jobs retain indexed measurements and unavailable trace
+coverage; the client skips their cold trace requests instead of showing retry errors.
 The browser coalesces trace progress over 100 ms before rebuilding chart reports;
 completion publishes the full result immediately, and cancellation clears queued updates.
 Public rounds and private run groups omit copied job-wide gateway counters unless the

@@ -63,14 +63,15 @@ it("retains indexed metrics and exposes a trace failure", async () => {
 
 /** Round membership must work with or without jobs and reuse cached projections. */
 it.each([true, false])("loads public round records in one request, job linked: %s", async (linked) => {
-  const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], projections: { "11111111-1111-4111-8111-111111111111": projection }, jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
+  const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], projections: linked ? { "11111111-1111-4111-8111-111111111111": projection } : {}, jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
     trials: { "11111111-1111-4111-8111-111111111111": { trial_id: "11111111-1111-4111-8111-111111111111", task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null, cost_usd: null, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [] } }, tasks: {} }));
   vi.stubGlobal("fetch", fetcher);
   const result = await fetchRunObservability("round", new AbortController().signal, "round");
   expect(result.executions).toHaveLength(1);
   expect(result.executions[0].task_name).toBe("org/name");
   expect(result.executions[0].lineage).toBeUndefined();
-  expect(result.executions[0].trace_steps).toEqual(projection.trace_steps);
+  expect(result.executions[0].trace_steps).toEqual(linked ? projection.trace_steps : undefined);
+  expect(result.executions[0].trace_status).toBe(linked ? "available" : "unavailable");
   await loadRunTraces(result);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
@@ -113,7 +114,7 @@ it.each([
 ])("isolates a malformed warm projection and retries only its indexed trial: %j", async (malformed) => {
   const validId = "11111111-1111-4111-8111-111111111111";
   const invalidId = "22222222-2222-4222-8222-222222222222";
-  const snapshot = { group: null, lineage: [], jobs: {}, tasks: {},
+  const snapshot = { group: null, lineage: [], jobs: { job: { status: "succeeded", trial_ids: [validId, invalidId] } }, tasks: {},
     projections: { [validId]: projection, [invalidId]: { ...projection, ...malformed } },
     trials: Object.fromEntries([validId, invalidId].map((trial_id) => [trial_id, {
       trial_id, task_id: "33333333-3333-4333-8333-333333333333", exception_type: null, started_at: null, finished_at: null,
@@ -253,4 +254,35 @@ it.each([
   expect(indexed.executions[0].steps).toEqual(steps);
   expect(enriched.executions[0].trace_status).toBe("available");
   expect(metricsReportSchema.safeParse(enriched).success).toBe(true);
+});
+
+/** Jobless round members retain measurements without requests to an unreadable trace route. */
+it("loads linked round traces while leaving jobless members unavailable without retry errors", async () => {
+  const linked = "11111111-1111-4111-8111-111111111111";
+  const jobless = "22222222-2222-4222-8222-222222222222";
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.includes(`/trials/${linked}/`)) return Response.json({ state: "available", projection });
+    if (url.includes("/trace-metrics")) return new Response("No readable job", { status: 404 });
+    return Response.json({ group: null, lineage: [], projections: {}, tasks: {},
+      jobs: { job: { status: "succeeded", trial_ids: [linked] } },
+      trials: Object.fromEntries([linked, jobless].map((trial_id) => [trial_id, {
+        trial_id, task_id: "33333333-3333-4333-8333-333333333333", task_name: "org/task",
+        agent_name: "codex", model_name: "model", exception_type: null, started_at: null, finished_at: null,
+        cost_usd: .5, n_input_tokens: 100, reward: .75,
+        rewards: [{ dimension: "reward", value: .75, status: "scored", error: null }], criterion_results: [],
+      }])),
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const indexed = metricsReportSchema.parse(await fetchRunObservability("round", new AbortController().signal, "round"));
+
+  const enriched = await loadRunTraces(indexed);
+
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining(`/trials/${linked}/trace-metrics`), { signal: undefined });
+  expect(enriched.executions.find((entry) => entry.trial_id === linked)?.trace_status).toBe("available");
+  const retained = enriched.executions.find((entry) => entry.trial_id === jobless)!;
+  expect(retained).toMatchObject({ trial_id: jobless, task_name: "org/task", outcome: "scored", reward: .75,
+    trace_readable: false, trace_status: "unavailable", metrics: { cost_usd: { value: .5 }, input_tokens: { value: 100 } } });
+  expect(retained.trace_error).toBeUndefined();
 });

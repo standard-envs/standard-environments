@@ -156,12 +156,16 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
   const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
   const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
     taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code }));
+  const joblessTrials = new Set<string>();
   // Completed-round members without jobs need grouping slots for the shared projector.
   // These slots supply no job configuration, timing or measurements and are never persisted.
   if (kind === "round") {
     const linked = new Set(Object.values(snapshot.jobs).flatMap((job) => jobSchema.parse(job).trial_ids));
     for (const id of Object.keys(snapshot.trials)) {
-      if (!linked.has(id)) snapshot.jobs[id] = { status: "completed", trial_ids: [id] };
+      if (!linked.has(id)) {
+        joblessTrials.add(id);
+        snapshot.jobs[id] = { status: "completed", trial_ids: [id] };
+      }
     }
   }
   if (kind === "round") for (const [jobId, value] of Object.entries(snapshot.jobs)) {
@@ -171,7 +175,10 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
   }
   const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
   const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
-  return { ...report, executions: report.executions.map((entry) => entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry) };
+  return { ...report, executions: report.executions.map((entry) => {
+    if (entry.trial_id && joblessTrials.has(entry.trial_id)) return { ...entry, trace_readable: false };
+    return entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry;
+  }) };
 }
 
 /** Merge only trace measurements into the indexed execution, retaining source provenance. */
@@ -314,7 +321,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal,
   try {
     const executions = await boundedMap(report.executions, async (entry) => {
       signal?.throwIfAborted();
-      if (!entry.trial_id || entry.trace_status === "available") return entry;
+      if (!entry.trial_id || entry.trace_readable === false || entry.trace_status === "available") return entry;
       let enriched = entry;
       try {
         const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });

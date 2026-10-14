@@ -364,6 +364,8 @@ from the compact trial metrics route with four requests per run and two retained
 reads per API process. The browser does not download trajectory messages to draw
 charts. Ready trials appear progressively; loading and failures remain visible, and
 Retry metrics refreshes the indexed and trace queries. Raw evidence links remain.
+Public-round trials without jobs retain indexed results but skip trace requests;
+they show unavailable trace coverage without a load-failure or retry alert.
 
 Chart labels lead with model, harness/version and reasoning effort, followed by
 submission time. Mixed configurations show their differing recorded fields rather
