@@ -411,6 +411,19 @@ async def test_terminal_checkpoint_waits_for_native_write(
         await asyncio.gather(task, return_exceptions=True)
 
 
+def test_native_fingerprint_works_without_system_temp(tmp_path, monkeypatch):
+    """Fingerprinting uses owned session storage even when system temp is unusable."""
+    home = tmp_path / "session"
+    trace = home / ".claude/projects/session/thread.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("native transcript\n")
+    monkeypatch.setattr(
+        runtime.tempfile, "tempdir", str(tmp_path / "missing-system-temp")
+    )
+    assert len(runtime._native_digests(home, "claude-code", ())) == 1
+    assert list(home.iterdir()) == [home / ".claude"]
+
+
 async def test_native_fingerprint_cancellation_drains_worker(tmp_path, monkeypatch):
     """Cancellation cannot leave fingerprint file work running during HOME cleanup."""
     import threading
@@ -447,7 +460,8 @@ async def test_native_fingerprint_cancellation_drains_worker(tmp_path, monkeypat
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_recovery_checkpoint_failure_still_terminates_turn():
+@pytest.mark.parametrize("fails", [False, True])
+async def test_recovery_checkpoint_failure_still_terminates_turn(fails):
     """Storage failure cannot suppress the active turn's failed and idle events."""
     events = []
 
@@ -459,7 +473,8 @@ async def test_recovery_checkpoint_failure_still_terminates_turn():
 
     async def save_checkpoint(thread_id):
         """Reproduce an unavailable CAS after native process failure."""
-        raise OSError("CAS unavailable")
+        if fails:
+            raise OSError("CAS unavailable")
 
     async def event(kind, payload, turn_id=None):
         """Capture the events that release the active turn and runtime."""
@@ -476,3 +491,7 @@ async def test_recovery_checkpoint_failure_still_terminates_turn():
         ("failed", "active-turn"),
         ("idle", None),
     ]
+    expected = "Runtime stopped before this turn finished."
+    if fails:
+        expected += " Evidence recovery failed."
+    assert events[0][1]["error"] == expected

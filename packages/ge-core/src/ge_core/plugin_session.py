@@ -148,7 +148,7 @@ def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]
                 continue
             with (
                 source.open(encoding="utf-8", errors="replace") as stream,
-                tempfile.TemporaryFile(mode="w+", encoding="utf-8") as masked,
+                tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=home) as masked,
             ):
                 _mask_stream(stream, masked, material)
                 masked.flush()
@@ -499,9 +499,11 @@ async def _recover_session(
     """Retain partial evidence and mark the turn failed without hiding its exception."""
     await harness.close()
     await publish_rotation()
+    error = "Runtime stopped before this turn finished."
     try:
         await save_checkpoint(harness.thread_id)
     except Exception as exc:
+        error += " Evidence recovery failed."
         logging.getLogger(__name__).warning(
             "Recovery checkpoint could not be retained (%s)", type(exc).__name__
         )
@@ -509,7 +511,7 @@ async def _recover_session(
         if current:
             await broker.event(
                 "failed",
-                {"error": "Runtime stopped; retained evidence is available."},
+                {"error": error},
                 current,
             )
         await broker.event("idle", {})

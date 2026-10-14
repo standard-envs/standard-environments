@@ -96,3 +96,10 @@
   status: pass
   method: "Reassessed terminal acknowledgement classes, pre-dispatch Stop and failure recovery; red-green lifecycle and delayed-persistence tests cover completed/interrupted parity"
   details: "Accepted interrupted turns require the same bounded fresh native checkpoint as completed turns; no-write accepted turns fail closed while pre-dispatch Stop and failed/startup recovery preserve existing behavior"
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T05:59:59Z"
+  kind: reread
+  status: pass
+  method: "Read changed checkpoint scratch allocation and recovery messaging; red-green coverage verifies unusable system temp and successful/failed best-effort recovery"
+  details: "Fingerprint temp files live inside owned session HOME; recovery errors do not promise evidence and explicitly report failed evidence recovery"

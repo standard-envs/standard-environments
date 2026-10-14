@@ -165,7 +165,8 @@ before HOME cleanup. Model and effort remain frozen for the session. Empty check
 a preallocated native ID, so failure before the first transcript remains recoverable.
 An accepted turn ending completed or interrupted requires changed native content
 before acknowledgement. Each turn
-fingerprints masked native content after restore/open; retained digests must include
+fingerprints masked native content after restore/open using temporary files inside
+the owned session HOME; retained digests must include
 new content. Path moves, auth rotation and ATIF changes cannot make stale history
 fresh. Both terminal outcomes allow a bounded two-second grace period for new native
 content before conversion/upload; unchanged traces then fail the turn. Fingerprint
@@ -201,6 +202,8 @@ expected cancellation stays quiet. A native stdout
 disconnect raises through failure cleanup, which retains available traces and
 records the failed turn before the generation exits. A failed recovery checkpoint
 logs its exception type without suppressing the failed-turn and idle events.
+The failed-turn message reports evidence recovery failure when saving raises;
+it does not promise retained evidence when optional recovery returns without artifacts.
 Failed events retain scrubbed
 error details; history, exports and the transcript project the reason alongside
 any partial answer without changing usage or evidence records.
