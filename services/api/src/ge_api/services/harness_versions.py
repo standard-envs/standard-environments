@@ -88,6 +88,8 @@ async def owned(
         async with httpx.AsyncClient(timeout=30) as client:
             github = GithubApp(config, client)
             try:
+                # Do not cache permission: revocation must block the next read.
+                # Local ownership alone does not establish current repository access.
                 await authorize_source(session, source, github)
             except (ValueError, SourceUnavailable, httpx.HTTPError) as exc:
                 raise HTTPException(

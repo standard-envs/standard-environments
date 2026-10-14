@@ -152,3 +152,43 @@ def test_github_pull_checks_out_displayed_commit(tmp_path, monkeypatch):
         ["git", "clone", "--", "https://github.com/example/source", str(destination)],
         ["git", "-C", str(destination), "checkout", "--detach", revision],
     ]
+
+
+def test_pull_adapter_includes_support_files(tmp_path, monkeypatch):
+    """Adapter downloads include support modules as well as the entrypoint."""
+    revision = "a" * 40
+    files = {"adapter.py": b"import support", "support.py": b"VALUE = 1"}
+
+    def request(request):
+        """Serve source identities and require the adapter's immutable revision."""
+        if request.url.path.endswith("/tree"):
+            adapter = request.url.params["view"] == "adapter"
+            return httpx.Response(
+                200,
+                json={
+                    "kind": "ge" if adapter else "github",
+                    "repository": "ge-package"
+                    if adapter
+                    else "https://github.com/example/source",
+                    "revision": revision,
+                    "paths": list(files),
+                    "entrypoints": ["adapter.py"],
+                },
+            )
+        assert request.url.params["revision"] == revision
+        return httpx.Response(200, content=files[request.url.params["path"]])
+
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test", "fixture")
+    )
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(request))
+    )
+    monkeypatch.setattr(_harness.subprocess, "run", lambda *args, **kwargs: None)
+    destination = tmp_path / "clone"
+    result = CliRunner().invoke(
+        _harness.app, ["pull", "native", str(destination), "--adapter"]
+    )
+    assert result.exit_code == 0, result.output
+    for path, data in files.items():
+        assert (destination / ".ge-adapter" / path).read_bytes() == data

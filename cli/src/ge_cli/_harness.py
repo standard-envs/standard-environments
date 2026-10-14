@@ -197,6 +197,89 @@ def write_archive(destination: Path, data: bytes) -> None:
             target.chmod(0o755)
 
 
+def download_archive(
+    client: httpx.Client,
+    login: _push.Login,
+    url: str,
+    destination: Path,
+    params: dict[str, str] | None = None,
+) -> None:
+    """Download one authenticated archive and restore its source files."""
+    response = client.get(url, headers=login.headers, params=params)
+    if not response.is_success:
+        raise ValueError(_push._detail(response))
+    write_archive(destination, response.content)
+
+
+def pull_adapter(
+    client: httpx.Client, login: _push.Login, source: str, destination: Path
+) -> None:
+    """Download the complete adapter snapshot alongside an upstream clone."""
+    response = client.get(
+        f"{login.url}/harnesses/{source}/tree",
+        params={"view": "adapter"},
+        headers=login.headers,
+    )
+    if not response.is_success:
+        raise ValueError(
+            "Source cloned; no adapter available. Use ge harness init for a starter"
+        )
+    integration = response.json()
+    for path in integration["paths"]:
+        response = client.get(
+            f"{login.url}/harnesses/{source}/file",
+            params={
+                "view": "adapter",
+                "revision": integration["revision"],
+                "path": path,
+            },
+            headers=login.headers,
+        )
+        response.raise_for_status()
+        target = destination / ".ge-adapter" / safe_path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(response.content)
+
+
+def pull_catalog(
+    client: httpx.Client,
+    login: _push.Login,
+    source: str,
+    destination: Path,
+    adapter: bool,
+    revision: str | None,
+) -> None:
+    """Resolve a catalog source and download its installed bytes or clone its commit."""
+    response = client.get(
+        f"{login.url}/harnesses/{source}/tree",
+        params={"view": "original", **({"revision": revision} if revision else {})},
+        headers=login.headers,
+    )
+    if not response.is_success:
+        raise ValueError(_push._detail(response))
+    tree = response.json()
+    if tree["kind"] == "harbor":
+        download_archive(
+            client,
+            login,
+            f"{login.url}/harnesses/{source}/archive",
+            destination,
+            {"view": "original", "revision": tree["revision"]},
+        )
+        typer.echo(f"Downloaded {source} at {tree['revision']} to {destination}")
+        return
+    url = tree["repository"]
+    repository_name(url)
+    subprocess.run(["git", "clone", "--", url, str(destination)], check=True)
+    subprocess.run(
+        ["git", "-C", str(destination), "checkout", "--detach", tree["revision"]],
+        check=True,
+    )
+    if adapter:
+        pull_adapter(client, login, source, destination)
+    typer.echo(f"Cloned {source} at {tree['revision']}; native source is unchanged")
+
+
 @app.command("pull")
 def pull(
     source: str,
@@ -212,84 +295,15 @@ def pull(
         with _push.client() as client:
             try:
                 UUID(source)
-            except ValueError as not_version:
-                response = client.get(
-                    f"{login.url}/harnesses/{source}/tree",
-                    params={
-                        "view": "original",
-                        **({"revision": revision} if revision else {}),
-                    },
-                    headers=login.headers,
+            except ValueError:
+                pull_catalog(client, login, source, destination, adapter, revision)
+            else:
+                download_archive(
+                    client,
+                    login,
+                    f"{login.url}/harnesses/versions/{source}/archive",
+                    destination,
                 )
-                if not response.is_success:
-                    raise ValueError(_push._detail(response)) from not_version
-                tree = response.json()
-                url = tree["repository"]
-                if tree["kind"] == "harbor":
-                    response = client.get(
-                        f"{login.url}/harnesses/{source}/archive",
-                        params={"view": "original", "revision": tree["revision"]},
-                        headers=login.headers,
-                    )
-                    if not response.is_success:
-                        raise ValueError(_push._detail(response)) from not_version
-                    write_archive(destination, response.content)
-                    typer.echo(
-                        f"Downloaded {source} at {tree['revision']} to {destination}"
-                    )
-                    return
-                repository_name(url)
-                subprocess.run(
-                    ["git", "clone", "--", url, str(destination)], check=True
-                )
-                subprocess.run(
-                    [
-                        "git",
-                        "-C",
-                        str(destination),
-                        "checkout",
-                        "--detach",
-                        tree["revision"],
-                    ],
-                    check=True,
-                )
-                if adapter:
-                    response = client.get(
-                        f"{login.url}/harnesses/{source}/tree",
-                        params={"view": "adapter"},
-                        headers=login.headers,
-                    )
-                    if not response.is_success:
-                        raise ValueError(
-                            "Source cloned; no adapter available. "
-                            "Use ge harness init for a starter"
-                        ) from not_version
-                    integration = response.json()
-                    for path in integration["entrypoints"] or integration["paths"]:
-                        file_response = client.get(
-                            f"{login.url}/harnesses/{source}/file",
-                            params={
-                                "view": "adapter",
-                                "revision": integration["revision"],
-                                "path": path,
-                            },
-                            headers=login.headers,
-                        )
-                        file_response.raise_for_status()
-                        target = destination / ".ge-adapter" / safe_path(path)
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(file_response.content)
-                typer.echo(
-                    f"Cloned {source} at {tree['revision']}; native source is unchanged"
-                )
-                return
-            response = client.get(
-                f"{login.url}/harnesses/versions/{source}/archive",
-                headers=login.headers,
-            )
-            if not response.is_success:
-                raise ValueError(_push._detail(response))
-            write_archive(destination, response.content)
-        typer.echo(f"Downloaded version {source} to {destination}")
+                typer.echo(f"Downloaded version {source} to {destination}")
     except (ValueError, OSError, httpx.HTTPError, subprocess.CalledProcessError) as exc:
         raise typer.BadParameter(str(exc)) from exc

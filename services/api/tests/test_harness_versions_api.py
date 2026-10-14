@@ -218,7 +218,11 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     body = {"source_id": str(source.source_id)}
     response = await client.post("/harnesses/imports", headers=headers, json=body)
     assert response.status_code == 201, response.text
-    github.archive.assert_awaited_once()
+    from ge_core.harness_package import MAX_ARCHIVE
+
+    github.archive.assert_awaited_once_with(
+        "fixture", source.full_name, "a" * 40, MAX_ARCHIVE
+    )
     from uuid import UUID
 
     from ge_api.db.tables import HarnessVersion
@@ -249,3 +253,43 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     assert (
         await client.post("/harnesses/imports", headers=headers, json=body)
     ).status_code == 403
+
+
+async def test_archive_slots_do_not_block_metadata_or_public_files(
+    client, users, monkeypatch
+):
+    """Busy archive work leaves lightweight source browsing available."""
+    from ge_api.routers import harnesses
+
+    async def file_bytes(*args):
+        """Return a small public source file without network access."""
+        return b"print(42)\n"
+
+    monkeypatch.setattr(harnesses, "source_file", file_bytes)
+    owner = as_user("dev-contributor")
+    uploaded = await client.post(
+        "/harnesses/versions",
+        headers=owner,
+        content=pack({"ge.toml": b'[harness]\nname="slots"\n'}),
+    )
+    assert uploaded.status_code == 201
+    version = uploaded.json()["version_id"]
+    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+    try:
+        for path in (
+            "/harnesses/versions",
+            f"/harnesses/versions/{version}",
+            "/harnesses/codex/file?view=original&revision="
+            + "a" * 40
+            + "&path=main.py",
+        ):
+            response = await client.get(path, headers=owner)
+            assert response.status_code == 200, response.text
+        response = await client.get(
+            f"/harnesses/versions/{version}/archive", headers=owner
+        )
+        assert response.status_code == 429
+    finally:
+        harnesses._SOURCE_SLOTS.release()
+        harnesses._SOURCE_SLOTS.release()

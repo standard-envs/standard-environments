@@ -51,9 +51,7 @@ async def source_slot():
         _SOURCE_SLOTS.release()
 
 
-router = APIRouter(
-    prefix="/harnesses", tags=["harnesses"], dependencies=[Depends(source_slot)]
-)
+router = APIRouter(prefix="/harnesses", tags=["harnesses"])
 
 
 class VersionRead(BaseModel):
@@ -83,7 +81,12 @@ async def versions(principal: CurrentUser, session: DbSession) -> list[HarnessVe
     )
 
 
-@router.post("/versions", response_model=VersionRead, status_code=201)
+@router.post(
+    "/versions",
+    response_model=VersionRead,
+    status_code=201,
+    dependencies=[Depends(source_slot)],
+)
 async def upload(
     principal: CurrentUser, session: DbSession, storage: Storage, request: Request
 ) -> HarnessVersion:
@@ -100,7 +103,7 @@ async def upload(
         raise HTTPException(422, str(exc)) from exc
 
 
-@router.get("/versions/{version_id}/archive")
+@router.get("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
 async def download(
     principal: CurrentUser,
     session: DbSession,
@@ -124,7 +127,9 @@ async def download(
     )
 
 
-@router.get("/{name}/tree", response_model=SourceTree)
+@router.get(
+    "/{name}/tree", response_model=SourceTree, dependencies=[Depends(source_slot)]
+)
 async def tree(
     principal: CurrentUser,
     name: str,
@@ -148,7 +153,7 @@ async def tree(
         ) from exc
 
 
-@router.get("/{name}/archive")
+@router.get("/{name}/archive", dependencies=[Depends(source_slot)])
 async def source_archive(
     principal: CurrentUser,
     name: str,
@@ -232,7 +237,11 @@ async def version(
     return await owned(session, principal.user_id, version_id, settings)
 
 
-@router.get("/versions/{version_id}/tree", response_model=SourceTree)
+@router.get(
+    "/versions/{version_id}/tree",
+    response_model=SourceTree,
+    dependencies=[Depends(source_slot)],
+)
 async def private_tree(
     principal: CurrentUser,
     session: DbSession,
@@ -255,7 +264,7 @@ async def private_tree(
     )
 
 
-@router.get("/versions/{version_id}/file")
+@router.get("/versions/{version_id}/file", dependencies=[Depends(source_slot)])
 async def private_file(
     principal: CurrentUser,
     session: DbSession,
@@ -290,7 +299,12 @@ class RepositoryImport(BaseModel):
     ref: str | None = Field(default=None, max_length=1024)
 
 
-@router.post("/imports", response_model=VersionRead, status_code=201)
+@router.post(
+    "/imports",
+    response_model=VersionRead,
+    status_code=201,
+    dependencies=[Depends(source_slot)],
+)
 async def import_repository(
     principal: CurrentUser,
     session: DbSession,
