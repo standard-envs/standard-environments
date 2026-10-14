@@ -358,13 +358,13 @@ it("loadRunTraces reads steps/<step>/agent/trajectory.json when the trial has no
   }
 });
 
-it("a missing step trajectory leaves turns unknown, and a one-step trial's root trajectory fills its step", async () => {
+it("a missing step trajectory leaves turns unknown, and a one-step trial reads its step's trajectory", async () => {
   const { fetchRecordedTrajectory } = await import("./trial-stream");
   const { EXECUTION_COLUMNS } = await import("./analysis-export");
   /** One agent step with `calls` shell calls, as Codex's ATIF writes it. */
   const agentStep = (id: number, calls: number) => ({ step_id: id, source: "agent", metrics: { prompt_tokens: 10 * id },
     tool_calls: Array.from({ length: calls }, (_, i) => ({ tool_call_id: `c${id}-${i}`, function_name: "shell", arguments: { cmd: "ls" } })) });
-  const byPath: Record<string, unknown> = { "steps/security/agent/trajectory.json": [agentStep(1, 1)], "agent/trajectory.json": [agentStep(1, 2), agentStep(2, 0)] };
+  const byPath: Record<string, unknown> = { "steps/security/agent/trajectory.json": [agentStep(1, 1)], "steps/review/agent/trajectory.json": [agentStep(1, 2), agentStep(2, 0)] };
   const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
   vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => byPath[path]
     ? { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, steps: byPath[path] } } : null) as never);

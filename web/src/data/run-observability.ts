@@ -238,12 +238,11 @@ async function withTraceSlot<T>(signal: AbortSignal | undefined, read: () => Pro
   finally { const next = traceWaiters.shift(); if (next) next(); else traceReaders--; }
 }
 
-/** A trial's trajectory artifacts: the root file, or one per recorded step when it ran several (those keep theirs under steps/). */
-// Review (PR 929), shown invalid: a step named `..` or with a slash cannot reach here;
-// dataset admission refuses any task whose declared step fails `is_step_name`, and
-// Harbor's step results carry those declared names.
+/** A trial's trajectory artifacts: the root file, or one per recorded step (Harbor writes any declared step's under steps/). */
+// Step names are path-safe: dataset admission refuses a declared step failing `is_step_name`,
+// and Harbor's step results carry those declared names.
 export function trajectoryArtifactPaths(entry: Pick<ExecutionMetrics, "steps">): { step: string | null; path: string }[] {
-  return entry.steps && entry.steps.length > 1
+  return entry.steps?.length
     ? entry.steps.map((s) => ({ step: s.step_name, path: `steps/${s.step_name}/agent/trajectory.json` }))
     : [{ step: null, path: "agent/trajectory.json" }];
 }

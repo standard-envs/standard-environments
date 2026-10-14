@@ -467,6 +467,8 @@ saved `metrics.json`, which is blind to multi-step trials. Columns are data rows
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `run-observability.ts`, the list the configuration key reads;
 `verifier_environment_mode` is the trial's recorded value, since the task sets it.
+`round` is one-based, as the run history shows it; a criterion's `step` is its
+dimension's prefix only when that step was recorded.
 `harness` and `model` show the observed values only on a row with no requested target
 (a job spanning several targets); a target without a model leaves `model` empty.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
@@ -511,6 +513,7 @@ preselects the only configuration. A job whose slots span several targets cannot
 which trial ran which, so it keeps the trial's own fields and no requested target.
 Saved `metrics.json` rows have no requested target and keep keying on recorded fields.
 
-Multi-step trials keep trajectories at `steps/<step>/agent/trajectory.json` and have
-no root one. `trajectoryArtifactPaths` reads one per step, so turns and tool calls
-fill for them in the dashboard and `steps.csv`.
+A trial of a task that declares steps, even one, keeps its trajectories at
+`steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
+`MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
+tool calls fill for them in the dashboard and `steps.csv`.

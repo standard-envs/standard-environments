@@ -34,7 +34,8 @@ const IDENTITY: Column<ExecutionMetrics>[] = [
   { name: "trial_id", read: (e) => e.trial_id },
   { name: "task_id", read: (e) => e.task_id },
   { name: "task_name", read: (e) => e.task_name },
-  { name: "round", read: (e) => e.lineage?.sample_ordinal },
+  // One-based, as the run history shows it.
+  { name: "round", read: (e) => (e.lineage?.sample_ordinal != null ? e.lineage.sample_ordinal + 1 : null) },
 ];
 
 export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
@@ -105,7 +106,7 @@ export const STEP_COLUMNS: Column<StepRow>[] = [
 interface CriterionContext { e: ExecutionMetrics; c: CriterionRow }
 export const CRITERION_COLUMNS: Column<CriterionContext>[] = [
   ...IDENTITY.map((c): Column<CriterionContext> => ({ name: c.name, read: ({ e }) => c.read(e) })),
-  { name: "step", read: ({ c }) => c.dimension.includes("/") ? c.dimension.slice(0, c.dimension.indexOf("/")) : null },
+  { name: "step", read: ({ e, c }) => (isTrialReward(e, c.dimension) ? null : c.dimension.slice(0, c.dimension.indexOf("/"))) },
   { name: "dimension", read: ({ c }) => c.dimension },
   { name: "criterion_id", read: ({ c }) => c.criterion_id },
   { name: "weight", read: ({ c }) => c.weight },

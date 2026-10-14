@@ -109,6 +109,13 @@ it("a requested target without a model leaves model empty; only a row with no ta
   expect([column("harness").read(row()), column("model").read(row())]).toEqual(["codex", "observed"]);
 });
 
+it("round is one-based, as the run history shows it (sampleOrdinal + 1)", () => {
+  const round = EXECUTION_COLUMNS.find((c) => c.name === "round")!;
+  const row = (lineage?: Record<string, unknown>) => ({ execution_id: "e", trial_id: "t", task_id: "k", task_name: null, capability: null, harness: null, model: null,
+    outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, lineage }) as ExecutionMetrics;
+  expect([round.read(row({ sample_ordinal: 0 })), round.read(row({ sample_ordinal: 2 })), round.read(row())]).toEqual([1, 3, null]);
+});
+
 it("a slash reward name is a step's only when it starts with a recorded step name", async () => {
   const rewards = [["reward", 0.2222], ["judge/quality", 0.7], ["security/reward", 1], ["validator/recall", 0.2222]]
     .map(([dimension, value]) => ({ dimension, value, status: "scored", error: null }));
@@ -116,6 +123,13 @@ it("a slash reward name is a step's only when it starts with a recorded step nam
   const row = executions.find((r) => r.trial_id)!;
   expect(row["reward.judge/quality"]).toBe("0.7");
   expect(row).not.toHaveProperty("reward.security/reward");
+});
+
+it("a criterion's step is its dimension prefix only when that step was recorded", async () => {
+  const { criteria } = await exported(false, { criterion_results: [["judge/quality", "q1"], ["validator/recall", "k1"]].map(([dimension, criterion_id]) => ({
+    dimension, criterion_id, criterion_name: criterion_id, score: 1, weight: 1, passed: true, raw: "yes", reasoning: null, description: null, status: "scored",
+    error: null, attempts: null, kind: "agent", judge_agent: "claude-code", judge_model: "claude-haiku-5-5" })) });
+  expect(criteria.map((c) => [c.dimension, c.step])).toEqual([["judge/quality", ""], ["validator/recall", "validator"]]);
 });
 
 it("unknown measurements are empty cells, never 0, null or undefined", async () => {
