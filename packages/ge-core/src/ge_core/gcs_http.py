@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from google.auth.credentials import Credentials
     import google.cloud.storage as storage
+    from google.auth.credentials import Credentials
 
 DEFAULT_HTTP_POOL_SIZE = 100
 
