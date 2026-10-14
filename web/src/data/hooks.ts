@@ -1389,21 +1389,8 @@ function withRecordedVersion(
   recorded: Transcript | undefined,
 ): Transcript | undefined {
   if (!live || !recorded) return live;
-  // A stream copy cut to 1 MB (a multi-step run keeps about one step) yields to the
-  // whole recorded document the page already loaded, unless that is only its tail.
-  const whole =
-    live.elidedSteps !== undefined &&
-    recorded.steps.length > 0 &&
-    !recorded.steps.some((step) => step.id === "trajectory-tail");
   return {
     ...live,
-    ...(whole
-      ? {
-          steps: recorded.steps,
-          elidedSteps: undefined,
-          ...(recorded.finalAnswer ? { finalAnswer: recorded.finalAnswer } : {}),
-        }
-      : {}),
     ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
@@ -1858,8 +1845,6 @@ function transcriptFromAtifView(
   const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
   const atifCost = trajectory.final_metrics?.total_cost_usd ?? null;
   const retained = retainedMetricsSchema.safeParse(trajectory.extra?._ge_retained_metrics);
-  // The stream's 1 MB copy of a large document says how many steps it cut.
-  const elided = trajectory.extra?._ge_elided_steps;
   // Sorted by `step_id`, never trusted in arrival order: a late batch cannot
   // land above an earlier one (414).
   const ordered = [...trajectory.steps].sort((a, b) => a.step_id - b.step_id);
@@ -2111,7 +2096,6 @@ function transcriptFromAtifView(
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
     },
     steps: boundedRows(converted),
-    ...(typeof elided === "number" && elided > 0 ? { elidedSteps: elided } : {}),
     ...(context?.lane !== undefined ? { lane: context.lane } : {}),
     ...(context?.phase !== undefined ? { phase: context.phase } : {}),
     ...(context?.liveTier !== undefined ? { liveTier: raw ? "raw" : context.liveTier } : {}),

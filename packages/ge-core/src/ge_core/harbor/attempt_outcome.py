@@ -359,7 +359,7 @@ def classify_step_failures(
             failure = _step_failure(step) if isinstance(step, Mapping) else None
             if failure is not None:
                 name = step.get("step_name") or "unnamed"
-                message = f"step {name}: {failure.message or ''}"[:MAX_MESSAGE_CHARS]
+                message = f"step {name}: {failure.message or ''}"
                 return failure._replace(message=message)
     return None
 
