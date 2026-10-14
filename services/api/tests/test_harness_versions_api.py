@@ -165,11 +165,11 @@ async def test_private_file_boundaries_and_src_entrypoint(client, users):
 
 
 async def test_import_downloads_one_archive_and_enforces_tree(
-    client, users, session, api_app, bundle_storage
+    client, users, session, api_app, bundle_storage, monkeypatch
 ):
-    """Imports preserve modes and reject inaccessible or malformed sources."""
+    """Imports retain modes and recheck source permission on every saved read."""
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
     from uuid import uuid4
 
     from ge_api.db.tables import RepoSource
@@ -231,6 +231,17 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     row = await session.get(HarnessVersion, UUID(response.json()["version_id"]))
     imported = await version_files(bundle_storage, row)
     assert "run.sh" in imported.executables
+    from ge_api.services import harness_versions
+
+    monkeypatch.setattr(
+        harness_versions, "github_app_config", Mock(return_value=object())
+    )
+    monkeypatch.setattr(harness_versions, "GithubApp", Mock(return_value=github))
+    version_url = "/harnesses/versions/" + response.json()["version_id"]
+    read_paths = ("", "/tree", "/file?path=run.sh", "/archive")
+    for suffix in read_paths:
+        allowed = await client.get(version_url + suffix, headers=headers)
+        assert allowed.status_code == 200, allowed.text
     stranger = await client.post(
         "/harnesses/imports", headers=as_user("dev-reviewer"), json=body
     )
@@ -253,6 +264,19 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     assert (
         await client.post("/harnesses/imports", headers=headers, json=body)
     ).status_code == 403
+    github.can_read.reset_mock()
+    for suffix in read_paths:
+        denied = await client.get(version_url + suffix, headers=headers)
+        assert denied.status_code == 403, denied.text
+        assert (
+            denied.json()["detail"] == "Source repository access could not be confirmed"
+        )
+    assert github.can_read.await_count == len(read_paths)
+    for call in github.can_read.await_args_list:
+        assert call.args == ("fixture", source.full_name, source.github_user_id)
+    listed = await client.get("/harnesses/versions", headers=headers)
+    assert listed.status_code == 200
+    assert any(item["version_id"] == str(row.version_id) for item in listed.json())
 
 
 async def test_archive_slots_do_not_block_metadata_or_public_files(

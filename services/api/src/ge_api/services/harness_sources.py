@@ -22,7 +22,7 @@ from ge_core.harbor.harness_sources import (
 
 # Shared hash inputs keep downloaded adapter files aligned with their identity.
 from ge_core.harbor.source_identity import (
-    _COMMON_SOURCE_PATHS,
+    custom_agent_source_paths,
     custom_agent_source_sha256,
 )
 from ge_core.harness_package import repository_name as repository_name
@@ -83,7 +83,7 @@ def source_location(
         return (
             "ge-package",
             "sha256:" + custom_agent_source_sha256(binding),
-            list(dict.fromkeys([*binding.direct_source_paths, *_COMMON_SOURCE_PATHS])),
+            list(custom_agent_source_paths(binding)),
         )
     if item.origin == "harbor_native":
         if view == "original" and name not in HARBOR_IMPLEMENTATIONS:
@@ -114,6 +114,14 @@ def source_location(
     return item.upstream_url, item.upstream_revision or None, item.source_paths
 
 
+def package_source_files(paths: list[str]) -> dict[str, bytes]:
+    """Read declared GE package files inside a worker for async source callers."""
+    from importlib.resources import files
+
+    root = files("ge_core")
+    return {path: root.joinpath(path).read_bytes() for path in paths}
+
+
 async def source_tree(
     client: httpx.AsyncClient,
     name: str,
@@ -122,7 +130,7 @@ async def source_tree(
     requested_revision: str | None = None,
 ) -> SourceTree:
     """Resolve one commit, then list its real files; refresh never mutates a run pin."""
-    url, revision, roots = source_location(name, view)
+    url, revision, roots = await asyncio.to_thread(source_location, name, view)
     if url == "harbor-package":
         installed_revision, contents = await asyncio.to_thread(installed_harbor_source)
         if requested_revision and requested_revision != installed_revision:
@@ -144,13 +152,11 @@ async def source_tree(
             view=view,
         )
     if url == "ge-package":
-        from importlib.resources import files
-
+        if requested_revision and requested_revision != revision:
+            raise ValueError("The installed adapter changed; reload its source tree")
+        contents = await asyncio.to_thread(package_source_files, roots)
         return SourceTree(
-            sizes={
-                path: len(files("ge_core").joinpath(path).read_bytes())
-                for path in roots
-            },
+            sizes={path: len(content) for path, content in contents.items()},
             kind="ge",
             repository=url,
             revision=revision or "",
@@ -192,7 +198,7 @@ async def source_file(
 ) -> bytes:
     """Read one revision, keeping local reads inside declared package paths."""
     path = safe_path(path)
-    url, current_revision, roots = source_location(name, view)
+    url, current_revision, roots = await asyncio.to_thread(source_location, name, view)
     if url == "harbor-package":
         current_revision, contents = await asyncio.to_thread(installed_harbor_source)
         if revision != current_revision:
@@ -205,11 +211,10 @@ async def source_file(
     if url == "ge-package":
         if revision != current_revision:
             raise ValueError("The installed adapter changed; reload its source tree")
-        from importlib.resources import files
-
         if path not in roots:
             raise LookupError("Adapter file not found")
-        return files("ge_core").joinpath(path).read_bytes()
+        contents = await asyncio.to_thread(package_source_files, [path])
+        return contents[path]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("File reads require an exact commit")
     repo = repository_name(url)

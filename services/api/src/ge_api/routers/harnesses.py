@@ -21,6 +21,7 @@ from ge_api.deps import ApiConfig, CurrentUser, DbSession, Github, Storage
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
+    package_source_files,
     repository_name,
     source_file,
     source_location,
@@ -162,18 +163,17 @@ async def source_archive(
 ) -> Response:
     """Download the displayed source revision, separately from its Harbor adapter."""
     import re
-    from importlib.resources import files
 
     try:
-        location, current_revision, roots = source_location(name, view)
+        location, current_revision, roots = await asyncio.to_thread(
+            source_location, name, view
+        )
         if location == "harbor-package":
             current_revision, contents = await asyncio.to_thread(
                 installed_harbor_source
             )
         elif location == "ge-package":
-            contents = {
-                path: files("ge_core").joinpath(path).read_bytes() for path in roots
-            }
+            contents = await asyncio.to_thread(package_source_files, roots)
         else:
             repo = repository_name(location)
             if not re.fullmatch(r"[0-9a-f]{40}", revision):

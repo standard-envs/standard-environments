@@ -291,3 +291,71 @@ async def test_fallback_tree_parsing_runs_off_the_event_loop(monkeypatch):
     assert len(parsing_threads) == 2
     assert all(thread != loop_thread for thread in parsing_threads)
     harness_upstream._TREES.clear()
+
+
+async def test_packaged_adapter_tree_rejects_stale_revision():
+    """A saved adapter link cannot silently switch to newly installed source."""
+    from ge_api.services.harness_sources import source_tree
+
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(ValueError, match="installed adapter changed"):
+            await source_tree(
+                client,
+                "archipelago-singleshot",
+                "adapter",
+                requested_revision="sha256:" + "0" * 64,
+            )
+
+
+@pytest.mark.parametrize("operation", ["tree", "file", "archive"])
+async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
+    """Hashing and package reads use workers in every public source operation."""
+    import threading
+    from pathlib import Path
+
+    from ge_api.routers.harnesses import source_archive
+    from ge_api.services.harness_sources import source_tree
+
+    revision = source_location("archipelago-singleshot", "adapter")[1]
+    loop_thread = threading.get_ident()
+    reads = []
+    original_read = Path.read_bytes
+
+    def read(path):
+        """Observe all filesystem reads, including the source identity closure."""
+        reads.append(threading.get_ident())
+        return original_read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    async with httpx.AsyncClient() as client:
+        if operation == "tree":
+            await source_tree(client, "archipelago-singleshot", "adapter")
+        elif operation == "file":
+            await source_file(
+                client,
+                "archipelago-singleshot",
+                "adapter",
+                revision,
+                "benchmark_agents/model.py",
+            )
+        else:
+            await source_archive(None, "archipelago-singleshot", revision, "adapter")
+    assert reads
+    assert all(thread != loop_thread for thread in reads)
+
+
+def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
+    """Browser paths use the hash closure, retaining direct entrypoint order."""
+    from ge_core.harbor import source_identity
+    from ge_core.harbor.custom_agents import custom_agent_binding
+
+    binding = custom_agent_binding("archipelago-singleshot")
+    paths = source_identity.custom_agent_source_paths(binding)
+    assert paths[: len(binding.direct_source_paths)] == binding.direct_source_paths
+    assert len(paths) == len(set(paths))
+    assert source_location(binding.name, "adapter")[2] == list(paths)
+    monkeypatch.setattr(
+        source_identity, "custom_agent_source_paths", lambda _: ("missing.py",)
+    )
+    with pytest.raises(ValueError, match="source path is invalid"):
+        source_identity.custom_agent_source_sha256(binding)

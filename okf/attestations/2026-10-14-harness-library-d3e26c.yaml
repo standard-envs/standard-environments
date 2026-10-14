@@ -154,3 +154,9 @@
   kind: reread
   status: pass
   method: "Read source API coverage and worker-thread boundaries against the note: 18 public route tests and 21 source/ingest tests passed, including two thread-boundary regressions failing before their fixes. Archive parsing, scanning and packing already use worker threads; metadata cache mutation remains on the event loop."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:25:28Z"
+  kind: reread
+  status: pass
+  method: "Read canonical adapter source closure, stale-revision checks and all tree/file/archive worker boundaries against the note. Five regressions failed before fixes and 118 source/registry-integrity tests passed afterward. API imported-source test proves detail/tree/file/archive refusal after GitHub permission revocation. Read image-keyed registry refresh and existing proof matching policy; source digest changes rebuild the image registry without changing qualification policy."
