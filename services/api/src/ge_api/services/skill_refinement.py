@@ -192,7 +192,8 @@ async def create_refinement(
     conversation: TaskQaSession,
     request: RefinementCreate,
 ) -> SkillRefinement:
-    """Freeze a complete baseline and source scope before queuing induction."""
+    """Freeze one authorized baseline and source scope in an idempotent transaction.
+    Shared schema, overlay storage and execution remain in their own services."""
     prior = await db.scalar(
         sa.select(SkillRefinement).where(
             SkillRefinement.session_id == conversation.session_id,
@@ -481,6 +482,14 @@ async def refinement_inputs(
     return entries
 
 
+async def read_packet(storage: ObjectStorage, digest: str) -> Packet:
+    """Read bounded retained packet bytes and verify their address before parsing."""
+    data = await storage.get_prefix(digest, 16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024 or content_digest(data) != digest:
+        raise TaskTreeUnavailable("Retained packet does not match its content address")
+    return Packet.model_validate_json(data)
+
+
 async def collect_candidate(
     db: AsyncSession, storage: ObjectStorage, principal: Principal, row: SkillRefinement
 ) -> SkillRefinement:
@@ -498,10 +507,7 @@ async def collect_candidate(
         return row
     if not row.packet_digest:
         raise HTTPException(409, "Refinement has no retained input packet")
-    packet_bytes = await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
-    if content_digest(packet_bytes) != row.packet_digest:
-        raise TaskTreeUnavailable("Retained packet does not match its content address")
-    packet = Packet.model_validate_json(packet_bytes)
+    packet = await read_packet(storage, row.packet_digest)
     if not analysis.manifest_digest:
         raise TaskTreeUnavailable("Completed refinement has no retained report")
     report = await read_manifest(storage, analysis.manifest_digest)
@@ -986,9 +992,10 @@ async def source_excerpt(
     """Resolve a cited excerpt after the caller has authorized the refinement."""
     if not row.packet_digest:
         raise HTTPException(404, "Refinement evidence not found")
-    packet = Packet.model_validate_json(
-        await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
-    )
+    try:
+        packet = await read_packet(storage, row.packet_digest)
+    except (OSError, TaskTreeError, ValueError) as exc:
+        raise HTTPException(409, "Retained refinement evidence is unavailable") from exc
     source = next((item for item in packet.sources if item.id == source_id), None)
     if source is None:
         raise HTTPException(404, "Source is outside the retained refinement packet")

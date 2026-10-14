@@ -292,7 +292,10 @@ source kinds. An immutable packet is reused on staging retries.
 GET lists saved revisions without mutation. The panel automatically POSTs refresh
 while polling; collection commits each revision separately and marks malformed outputs
 invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep
-the revision retryable; packet digests are checked before parsing. Diff reads also
+the revision retryable. Collection and cited-source reads share a bounded packet
+reader that checks the retained digest before parsing. Citation artifact failures
+return 409 after authorization without exposing altered text; missing source IDs
+still return 404. Diff reads also
 isolate unavailable artifacts, and the panel keeps polling with adoption disabled
 until review artifacts recover. Analysis listings batch revision/conversation lookup
 and reauthorize each distinct frozen benchmark/context once per request, including

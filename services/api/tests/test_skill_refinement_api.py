@@ -1578,3 +1578,58 @@ async def test_analysis_listing_batches_repeated_refinement_authorization(
         assert len(queries) <= single + 2
     finally:
         event.remove(connection.sync_connection, "before_cursor_execute", count)
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing", "corrupt", "valid_changed", "invalid_schema"]
+)
+async def test_cited_packet_integrity_and_authorization(
+    client, session, bundle_storage, refinement, monkeypatch, failure
+):
+    """Citations reject unreadable or altered packets after checking ownership."""
+    from fastapi import HTTPException
+
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    original_digest = row.packet_digest
+    packet = Packet.model_validate_json(
+        await bundle_storage.get_bytes(row.packet_digest)
+    )
+    if failure == "invalid_schema":
+        row.packet_digest = (await bundle_storage.put_bytes(b"{}")).digest
+        await session.commit()
+    original = bundle_storage.get_prefix
+    reads = []
+
+    async def altered(digest, limit):
+        """Return unavailable or changed bytes under a retained content address."""
+        if digest == row.packet_digest:
+            reads.append(digest)
+            if failure == "missing":
+                raise FileNotFoundError(digest)
+            if failure == "corrupt":
+                return b"invalid JSON"
+            if failure == "valid_changed":
+                changed = packet.model_dump(mode="json")
+                changed["sources"][0]["text"] = "altered evidence"
+                return Packet.model_validate(changed).model_dump_json().encode()
+        return await original(digest, limit)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", altered)
+    path = base + f"/{row.refinement_id}/evidence?source_id=trace-1"
+    denied = await client.get(path, headers=as_user("dev-lab"))
+    assert denied.status_code == 404
+    assert not reads
+    response = await client.get(path, headers=as_user(ADMIN))
+    assert response.status_code == 409, response.text
+    assert "altered evidence" not in response.text
+    with pytest.raises(HTTPException) as error:
+        await service.source_excerpt(bundle_storage, row, "trace-1")
+    assert error.value.status_code == 409
+    monkeypatch.setattr(bundle_storage, "get_prefix", original)
+    row.packet_digest = original_digest
+    await session.commit()
+    recovered = await client.get(path, headers=as_user(ADMIN))
+    assert recovered.status_code == 200
+    assert recovered.json()["text"] == packet.sources[0].text

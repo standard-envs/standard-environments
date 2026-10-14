@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:23:34Z"
+  kind: reread
+  status: pass
+  method: "Read retained packet and citation contracts against shared read_packet, collection, source_excerpt and both router/broker callers; reviewed launcher checkbox submission test. Other runtime and migration claims were not revalidated."
+  details: "Collection and citations verify the same bounded CAS packet read; citation errors preserve authorization and recovery. Launcher regression checks off/on opt-in submission."

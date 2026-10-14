@@ -1487,7 +1487,7 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
-  it("launches over a custom benchmark and links to its runs", async () => {
+  it.each([false, true])("launches a custom benchmark with explicit active skill choice (%s)", async (useActiveSkill) => {
     const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
     const fetchTasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
     stubAgentRoster({
@@ -1517,6 +1517,9 @@ describe("BenchmarkRunLauncher", () => {
     fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    const activeSkill = screen.getByRole("checkbox", { name: /Use my active skill revision/ });
+    expect(activeSkill).not.toBeChecked();
+    if (useActiveSkill) await user.click(activeSkill);
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
@@ -1528,6 +1531,7 @@ describe("BenchmarkRunLauncher", () => {
       "href",
       `/benchmarks/custom/${benchmarkId}?view=runs&group=63e9790c-66c5-489b-90de-09fe18ed07fa`,
     );
+    expect(submit.mock.calls[0]?.[0].run.useActiveSkill).toBe(useActiveSkill ? true : undefined);
     expect(fetchTasks).not.toHaveBeenCalled();
   });
 
