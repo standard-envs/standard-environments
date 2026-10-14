@@ -374,3 +374,10 @@
   status: pass
   method: "Read deletion rules against planner authorization and preview/confirmation regression; checked private comparison readability."
   details: "Generic dependency refusal hides private comparison ownership and dependency metadata on both deletion routes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:34:44Z"
+  kind: reread
+  status: pass
+  method: "Rechecked documented stale confirmation refusal against all five planner branches; their message and error code are unchanged."
+  details: "Five stale refusal branches now reuse one module message constant."

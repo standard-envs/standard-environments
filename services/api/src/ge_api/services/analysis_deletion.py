@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     from ge_api.plugin_result_files import RunFiles
 
 
+_STALE_MESSAGE = "what this delete removes has changed; preview it again"
+
+
 @dataclass(frozen=True)
 class AnalysisDeletionPreview:
     """What one confirmation removes; the token names that exact set."""
@@ -158,9 +161,7 @@ async def delete_analysis(
     root_id = root.analysis_id
     plan = await _plan(session, root, principal)
     if plan.token != preview_token:
-        raise PluginRunRefused(
-            "what this delete removes has changed; preview it again", code="stale"
-        )
+        raise PluginRunRefused(_STALE_MESSAGE, code="stale")
     if run_files_store is not None:
         observed = set()
         for row in plan.ordered:
@@ -174,7 +175,7 @@ async def delete_analysis(
             refreshed = await session.get(Analysis, root_id, populate_existing=True)
             if refreshed is None:
                 raise PluginRunRefused(
-                    "what this delete removes has changed; preview it again",
+                    _STALE_MESSAGE,
                     code="stale",
                 )
             root = refreshed
@@ -189,14 +190,10 @@ async def delete_analysis(
         )
     ).all()
     if {row.analysis_id for row in locked} != {row.analysis_id for row in plan.ordered}:
-        raise PluginRunRefused(
-            "what this delete removes has changed; preview it again", code="stale"
-        )
+        raise PluginRunRefused(_STALE_MESSAGE, code="stale")
     plan = await _plan(session, root, principal)
     if plan.token != preview_token:
-        raise PluginRunRefused(
-            "what this delete removes has changed; preview it again", code="stale"
-        )
+        raise PluginRunRefused(_STALE_MESSAGE, code="stale")
     deleted = [row.analysis_id for row in plan.ordered]
     trees = {row.manifest_digest for row in plan.ordered if row.manifest_digest}
     try:
@@ -232,9 +229,7 @@ async def delete_analysis(
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
-        raise PluginRunRefused(
-            "what this delete removes has changed; preview it again", code="stale"
-        ) from exc
+        raise PluginRunRefused(_STALE_MESSAGE, code="stale") from exc
     # Failed file deletion keeps rows and known roots; manual cleanup leaves unknown
     # in-flight CAS objects alone because publication and removal are not atomic.
     if run_files_store is not None:
