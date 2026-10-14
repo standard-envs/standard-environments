@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 EDITABLE_PROSE_SUFFIXES = (".md", ".txt", ".md.tmpl")
+
+
+def activation_chain(
+    current: str | None, history: list[dict[str, Any]]
+) -> tuple[str, ...]:
+    """Return reachable rollback revisions without crossing a shipped-default reset."""
+    if current is None:
+        return ()
+    chain = [current]
+    for item in reversed(history):
+        if item.get("decision") == "reset":
+            break
+        if (
+            item.get("decision") == "activate"
+            and item.get("refinement_id") == chain[-1]
+        ):
+            previous = item.get("previous_id")
+            if not isinstance(previous, str) or previous in chain:
+                break
+            chain.append(previous)
+    return tuple(chain)
 
 
 def is_normalized_relative(value: str) -> bool:

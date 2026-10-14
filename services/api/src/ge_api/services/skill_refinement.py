@@ -46,6 +46,7 @@ from ge_core.skill_refinement import (
     Packet,
     SkillFile,
     Source,
+    activation_chain,
     content_digest,
     is_normalized_relative,
     validate_candidate,
@@ -60,6 +61,7 @@ async def owned_refinement(
     refinement_id: UUID | None,
     *,
     lock: bool = False,
+    activation_lock: bool = False,
 ) -> SkillRefinement:
     """Load an owned revision without reading any of its source evidence."""
     row = (
@@ -83,6 +85,11 @@ async def owned_refinement(
             )
             if benchmark is None:
                 raise HTTPException(404, "Skill refinement not found")
+        if activation_lock:
+            await db.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                {"scope": f"skill-activation:{principal.user_id}:{row.target['key']}"},
+            )
         row = await db.get(
             SkillRefinement, refinement_id, with_for_update=True, populate_existing=True
         )
@@ -362,6 +369,8 @@ async def refinement_inputs(
         AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(jobs)),
         plugin(PLUGIN, root),
     )
+    baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
+    baseline_entries = await read_manifest(storage, baseline.manifest_digest)
     for analysis_id in context.get("analysis_ids", []):
         analysis = await db.get(Analysis, UUID(analysis_id))
         assert analysis and analysis.manifest_digest
@@ -371,6 +380,20 @@ async def refinement_inputs(
             if not e.directory and may_read_analysis_file(analysis, principal, e.path)
         )
         entries.extend(await analysis_trace_entries(reads, analysis))
+        executed = (
+            await load_skill_overlay(db, principal, analysis.skill_overlay_id)
+            if analysis.skill_overlay_id
+            else None
+        )
+        if executed:
+            if executed.owner_id != principal.user_id:
+                raise SkillOverlayNotFound(
+                    "Executed skill overlay is not owned by this user"
+                )
+            entries.extend(
+                replace(e, path=f"executed-skills/{analysis_id}/{e.path}")
+                for e in await read_manifest(storage, executed.manifest_digest)
+            )
         metadata = json.dumps(
             {
                 "analysis_id": str(analysis.analysis_id),
@@ -380,6 +403,19 @@ async def refinement_inputs(
                 "executed_skill_overlay_id": str(analysis.skill_overlay_id)
                 if analysis.skill_overlay_id
                 else None,
+                "executed_skill_manifest_digest": executed.manifest_digest
+                if executed
+                else None,
+                "executed_skill_path": f"executed-skills/{analysis_id}/"
+                if executed
+                else None,
+                "editable_baseline_overlay_id": str(baseline.overlay_id),
+                "editable_baseline_manifest_digest": baseline.manifest_digest,
+                "executed_matches_editable_baseline": (
+                    executed.manifest_digest == baseline.manifest_digest
+                    if executed
+                    else None
+                ),
                 "historical_bundle": "retained override"
                 if analysis.skill_overlay_id
                 else "not retained; current baseline is not proof of executed bytes",
@@ -405,8 +441,6 @@ async def refinement_inputs(
                     "previous-candidate.json", prior_blob.digest, len(prior_bytes)
                 )
             )
-    baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
-    baseline_entries = await read_manifest(storage, baseline.manifest_digest)
     files = []
     for path in row.target["paths"]:
         value = await read_manifest_file(storage, baseline_entries, path)
@@ -433,6 +467,8 @@ async def refinement_inputs(
                 if entry.path == "previous-candidate.json"
                 else "analyst_execution"
                 if entry.path.startswith("analyst-traces/")
+                else "executed_skill"
+                if entry.path.startswith("executed-skills/")
                 else "analysis_report"
                 if entry.path.startswith("reports/")
                 else "benchmark_execution",
@@ -678,6 +714,9 @@ async def decide(
     db: AsyncSession, principal: Principal, row: SkillRefinement, decision: Any
 ) -> None:
     """Record human rejection or compare-and-swap a privately active skill revision."""
+    row = await owned_refinement(
+        db, principal, row.refinement_id, lock=True, activation_lock=True
+    )
     record: dict[str, Any] = {
         "decision": decision.decision,
         "reason": decision.reason,
@@ -690,10 +729,6 @@ async def decide(
         row.status = "rejected"
         row.feedback = [*row.feedback, record]
         return
-    await db.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"skill-activation:{principal.user_id}:{row.target['key']}"},
-    )
     activation = await db.get(
         SkillActivation, (principal.user_id, row.target["key"]), with_for_update=True
     )
@@ -703,15 +738,8 @@ async def decide(
     if decision.decision == "rollback":
         if current != row.refinement_id or activation is None:
             raise HTTPException(409, "This revision is not active")
-        predecessor = next(
-            (
-                item.get("previous_id")
-                for item in reversed(activation.history)
-                if item.get("decision") == "activate"
-                and item.get("refinement_id") == str(row.refinement_id)
-            ),
-            None,
-        )
+        chain = activation_chain(str(current), activation.history)
+        predecessor = chain[1] if len(chain) > 1 else None
         previous = (
             await owned_refinement(db, principal, UUID(predecessor))
             if predecessor
@@ -748,11 +776,13 @@ async def decide(
         raise HTTPException(409, "Candidate baseline is no longer the active revision")
     if row.target.get("plugin"):
         root = plugins_root()
-        if (
-            root is None
-            or plugin(row.target["plugin"], root).version
-            != row.target["plugin_version"]
-        ):
+        try:
+            installed_version = (
+                plugin(row.target["plugin"], root).version if root else None
+            )
+        except PluginManifestError:
+            installed_version = None
+        if installed_version != row.target["plugin_version"]:
             raise HTTPException(
                 409, "Prepare a new refinement for the installed plugin version"
             )

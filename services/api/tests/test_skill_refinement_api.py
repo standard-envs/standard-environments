@@ -361,6 +361,7 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
         UUID(benchmark["benchmark_id"]),
     )
     prepared.result = {**prepared.result, "group_ids": [str(uuid4()), str(uuid4())]}
+    await session.flush()
     result = evaluation_group(scored=0)
 
     async def comparison_result(*args):
@@ -375,6 +376,17 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
     with pytest.raises(HTTPException, match="both evaluation arms"):
         await service.decide(session, principal, stored, decision)
     result.attempts.scored_count = 1
+    from ge_core.run_plugins import PluginManifestError
+
+    def missing_plugin(*args):
+        """A deployment can remove or invalidate the previously installed package."""
+        raise PluginManifestError("plugin unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "plugin", missing_plugin)
+        with pytest.raises(HTTPException, match="installed plugin version") as error:
+            await service.decide(session, principal, stored, decision)
+        assert error.value.status_code == 409
     await service.decide(session, principal, stored, decision)
     await session.flush()
     assert (
@@ -679,9 +691,11 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
         if previous:
             original_target = stored.target
             stored.target = {**original_target, "expected_active_id": None}
+            await session.flush()
             with pytest.raises(HTTPException, match="baseline is no longer"):
                 await service.decide(session, principal, stored, decision)
             stored.target = original_target
+            await session.flush()
         for field in [
             "running_count",
             "queued_count",
@@ -1362,7 +1376,7 @@ async def add_evaluation_members(session, benchmark_id, task_ids):
     await session.commit()
 
 
-@pytest.mark.parametrize("deletion_first", [True, False])
+@pytest.mark.parametrize("deletion_first", [True, False, "reset"])
 async def test_deletion_and_adoption_serialize_on_source_benchmark(
     isolated_engine, monkeypatch, deletion_first
 ):
@@ -1432,6 +1446,35 @@ async def test_deletion_and_adoption_serialize_on_source_benchmark(
             status="proposed",
         )
         seed.add(row)
+        await seed.flush()
+        if deletion_first == "reset":
+            from ge_api.db.tables.skill_refinements import SkillActivation
+
+            previous = SkillRefinement(
+                session_id=conversation.session_id,
+                request_id=uuid4(),
+                target=dict(row.target),
+                context={},
+                objective="previous",
+                base_overlay_id=overlay.overlay_id,
+                candidate_overlay_id=overlay.overlay_id,
+                status="active",
+            )
+            seed.add(previous)
+            await seed.flush()
+            row.target = {
+                **row.target,
+                "expected_active_id": str(previous.refinement_id),
+            }
+            seed.add(
+                SkillActivation(
+                    owner_id=principal.user_id,
+                    target_key=row.target["key"],
+                    refinement_id=previous.refinement_id,
+                    history=[],
+                )
+            )
+            previous_id = previous.refinement_id
         await seed.commit()
         row_id, benchmark_id = row.refinement_id, benchmark.benchmark_id
 
@@ -1441,7 +1484,51 @@ async def test_deletion_and_adoption_serialize_on_source_benchmark(
 
     monkeypatch.setattr(run_groups, "read_run_group", scored)
     async with factory() as adopting, factory() as deleting:
-        if deletion_first:
+        if deletion_first == "reset":
+            import sqlalchemy as sa
+
+            from ge_api.refinement_schemas import SkillReset
+            from ge_api.routers.task_qa import reset_skill_activation
+
+            await adopting.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+                {"scope": f"skill-activation:{principal.user_id}:{row.target['key']}"},
+            )
+            pending = asyncio.create_task(
+                reset_skill_activation(
+                    SkillReset(
+                        target_key=row.target["key"], expected_active_id=previous_id
+                    ),
+                    principal,
+                    deleting,
+                )
+            )
+            try:
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(pending), 0.2)
+                current = await service.owned_refinement(adopting, principal, row_id)
+                await asyncio.wait_for(
+                    service.decide(
+                        adopting,
+                        principal,
+                        current,
+                        RefinementDecision(
+                            decision="activate",
+                            reason="Reviewed",
+                            expected_active_id=previous_id,
+                        ),
+                    ),
+                    3,
+                )
+                await asyncio.wait_for(adopting.commit(), 3)
+                with pytest.raises(HTTPException, match="Active skill changed"):
+                    await asyncio.wait_for(pending, 3)
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+                await adopting.rollback()
+                await deleting.rollback()
+        elif deletion_first:
             benchmark, _ = await _deletable(deleting, principal, benchmark_id)
             pending = asyncio.create_task(
                 service.owned_refinement(adopting, principal, row_id, lock=True)
@@ -1681,3 +1768,206 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     assert "Other owner secret" not in response.text
     assert "confidential" not in response.text
     assert (await client.get(path, headers=as_user("dev-lab"))).status_code == 404
+
+
+async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
+    session, api_app, bundle_storage, refinement, monkeypatch
+):
+    """Retain executed instructions separately from a subsequently selected baseline."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from test_plugin_inputs import _reads
+
+    from ge_api.services.skill_overlays import SkillOverlayNotFound
+
+    _, record, _ = refinement
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    baseline = await session.get(SkillOverlay, row.base_overlay_id)
+    original = b"# Instructions that actually produced this report\n"
+    blob = await bundle_storage.put_bytes(original)
+    executed = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            LayerEntry("analyze-runs", directory=True),
+            LayerEntry("analyze-runs/SKILL.md", blob.digest, len(original)),
+        ],
+        "historical A",
+    )
+    report_blob = await bundle_storage.put_bytes(b"report")
+    manifest = await bundle_storage.put_bytes(
+        encode_layer_manifest(
+            [
+                LayerEntry("report.md", report_blob.digest, 6),
+            ]
+        )
+    )
+    analysis = Analysis(
+        target_kind="jobs",
+        producer="run-analysis@0.1.0",
+        file_count=1,
+        unpacked_bytes=6,
+        public_inputs=False,
+        status="ready",
+        submitted_by=ADMIN,
+        model="fixture",
+        skill_overlay_id=executed.overlay_id,
+        manifest_digest=manifest.digest,
+    )
+    session.add(analysis)
+    await session.flush()
+    row.context = {**row.context, "analysis_ids": [str(analysis.analysis_id)]}
+    await session.commit()
+    monkeypatch.setattr(service, "authorize_context", AsyncMock())
+    monkeypatch.setattr(service, "analysis_trace_entries", AsyncMock(return_value=[]))
+    reads = _reads(api_app, AsyncMock(return_value=None))
+    entries = await service.refinement_inputs(
+        session, reads, principal, row.refinement_id
+    )
+    receipt_entry = next(
+        e for e in entries if e.path.endswith("execution-identity.json")
+    )
+    receipt = json.loads(await bundle_storage.get_bytes(receipt_entry.digest))
+    assert receipt["executed_skill_manifest_digest"] == executed.manifest_digest
+    assert receipt["editable_baseline_overlay_id"] == str(baseline.overlay_id)
+    assert receipt["editable_baseline_manifest_digest"] == baseline.manifest_digest
+    assert receipt["executed_matches_editable_baseline"] is False
+    staged = next(
+        e
+        for e in entries
+        if e.path == f"executed-skills/{analysis.analysis_id}/analyze-runs/SKILL.md"
+    )
+    assert staged.digest == blob.digest
+    assert await bundle_storage.get_bytes(staged.digest) == original
+    packet_entry = next(e for e in entries if e.path == "packet.json")
+    packet = Packet.model_validate_json(
+        await bundle_storage.get_bytes(packet_entry.digest)
+    )
+    assert packet.base_digest == baseline.manifest_digest
+    assert any(
+        s.kind == "executed_skill" and s.digest == blob.digest for s in packet.sources
+    )
+    row.inputs_digest = None
+    row.packet_digest = None
+    executed.owner_id = "dev-lab"
+    await session.commit()
+    with pytest.raises(SkillOverlayNotFound):
+        await service.refinement_inputs(session, reads, principal, row.refinement_id)
+
+
+async def test_reset_then_new_activation_does_not_repin_old_sources(
+    client, session, refinement, monkeypatch
+):
+    """Reset severs rollback reachability while preserving decision history."""
+    from unittest.mock import AsyncMock
+
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
+    from ge_api.refinement_schemas import RefinementDecision, SkillReset
+    from ge_api.routers.task_qa import reset_skill_activation
+    from ge_api.services import run_groups
+    from ge_api.services.benchmark_deletion import _refuse_pinned_skills
+    from ge_api.services.custom_benchmarks import CustomBenchmarkConflict
+
+    _, record, _ = refinement
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    first = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    benchmark = await _create(client, user=ADMIN)
+    conversation = await session.get(TaskQaSession, first.session_id)
+    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+    second = SkillRefinement(
+        session_id=first.session_id,
+        request_id=uuid4(),
+        target=dict(first.target),
+        context={},
+        objective="second",
+        base_overlay_id=first.base_overlay_id,
+        status="active",
+    )
+    session.add(second)
+    await session.flush()
+    history = [
+        {
+            "decision": "activate",
+            "refinement_id": str(first.refinement_id),
+            "previous_id": None,
+        },
+        {
+            "decision": "activate",
+            "refinement_id": str(second.refinement_id),
+            "previous_id": str(first.refinement_id),
+        },
+    ]
+    activation = SkillActivation(
+        owner_id=ADMIN,
+        target_key=first.target["key"],
+        refinement_id=second.refinement_id,
+        history=history,
+    )
+    session.add(activation)
+    await session.flush()
+    with pytest.raises(CustomBenchmarkConflict):
+        await _refuse_pinned_skills(session, conversation.benchmark_id)
+    await reset_skill_activation(
+        SkillReset(
+            target_key=first.target["key"], expected_active_id=second.refinement_id
+        ),
+        principal,
+        session,
+    )
+    await session.flush()
+    await _refuse_pinned_skills(session, conversation.benchmark_id)
+    fresh = TaskQaSession(owner_id=ADMIN, plugin_version="1", model="fixture")
+    session.add(fresh)
+    await session.flush()
+    proposal = TaskQaProposal(
+        session_id=fresh.session_id,
+        request_id=uuid4(),
+        rationale="new chain",
+        changes=[],
+        result={"group_ids": [str(uuid4()), str(uuid4())]},
+    )
+    session.add(proposal)
+    await session.flush()
+    third = SkillRefinement(
+        session_id=fresh.session_id,
+        request_id=uuid4(),
+        target={**first.target, "expected_active_id": None},
+        context={},
+        objective="third",
+        base_overlay_id=first.base_overlay_id,
+        candidate_overlay_id=first.base_overlay_id,
+        proposal_id=proposal.proposal_id,
+        status="proposed",
+    )
+    session.add(third)
+    await session.flush()
+    monkeypatch.setattr(
+        run_groups, "read_run_group", AsyncMock(return_value=evaluation_group())
+    )
+    await service.decide(
+        session,
+        principal,
+        third,
+        RefinementDecision(decision="activate", reason="reviewed"),
+    )
+    await session.flush()
+    await _refuse_pinned_skills(session, conversation.benchmark_id)
+    await service.decide(
+        session,
+        principal,
+        third,
+        RefinementDecision(
+            decision="rollback",
+            reason="restore",
+            expected_active_id=third.refinement_id,
+        ),
+    )
+    await session.flush()
+    assert activation.refinement_id is None
+    assert activation.history[:2] == history

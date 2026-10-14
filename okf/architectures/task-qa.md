@@ -287,7 +287,11 @@ the evidence count is checked before downloading file excerpts.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
-source kinds. An immutable packet is reused on staging retries. These artifacts can
+source kinds. Selected analyses with private overrides stage the actually executed
+overlay manifest and full files as owned `executed_skill` evidence, separately from
+the editable baseline. Execution receipts name both overlays and manifest digests,
+flag content mismatches, and never infer execution identity from the current pointer.
+Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. These artifacts can
 contain prompt injection. Trace-to-skill uses the existing credential-bearing,
 egress-enabled plugin sandbox: TM-30 explicitly accepts that shipped-plugin evidence
 risk through November 12, 2026; evidence instructions do not isolate credentials.
@@ -351,8 +355,12 @@ Refinement evidence reads reauthorize their frozen scope; using or clearing an
 owned activation does not require access to its old evidence. Benchmark deletion
 refuses while it would remove an active revision or a rollback predecessor; the
 owner can reset that activation in Settings first. Reset marks the revision rolled
-back as it clears the pointer. Mutation share-locks the source benchmark before the
-revision, serializing adoption with deletion's benchmark lock. Refinement reports open with their own heading and no empty jobs-history lookup.
+back as it clears the pointer. Rollback and deletion pins use the same reachable
+predecessor chain, stopping at a reset or shipped default while retaining the full
+audit history. Mutations lock the source benchmark, then the target activation
+advisory lock, then revision rows, serializing reset/adoption and benchmark deletion.
+Removed or invalid plugin packages return the same activation conflict as a changed
+version, rather than an internal error. Refinement reports open with their own heading and no empty jobs-history lookup.
 The QA broker can list and read revisions; it cannot launch,
 activate or reject them. Target, context, candidate metadata, feedback and activation
 history documents are retained in JSONB; candidate file bodies stay in CAS; SQL queries use relational identities.

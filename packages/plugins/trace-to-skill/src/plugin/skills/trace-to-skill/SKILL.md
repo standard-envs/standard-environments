@@ -10,6 +10,12 @@ coverage omissions and prior feedback. Inspect supporting scripts and templates 
 `inputs/baseline/`; only packet-listed files may change. A previous candidate is a proposal
 to reconsider, not evidence that its claims are true. Preserve the current skill's purpose and file layout.
 
+Read each selected report's `execution-identity.json`. Its executed manifest and
+`inputs/executed-skills/` files describe the instructions that produced the evidence;
+`inputs/baseline/` is the editable revision. When they differ, explain whether the
+observed behavior still applies to the baseline. A missing historical bundle is an
+explicit limitation, not proof that today's instructions ran.
+
 1. Identify the actor being improved. A benchmark-agent trace, an analyst's trace and a
    report about that trace are different evidence. Do not fix the wrong actor's instructions.
 2. Reconstruct the observed failure, corrections and outcomes. Agent assertions and user

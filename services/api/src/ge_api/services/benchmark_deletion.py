@@ -286,6 +286,7 @@ async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> No
     """Active skill revisions and their rollback predecessors must survive deletion."""
     from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
     from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_core.skill_refinement import activation_chain
 
     ids = set(
         map(
@@ -302,9 +303,9 @@ async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> No
     for activation in await session.scalars(
         sa.select(SkillActivation).where(SkillActivation.refinement_id.is_not(None))
     ):
-        referenced = {str(activation.refinement_id)} | {
-            str(item.get("previous_id")) for item in activation.history
-        }
+        referenced = set(
+            activation_chain(str(activation.refinement_id), activation.history)
+        )
         if ids & referenced:
             raise CustomBenchmarkConflict(
                 "Reset the active skill in Settings "

@@ -949,7 +949,7 @@ async def refinement_decision(
     """Only authenticated user actions may reject, activate or roll back candidates."""
     from ge_api.services.skill_refinement import decide, owned_refinement
 
-    row = await owned_refinement(db, principal, refinement_id, lock=True)
+    row = await owned_refinement(db, principal, refinement_id)
     if row.session_id != session_id:
         raise HTTPException(404, "Refinement is not in this conversation")
     await decide(db, principal, row, body)
@@ -1014,11 +1014,11 @@ async def reset_skill_activation(
     from ge_api.db.tables.skill_refinements import SkillActivation
     from ge_api.services.skill_refinement import owned_refinement
 
-    row = await owned_refinement(db, principal, body.expected_active_id, lock=True)
-    await db.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"skill-activation:{principal.user_id}:{body.target_key}"},
+    row = await owned_refinement(
+        db, principal, body.expected_active_id, lock=True, activation_lock=True
     )
+    if row.target["key"] != body.target_key:
+        raise HTTPException(409, "Active skill changed; refresh before resetting")
     activation = await db.get(
         SkillActivation, (principal.user_id, body.target_key), with_for_update=True
     )
