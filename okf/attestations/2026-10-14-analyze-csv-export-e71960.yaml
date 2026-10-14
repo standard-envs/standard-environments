@@ -72,3 +72,10 @@
   status: pass
   method: "Re-read the edited step-status rule against run-observability.ts (payloadDetail step status and the trial loop's errored <step>/ reward check), ge_core harbor/reward_errors.collect_reward_errors (step sidecars namespaced <step>/<dimension>) and ge_api services/results.py (errored rows stored in trial rewards). Nothing else in the section changed since the previous record."
   details: "Step status errored from step grading errors."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:42:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited criterion-step rule and the step-status rule against analysis-export.ts (criteria step column, isTrialReward, recordedStep) and run-observability.ts (errored step marking, null-prototype tool counters); the trial API reward and criterion rows were checked for a scope field and carry none. Nothing else in the section changed since the previous record."
+  details: "Errored criteria keep their step; provenance limit stated."

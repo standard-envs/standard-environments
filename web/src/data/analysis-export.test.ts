@@ -147,6 +147,9 @@ it("a root criterion whose prefix names a step stays unassigned unless that step
   // Harbor keeps root dimensions verbatim (reward_details.merge_reward_detail_document); the fixture's security step recorded only reward and findings.
   const { criteria } = await exported(false, { criterion_results: [criterion("security/quality"), criterion("security/findings")] });
   expect(criteria.map((c) => [c.dimension, c.step])).toEqual([["security/quality", ""], ["security/findings", "security"]]);
+  // An errored step criterion has no numeric key in the step's rewards (RewardKit drops it), so its prefix decides.
+  const errored = { ...criterion("validator/coverage"), score: null, passed: null, status: "errored", error: "judge timed out" };
+  expect((await exported(false, { criterion_results: [errored] })).criteria[0]).toMatchObject({ step: "validator", status: "errored" });
 });
 
 it("names the dimension the primary reward came from beside it", async () => {

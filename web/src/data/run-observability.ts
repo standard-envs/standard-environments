@@ -198,6 +198,9 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
         criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
         rewards: Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),
         // Ingest stores a step's grading error as an errored `<step>/<dimension>` reward (collect_reward_errors).
+        // The trial read carries no error scope, so a root error named after a recorded step
+        // would mark that step too. That needs a root verifier dimension spelled `<step>/...` in a multi-step
+        // task; disambiguating it needs a scope field on the API's reward rows.
         steps: payload.steps.map((step) => (step.status !== "errored" && trial.rewards.some((r) => r.status === "errored" && r.dimension.startsWith(`${step.step_name}/`))
           ? { ...step, status: "errored" } : step)),
         criterion_results: trial.criterion_results.map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, weight: c.weight, score: c.score, status: c.status,
@@ -294,7 +297,8 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
       }
       const calls = parts.flatMap((p) => p.modelSteps.flatMap((s) => s.llm_call_count != null ? [s.llm_call_count] : []));
       const costs = parts.flatMap((p) => p.trajectory.final_metrics?.total_cost_usd != null ? [p.trajectory.final_metrics.total_cost_usd] : []);
-      const tools: Record<string, number> = {}, inner: Record<string, number> = {}, commands: Record<string, number> = {};
+      // No prototype, so a tool named `__proto__` or `toString` is counted like any other.
+      const tools: Record<string, number> = Object.create(null), inner: Record<string, number> = Object.create(null), commands: Record<string, number> = Object.create(null);
       for (const p of parts) { addCounts(tools, Object.fromEntries(p.derived.tools.map((t) => [t.name, t.calls]))); addCounts(inner, p.usage.tools); addCounts(commands, p.usage.commands); }
       /** The total of `values`. */
       const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);

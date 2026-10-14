@@ -385,6 +385,31 @@ it("loadRunTraces reads steps/<step>/agent/trajectory.json when the trial has no
   }
 });
 
+it("counts tools named like object properties across a multi-step trial's traces", async () => {
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  /** One agent step calling each tool in `names` once. */
+  const agentStep = (names: string[]) => ({ step_id: 1, source: "agent", metrics: { prompt_tokens: 10 },
+    tool_calls: names.map((function_name, i) => ({ tool_call_id: `c${i}`, function_name, arguments: {} })) });
+  const byStep: Record<string, unknown> = {
+    "steps/security/agent/trajectory.json": [agentStep(["toString", "__proto__"])], "steps/tests/agent/trajectory.json": [agentStep(["toString", "__proto__"])],
+  };
+  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
+  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => byStep[path]
+    ? { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, steps: byStep[path] } } : null) as never);
+  try {
+    /** A recorded Harbor step result with no timings. */
+    const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
+    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+      execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+      outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
+    }] });
+    const { tools } = (await loadRunTraces(report)).executions[0];
+    expect([Object.hasOwn(tools, "__proto__") && tools["__proto__"], tools.toString]).toEqual([2, 2]);
+  } finally {
+    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
+  }
+});
+
 it("a missing step trajectory leaves turns unknown, and a one-step trial reads its step's trajectory", async () => {
   const { fetchRecordedTrajectory } = await import("./trial-stream");
   const { EXECUTION_COLUMNS } = await import("./analysis-export");
