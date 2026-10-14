@@ -6,6 +6,8 @@ status: draft
 tags: [observability, evaluation, benchmarks]
 sources:
   - resource: "web/src/components/benchmark-analyze.tsx"
+  - resource: "web/src/data/analysis-export.ts"
+  - resource: "web/src/data/run-observability.ts"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_metrics.py"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_compare.py"
 related:
@@ -452,3 +454,44 @@ zero grades; an uncleared API exception means failed even if a reward is retaine
 Both projections keep the reward visible without counting that failed execution
 in scored aggregates. Shared cases cover admitted timeouts, legacy exceptions and
 raw retained artifacts that do not override the projected outcome.
+
+## CSV export and requested-target configuration
+
+Private (custom) benchmarks have an Export CSV action beside Refresh in the Metrics
+workspace; public dataset leaderboards have none. It exports the runs ticked in the
+run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
+`executions.csv`, `steps.csv`, `criteria.csv` and `manifest.json` (export time, run
+group ids, picker filter, `column_version` 1, and each file's columns and row count).
+It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
+saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
+`web/src/data/analysis-export.ts`; `reward.<key>` columns are the sorted union of
+reward keys found. Rules that hide or relabel results (all lanes):
+
+- An unknown measurement is an empty cell, never 0, `null` or `undefined`.
+- A launch slot with no trial is an `executions.csv` row with status `failed` and
+  its `failure_reason`; it has no `steps.csv` rows.
+- `cost_usd` is only a recorded cost. A catalog-rate estimate is `estimated_cost_usd`
+  with `estimate_coverage` and `pricing_basis`; the two are never merged.
+- Criterion text (private answer-key descriptions) is omitted unless the
+  "Include criterion text" box is ticked.
+- A step's status is `errored` when Harbor recorded an exception for it, else `scored`
+  when its verifier produced rewards, else `ungraded`.
+- A trial with no recorded steps is one `steps.csv` row with an empty `step_name`.
+- `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
+  column version 1; `gateway_requests` and `gateway_failed_requests` come from
+  `harbor_payload._ge_gateway_usage`.
+
+`configurationKey` keys an indexed execution on its requested target
+(`requestedTarget`, `run-observability.ts`): the launch target's harness, version,
+model, provider, reasoning effort and judge, plus the job's frozen settings (lane,
+quantization, sampling, load settings, verifier mode). What the agent reports back
+(`agent_name`, `reported_agent_version`, `resolved_model_name`) stays in
+`configuration` and in the export, but never splits a configuration, so a failed
+launch slot groups with the scored trials of the same target and the paired picker
+preselects the only configuration. A job whose slots span several targets cannot say
+which trial ran which, so it keeps the trial's own fields and no requested target.
+Saved `metrics.json` rows have no requested target and keep keying on recorded fields.
+
+Multi-step trials keep trajectories at `steps/<step>/agent/trajectory.json` and have
+no root one. `trajectoryArtifactPaths` reads one per step, so turns and tool calls
+fill for them in the dashboard and `steps.csv`.

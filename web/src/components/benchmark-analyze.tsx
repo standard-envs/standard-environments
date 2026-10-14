@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
-import { fetchRunObservability } from "@/data/run-observability";
+import { buildExport } from "@/data/analysis-export";
+import { zipStore } from "@/data/zip";
+import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
@@ -82,7 +84,7 @@ function total(executions: readonly ExecutionMetrics[], key: string): string {
 /** Name the recorded configuration while retaining its full fields in the disclosure. */
 function configurationLabel(key: string): string {
   const c = JSON.parse(key) as Record<string, unknown>;
-  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"} · ${c.environment ?? "unknown environment"}`;
+  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"} · ${c.execution_lane ?? c.environment ?? "unknown environment"}`;
 }
 
 /** Deterministic task comparisons and usage, split by harness and model. */
@@ -207,6 +209,32 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
   })}</div>;
 }
 
+/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
+function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter: string; userId: string | null }) {
+  const client = useQueryClient();
+  const [includeText, setIncludeText] = useState(false);
+  const exporter = useMutation({
+    mutationFn: async () => {
+      const ids = chosen.flatMap((c) => c.target.kind === "run_group" ? [c.target.groupId] : []);
+      const reports = await Promise.all(ids.map(async (id) => loadRunTraces(await client.fetchQuery({
+        queryKey: ["indexed-observability", userId, id], staleTime: 300_000, queryFn: ({ signal }) => fetchRunObservability(id, signal),
+      }))));
+      const now = new Date();
+      const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter, includeCriterionText: includeText }), now);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/zip" }));
+      link.download = `analysis-export-${now.toISOString().replace(/\D/g, "").slice(0, 14)}.zip`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    },
+  });
+  return <>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
+    <Button disabled={!chosen.length || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length})`}</Button>
+    {exporter.error ? <span role="alert" className="text-sm text-err">{exporter.error.message}</span> : null}
+  </>;
+}
+
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
 export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: BenchmarkSource; hasPrompts?: boolean }) {
   const router = useRouter();
@@ -307,6 +335,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       <input aria-label="Filter runs by model, harness or date" placeholder="Filter model, harness or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
       {workspace === "analysis" ? <><Button disabled={!chosen.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${chosen.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
+      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
       <Button variant="ghost" onClick={() => { void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">

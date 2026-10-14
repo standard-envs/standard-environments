@@ -1,0 +1,25 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:50:52Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against web/src/data/analysis-export.ts, run-observability.ts, observability.ts, zip.ts and benchmark-analyze.tsx after the change; did not read the run-analysis plugin or the API services."
+  details: "Added CSV export, requested-target configuration key and step-aware trajectory sections."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:51:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:51:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T02:51:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."

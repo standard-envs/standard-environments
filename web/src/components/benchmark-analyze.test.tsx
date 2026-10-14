@@ -3,6 +3,8 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
+import { buildExport } from "@/data/analysis-export";
+import { fetchRunObservability } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -21,6 +23,10 @@ vi.mock("@/data/run-groups-client", async (importOriginal) => ({
   })) })),
 }));
 vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
+vi.mock("@/data/analysis-export", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/analysis-export")>();
+  return { ...actual, buildExport: vi.fn(actual.buildExport) };
+});
 vi.mock("@/data/dataset-client", () => ({ fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
 vi.mock("@/data/analyses-client", () => ({
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
@@ -174,6 +180,29 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
   }
 });
 
+
+it("exports only the ticked runs of a custom benchmark, adding criterion text only when asked", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(fetchRunObservability).mock.calls.map(([id]) => id).sort()).toEqual([FIRST, SECOND]);
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST, SECOND], includeCriterionText: false }));
+  expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "manifest.json"]);
+  await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
+  await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ includeCriterionText: true })));
+  click.mockRestore();
+});
+
+it("offers no export on a public dataset leaderboard", async () => {
+  mount("dataset");
+  await screen.findByText(/1 matched tasks/);
+  expect(screen.queryByRole("button", { name: /Export CSV/ })).not.toBeInTheDocument();
+});
 
 it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
   vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);

@@ -86,7 +86,7 @@ it("expands a shared job once and retains each trial's own recorded configuratio
 });
 
 
-it("keeps provider and resolved revisions distinct behind the same launch alias", async () => {
+it("shows the agent-reported provider and resolved revision without splitting the requested configuration", async () => {
   const identities = [
     { model_provider: "openai", resolved_model_name: "model-2026-10-01" },
     { model_provider: "openai", resolved_model_name: "model-2026-10-12" },
@@ -105,7 +105,9 @@ it("keeps provider and resolved revisions distinct behind the same launch alias"
     executions.push(report.executions[0]);
   }
   expect(executions.map((e) => e.model)).toEqual(["model", "model", "model"]);
-  expect(new Set(executions.map(configurationKey)).size).toBe(3);
+  expect(new Set(executions.map(configurationKey)).size).toBe(1);
+  // Saved analyses carry no requested target, so their rows keep keying on what was recorded.
+  expect(new Set(executions.map((e) => configurationKey({ ...e, requested: undefined }))).size).toBe(3);
 });
 
 it("aborts active trace reads, skips cancelled queued reads and frees slots for the next run", async () => {
@@ -176,14 +178,19 @@ it("preserves retained configuration fields with trial-over-job-over-target prec
   const retained = { agent_name: "recorded-agent", agent_version: "trial-version", reported_agent_version: "reported-version",
     model_provider: "retained-provider", resolved_model_name: "revision", judge, reasoning_effort: "high",
     verifier_environment_mode: "isolated", task_digest: "sha256:task" };
-  vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "alias", harnessVersion: "target-version", reasoningEffort: "low", judge: { ...judge, model: "target-judge" } }], environment: "gcpbatch" } as never);
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
-    trial_ids: [TRIAL], status: "succeeded", agent_version: "job-version", reasoning_effort: "medium",
-  } : { trial_id: TRIAL, task_id: TASK, model_name: "alias", exception_type: null, started_at: null, finished_at: null, cost_usd: null, ...retained }), { status: 200 })));
-  const execution = (await fetchRunObservability("group", new AbortController().signal)).executions[0];
+  /** Read the job with the given verifier mode through the real indexed projection. */
+  async function projected(mode: string) {
+    vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "alias", harnessVersion: "target-version", reasoningEffort: "low", judge: { ...judge, model: "target-judge" } }], environment: "gcpbatch" } as never);
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
+      trial_ids: [TRIAL], status: "succeeded", agent_version: "job-version", reasoning_effort: "medium", verifier_environment_mode: mode,
+    } : { trial_id: TRIAL, task_id: TASK, model_name: "alias", exception_type: null, started_at: null, finished_at: null, cost_usd: null, ...retained }), { status: 200 })));
+    return (await fetchRunObservability("group", new AbortController().signal)).executions[0];
+  }
+  const execution = await projected("isolated");
   expect(execution.configuration).toEqual(retained);
   expect(execution.configuration).not.toHaveProperty("environment");
-  expect(configurationKey(execution)).not.toBe(configurationKey({ ...execution, configuration: { ...retained, verifier_environment_mode: "same" } }));
+  expect(configurationKey(execution)).not.toBe(configurationKey(await projected("same")));
+  expect(configurationKey({ ...execution, requested: undefined })).not.toBe(configurationKey({ ...execution, requested: undefined, configuration: { ...retained, verifier_environment_mode: "same" } }));
 });
 
 it("omits unavailable configuration values and falls back to job then target fields", async () => {
@@ -275,6 +282,35 @@ it("keeps the timed steps when another step never started, matching the Python e
     ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
   const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
   expect(execution.metrics.agent_execution_seconds).toEqual({ value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 });
+});
+
+it("loadRunTraces reads steps/<step>/agent/trajectory.json when the trial has no root trajectory", async () => {
+  const { fetchRecordedTrajectory } = await import("./trial-stream");
+  const agentStep = (id: number, calls: number) => ({ step_id: id, source: "agent", metrics: { prompt_tokens: 10 * id },
+    tool_calls: Array.from({ length: calls }, (_, i) => ({ tool_call_id: `c${id}-${i}`, function_name: "shell", arguments: { cmd: "ls" } })) });
+  const byStep: Record<string, unknown> = {
+    "steps/security/agent/trajectory.json": [agentStep(1, 1), agentStep(2, 1)], "steps/tests/agent/trajectory.json": [agentStep(1, 0)],
+  };
+  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
+  vi.mocked(fetchRecordedTrajectory).mockClear();
+  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => byStep[path]
+    ? { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, steps: byStep[path] } } : null) as never);
+  try {
+    const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
+    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
+      execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+      outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
+    }] });
+    const result = (await loadRunTraces(report)).executions[0];
+    expect(vi.mocked(fetchRecordedTrajectory).mock.calls.map(([, , path]) => path)).toEqual(["steps/security/agent/trajectory.json", "steps/tests/agent/trajectory.json"]);
+    expect(result.trace_status).toBe("available");
+    expect(result.steps!.map((s) => [s.step_name, s.turns, s.tool_calls])).toEqual([["security", 2, 2], ["tests", 1, 0]]);
+    expect(result.metrics.tool_calls).toMatchObject({ value: 2, covered: 2, eligible: 2 });
+    expect(result.trace_steps).toHaveLength(3);
+    expect(result.tools).toEqual({ shell: 2 });
+  } finally {
+    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
+  }
 });
 
 it("unwraps Codex code-mode exec into its tools and shell programs", async () => {

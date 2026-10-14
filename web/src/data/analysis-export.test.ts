@@ -1,0 +1,155 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { buildExport, csvCell, EXECUTION_COLUMNS, EXPORT_COLUMN_VERSION } from "./analysis-export";
+import { configurationKey } from "./observability";
+import { fetchRunObservability } from "./run-observability";
+
+const GROUP = "99999999-9999-4999-8999-999999999999";
+const TASK = "11111111-1111-4111-8111-111111111111";
+const FAILED_TASK = "66666666-6666-4666-8666-666666666666";
+const TRIAL = "22222222-2222-4222-8222-222222222222";
+const JOB = "33333333-3333-4333-8333-333333333333";
+const FAILED_JOB = "55555555-5555-4555-8555-555555555555";
+
+// Shapes follow the recorded run-group, lineage, job and trial responses of run 5418ee09 (2026-10-13, scratch
+// groups-ge.json, lineage-5418.json, trial-or.json); only the answer-key text and ids are replaced.
+vi.mock("./run-groups-client", () => ({
+  fetchRunGroup: vi.fn(async () => ({ environment: "gcpbatch", targets: [{ harness: "codex", harnessVersion: "0.162.1", modelName: "openrouter/anthropic/claude-haiku-5.5",
+    modelProvider: "openai", reasoningEffort: "provider_default", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null } }] })),
+  fetchRunGroupLineage: vi.fn(async () => ({ nextCursor: null, items: [
+    { jobId: FAILED_JOB, taskId: FAILED_TASK, taskOrdinal: 0, targetOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: "placement_no_capacity", reasonCode: null },
+    { jobId: JOB, taskId: TASK, taskOrdinal: 1, targetOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null },
+  ] })),
+}));
+afterEach(() => vi.unstubAllGlobals());
+
+const PRIVATE_TEXT = "Private answer-key text, with a comma and \"quotes\"\nand a second line";
+/** The scored multi-step trial: reward keys, a step that errored, estimated-only cost and gateway counts, as recorded. */
+const trial = {
+  trial_id: TRIAL, job_id: JOB, task_id: TASK, task_name: "code-review-team/vo-t03", agent_name: "codex", agent_version: "0.162.1",
+  model_name: "openrouter/anthropic/claude-haiku-5.5", model_provider: "openai", resolved_model_name: null, reasoning_effort: "provider_default",
+  reported_agent_version: null, credential_source: "platform", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null },
+  exception_type: null, started_at: "2026-10-13T00:31:32.339162Z", finished_at: "2026-10-13T01:07:50.020406Z",
+  n_input_tokens: 12720379, n_cache_tokens: 0, n_output_tokens: 263669, cost_usd: null, cost_measurement_source: null, reward: 0.2222,
+  attempt_outcome: null, attempt_failure: null,
+  retained_metrics: { total_trajectories: 8, observed_trajectories: 8, estimated_cost_usd: 1.4038724, estimated_trajectories: 6,
+    pricing_basis: "Current advertised catalog API token rates from the OpenRouter catalog", known_cost_usd: null, cost_usd_covered_trajectories: 0 },
+  rewards: [["findings", 2], ["format", 1], ["recall", 0.2222], ["reward", 0.2222], ["security/reward", 1], ["security/findings", 2], ["validator/recall", 0.2222]]
+    .map(([dimension, value]) => ({ dimension, value, status: "scored", error: null })),
+  criterion_results: [["vo-t03-k01", 0, 2], ["vo-t03-k02", 1, 2]].map(([criterion_id, score, weight]) => ({ dimension: "validator/recall", criterion_id, criterion_name: criterion_id,
+    score, weight, passed: score === 1, raw: score ? "yes" : "no", reasoning: null, description: PRIVATE_TEXT, status: "scored", error: null, attempts: null, kind: "agent",
+    judge_agent: "claude-code", judge_model: "claude-haiku-5-5" })),
+  harbor_payload: {
+    environment_setup: { started_at: "2026-10-13T00:31:32.400191Z", finished_at: "2026-10-13T00:32:49.366538Z" },
+    agent_setup: { started_at: "2026-10-13T00:32:49.366599Z", finished_at: "2026-10-13T00:33:00.973322Z" },
+    _ge_gateway_usage: { scope: "job", requests: 224, spend_usd: 0, failed_requests: 64 },
+    step_results: [
+      { step_name: "security", agent_result: { cost_usd: null, n_cache_tokens: 0, n_input_tokens: 7912347, n_output_tokens: 226231 },
+        exception_info: { exception_type: "ApiRateLimitError" }, agent_execution: { started_at: "2026-10-13T00:33:01.077192Z", finished_at: "2026-10-13T00:54:50.666307Z" },
+        verifier: { started_at: "2026-10-13T00:54:53.852622Z", finished_at: "2026-10-13T00:54:54.434851Z" }, verifier_result: { rewards: { reward: 1, findings: 2 } } },
+      { step_name: "validator", agent_result: { cost_usd: null, n_cache_tokens: 0, n_input_tokens: null, n_output_tokens: null },
+        exception_info: null, agent_execution: null, verifier: null, verifier_result: { rewards: { format: 1, recall: 0.2222, reward: 0.2222, findings: 2 } } },
+    ],
+  },
+};
+
+/** Serve the recorded job and trial shapes; the failed slot's job has no trial. */
+function serve(override: Record<string, unknown> = {}) {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(
+    path.includes(`/jobs/${FAILED_JOB}`) ? { trial_ids: [], status: "failed", environment: "gcpbatch" }
+      : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", environment: "gcpbatch" }
+        : path.includes("/tasks/") ? { org: "code-review-team", name: "vo-t02" } : { ...trial, ...override },
+  ), { status: 200 })));
+}
+
+/** Parse RFC 4180 text into rows of cells. */
+function parse(text: string): string[][] {
+  const rows: string[][] = [[]];
+  let cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c; }
+    else if (c === '"') quoted = true;
+    else if (c === ",") { rows.at(-1)!.push(cell); cell = ""; }
+    else if (c === "\n") { rows.at(-1)!.push(cell); cell = ""; rows.push([]); }
+    else cell += c;
+  }
+  rows.pop();
+  return rows;
+}
+
+/** Fetch the fixture run and export it, returning each file as header-keyed records. */
+async function exported(includeCriterionText = false, override: Record<string, unknown> = {}) {
+  serve(override);
+  const report = await fetchRunObservability(GROUP, new AbortController().signal);
+  const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "haiku", includeCriterionText });
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  return { report, files, executions: table("executions.csv"), steps: table("steps.csv"), criteria: table("criteria.csv"), manifest: JSON.parse(files.find((f) => f.name === "manifest.json")!.content) };
+}
+
+it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {
+  const { executions, report } = await exported();
+  expect(executions.map((r) => [r.job_id, r.status])).toEqual([[FAILED_JOB, "failed"], [JOB, "scored"]]);
+  const [failed, scored] = executions;
+  expect(failed).toMatchObject({ trial_id: "", task_name: "code-review-team/vo-t02", failure_reason: "placement_no_capacity", harness: "codex", harness_version: "0.162.1",
+    model: "openrouter/anthropic/claude-haiku-5.5", provider: "openai", reasoning_effort: "provider_default", judge_backend: "claude-code", judge_model: "claude-haiku-5-5", execution_lane: "gcpbatch", reward: "" });
+  for (const column of ["harness", "harness_version", "model", "provider", "reasoning_effort", "judge_backend", "judge_model", "judge_effort", "execution_lane"]) expect(failed[column], column).toBe(scored[column]);
+  expect(new Set(report.executions.map(configurationKey)).size).toBe(1);
+  expect(scored).toMatchObject({ trial_id: TRIAL, reward: "0.2222", "reward.findings": "2", "reward.format": "1", "reward.recall": "0.2222", input_tokens: "12720379", cached_tokens: "0",
+    output_tokens: "263669", auth_route: "platform", wall_seconds: "2177.681", setup_seconds: "76.966", agent_setup_seconds: "11.607", gateway_requests: "224", gateway_failed_requests: "64", step_count: "2" });
+  expect(scored).not.toHaveProperty("reward.reward");
+});
+
+it("unknown measurements are empty cells, never 0, null or undefined", async () => {
+  const { files, executions } = await exported(false, { n_cache_tokens: null, n_output_tokens: null, started_at: null, harbor_payload: null });
+  expect(executions[1]).toMatchObject({ cost_usd: "", cached_tokens: "", output_tokens: "", started_at: "", agent_seconds: "", setup_seconds: "", gateway_requests: "", input_tokens: "12720379" });
+  expect(files.filter((f) => f.name.endsWith(".csv")).map((f) => f.content).join("")).not.toMatch(/\bnull\b|\bundefined\b|NaN/);
+  expect(EXECUTION_COLUMNS.map((c) => c.name)).toContain("cost_usd");
+});
+
+it("estimated cost has its own column with its basis and cost_usd stays empty", async () => {
+  const { executions } = await exported();
+  expect(executions[1]).toMatchObject({ cost_usd: "", cost_source: "", estimated_cost_usd: "1.4038724", estimate_coverage: "6/8",
+    pricing_basis: "Current advertised catalog API token rates from the OpenRouter catalog" });
+  const recorded = await exported(false, { cost_usd: 0.5, cost_measurement_source: "model_gateway_snapshot" });
+  expect(recorded.executions[1]).toMatchObject({ cost_usd: "0.5", cost_source: "model_gateway_snapshot" });
+});
+
+it("steps.csv has one row per execution step with recorded tokens and no cost when none was recorded", async () => {
+  const { steps } = await exported();
+  expect(steps).toHaveLength(2);
+  expect(steps[0]).toMatchObject({ job_id: JOB, step_name: "security", status: "errored", exception_type: "ApiRateLimitError", reward: "1", "reward.findings": "2", input_tokens: "7912347",
+    cached_tokens: "0", output_tokens: "226231", cost_usd: "", agent_seconds: "1309.589", verifier_seconds: "0.582", turns: "", tool_calls: "" });
+  expect(steps[1]).toMatchObject({ step_name: "validator", status: "scored", reward: "0.2222", input_tokens: "", agent_seconds: "", "reward.format": "1" });
+});
+
+it("a trial without recorded steps exports as one unnamed step of its own totals", async () => {
+  const { steps } = await exported(false, { harbor_payload: null });
+  expect(steps).toHaveLength(1);
+  expect(steps[0]).toMatchObject({ step_name: "", status: "scored", reward: "0.2222", input_tokens: "12720379" });
+});
+
+it("criteria.csv omits the answer-key text by default and adds it when asked", async () => {
+  const without = await exported();
+  expect(without.criteria).toHaveLength(2);
+  expect(Object.keys(without.criteria[0])).not.toContain("criterion_text");
+  expect(without.files.map((f) => f.content).join("")).not.toContain("Private answer-key");
+  expect(without.criteria[1]).toMatchObject({ criterion_id: "vo-t03-k02", step: "validator", dimension: "validator/recall", weight: "2", value: "1", status: "scored", judge_agent: "claude-code", judge_model: "claude-haiku-5-5" });
+  const withText = await exported(true);
+  expect(withText.criteria[0].criterion_text).toBe(PRIVATE_TEXT);
+});
+
+it("manifest.json lists the runs, filters, column version and per-file columns and row counts", async () => {
+  const { manifest } = await exported(true);
+  expect(manifest).toMatchObject({ column_version: EXPORT_COLUMN_VERSION, exported_at: "2026-10-14T12:00:00.000Z", run_group_ids: [GROUP], filters: { run_filter: "haiku", include_criterion_text: true } });
+  expect(manifest.files["executions.csv"]).toMatchObject({ rows: 2 });
+  expect(manifest.files["executions.csv"].columns).toEqual(expect.arrayContaining(["reward.findings", "estimated_cost_usd"]));
+  expect(manifest.files["criteria.csv"].columns).toContain("criterion_text");
+  expect(manifest.files["steps.csv"]).toMatchObject({ rows: 2 });
+});
+
+it("csv escaping keeps commas, quotes and newlines inside one cell", () => {
+  expect(csvCell("a,b")).toBe('"a,b"');
+  expect(csvCell('say "hi"')).toBe('"say ""hi"""');
+  expect(csvCell("one\ntwo")).toBe('"one\ntwo"');
+  expect([csvCell(null), csvCell(undefined), csvCell(Number.NaN), csvCell(0), csvCell(false)]).toEqual(["", "", "", "0", "false"]);
+});

@@ -84,7 +84,7 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
 /** Name configurations while retaining their full measured fields in the selector disclosure. */
 function pairedConfigurationLabel(key: string): string {
   const configuration = JSON.parse(key) as Record<string, unknown>;
-  return `${configuration.model ?? "Unresolved model"} · ${configuration.harness ?? "Unknown harness"}@${configuration.reported_agent_version ?? configuration.agent_version ?? "unknown version"} · ${configuration.reasoning_effort ?? "unknown effort"}`;
+  return `${configuration.model ?? "Unresolved model"} · ${configuration.harness ?? "Unknown harness"}@${configuration.harness_version ?? configuration.reported_agent_version ?? configuration.agent_version ?? "unknown version"} · ${configuration.reasoning_effort ?? "unknown effort"}`;
 }
 
 /** Pair immutable tasks only within explicitly identified run configurations. */

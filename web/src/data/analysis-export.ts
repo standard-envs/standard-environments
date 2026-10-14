@@ -1,0 +1,187 @@
+import { completeValue, type ExecutionMetrics, type MetricsReport } from "./observability";
+
+/** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
+export const EXPORT_COLUMN_VERSION = 1;
+
+type Cell = string | number | boolean | null | undefined;
+/** One output column: its header and how to read it from a row context. A new metric is one more entry. */
+interface Column<C> { name: string; read: (row: C) => Cell }
+type Step = NonNullable<ExecutionMetrics["steps"]>[number];
+type CriterionRow = NonNullable<ExecutionMetrics["criterion_results"]>[number];
+
+/** An ISO-8601 UTC timestamp, or empty when the recorded text is not a date. */
+function iso(value: string | null | undefined): string | null {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+/** A complete measurement of the execution; a partial sum stays unknown, as in the dashboard. */
+const metric = (key: string) => (e: ExecutionMetrics) => completeValue(e, key);
+
+/** A requested-target field: text and numbers as they are, settings objects as JSON, absent as unknown. */
+const requested = (key: string) => (e: ExecutionMetrics): Cell => {
+  const value = e.requested?.[key];
+  return value == null ? null : typeof value === "object" ? JSON.stringify(value) : typeof value === "string" || typeof value === "number" ? value : null;
+};
+
+/** The columns shared by every file, naming the run, job, trial and task of a row. */
+const IDENTITY: Column<ExecutionMetrics>[] = [
+  { name: "run_group_id", read: (e) => e.lineage?.run_group_id },
+  { name: "job_id", read: (e) => e.lineage?.job_id },
+  { name: "trial_id", read: (e) => e.trial_id },
+  { name: "task_id", read: (e) => e.task_id },
+  { name: "task_name", read: (e) => e.task_name },
+  { name: "round", read: (e) => e.lineage?.sample_ordinal },
+];
+
+export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
+  ...IDENTITY,
+  { name: "task_digest", read: (e) => e.configuration.task_digest as string | undefined },
+  { name: "task_ordinal", read: (e) => e.lineage?.task_ordinal },
+  { name: "target_ordinal", read: (e) => e.lineage?.target_ordinal },
+  { name: "attempt", read: (e) => e.lineage?.attempt_number },
+  { name: "status", read: (e) => e.outcome },
+  { name: "error_type", read: (e) => e.findings.error_type },
+  { name: "error_message", read: (e) => e.findings.weaknesses?.[0] },
+  { name: "failure_reason", read: (e) => e.detail?.failure_reason },
+  { name: "harness", read: (e) => requested("harness")(e) ?? e.harness },
+  { name: "harness_version", read: requested("harness_version") },
+  { name: "model", read: (e) => requested("model")(e) ?? e.model },
+  { name: "provider", read: requested("provider") },
+  { name: "reasoning_effort", read: requested("reasoning_effort") },
+  { name: "judge_backend", read: requested("judge_backend") },
+  { name: "judge_model", read: requested("judge_model") },
+  { name: "judge_effort", read: requested("judge_effort") },
+  { name: "execution_lane", read: requested("execution_lane") },
+  { name: "verifier_environment_mode", read: requested("verifier_environment_mode") },
+  { name: "model_quantization", read: requested("model_quantization") },
+  { name: "judge_model_quantization", read: requested("judge_model_quantization") },
+  { name: "model_sampling", read: requested("model_sampling") },
+  { name: "judge_model_sampling", read: requested("judge_model_sampling") },
+  { name: "model_load_settings", read: requested("model_load_settings") },
+  { name: "model_parallel_slots", read: requested("model_parallel_slots") },
+  { name: "auth_route", read: (e) => e.detail?.credential_source },
+  { name: "reported_agent", read: (e) => e.detail?.reported_agent },
+  { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },
+  { name: "resolved_model", read: (e) => e.detail?.resolved_model },
+  { name: "reward", read: (e) => e.reward },
+  { name: "input_tokens", read: metric("input_tokens") },
+  { name: "cached_tokens", read: metric("cached_tokens") },
+  { name: "output_tokens", read: metric("output_tokens") },
+  { name: "cost_usd", read: metric("cost_usd") },
+  { name: "cost_source", read: (e) => e.metrics.cost_usd?.value != null && e.metrics.cost_usd.source !== "indexed trial" ? e.metrics.cost_usd.source : null },
+  { name: "estimated_cost_usd", read: (e) => e.detail?.estimated_cost_usd },
+  { name: "estimate_coverage", read: (e) => e.detail?.estimate_coverage },
+  { name: "pricing_basis", read: (e) => e.detail?.pricing_basis },
+  { name: "started_at", read: (e) => iso(e.started_at) },
+  { name: "finished_at", read: (e) => iso(e.finished_at) },
+  { name: "wall_seconds", read: metric("wall_seconds") },
+  { name: "setup_seconds", read: (e) => e.detail?.setup_seconds },
+  { name: "agent_setup_seconds", read: (e) => e.detail?.agent_setup_seconds },
+  { name: "agent_seconds", read: metric("agent_execution_seconds") },
+  { name: "verifier_seconds", read: (e) => e.detail?.verifier_seconds },
+  { name: "turns", read: (e) => e.trace_steps?.length },
+  { name: "tool_calls", read: metric("tool_calls") },
+  { name: "llm_calls", read: metric("llm_calls") },
+  { name: "gateway_requests", read: (e) => e.detail?.gateway_requests },
+  { name: "gateway_failed_requests", read: (e) => e.detail?.gateway_failed_requests },
+  { name: "step_count", read: (e) => e.steps?.length },
+];
+
+/** A step row reads from its execution and the step; a trial without recorded steps is one step with no name. */
+interface StepRow { e: ExecutionMetrics; step: Step }
+export const STEP_COLUMNS: Column<StepRow>[] = [
+  ...IDENTITY.map((c): Column<StepRow> => ({ name: c.name, read: ({ e }) => c.read(e) })),
+  { name: "step_name", read: ({ step }) => step.step_name },
+  { name: "status", read: ({ step }) => step.status },
+  { name: "exception_type", read: ({ step }) => step.exception_type },
+  { name: "reward", read: ({ step }) => step.rewards.reward },
+  { name: "input_tokens", read: ({ step }) => step.input_tokens },
+  { name: "cached_tokens", read: ({ step }) => step.cached_tokens },
+  { name: "output_tokens", read: ({ step }) => step.output_tokens },
+  { name: "cost_usd", read: ({ step }) => step.cost_usd },
+  { name: "agent_seconds", read: ({ step }) => step.agent_seconds },
+  { name: "verifier_seconds", read: ({ step }) => step.verifier_seconds },
+  { name: "turns", read: ({ step }) => step.turns },
+  { name: "tool_calls", read: ({ step }) => step.tool_calls },
+];
+
+/** A criterion row reads from its execution and one criterion result. */
+interface CriterionContext { e: ExecutionMetrics; c: CriterionRow }
+export const CRITERION_COLUMNS: Column<CriterionContext>[] = [
+  ...IDENTITY.map((c): Column<CriterionContext> => ({ name: c.name, read: ({ e }) => c.read(e) })),
+  { name: "step", read: ({ c }) => c.dimension.includes("/") ? c.dimension.slice(0, c.dimension.indexOf("/")) : null },
+  { name: "dimension", read: ({ c }) => c.dimension },
+  { name: "criterion_id", read: ({ c }) => c.criterion_id },
+  { name: "weight", read: ({ c }) => c.weight },
+  { name: "value", read: ({ c }) => c.score },
+  { name: "status", read: ({ c }) => c.status },
+  { name: "kind", read: ({ c }) => c.kind },
+  { name: "judge_agent", read: ({ c }) => c.judge_agent },
+  { name: "judge_model", read: ({ c }) => c.judge_model },
+  { name: "attempts", read: ({ c }) => c.attempts },
+];
+/** The answer-key text of a criterion; private ground truth, so it joins the file only when asked for. */
+const CRITERION_TEXT: Column<CriterionContext> = { name: "criterion_text", read: ({ c }) => c.description };
+
+/** One CSV cell: unknown is empty, never 0, "null" or "undefined"; RFC 4180 quoting. */
+export function csvCell(value: Cell): string {
+  if (value == null || (typeof value === "number" && !Number.isFinite(value))) return "";
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+/** A CSV document: header row, then one line per row; LF endings and a trailing newline. */
+function csv<C>(columns: readonly Column<C>[], rows: readonly C[]): string {
+  return [columns.map((c) => csvCell(c.name)).join(","), ...rows.map((row) => columns.map((c) => csvCell(c.read(row))).join(","))].map((line) => `${line}\n`).join("");
+}
+
+/** `reward.<key>` columns for the sorted union of reward keys found; the primary `reward` has its own column. */
+function rewardColumns<C>(rows: readonly C[], keys: (row: C) => string[], read: (row: C, key: string) => Cell): Column<C>[] {
+  return [...new Set(rows.flatMap(keys))].filter((key) => key !== "reward").sort().map((key) => ({ name: `reward.${key}`, read: (row: C) => read(row, key) }));
+}
+
+export interface ExportOptions {
+  /** ISO time of the export, recorded in the manifest. */
+  exportedAt: string;
+  /** The run groups the export covers, in picker order. */
+  runIds: readonly string[];
+  /** The run picker's filter text, recorded so the selection can be reproduced. */
+  filter: string;
+  includeCriterionText: boolean;
+}
+
+/** Slot position of an execution: run order, then task, target, repeat and retry, so rows come out in a stable order. */
+function position(e: ExecutionMetrics, runs: readonly string[]): number[] {
+  const l = e.lineage;
+  return [runs.indexOf(l?.run_group_id ?? ""), l?.task_ordinal ?? 0, l?.target_ordinal ?? 0, l?.sample_ordinal ?? 0, l?.attempt_number ?? 0];
+}
+
+/** Build executions.csv, steps.csv, criteria.csv and manifest.json for the given live reports. */
+export function buildExport(reports: readonly MetricsReport[], options: ExportOptions): { name: string; content: string }[] {
+  const executions = reports.flatMap((r) => r.executions).sort((a, b) => {
+    const [x, y] = [position(a, options.runIds), position(b, options.runIds)];
+    const differs = x.findIndex((v, i) => v !== y[i]);
+    return differs < 0 ? 0 : x[differs] - y[differs];
+  });
+  const stepRows: StepRow[] = executions.flatMap((e) => e.steps?.length ? e.steps.map((step) => ({ e, step })) : e.trial_id ? [{ e, step: {
+    step_name: "", status: e.outcome, exception_type: null, input_tokens: completeValue(e, "input_tokens"), cached_tokens: completeValue(e, "cached_tokens"),
+    output_tokens: completeValue(e, "output_tokens"), cost_usd: completeValue(e, "cost_usd"), agent_seconds: completeValue(e, "agent_execution_seconds"),
+    verifier_seconds: e.detail?.verifier_seconds ?? null, rewards: e.reward != null ? { reward: e.reward } : {}, turns: e.trace_steps?.length, tool_calls: completeValue(e, "tool_calls"),
+  } }] : []);
+  const criterionRows: CriterionContext[] = executions.flatMap((e) => (e.criterion_results ?? []).map((c) => ({ e, c })));
+  const executionColumns = [...EXECUTION_COLUMNS, ...rewardColumns(executions, (e) => Object.keys(e.rewards ?? {}).filter((k) => !k.includes("/")), (e, key) => e.rewards?.[key])];
+  const stepColumns = [...STEP_COLUMNS, ...rewardColumns(stepRows, ({ step }) => Object.keys(step.rewards), ({ step }, key) => step.rewards[key])];
+  const criterionColumns = options.includeCriterionText ? [...CRITERION_COLUMNS, CRITERION_TEXT] : CRITERION_COLUMNS;
+  const files = [
+    { name: "executions.csv", columns: executionColumns.map((c) => c.name), rows: executions.length, content: csv(executionColumns, executions) },
+    { name: "steps.csv", columns: stepColumns.map((c) => c.name), rows: stepRows.length, content: csv(stepColumns, stepRows) },
+    { name: "criteria.csv", columns: criterionColumns.map((c) => c.name), rows: criterionRows.length, content: csv(criterionColumns, criterionRows) },
+  ];
+  const manifest = {
+    column_version: EXPORT_COLUMN_VERSION, exported_at: options.exportedAt, run_group_ids: options.runIds,
+    filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
+    files: Object.fromEntries(files.map((f) => [f.name, { rows: f.rows, columns: f.columns }])),
+  };
+  return [...files.map(({ name, content }) => ({ name, content })), { name: "manifest.json", content: `${JSON.stringify(manifest, null, 2)}\n` }];
+}

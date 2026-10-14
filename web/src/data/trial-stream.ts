@@ -1120,20 +1120,22 @@ async function fetchProjectedTranscript(
   return parsed.data;
 }
 
-/** Read retained trajectory evidence without falling back after cancellation. */
+/** Read retained trajectory evidence without falling back after cancellation; a step artifact skips the root-only embedded and projected reads. */
 export async function fetchRecordedTrajectory(
   trialId: string,
   signal?: AbortSignal,
+  artifactPath = "agent/trajectory.json",
 ): Promise<RecordedTrajectory | null> {
+  const root = artifactPath === "agent/trajectory.json";
   const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal);
   const retained = retainedMetricsSchema.safeParse(typeof detail === "object" && detail !== null && "retained_metrics" in detail ? detail.retained_metrics : null);
   /** Attach retained coverage without changing trajectory playback evidence. */
   const withMetrics = (trajectory: AtifTrajectory): AtifTrajectory => retained.success ? { ...trajectory, extra: { ...trajectory.extra, _ge_retained_metrics: retained.data } } : trajectory;
-  const embedded = embeddedTrajectory(detail);
+  const embedded = root ? embeddedTrajectory(detail) : null;
   if (embedded) return { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, embedded, signal)) };
-  const artifact = await fetchTrialTrace(trialId, "agent/trajectory.json", signal);
+  const artifact = await fetchTrialTrace(trialId, artifactPath, signal);
   if (artifact === null) return null;
-  if (artifact.truncated) {
+  if (artifact.truncated && root) {
     // Harbor's goose ATIF folds a whole run into one oversize agent step
     // (181); re-derive the folded steps from the raw transcript before
     // falling back to downloading or tailing the unreadable document.
@@ -1144,7 +1146,7 @@ export async function fetchRecordedTrajectory(
   }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
-      const full = await fetchTrialTraceDownload(trialId, "agent/trajectory.json", signal);
+      const full = await fetchTrialTraceDownload(trialId, artifactPath, signal);
       const trajectory = parseRecordedTrajectoryText(await full.blob.text());
       if (trajectory) return { kind: "trajectory", trajectory: withMetrics(trajectory) };
     } catch {
@@ -1158,7 +1160,7 @@ export async function fetchRecordedTrajectory(
   }
   const trajectory = parseRecordedTrajectoryText(artifact.text);
   return trajectory
-    ? { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, trajectory, signal)) }
+    ? { kind: "trajectory", trajectory: withMetrics(root ? await refolded(trialId, trajectory, signal) : trajectory) }
     : null;
 }
 
