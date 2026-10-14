@@ -121,6 +121,27 @@ describe("AnalysisView", () => {
     expect(router.replace).toHaveBeenCalledWith(expect.stringContaining("/benchmarks/"));
   });
 
+  it.each([
+    { customBenchmarkId: "private-benchmark", datasetId: null, href: "/benchmarks/custom/private-benchmark?view=analyze" },
+    { customBenchmarkId: null, datasetId: "public-benchmark", href: "/benchmarks/public-benchmark?view=analyze" },
+    { customBenchmarkId: null, datasetId: null, href: "/tasks" },
+  ])("returns from a deleted comparison without selecting it ($href)", async ({ customBenchmarkId, datasetId, href }) => {
+    const user = userEvent.setup();
+    router.replace.mockClear();
+    vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+    vi.spyOn(analysesApi, "deleteAnalysis").mockResolvedValue([ANALYSIS_ID]);
+    renderView({ ...DETAIL, targetKind: "comparison", roundId: null, roundRevision: null, currentRevision: null,
+      roundNumber: null, configDigest: null, stale: false, customBenchmarkId, datasetId, canDelete: true,
+      sourceAnalysisIds: ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
+      baselineAnalysisId: "11111111-1111-4111-8111-111111111111" });
+
+    await user.click(await screen.findByRole("button", { name: `Actions for analysis ${ANALYSIS_ID.slice(0, 8)}` }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+    await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
+
+    expect(router.replace).toHaveBeenLastCalledWith(href);
+  });
+
   it("offers no delete to a viewer who may not delete it", async () => {
     renderView();
     await screen.findByRole("heading", { name: /Analysis/ });
