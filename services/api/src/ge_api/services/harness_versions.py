@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import HarnessVersion, RepoSource
-from ge_api.services.harness_workers import source_thread
+from ge_api.services.harness_workers import source_operation, source_thread
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source,
@@ -37,7 +37,9 @@ async def ingest(
     metadata = await source_thread(manifest, files)
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
     archive = await source_thread(pack, files)
-    stored = await storage.put_bytes(archive, content_type="application/gzip")
+    stored = await source_operation(
+        storage.put_bytes(archive, content_type="application/gzip")
+    )
     await session.execute(
         insert(HarnessVersion)
         .values(

@@ -420,3 +420,42 @@ def test_all_requirement_hash_annotations_preserve_exact_pin_validation(separato
     files["requirements.txt"] = requirements.replace(b"==", b">=")
     with pytest.raises(ValueError, match="exact == versions"):
         manifest(files)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("Foo.py", "foo.py"),
+        ("caf\u00e9.py", "cafe\u0301.py"),
+        ("Foo", "foo/main.py"),
+    ],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("operation", ["pack", "unpack"])
+def test_package_refuses_portable_path_collisions(paths, reverse, operation):
+    """Case and canonical Unicode aliases cannot overwrite files on extraction."""
+    files = {path: b"source" for path in (reversed(paths) if reverse else paths)}
+    if operation == "pack":
+        with pytest.raises(ValueError, match="collid"):
+            pack(files)
+        return
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, content in files.items():
+            member = tarfile.TarInfo(path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    with pytest.raises(ValueError, match="collid") as refused:
+        unpack(data.getvalue())
+    assert len(str(refused.value)) < 200
+
+
+def test_portable_collision_check_preserves_distinct_original_paths():
+    """Canonical comparison preserves filenames and does not apply NFKC folding."""
+    files = {
+        "caf\u00e9.py": b"accented",
+        "cafe.py": b"plain",
+        "\u2460.py": b"circled",
+        "1.py": b"digit",
+    }
+    assert unpack(pack(files)) == files

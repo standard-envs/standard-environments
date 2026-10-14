@@ -257,3 +257,10 @@
   status: pass
   method: "Read global hash substitution and bounded logical-line parsing; verified three multi-hash formats and exact-pin refusals in 61 passing package tests. AST inspection found docstrings in all 15 functions of the version API test file."
   details: "Clarify existing multi-hash support; document test callbacks without behavioral changes."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:30:13Z"
+  kind: reread
+  status: pass
+  method: "Read CAS draining, portable collision preflight and retained integration fields against the note. Verified 27 admission/ingest/API, 91 package/CLI and 15 source UI tests; inspected mypy and browser Aider metadata/source rendering."
+  details: "Retain CAS capacity on cancellation; reject portable path aliases before extraction; preserve integration metadata in collapsed source details."

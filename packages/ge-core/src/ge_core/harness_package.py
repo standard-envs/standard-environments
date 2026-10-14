@@ -7,6 +7,7 @@ import io
 import re
 import tarfile
 import tomllib
+import unicodedata
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -156,11 +157,14 @@ def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
 
 
 def _reject_file_collisions(files: dict[str, bytes]) -> None:
-    """Check parent membership without comparing every pair of file paths."""
-    for path in files:
+    """Reject case or canonical Unicode aliases without changing original paths."""
+    identities = {unicodedata.normalize("NFC", path).casefold() for path in files}
+    if len(identities) != len(files):
+        raise ValueError("Package file paths collide under portable name comparison")
+    for path in identities:
         parent = path.rpartition("/")[0]
         while parent:
-            if parent in files:
+            if parent in identities:
                 raise ValueError("Package file paths collide with parent directories")
             parent = parent.rpartition("/")[0]
 

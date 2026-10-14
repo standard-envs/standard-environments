@@ -377,3 +377,24 @@ def test_root_native_init_preserves_project_without_adapter(tmp_path, existing_a
         assert adapter.read_bytes() == original
     else:
         assert not adapter.exists()
+
+
+def test_archive_path_aliases_are_refused_before_destination_creation(tmp_path):
+    """An imported conflicting archive cannot leave a partially extracted clone."""
+    import io
+    import tarfile
+
+    import pytest
+
+    from ge_cli._harness import write_archive
+
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path in ("Foo.py", "foo.py"):
+            member = tarfile.TarInfo(path)
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    destination = tmp_path / "source"
+    with pytest.raises(ValueError, match="collid"):
+        write_archive(destination, data.getvalue())
+    assert not destination.exists()

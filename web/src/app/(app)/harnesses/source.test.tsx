@@ -9,7 +9,12 @@ beforeEach(/** Reset upstream metadata before each test. */ () => { catalog.upst
 
 vi.mock("@/lib/identity", /** Provide the authenticated source-reader identity. */ () => ({ useIdentity: /** Return the owner identity for source requests. */ () => ({ identity: { userId: "owner" } }) }));
 vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata for the source page. */ () => ({
-  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl, blockers: [], license: "MIT" }] } }),
+  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl,
+    family: "Coding tools", origin: "benchmark_native", description: "A retained integration description",
+    status: "blocked", blockers: ["Provider credential required"], license: "MIT",
+    upstreamRevision: "reviewed-commit", sourcePaths: ["integration/main.py"],
+    benchmarkIds: ["example benchmark"], variants: ["fast-mode"], runtimeRequirements: ["Docker required"],
+    evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md" }] } }),
 }));
 afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
 
@@ -308,4 +313,34 @@ it("cancels pending private tree and version requests on unmount", /** Verify un
     "/api/ge/harnesses/versions/private-id",
     "/api/ge/harnesses/versions/private-id/tree",
   ]);
+});
+
+it("retains integration metadata in collapsed secondary details", /** Check retained catalog fields stay secondary and evidence links remain safe. */ async () => {
+  const user = userEvent.setup();
+  catalog.upstreamUrl = "https://github.com/example/source";
+  renderSource("github");
+  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  const summary = screen.getByText("Integration details");
+  const details = summary.closest("details");
+  expect(details).not.toHaveAttribute("open");
+  expect(screen.getByText("Docker required")).not.toBeVisible();
+  expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
+  await user.click(summary);
+  for (const value of [
+    "Integration status", "Blocked", "Coding tools", "Benchmark-native", "A retained integration description",
+    "Provider credential required", "MIT", "reviewed-commit", "integration/main.py", "fast-mode",
+    "Docker required", "docs/proof.md", "docs/harness.md", "javascript:alert(1)",
+  ]) {
+    const field = screen.getByText(value);
+    expect(field).toBeVisible();
+    expect(details).toContainElement(field);
+  }
+  expect(screen.getByRole("link", { name: "example benchmark" })).toHaveAttribute(
+    "href", "/benchmarks?q=example%20benchmark",
+  );
+  expect(screen.getByRole("link", { name: "https://example.com/validation" })).toHaveAttribute(
+    "href", "https://example.com/validation",
+  );
+  expect(screen.queryByRole("link", { name: "javascript:alert(1)" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "docs/proof.md" })).not.toBeInTheDocument();
 });

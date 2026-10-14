@@ -413,3 +413,70 @@ async def test_cancelled_public_file_retains_reader_until_worker_finishes(
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("write_fails", [False, True])
+async def test_cancelled_cas_write_retains_admission_without_publishing(
+    source_app, monkeypatch, tmp_path, write_fails
+):
+    """Drain an active CAS write under repeated cancellation without creating a row."""
+    from threading import Event
+    from unittest.mock import AsyncMock
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.harness_package import pack
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    session = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
+    started = asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    original_write = LocalFileStorage._put_bytes_sync
+
+    def write(self, data, content_type):
+        """Block the real store's thread before completing its atomic CAS write."""
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5), "write was not released"
+        if write_fails:
+            raise OSError("CAS write failed after cancellation")
+        return original_write(self, data, content_type)
+
+    def get_storage():
+        """Use the real local adapter through the route's storage dependency."""
+        return storage
+
+    def get_session():
+        """Track attempted database publication after cancellation."""
+        return session
+
+    source_app.dependency_overrides[deps.get_object_storage] = get_storage
+    source_app.dependency_overrides[deps.get_session] = get_session
+    monkeypatch.setattr(LocalFileStorage, "_put_bytes_sync", write)
+    archive = pack({"ge.toml": b'[harness]\nname="cancelled-write"\n'})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        task = asyncio.create_task(client.post("/harnesses/versions", content=archive))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel("original cancellation")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            task.cancel("repeated cancellation")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not task.done(), "CAS worker outlived source admission"
+            refused = await client.post("/harnesses/versions", content=archive)
+            assert refused.status_code == 429
+            assert "alice" in harnesses._SOURCE_USERS
+            assert "alice" in harnesses._UPLOAD_USERS
+            release.set()
+            with pytest.raises(asyncio.CancelledError, match="original cancellation"):
+                await asyncio.wait_for(task, 2)
+            session.execute.assert_not_awaited()
+            session.commit.assert_not_awaited()
+            assert not harnesses._SOURCE_USERS
+            assert not harnesses._UPLOAD_USERS
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)

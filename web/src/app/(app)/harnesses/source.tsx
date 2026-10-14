@@ -17,6 +17,7 @@ import {
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
 import { SourceBrowser } from "./source-browser";
+import { SourceIntegration } from "./source-integration";
 
 /** Describe each source view without implying that an adapter is the original. */
 function sourceDescription(privateVersion: boolean, view: HarnessView, installedSource: boolean) {
@@ -123,7 +124,7 @@ export function HarnessSource({
     if (!privateVersion && tree.data) window.history.replaceState(
       null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
     );
-  }, [privateVersion, tree.data, view]);
+  }, [privateVersion, tree.data, view, setSelected, setCopied, setCopyError]);
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
     setCopied(false);
@@ -287,19 +288,7 @@ export function HarnessSource({
           />
         </>
       )}
-      <details className="text-sm">
-        <summary className="cursor-pointer text-muted">
-          Integration and license
-        </summary>
-        <div className="mt-3 space-y-2 text-muted">
-          <p>{harness?.license}</p>
-          <p>{harness?.blockers.join(" ")}</p>
-          <p>
-            Edit your clone locally, then use <code>ge harness init</code> and{" "}
-            <code>ge harness push .</code> to save a private version.
-          </p>
-        </div>
-      </details>
+      <SourceIntegration harness={harness} />
     </div>
   );
 }
