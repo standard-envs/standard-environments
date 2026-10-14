@@ -231,7 +231,7 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   expect(screen.getByText("2 scored")).toBeInTheDocument();
   expect(screen.getByText("1 void")).toBeInTheDocument();
   expect(screen.getByText("1 unscored")).toBeInTheDocument();
-  expect(screen.getByText("2m elapsed")).toBeInTheDocument();
+  expect(screen.getByText("2:00 elapsed")).toBeInTheDocument();
   expect(screen.getByText("$1.25 retained cost")).toBeInTheDocument();
   expect(
     screen.getByText("Harbor metrics available when every task is terminal"),

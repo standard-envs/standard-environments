@@ -1,6 +1,7 @@
 "use client";
 
 import { cacheHitRate, completeValue, executionTokens, metricMean, metricTotal, meanTurns, tokenMix, type ExecutionMetrics } from "@/data/observability";
+import { formatSeconds } from "@/lib/utils";
 import { Bars, COLORS, Distribution, Stacked, Tabbed, XY, format, type Group } from "./observability-charts";
 
 const TOKEN_SEGMENTS = [{ label: "Input (not cached)", color: COLORS[0] }, { label: "Cached input", color: COLORS[2] }, { label: "Input (cache split not reported)", color: "var(--border)" }, { label: "Output", color: COLORS[3] }];
@@ -10,11 +11,12 @@ function covered(m: { covered: number; eligible: number }): string {
   return `${m.covered}/${m.eligible} measured`;
 }
 
-/** Bars of one per-group statistic, omitting groups with no measurement. */
-function statBars(groups: Group[], stat: (rows: ExecutionMetrics[]) => { value: number | null; covered: number; eligible: number }, money = false, scale = 1, unit = "") {
-  return <Bars money={money} maximum={scale === 100 ? 100 : undefined} rows={groups.flatMap((g) => { const m = stat(g.executions); return m.value == null ? [] : [{
-    label: g.label, value: m.value * scale, color: g.color ?? COLORS[0],
-    display: `${format(m.value * scale, money)}${unit} · ${covered(m)}`, detail: `${g.label}: ${m.value * scale}${unit} · ${covered(m)}`,
+/** Bars of one per-group statistic, omitting groups with no measurement; `show` replaces the
+    number-plus-unit label, and the tooltip keeps the exact value beside it. */
+function statBars(groups: Group[], stat: (rows: ExecutionMetrics[]) => { value: number | null; covered: number; eligible: number }, money = false, scale = 1, unit = "", show?: (value: number) => string) {
+  return <Bars money={money} maximum={scale === 100 ? 100 : undefined} rows={groups.flatMap((g) => { const m = stat(g.executions); if (m.value == null) return []; const v = m.value * scale; return [{
+    label: g.label, value: v, color: g.color ?? COLORS[0],
+    display: `${show ? show(v) : `${format(v, money)}${unit}`} · ${covered(m)}`, detail: `${g.label}: ${show ? `${show(v)} (${v}${unit})` : `${v}${unit}`} · ${covered(m)}`,
   }]; })} />;
 }
 
@@ -32,7 +34,7 @@ export function ResourcePanels({ groups, unit }: { groups: Group[]; unit: "task"
       { key: "total", label: "Total cost", detail: `Summed reported cost, ${per}.`, method: "Sum of recorded execution costs. Coverage counts executions whose cost is complete; one with cost on only some steps adds its known subtotal but is not counted as measured.", render: () => statBars(groups, (rows) => metricTotal(rows, "cost_usd"), true) },
     ]} />
     <Tabbed title={`Time ${per}`} tabs={[
-      { key: "time", label: "Execution time", detail: `Mean agent time per execution in seconds, ${per}.`, method: `${mean} Agent time is Harbor's agent_execution phase (summed over steps for multi-step tasks); it excludes environment setup and grading.`, render: () => statBars(groups, (rows) => metricMean(rows, "agent_execution_seconds"), false, 1, " s") },
+      { key: "time", label: "Execution time", detail: `Mean agent time per execution (m:ss, h:mm:ss past an hour), ${per}.`, method: `${mean} Agent time is Harbor's agent_execution phase (summed over steps for multi-step tasks); it excludes environment setup and grading.`, render: () => statBars(groups, (rows) => metricMean(rows, "agent_execution_seconds"), false, 1, " s", formatSeconds) },
       { key: "turns", label: "Turns", detail: `Mean agent turns per execution, ${per}.`, method: "Agent turns are model steps in the readable primary trace, excluding copied context. Coverage counts executions with a readable trace.", render: () => statBars(groups, meanTurns) },
     ]} />
     <div className="lg:col-span-2 2xl:col-span-1"><Tabbed title={`Tokens ${per}`} tabs={[

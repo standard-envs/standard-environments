@@ -14,6 +14,7 @@ import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
 import { configurationKey, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
+import { formatSeconds } from "@/lib/utils";
 
 interface Candidate {
   id: string;
@@ -73,10 +74,12 @@ function value(n: number | null): string {
   return n == null ? "Unknown" : n.toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 
-/** Show a subtotal and how many executions supplied complete measurements. */
+/** Show a subtotal and how many executions supplied complete measurements; a time
+    subtotal reads as a duration. */
 function total(executions: readonly ExecutionMetrics[], key: string): string {
   const m = metricSummary(executions, key);
-  return `${value(m.value)} (${m.covered}/${m.eligible} complete)`;
+  const shown = key === "agent_execution_seconds" && m.value != null ? formatSeconds(m.value) : value(m.value);
+  return `${shown} (${m.covered}/${m.eligible} complete)`;
 }
 
 /** Name the recorded configuration while retaining its full fields in the disclosure. */
@@ -106,7 +109,7 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
         <div>Mean scored reward: {value(scoredMean(own))}</div>
         <div>Full marks: {own.filter((e) => e.outcome === "scored" && e.reward != null && e.reward >= 1).length}/{own.filter((e) => e.outcome === "scored" && e.reward != null).length} scored attempts</div>
         <div>Execution failures: {own.filter((e) => e.outcome === "failed").length}/{own.length}</div>
-        {([ ["cost_usd", "Reported cost subtotal ($)"], ["input_tokens", "Input tokens (includes cache)"], ["cached_tokens", "Cached tokens"], ["output_tokens", "Output tokens"], ["agent_execution_seconds", "Agent time (s)"], ["tool_calls", "Tool calls"], ["llm_calls", "LLM calls"], ["repeated_tool_calls", "Repeated calls (heuristic)"] ] as const).map(([key, label]) => <div key={key}>{label}: {total(own, key)}</div>)}
+        {([ ["cost_usd", "Reported cost subtotal ($)"], ["input_tokens", "Input tokens (includes cache)"], ["cached_tokens", "Cached tokens"], ["output_tokens", "Output tokens"], ["agent_execution_seconds", "Agent time"], ["tool_calls", "Tool calls"], ["llm_calls", "LLM calls"], ["repeated_tool_calls", "Repeated calls (heuristic)"] ] as const).map(([key, label]) => <div key={key}>{label}: {total(own, key)}</div>)}
       </div>
       <p className="text-xs text-muted">Coverage counts executions with complete measurements. Reported costs can be harness estimates; they do not establish self-hosted infrastructure spend.</p>
       {baseline && (baseModels.length === 1 || baseModels.includes(baselineConfiguration)) ? <>

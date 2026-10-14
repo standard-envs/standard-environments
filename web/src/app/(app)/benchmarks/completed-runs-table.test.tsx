@@ -428,8 +428,8 @@ it("labels elapsed and queue time and formats long runs in hours", () => {
     finishedAt: "2026-10-13T06:47:06Z",
   })]} />);
   expect(screen.getByRole("columnheader", { name: "Run elapsed" })).toBeInTheDocument();
-  expect(screen.getByText("9h 42m 6s")).toBeInTheDocument();
-  expect(screen.getByText("Queued: 2m 0s")).toBeInTheDocument();
+  expect(screen.getByText("9:42:06")).toBeInTheDocument();
+  expect(screen.getByText("Queued: 2:00")).toBeInTheDocument();
   expect(screen.getByTitle("Run start to completion, including setup, waits, and grading.")).toBeInTheDocument();
 });
 
@@ -440,10 +440,10 @@ it.each(["invalid", "2026-09-16T09:59:00Z"])("does not report elapsed time for %
 });
 
 
-/** Day rollover preserves the hours, minutes and seconds left after full days. */
+/** Past a day the hours keep counting, so a run never reads as shorter than it was. */
 it("formats elapsed durations spanning days", () => {
   renderTable(<CompletedRunsTable ariaLabel="Long run timing" runs={[run({
     startedAt: "2026-10-12T21:05:00Z", finishedAt: "2026-10-14T06:47:06Z",
   })]} />);
-  expect(screen.getByText("1d 9h 42m 6s")).toBeInTheDocument();
+  expect(screen.getByText("33:42:06")).toBeInTheDocument();
 });

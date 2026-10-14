@@ -4,6 +4,7 @@ import {
   cn,
   formatBytes,
   formatDuration,
+  formatSeconds,
   formatRelative,
   formatUsd,
   formatViewerDate,
@@ -42,15 +43,35 @@ describe("formatDuration", () => {
     expect(formatDuration(1460)).toBe("1.5s");
   });
 
-  it("switches to minutes at exactly 60s", () => {
-    expect(formatDuration(60_000)).toBe("1m 0s");
-    expect(formatDuration(125_400)).toBe("2m 5s");
+  it("switches to m:ss at exactly 60s", () => {
+    expect(formatDuration(60_000)).toBe("1:00");
+    expect(formatDuration(125_400)).toBe("2:05");
+    expect(formatDuration(825_627.599)).toBe("13:46");
   });
 
   it("carries rounded seconds across minute boundaries", () => {
     expect(formatDuration(59_949)).toBe("59.9s");
-    expect(formatDuration(59_950)).toBe("1m 0s");
-    expect(formatDuration(119_600)).toBe("2m 0s");
+    expect(formatDuration(59_950)).toBe("1:00");
+    expect(formatDuration(119_600)).toBe("2:00");
+  });
+
+  it("switches to h:mm:ss at exactly 60 minutes", () => {
+    expect(formatDuration(3_599_400)).toBe("59:59");
+    expect(formatDuration(3_599_600)).toBe("1:00:00");
+    expect(formatDuration(3_725_000)).toBe("1:02:05");
+    expect(formatDuration(97_385_000)).toBe("27:03:05");
+  });
+
+  it("rounds fractional milliseconds", () => {
+    expect(formatDuration(412.3)).toBe("412ms");
+  });
+});
+
+describe("formatSeconds", () => {
+  it("formats seconds as formatDuration does, and a missing value as a dash", () => {
+    expect(formatSeconds(2_338.37)).toBe("38:58");
+    expect(formatSeconds(42.5)).toBe("42.5s");
+    expect(formatSeconds(null)).toBe("—");
   });
 });
 

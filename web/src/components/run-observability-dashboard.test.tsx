@@ -263,7 +263,7 @@ it("labels a partially timed multi-step trial with its step coverage instead of 
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="partial" /></QueryClientProvider>);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Trial explorer" }));
   const cells = [...screen.getAllByRole("table")[0].querySelectorAll("td")].map((td) => td.textContent);
-  expect(cells).toContain("320 s · 1/2 steps");
+  expect(cells).toContain("5:20 · 1/2 steps");
 });
 
 it("labels input as split-unknown, not as uncached, when cached tokens are not reported", () => {
@@ -290,7 +290,7 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   const user = userEvent.setup();
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
   expect(screen.getByText("Cost per task").closest("div")).toHaveTextContent("$0.4000");
-  expect(screen.getByText("Agent time per task").closest("div")).toHaveTextContent("600 s");
+  expect(screen.getByText("Agent time per task").closest("div")).toHaveTextContent("10:00");
   const tokens = screen.getByRole("tablist", { name: "Tokens per task" }).closest("section")!;
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Cached input 800")).toBeInTheDocument();
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Input (not cached) 200")).toBeInTheDocument();
@@ -303,5 +303,5 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   expect(within(cost).getByRole("button", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Compare runs" }));
   const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
-  expect(within(time).getByRole("button", { name: "teamrun1 · gpt-6-luna 600 s · 2/3 measured" })).toBeInTheDocument();
+  expect(within(time).getByRole("button", { name: "teamrun1 · gpt-6-luna 10:00 · 2/3 measured" })).toBeInTheDocument();
 });

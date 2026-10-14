@@ -161,8 +161,10 @@ from the run response, with an expandable breakdown and no per-trajectory fetche
 Each category keeps its own coverage; cached input and reasoning tokens are not added twice.
 Shared token labels use fixed en-US formatting so server and browser locale defaults agree.
 Run elapsed measures job start to completion, including setup, waits, and grading;
-queue time is submission to job start. Long durations show hours and days, and
-missing or reversed timestamps remain unknown rather than becoming zero.
+queue time is submission to job start. Durations past a minute read `m:ss`, and past an
+hour `h:mm:ss` with hours counting on past a day (`formatDuration`, shared by run groups,
+observability and the trajectory viewer); missing or reversed timestamps remain unknown
+rather than becoming zero.
 
 ### 5. Published Task Bundle Inspector
 

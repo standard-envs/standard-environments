@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-duration-clock"
+  at: "2026-10-14T01:35:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for elapsed, duration and minute formats (none found); only run-groups-table.tsx's elapsed label changed, from 2m 5s to 2:05. The rest of the note was not re-read."
