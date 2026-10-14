@@ -189,6 +189,34 @@ async def test_a_truncated_tree_names_no_row_from_before_eval_sets(
     assert (named, await _link_set(session, benchmark_id)) == (None, None)
 
 
+async def test_linking_without_a_set_in_a_two_set_repository_is_refused(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): the link route, like imports, refuses to guess among several
+    sets and stores no link."""
+    two_sets(repo)
+    source_id = await _source(client)
+    created = await client.post(
+        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+    )
+    benchmark_id = created.json()["benchmark_id"]
+
+    linked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": benchmark_id},
+        headers=as_user(OWNER),
+    )
+
+    assert linked.status_code == 409, linked.text
+    assert linked.json()["detail"].endswith(f"name one: {SET_A}, {SET_B}")
+    stored = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RepoBenchmark)
+        .where(RepoBenchmark.source_id == UUID(source_id))
+    )
+    assert stored == 0
+
+
 async def test_a_moved_source_path_takes_its_benchmark_along(
     client, session, users, repo
 ) -> None:

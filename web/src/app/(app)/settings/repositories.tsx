@@ -39,7 +39,7 @@ function SetStatus({ set, source }: { readonly set: RepoSet; readonly source: Re
   return (
     <span title={set.reason ?? undefined}>
       {MANIFEST_TEXT[set.status]}
-      {/* Found away from the root (a plugin's ge.toml), so the row says where. */}
+      {/* A found or invalid set away from the source's path says where it is. */}
       {set.status !== "missing" && set.path !== source.manifest_path ? (
         <span className="block font-mono text-[10.5px] text-muted">{set.path}</span>
       ) : null}
