@@ -376,6 +376,19 @@ async def pending_paths(
     return list(await session.scalars(query))
 
 
+async def _pointed_chunks(
+    storage: ObjectStorage, entry: TreeEntry
+) -> AsyncGenerator[bytes]:
+    """A pointed-to file's bytes; one the store lost refuses the folder, not retries."""
+    try:
+        async for chunk in stored_chunks(storage, entry.sha, entry.size):
+            yield chunk
+    except FileNotFoundError as exc:
+        raise ValueError(
+            f"{entry.path}: {entry.sha} is not in the content store"
+        ) from exc
+
+
 async def _pointed(
     storage: ObjectStorage,
     github: GithubApp,
@@ -468,7 +481,7 @@ async def import_task(
             """Stream one file of the folder from GitHub, or a pointed-to one from the
             content store."""
             if entry.path in stored:
-                return stored_chunks(storage, entry.sha, entry.size)
+                return _pointed_chunks(storage, entry)
             return github.blob(token, source.full_name, entry.sha)
 
         reader = read if reads is None else bounded(read, reads)

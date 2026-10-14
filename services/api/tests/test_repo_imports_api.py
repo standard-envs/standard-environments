@@ -888,6 +888,35 @@ async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
     )
 
 
+async def test_a_pointed_file_the_store_lost_refuses_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """Review (gitar, PR 950): a manifest naming a file the store no longer holds
+    fails the folder with why, instead of a bare error the worker retries."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "run.json").write_text('{"lost": 1}')
+    stored = await bundle_storage.put_dir_layered(staged)
+    [lost] = [
+        e
+        for e in await bundle_entries(bundle_storage, stored.digest)
+        if e.path == "skill/inputs/run.json"
+    ]
+    assert await bundle_storage.delete(lost.digest)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        f"environment/inputs/run.json: {lost.digest} is not in the content store",
+    )
+
+
 async def test_a_pointer_to_a_digest_the_store_lacks_refuses_the_folder(
     client, session, users, repo
 ) -> None:
