@@ -71,9 +71,8 @@ url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-c
 digest = "sha512:fa6d35bab81e96723e549c4f68a3c42b4c22c60ab8dae67c3de09a524e6d5fff18a0306f4a60bf4445501b68d07c902bf1dc6e9e98c9eb4d05bcbadc8f55964f"
 member = "package/claude"
 
-# Review: Claude one-shot uses the same per-run credential and egress boundary as Codex.
-# TM-30 accepts this exposure for later plugin CLIs too, until a proxy exists
-# (okf/architectures/security-threat-model.md); Task QA separately disables built-in tools.
+# Claude one-shot inherits Codex's credential/egress exposure, accepted for later CLIs by TM-30
+# (okf/architectures/security-threat-model.md) until a proxy exists; Task QA disables tools.
 [cli.run]
 skills_dir = ".claude/skills"
 argv = ["--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "bypassPermissions", "--model", "{model}", "{effort_args}", "--", "{prompt}"]
