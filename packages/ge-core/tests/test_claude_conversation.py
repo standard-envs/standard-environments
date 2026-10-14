@@ -539,3 +539,60 @@ async def test_cancelled_resume_finishes_filesystem_work_before_cleanup(tmp_path
         opening.cancel()
         await asyncio.gather(opening, return_exceptions=True)
         await harness.close()
+
+
+@pytest.mark.parametrize("mode", ["conversation", "one-shot"])
+async def test_claude_cache_usage_matches_conversation_and_plugin_schemas(
+    tmp_path, mode
+):
+    """Both modes count cache reads and writes in total prompt usage exactly once."""
+    from ge_core.plugin_exec import parse_usage
+
+    usage = {
+        "input_tokens": 10,
+        "cache_read_input_tokens": 30,
+        "cache_creation_input_tokens": 20,
+        "output_tokens": 5,
+    }
+    expected = {
+        "input_tokens": 60,
+        "cached_input_tokens": 30,
+        "cache_write_input_tokens": 20,
+        "output_tokens": 5,
+    }
+    event = {"type": "result", "usage": usage, "is_error": False}
+    path = tmp_path / "events.jsonl"
+    path.write_text(json.dumps(event) + "\n")
+    if mode == "one-shot":
+        assert parse_usage(path) == expected
+        return
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+
+    async def write(_):
+        """Feed a native terminal result without launching a process."""
+
+    harness._write = write
+    await harness.events.put(event)
+    events = await collect(harness, "question")
+    assert events[-1]["payload"]["usage"] == expected
+    assert harness.usage == expected
+
+
+def test_claude_cache_sum_overflow_drops_one_shot_usage(tmp_path):
+    """Individually valid native counts cannot overflow the stored prompt total."""
+    from ge_core.plugin_exec import parse_usage
+
+    path = tmp_path / "events.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "type": "result",
+                "usage": {
+                    "input_tokens": 2**63 - 1,
+                    "cache_read_input_tokens": 1,
+                },
+            }
+        )
+        + "\n"
+    )
+    assert parse_usage(path) is None

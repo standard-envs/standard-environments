@@ -15,6 +15,7 @@ covers:
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
   - "packages/ge-core/src/ge_core/claude_conversation.py"
+  - "packages/ge-core/src/ge_core/claude_usage.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
@@ -162,6 +163,8 @@ generation resumes the native thread; Claude restores its transcript under the n
 HOME's project path on a worker thread. Cancellation waits for that copy to finish
 before HOME cleanup. Model and effort remain frozen for the session. Empty checkpoints do not publish
 a preallocated native ID, so failure before the first transcript remains recoverable.
+A completed turn requires a native checkpoint before acknowledgement; missing traces
+fail the turn instead of leaving a successful answer ahead of its resumable history.
 A missing transcript for an established thread still refuses resume. Claude result
 errors retain their explanation as text, joining native error lists with newlines;
 successive text blocks retain paragraph breaks.
@@ -200,7 +203,9 @@ GE does not copy Harbor converters or use Harbor to execute chat turns. Checkpoi
 hashing and cleanup run off the event loop; cancellation drains the staging worker
 before deleting its files. Exports contain conversation,
 evidence, feedback, usage and artifact links; nothing automatically enters training.
-Chat token usage is recorded separately from evaluation spend.
+Chat token usage is recorded separately from evaluation spend. Claude prompt totals
+include cache reads and writes; both conversation and one-shot modes use shared
+`cached_input_tokens` and `cache_write_input_tokens` fields for those portions.
 
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries

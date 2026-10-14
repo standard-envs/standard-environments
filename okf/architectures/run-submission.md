@@ -2572,6 +2572,9 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+Claude terminal usage includes cache reads and writes in `input_tokens` and maps
+read/write counts to `cached_input_tokens`/`cache_write_input_tokens`, using the
+same projection as Task QA. Native transcript counters stay unchanged.
 However the CLI ended (finished, failed, timed out or refused at the check or the report), the
 entrypoint writes `result.json` and only then keeps the run's traces under
 `plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A

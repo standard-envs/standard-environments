@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ge_core.claude_usage import claude_usage
 from ge_core.conversation_harness import ToolHandler
 
 
@@ -292,13 +293,7 @@ class ClaudeConversation:
                                 },
                             }
                 elif event.get("type") == "result":
-                    usage = {
-                        key: value
-                        for key, value in event.get("usage", {}).items()
-                        if isinstance(value, int)
-                        and not isinstance(value, bool)
-                        and value >= 0
-                    }
+                    usage = claude_usage(event.get("usage", {}))
                     for key, value in usage.items():
                         self.usage[key] = self.usage.get(key, 0) + value
                     kind = (

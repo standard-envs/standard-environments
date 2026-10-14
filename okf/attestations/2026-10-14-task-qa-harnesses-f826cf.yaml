@@ -40,3 +40,17 @@
   status: pass
   method: "Re-read the Task QA resume paragraph against ClaudeConversation._resume and its off-loop/cancellation tests; checked both ATIF status labels against the parameterized component coverage."
   details: "Transcript relocation now runs on a worker thread and drains before cancellation releases HOME; unavailable ATIF native downloads have component coverage."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T04:15:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA checkpoint and token-usage text plus the plugin result paragraph against required completion checkpoints and the shared Claude usage projection; checked API filing fields and existing native projection cache semantics. Unrelated lanes were not re-read."
+  details: "Completed turns require a native checkpoint, while startup and error recovery remain optional. Both Claude plugin modes include cache reads/writes in prompt totals and expose normalized cache counters."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T04:15:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA checkpoint and token-usage text plus the plugin result paragraph against required completion checkpoints and the shared Claude usage projection; checked API filing fields and existing native projection cache semantics. Unrelated lanes were not re-read."
+  details: "Completed turns require a native checkpoint, while startup and error recovery remain optional. Both Claude plugin modes include cache reads/writes in prompt totals and expose normalized cache counters."

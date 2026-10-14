@@ -24,6 +24,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.bundle import skill_reference_parts
+from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
 from ge_core.pinned_clis import (
@@ -182,6 +183,8 @@ def parse_usage(events: Path) -> dict[str, int] | None:
             usage, dict
         ):
             continue
+        if event.get("type") == "result":
+            usage = claude_usage(usage)
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 totals[key] = totals.get(key, 0) + value

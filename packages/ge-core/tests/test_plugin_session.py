@@ -99,8 +99,9 @@ async def test_stalled_turn_observes_stop_or_watcher_failure(watcher_fails):
 
 
 @pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("native", [False, True])
 async def test_run_session_publishes_rotation_on_idle_and_failure(
-    tmp_path, monkeypatch, failure
+    tmp_path, monkeypatch, failure, native
 ):
     """Rotations outside successful turns remain recoverable by worker cleanup."""
     state = {"asked": False, "rotated": False}
@@ -142,6 +143,7 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         def __init__(self, *args, **kwargs):
             """Create a fresh native thread with cumulative usage."""
             self.thread_id, self.usage = "thread", {}
+            self.home = Path(kwargs["cwd"])
 
         async def open(self, **kwargs):
             """Return a persistent native identity."""
@@ -152,6 +154,12 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
             if failure:
                 state["rotated"] = True
                 raise RuntimeError("native process failed")
+            if native:
+                trace = self.home / ".codex/sessions/thread.jsonl"
+                trace.parent.mkdir(parents=True, exist_ok=True)
+                trace.write_text('{"type":"session_meta","payload":{"id":"thread"}}\n')
+            else:
+                state["rotated"] = True
             yield {"kind": "completed", "payload": {}}
 
         async def close(self):
@@ -177,10 +185,12 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         binary=Path("codex"),
         on_rotation=rotated,
     )
-    if failure:
-        with pytest.raises(RuntimeError, match="native process failed"):
+    if failure or not native:
+        reason = "native process failed" if failure else "no native transcript"
+        with pytest.raises(RuntimeError, match=reason):
             await run
         assert any(event[0] == "failed" for event in events)
+        assert not any(event[0] == "completed" for event in events)
     else:
         await run
         assert any(event[0] == "completed" for event in events)

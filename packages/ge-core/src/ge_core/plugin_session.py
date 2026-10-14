@@ -389,12 +389,16 @@ async def _publish_checkpoint(
     material: tuple[str, ...],
     *,
     thread_id: str | None,
+    required: bool = False,
 ) -> None:
     """Retain artifacts before publishing the native thread and cumulative usage."""
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
-    if thread_id and any(item["format"] == "native" for item in artifacts):
+    resumable = thread_id and any(item["format"] == "native" for item in artifacts)
+    if required and not resumable:
+        raise RuntimeError("Completed turn has no native transcript checkpoint")
+    if resumable:
         await broker.event(
             "checkpoint",
             {
@@ -416,7 +420,7 @@ async def _run_turn(
     material: Callable[[], tuple[str, ...]],
     refresh_material: Callable[[], tuple[str, ...]],
     publish_rotation: Callable[[], Awaitable[None]],
-    save_checkpoint: Callable[[], Awaitable[None]],
+    save_checkpoint: Callable[[bool], Awaitable[None]],
 ) -> None:
     """Retain each turn before publishing its terminal event, then stop its watcher."""
     watcher = asyncio.create_task(_watch_interrupt(harness, broker))
@@ -432,7 +436,7 @@ async def _run_turn(
             refresh_material=refresh_material,
         )
         await publish_rotation()
-        await save_checkpoint()
+        await save_checkpoint(terminal["kind"] == "completed")
         await broker.event(
             terminal["kind"],
             json.loads(_masked(json.dumps(terminal["payload"]), material())),
@@ -549,7 +553,7 @@ async def run_session(
         cwd=str(home),
     )
 
-    async def save_checkpoint(thread_id: str | None) -> None:
+    async def save_checkpoint(thread_id: str | None, *, required: bool = False) -> None:
         """Checkpoint this session with the credential material retained so far."""
         await _publish_checkpoint(
             storage,
@@ -560,6 +564,7 @@ async def run_session(
             broker,
             material,
             thread_id=thread_id,
+            required=required,
         )
 
     try:
@@ -603,7 +608,9 @@ async def run_session(
                 material=lambda: material,
                 refresh_material=refresh_material,
                 publish_rotation=publish_rotation,
-                save_checkpoint=lambda: save_checkpoint(thread),
+                save_checkpoint=lambda required: save_checkpoint(
+                    thread, required=required
+                ),
             )
             current = None
             idle_since = time.monotonic()
