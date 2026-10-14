@@ -185,3 +185,17 @@
   status: pass
   method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
   details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:27:46Z"
+  kind: reread
+  status: pass
+  method: "Read known-root cleanup passages against delete_analysis transaction ordering and real-engine rollback tests; other sections not reread."
+  details: "Observed result roots commit independently before any named prefix is removed, preserving roots after later file/commit failure while live-row deletion remains retryable."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:27:46Z"
+  kind: reread
+  status: pass
+  method: "Read known-root cleanup passages against delete_analysis transaction ordering and real-engine rollback tests; other sections not reread."
+  details: "Observed result roots commit independently before any named prefix is removed, preserving roots after later file/commit failure while live-row deletion remains retryable."

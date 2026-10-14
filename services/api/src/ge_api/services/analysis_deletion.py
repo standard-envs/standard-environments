@@ -11,7 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
@@ -172,6 +172,22 @@ async def delete_analysis(
         )
     deleted = [row.analysis_id for row in plan.ordered]
     trees = {row.manifest_digest for row in plan.ordered if row.manifest_digest}
+    if run_files_store is not None:
+        observed = set()
+        for analysis_id in deleted:
+            result = await read_plugin_result(run_files_store, analysis_id)
+            if result is not None and result.report:
+                observed.add(result.report)
+        if observed:
+            # Commit known roots before any prefix goes, independently of row deletion.
+            # Do this before the outer transaction takes any tombstone locks.
+            factory = async_sessionmaker(
+                bind=session.bind,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )
+            async with factory.begin() as markers:
+                await remember_deleted_analysis_trees(markers, observed)
     try:
         # The predecessor key is deferred; checked here, a violation is refused before
         # any file goes rather than failing the commit after.
@@ -211,9 +227,6 @@ async def delete_analysis(
     # traces may already be gone, but the report tree waits for commit and the sweep.
     if run_files_store is not None:
         for analysis_id in deleted:
-            result = await read_plugin_result(run_files_store, analysis_id)
-            if result is not None and result.report:
-                await remember_deleted_analysis_trees(session, {result.report})
             await run_files_store.delete_prefix(run_files(analysis_id))
     await session.commit()
     return deleted

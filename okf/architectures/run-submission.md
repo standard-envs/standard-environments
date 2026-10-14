@@ -2646,7 +2646,10 @@ check, records the token counts, and ends the analysis ready, failed or cancelle
 analysis page shows the counts.
 
 When deleting named plugin-run files, API deletion and late worker finish retain a
-valid report root from any bounded result document they observe. Filing that loses
+valid report root from any bounded result document they observe. API deletion
+commits all observed roots in a separate transaction before deleting any prefix, so
+a later file or row-commit failure preserves both root evidence and retryable rows.
+Filing that loses
 to cancellation or deletion retains both the original and normalized report roots.
 This preserves known roots for manual cleanup, not atomic publication: an aborted
 upload or a result arriving between the read and prefix removal can still leave

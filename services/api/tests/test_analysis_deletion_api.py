@@ -521,3 +521,80 @@ async def test_delete_keeps_unfiled_result_tree_for_manual_cleanup(
     assert response.status_code == 200, response.text
     assert await session.get(DeletedAnalysisTree, TREE) is not None
     assert not await run_files.exists(result_name(row.analysis_id))
+
+
+@pytest.mark.parametrize("failure", ["prefix", "commit"])
+async def test_result_roots_survive_a_later_prefix_failure(
+    isolated_engine, tmp_path, monkeypatch, failure
+):
+    """Known roots remain durable when a cascading file deletion rolls back its rows."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.analysis_deletion import (
+        delete_analysis,
+        preview_analysis_deletion,
+    )
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+    from ge_core.models.user import Role
+    from ge_core.plugin_exec import PluginResult, result_name
+    from ge_core.ports.identity import Principal
+
+    class FailSecondDelete(LocalNamedObjectStore):
+        """Delete one result document, then fail the next prefix removal."""
+
+        calls = 0
+
+        async def delete_prefix(self, prefix: str) -> int:
+            """Preserve the later result while removing the first one."""
+            self.calls += 1
+            if failure == "prefix" and self.calls == 2:
+                raise OSError("later prefix failed")
+            return await super().delete_prefix(prefix)
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    store = FailSecondDelete(tmp_path / "results")
+    principal = Principal(user_id="operator", role=Role.ADMIN)
+    roots = {"sha256:" + digit * 64 for digit in ("a", "b")}
+    async with factory() as session:
+        root = Analysis(
+            target_kind="jobs", producer="run-analysis@0.4.0", status="cancelled"
+        )
+        session.add(root)
+        await session.flush()
+        comparison = await _comparison(session, root, by=None)
+        comparison_id, root_id = comparison.analysis_id, root.analysis_id
+        await session.commit()
+        for analysis_id, digest in zip(
+            (root_id, comparison_id), sorted(roots), strict=True
+        ):
+            await store.write(
+                result_name(analysis_id),
+                PluginResult(exit_code=0, report=digest).model_dump_json().encode(),
+            )
+        token = (
+            await preview_analysis_deletion(session, root, principal)
+        ).preview_token
+        if failure == "commit":
+            from unittest.mock import AsyncMock
+
+            monkeypatch.setattr(
+                session, "commit", AsyncMock(side_effect=OSError("commit failed"))
+            )
+        with pytest.raises(OSError, match="failed"):
+            await delete_analysis(session, root, principal, token, store)
+        await session.rollback()
+    assert not await store.exists(result_name(comparison_id))
+    async with factory() as session:
+        assert (
+            set(await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest)))
+            == roots
+        )
+        assert await _exists(session, root_id)
+        assert await _exists(session, comparison_id)
+        root = await session.get(Analysis, root_id)
+        token = (
+            await preview_analysis_deletion(session, root, principal)
+        ).preview_token
+        await delete_analysis(session, root, principal, token, store)
+        assert not await _exists(session, root_id)
+        assert not await _exists(session, comparison_id)
