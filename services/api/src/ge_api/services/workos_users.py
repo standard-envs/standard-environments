@@ -57,9 +57,9 @@ class WorkOSUsers:
         return await self._fetch(subject)
 
     async def _fetch(self, subject: str) -> WorkOSUser | None:
-        """Validate the returned subject within a five-second total deadline."""
+        """Validate the returned subject within a two-second total deadline."""
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(2):
                 status, body = await workos_request(
                     self._api_key,
                     self._transport,

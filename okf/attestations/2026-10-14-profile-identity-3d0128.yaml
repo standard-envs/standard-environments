@@ -145,3 +145,10 @@
   status: pass
   method: "Read the email recovery paragraph against the conditional update in resolve and concurrent signed-email regressions; other passages not re-read."
   details: "WorkOS fallback updates only the pre-lookup email value; concurrent signed-token updates take precedence."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:58:18Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and JWKS deadline passages against WorkOSUsers._fetch, OidcIdentity._key, auth-session AbortSignal timeout and the timeout regression; other passages not re-read."
+  details: "Use a two-second optional recovery budget so cold JWKS plus recovery leaves three seconds within the ten-second web identity deadline."

@@ -112,10 +112,14 @@ async def test_distinct_subjects_do_not_wait_for_each_others_lookup():
 
 async def test_timeout_returns_without_identity_data(monkeypatch):
     """The upstream total deadline bounds a stalled transport."""
+    from ge_core.adapters.oidc_identity import _JWKS_DEADLINE_SECONDS
+
     deadline = asyncio.timeout
+    requested_deadlines = []
 
     def short_deadline(seconds):
-        """Exercise deadline expiry without waiting five seconds in the test."""
+        """Record the real budget while accelerating expiry in the test."""
+        requested_deadlines.append(seconds)
         return deadline(0.01)
 
     monkeypatch.setattr(asyncio, "timeout", short_deadline)
@@ -127,3 +131,6 @@ async def test_timeout_returns_without_identity_data(monkeypatch):
 
     client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
     assert await client.get("provider", "user_alice") is None
+
+    # Reserve three seconds for database and HTTP overhead inside the web's 10s abort.
+    assert sum(requested_deadlines) + _JWKS_DEADLINE_SECONDS <= 7
