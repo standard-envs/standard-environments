@@ -13,6 +13,7 @@ import {
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
+  hasAnalyzableSlots,
   retryRunGroupFailures,
   sourceHref,
   submitComparison,
@@ -1101,4 +1102,17 @@ it("names a custom benchmark as the only task source", async () => {
   expect(body).not.toHaveProperty("dataset_id");
   expect(sourceHref(source)).toBe(`/benchmarks/custom/${benchmarkId}`);
   expect(sourceHref(datasetSource(DATASET_ID))).toBe(`/benchmarks/${DATASET_ID}`);
+});
+
+it("offers a group for analysis unless every slot was cancelled and none was ever retried", () => {
+  /** Current-slot counts as `progress` reports them; only the fields the predicate reads. */
+  const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled }) as never;
+  /** A child slot whose original and current job ids show whether it was retried. */
+  const child = (jobId: string, currentJobId: string | null) => ({ taskId: "t", jobId, currentJobId, status: "cancelled" }) as never;
+  expect(hasAnalyzableSlots({ progress: progress(0, 2), children: [child("a", "a"), child("b", "b")] })).toBe(false);
+  // A failed slot was retried and the replacement cancelled: the earlier attempt is still in the lineage.
+  expect(hasAnalyzableSlots({ progress: progress(0, 2), children: [child("a", "a2"), child("b", "b")] })).toBe(true);
+  // Several current executions per task: nothing proves the slots never ran, so the group stays.
+  expect(hasAnalyzableSlots({ progress: progress(0, 2), children: [child("a", null)] })).toBe(true);
+  expect(hasAnalyzableSlots({ progress: progress(1, 1), children: [child("a", "a")] })).toBe(true);
 });

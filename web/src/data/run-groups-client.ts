@@ -430,10 +430,12 @@ export interface RunGroup {
   } | null;
 }
 
-/** False only when every slot was cancelled before it ran: such a group has nothing to analyze. */
-export function hasAnalyzableSlots(group: Pick<RunGroup, "progress">): boolean {
+/** False only when every slot was cancelled and none was retried, so no attempt ever ran to analyze. */
+export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "children">): boolean {
   const p = group.progress;
-  return p.cancelledCount === 0 || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
+  // `progress` counts current slots only; a retried slot keeps its earlier attempts in the lineage.
+  const retried = group.children.some((child) => child.currentJobId !== child.jobId);
+  return retried || p.cancelledCount === 0 || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
 }
 
 export interface RunGroupPage {
