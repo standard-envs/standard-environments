@@ -4,47 +4,47 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HarnessSource } from "./source";
 
-const catalog = vi.hoisted(() => ({ upstreamUrl: "javascript:alert(1)" }));
-beforeEach(() => { catalog.upstreamUrl = "javascript:alert(1)"; });
+const catalog = vi.hoisted(/** Share the upstream URL with hoisted catalog mocks. */ () => ({ upstreamUrl: "javascript:alert(1)" }));
+beforeEach(/** Reset upstream metadata before each test. */ () => { catalog.upstreamUrl = "javascript:alert(1)"; });
 
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner" } }) }));
-vi.mock("@/data/agent-catalog-hooks", () => ({
-  useAgentCatalog: () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl, blockers: [], license: "MIT" }] } }),
+vi.mock("@/lib/identity", /** Provide the authenticated source-reader identity. */ () => ({ useIdentity: /** Return the owner identity for source requests. */ () => ({ identity: { userId: "owner" } }) }));
+vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata for the source page. */ () => ({
+  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl, blockers: [], license: "MIT" }] } }),
 }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
 
 /** Render the actual source client against a controlled HTTP boundary. */
 function renderSource(kind: "github" | "harbor", fileStatus = 200) {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  vi.stubGlobal("fetch", vi.fn(/** Serve tree metadata and file bytes or preview refusal. */ async (url: string) => {
     if (url.includes("/tree")) return Response.json({ kind, repository: kind === "github" ? "https://github.com/example/source" : "Renamed installed source", revision: kind === "github" ? "a".repeat(40) : "sha256:abc", paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original" });
     return fileStatus === 200 ? new Response("print(42)\n") : Response.json({ detail: "File is binary; download its archive" }, { status: fileStatus });
   }));
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
 }
 
-it("renders original Python with revision-bound downloads", async () => {
+it("renders original Python with revision-bound downloads", /** Verify Python highlighting and exact-revision downloads. */ async () => {
   renderSource("github");
   expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Download harness source" })).toHaveAttribute("href", `https://github.com/example/source/archive/${"a".repeat(40)}.tar.gz`);
   expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute("href", expect.stringContaining("path=src%2Fmain.py"));
 });
 
-it("uses the source kind despite a renamed label and hides unsafe links", async () => {
+it("uses the source kind despite a renamed label and hides unsafe links", /** Check source kind controls installed downloads and hides unsafe links. */ async () => {
   renderSource("harbor");
   expect(await screen.findByRole("link", { name: "Download installed source" })).toHaveAttribute("href", "/api/ge/harnesses/test/archive?view=original&revision=sha256%3Aabc");
   expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
 });
 
-it("shows a refused file while keeping its archive downloadable", async () => {
+it("shows a refused file while keeping its archive downloadable", /** Check preview refusal preserves full-source downloads. */ async () => {
   renderSource("github", 422);
   expect(await screen.findByRole("alert")).toHaveTextContent("File is binary");
   expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
 });
 
 
-it("does not offer Harbor as an unavailable original project", async () => {
+it("does not offer Harbor as an unavailable original project", /** Check unavailable originals never masquerade as Harbor. */ async () => {
   catalog.upstreamUrl = "https://github.com/example/harbor";
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "Original source unavailable" }, { status: 404 })));
+  vi.stubGlobal("fetch", vi.fn(/** Return the missing-original response. */ async () => Response.json({ detail: "Original source unavailable" }, { status: 404 })));
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
   expect(await screen.findByRole("alert")).toHaveTextContent("Original source unavailable");
   expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
@@ -52,7 +52,7 @@ it("does not offer Harbor as an unavailable original project", async () => {
   expect(screen.queryByRole("button", { name: "Copy clone command" })).not.toBeInTheDocument();
 });
 
-it("reports clipboard denial and lets the user retry copying", async () => {
+it("reports clipboard denial and lets the user retry copying", /** Verify visible clipboard denial and successful retry. */ async () => {
   const user = userEvent.setup();
   const writeText = vi.spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new Error("Clipboard access denied"))
@@ -69,7 +69,7 @@ it("reports clipboard denial and lets the user retry copying", async () => {
 });
 
 
-it("offers external source browsing without GitHub-only controls or requests", async () => {
+it("offers external source browsing without GitHub-only controls or requests", /** Check external providers retain safe links without GitHub fetches. */ async () => {
   catalog.upstreamUrl = "https://huggingface.co/datasets/example/source";
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
@@ -83,8 +83,8 @@ it("offers external source browsing without GitHub-only controls or requests", a
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("shows a recoverable error for malformed source metadata", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ paths: null })));
+it("shows a recoverable error for malformed source metadata", /** Check malformed source metadata becomes a recoverable error. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Return malformed tree paths for validation. */ async () => Response.json({ paths: null })));
   render(
     <QueryClientProvider client={new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -100,12 +100,12 @@ it("shows a recoverable error for malformed source metadata", async () => {
   ).not.toBeInTheDocument();
 });
 
-it("switches between original source and Harbor adapter with their own revisions", async () => {
+it("switches between original source and Harbor adapter with their own revisions", /** Verify each source view retains its content and immutable downloads. */ async () => {
   const user = userEvent.setup();
   const originalRevision = "a".repeat(40);
   const adapterRevision = `sha256:${"b".repeat(64)}`;
   const requests: URL[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  vi.stubGlobal("fetch", vi.fn(/** Serve distinct metadata and file bytes for each source view. */ async (url: string) => {
     const request = new URL(url, "http://localhost");
     requests.push(request);
     const adapter = request.searchParams.get("view") === "adapter";
@@ -131,14 +131,14 @@ it("switches between original source and Harbor adapter with their own revisions
       <HarnessSource name="test" />
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(container.querySelector("code.harness-code"))
+  await waitFor(/** Wait for the original implementation to render. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("original")'));
   const originalDownload = `https://github.com/example/source/archive/${originalRevision}.tar.gz`;
   expect(screen.getByRole("link", { name: "Download harness source" }))
     .toHaveAttribute("href", originalDownload);
 
   await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
-  await waitFor(() => expect(container.querySelector("code.harness-code"))
+  await waitFor(/** Wait for the adapter implementation to render. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("adapter")'));
   expect(screen.getByRole("button", { name: "Harbor adapter" }))
     .toHaveAttribute("aria-pressed", "true");
@@ -154,7 +154,7 @@ it("switches between original source and Harbor adapter with their own revisions
     .not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Original source" }));
-  await waitFor(() => expect(container.querySelector("code.harness-code"))
+  await waitFor(/** Wait for the original implementation to return. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("original")'));
   expect(screen.getByRole("button", { name: "Original source" }))
     .toHaveAttribute("aria-pressed", "true");
@@ -166,21 +166,21 @@ it("switches between original source and Harbor adapter with their own revisions
     })}`);
   expect(screen.queryByRole("link", { name: "Download adapter source" }))
     .not.toBeInTheDocument();
-  expect(requests.filter((url) => url.pathname.endsWith("/tree"))
-    .map((url) => url.searchParams.get("view")))
+  expect(requests.filter(/** Select recorded tree requests for view assertions. */ (url) => url.pathname.endsWith("/tree"))
+    .map(/** Extract each tree request view. */ (url) => url.searchParams.get("view")))
     .toEqual(["original", "adapter"]);
-  expect(requests.filter((url) => url.pathname.endsWith("/file"))
-    .map((url) => Object.fromEntries(url.searchParams)))
+  expect(requests.filter(/** Select recorded file requests for revision assertions. */ (url) => url.pathname.endsWith("/file"))
+    .map(/** Extract file query parameters for comparison. */ (url) => Object.fromEntries(url.searchParams)))
     .toEqual(expect.arrayContaining([
       { view: "original", revision: originalRevision, path: "src/main.py", raw: "false" },
       { view: "adapter", revision: adapterRevision, path: "adapter/wrapper.py", raw: "false" },
     ]));
 });
 
-it("bounds large source trees while search and paging retain every file", async () => {
+it("bounds large source trees while search and paging retain every file", /** Verify bounded pages and search retain access to all source paths. */ async () => {
   const user = userEvent.setup();
-  const paths = Array.from({ length: 1200 }, (_, index) => `file-${String(index).padStart(4, "0")}.py`);
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/tree")
+  const paths = Array.from({ length: 1200 }, /** Generate distinct paths spanning browser pages. */ (_, index) => `file-${String(index).padStart(4, "0")}.py`);
+  vi.stubGlobal("fetch", vi.fn(/** Serve the large inventory and its file preview. */ async (url: string) => url.includes("/tree")
     ? Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths, sizes: {}, entrypoints: [paths[0]], view: "original" })
     : new Response("print(1)")));
   const { container } = render(
@@ -197,8 +197,8 @@ it("bounds large source trees while search and paging retain every file", async 
   expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
 });
 
-it("makes private raw files downloadable even when preview is refused", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+it("makes private raw files downloadable even when preview is refused", /** Check refused private previews retain attachment downloads. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Serve private metadata while refusing binary preview. */ async (url: string) => {
     if (url.includes("/tree")) return Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["data.bin"], sizes: { "data.bin": 3 }, entrypoints: [], view: "private" });
     if (url.includes("/file")) return Response.json({ detail: "File is binary" }, { status: 422 });
     return Response.json({ version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc", name: "private", digest: "sha256:abc", parent: null, entrypoint: null, upstream_url: null, upstream_revision: null, created_at: "2026-10-14T12:00:00Z" });
@@ -210,12 +210,12 @@ it("makes private raw files downloadable even when preview is refused", async ()
   );
 });
 
-it("opens a deep-linked file on its page at the requested revision", async () => {
+it("opens a deep-linked file on its page at the requested revision", /** Verify deep links select the requested file and revision. */ async () => {
   const revision = "c".repeat(40);
   const selected = "src/nested/selected.py";
-  const paths = [...Array.from({ length: 600 }, (_, index) => `file-${index}.py`), selected];
+  const paths = [...Array.from({ length: 600 }, /** Place enough files before the deep link to require a later page. */ (_, index) => `file-${index}.py`), selected];
   const requests: URL[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  vi.stubGlobal("fetch", vi.fn(/** Record query parameters while serving selected source. */ async (url: string) => {
     const parsed = new URL(url, "http://localhost");
     requests.push(parsed);
     if (parsed.pathname.endsWith("/tree")) return Response.json({
@@ -232,7 +232,7 @@ it("opens a deep-linked file on its page at the requested revision", async () =>
   expect(screen.getByTitle("src")).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByTitle("src/nested")).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("501–601 of 601 files")).toBeVisible();
-  await waitFor(() => expect(requests.filter((url) => url.pathname.endsWith("/file")))
+  await waitFor(/** Wait for the selected file request to start. */ () => expect(requests.filter(/** Select recorded source-file requests. */ (url) => url.pathname.endsWith("/file")))
     .toHaveLength(1));
   expect(Object.fromEntries(requests[0].searchParams)).toEqual({
     view: "original", refresh: "false", revision,
@@ -244,9 +244,9 @@ it("opens a deep-linked file on its page at the requested revision", async () =>
     .toHaveAttribute("href", `https://github.com/example/source/archive/${revision}.tar.gz`);
 });
 
-it("keeps deeply nested paths selectable without constructing an unbounded tree", async () => {
+it("keeps deeply nested paths selectable without constructing an unbounded tree", /** Check extreme nesting falls back to selectable full paths. */ async () => {
   const path = `${"d/".repeat(2100)}main.py`;
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/tree")
+  vi.stubGlobal("fetch", vi.fn(/** Serve an unusually deep path without upstream access. */ async (url: string) => url.includes("/tree")
     ? Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths: [path], sizes: {}, entrypoints: [path], view: "original" })
     : new Response("print(1)")));
   const { container } = render(<QueryClientProvider client={new QueryClient()}>
@@ -258,14 +258,14 @@ it("keeps deeply nested paths selectable without constructing an unbounded tree"
   expect(container.querySelectorAll("button").length).toBeLessThan(20);
 });
 
-it("cancels an abandoned tree request when switching views and loads the next view", async () => {
+it("cancels an abandoned tree request when switching views and loads the next view", /** Verify view switching cancels the old tree and loads its replacement. */ async () => {
   const user = userEvent.setup();
   const aborted = vi.fn();
-  const fetcher = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+  const fetcher = vi.fn(/** Hold the original tree while serving adapter source. */ (url: string, init?: RequestInit): Promise<Response> => {
     const request = new URL(url, "http://localhost");
     if (request.pathname.endsWith("/tree") && request.searchParams.get("view") === "original") {
-      return new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => {
+      return new Promise(/** Keep the original response pending until cancellation. */ (_resolve, reject) => {
+        init?.signal?.addEventListener("abort", /** Record cancellation and reject the abandoned tree response. */ () => {
           aborted();
           reject(new DOMException("Cancelled", "AbortError"));
         }, { once: true });
@@ -281,19 +281,19 @@ it("cancels an abandoned tree request when switching views and loads the next vi
   const { container } = render(<QueryClientProvider client={new QueryClient()}>
     <HarnessSource name="test" />
   </QueryClientProvider>);
-  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await waitFor(/** Wait for the pending original tree request to start. */ () => expect(fetcher).toHaveBeenCalledOnce());
   await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
-  await waitFor(() => expect(aborted).toHaveBeenCalledOnce());
-  await waitFor(() => expect(container.querySelector("code.harness-code"))
+  await waitFor(/** Wait for the original request to receive cancellation. */ () => expect(aborted).toHaveBeenCalledOnce());
+  await waitFor(/** Wait for replacement adapter content to render. */ () => expect(container.querySelector("code.harness-code"))
     .toHaveTextContent('print("adapter loaded")'));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("cancels pending private tree and version requests on unmount", async () => {
+it("cancels pending private tree and version requests on unmount", /** Verify unmount cancels both private metadata requests. */ async () => {
   const aborted: string[] = [];
-  const fetcher = vi.fn((url: string, init?: RequestInit): Promise<Response> =>
-    new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => {
+  const fetcher = vi.fn(/** Keep private metadata requests pending until cancellation. */ (url: string, init?: RequestInit): Promise<Response> =>
+    new Promise(/** Attach cancellation handling to the pending metadata response. */ (_resolve, reject) => {
+      init?.signal?.addEventListener("abort", /** Record the cancelled endpoint and reject its response. */ () => {
         aborted.push(new URL(url, "http://localhost").pathname);
         reject(new DOMException("Cancelled", "AbortError"));
       }, { once: true });
@@ -302,7 +302,7 @@ it("cancels pending private tree and version requests on unmount", async () => {
   const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
     <HarnessSource name="private-id" privateVersion />
   </QueryClientProvider>);
-  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  await waitFor(/** Wait for both private metadata requests to start. */ () => expect(fetcher).toHaveBeenCalledTimes(2));
   unmount();
   expect(aborted.sort()).toEqual([
     "/api/ge/harnesses/versions/private-id",

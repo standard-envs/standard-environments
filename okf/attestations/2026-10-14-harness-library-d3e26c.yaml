@@ -250,3 +250,10 @@
   status: pass
   method: "Read public file admission dependency and all new route tests; verified 47 admission/public/versions tests and failure-before-fix evidence."
   details: "Bound public file reads separately from archive work with cancellation-safe admission."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:22:12Z"
+  kind: reread
+  status: pass
+  method: "Read global hash substitution and bounded logical-line parsing; verified three multi-hash formats and exact-pin refusals in 61 passing package tests. AST inspection found docstrings in all 15 functions of the version API test file."
+  details: "Clarify existing multi-hash support; document test callbacks without behavioral changes."

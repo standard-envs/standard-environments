@@ -213,6 +213,7 @@ def manifest(files: dict[str, bytes]) -> HarnessManifest:
 
         for line in requirement_lines(files[path]):
             line = re.sub(r"\s+#.*$", "", line).strip()
+            # re.sub replaces every hash annotation, including joined continuations.
             line = re.sub(r"\s+--hash=\S+", "", line)
             if not line or line.startswith("#"):
                 continue

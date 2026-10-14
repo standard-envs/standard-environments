@@ -1,4 +1,7 @@
-"""Private source uploads share immutable identity and enforce ownership."""
+"""Private source uploads share immutable identity and enforce ownership.
+
+Each test coroutine below states its intent in a function docstring.
+"""
 
 from ge_api.testing import as_user
 from ge_core.harness_package import pack, unpack

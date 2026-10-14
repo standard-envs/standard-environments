@@ -102,7 +102,7 @@ describe("authenticated API bridge", () => {
     expect(await response.text()).toContain("data: running");
   });
 
-  it("preserves source download attachment and content-sniffing protection", async () => {
+  it("preserves source download attachment and content-sniffing protection", /** Verify downloads retain attachment and nosniff headers through the bridge. */ async () => {
     const bytes = new Uint8Array([0, 255, 42]);
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(bytes, { headers: {
       "content-type": "application/octet-stream",
@@ -526,7 +526,7 @@ it("forwards API timings and measures the upstream wait without caching the resp
 
 const harnessArchiveLocation = `https://github.com/openai/codex/archive/${"a".repeat(40)}.tar.gz`;
 
-describe("harness archive redirects", () => {
+describe("harness archive redirects", /** Exercise redirect policy across all identity transports. */ () => {
   it.each([
     ["session GET", forwardAuthenticatedRequest, "GET"],
     ["API key GET", forwardApiKeyRequest, "GET"],
@@ -534,7 +534,7 @@ describe("harness archive redirects", () => {
     ["session HEAD", forwardAuthenticatedRequest, "HEAD"],
     ["API key HEAD", forwardApiKeyRequest, "HEAD"],
     ["development HEAD", forwardDevHeaderRequest, "HEAD"],
-  ] as const)("passes a pinned GitHub archive redirect to the %s caller without forwarding credentials", async (_name, forward, method) => {
+  ] as const)("passes a pinned GitHub archive redirect to the %s caller without forwarding credentials", /** Verify canonical redirects drop credentials and are never followed. */ async (_name, forward, method) => {
     const cancel = vi.fn();
     const upstream = new Response(new ReadableStream({ cancel }), {
       status: 303,
@@ -565,7 +565,7 @@ describe("harness archive redirects", () => {
     [harnessArchiveLocation, ["harnesses", "versions", "v1", "archive"], "GET", 303],
     [harnessArchiveLocation, ["harnesses", "codex", "archive"], "POST", 303],
     [harnessArchiveLocation, ["harnesses", "codex", "archive"], "GET", 302],
-  ])("refuses noncanonical archive redirects: %s %s %s %s", async (location, path, method, status) => {
+  ])("refuses noncanonical archive redirects: %s %s %s %s", /** Verify unsupported routes and destinations remain refused. */ async (location, path, method, status) => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status, headers: { location } }));
     const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/", { method, headers: { origin: configuration.origin } }), path, configuration, "token", fetcher);
     expect(response.status).toBe(502);

@@ -399,3 +399,24 @@ def test_repository_root_and_relative_paths_remain_validated(paths):
             archive.addfile(member, io.BytesIO(b"x"))
     with pytest.raises(ValueError):
         unpack_repository(data.getvalue())
+
+
+@pytest.mark.parametrize("separator", [b" ", b" \\\n", b" \\\r\n"])
+def test_all_requirement_hash_annotations_preserve_exact_pin_validation(separator):
+    """Multiple hashes work on one line or continuations without admitting ranges."""
+    requirements = separator.join(
+        [
+            b"httpx==0.28.1",
+            b"--hash=sha256:" + b"a" * 64,
+            b"--hash=sha256:" + b"b" * 64,
+            b"--hash=sha256:" + b"c" * 64,
+        ]
+    )
+    files = {
+        "ge.toml": b'[harness]\nname="hashes"\nrequirements="requirements.txt"\n',
+        "requirements.txt": requirements,
+    }
+    assert manifest(files).requirements == "requirements.txt"
+    files["requirements.txt"] = requirements.replace(b"==", b">=")
+    with pytest.raises(ValueError, match="exact == versions"):
+        manifest(files)

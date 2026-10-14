@@ -18,12 +18,12 @@ const tree: HarnessTree = {
   entrypoints: [],
   view: "original",
 };
-it("downloads the original repository directly at the displayed commit", () => {
+it("downloads the original repository directly at the displayed commit", /** Check original downloads target the displayed upstream commit. */ () => {
   expect(harnessArchiveUrl("codex", "original", tree)).toBe(
     `https://github.com/openai/codex/archive/${tree.revision}.tar.gz`,
   );
 });
-it("downloads installed Harbor source through the authenticated API", () => {
+it("downloads installed Harbor source through the authenticated API", /** Check installed downloads use the authenticated archive endpoint. */ () => {
   expect(
     harnessArchiveUrl("terminus-2", "original", {
       ...tree,
@@ -36,15 +36,15 @@ it("downloads installed Harbor source through the authenticated API", () => {
   );
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(/** Restore global fetch after each client test. */ () => vi.unstubAllGlobals());
 
 it.each([
   ["/codex/tree", { ...tree, paths: null }],
   ["/codex/tree", { ...tree, kind: "unknown" }],
   ["/versions", [{ version_id: "broken" }]],
   ["/versions/one", { version_id: "broken" }],
-])("refuses malformed successful responses at %s", async (path, payload) => {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json(payload)));
+])("refuses malformed successful responses at %s", /** Verify malformed successful payloads fail before reaching components. */ async (path, payload) => {
+  vi.stubGlobal("fetch", vi.fn(/** Return the malformed payload selected by this case. */ async () => Response.json(payload)));
   const schema = path.endsWith("tree")
     ? harnessTreeSchema
     : path === "/versions" ? harnessVersionsSchema : harnessVersionSchema;
@@ -53,8 +53,8 @@ it.each([
   );
 });
 
-it("reports invalid JSON as an actionable response error", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("not JSON")));
+it("reports invalid JSON as an actionable response error", /** Check invalid JSON produces an actionable response error. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Return a non-JSON body with successful HTTP status. */ async () => new Response("not JSON")));
   await expect(harnessRequest("/codex/tree", harnessTreeSchema)).rejects.toThrow(
     "Harness response was invalid. Reload and try again.",
   );
@@ -71,7 +71,7 @@ const version = {
   created_at: "2026-10-14T12:00:00Z",
 };
 
-it("accepts API tree, version and list shapes with additional fields", async () => {
+it("accepts API tree, version and list shapes with additional fields", /** Verify schemas tolerate extra fields while preserving known data. */ async () => {
   const fetcher = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ ...tree, future_field: true }))
@@ -91,8 +91,8 @@ it("accepts API tree, version and list shapes with additional fields", async () 
 
 it.each(["/imports", "/versions"])(
   "validates saved-version mutation responses from %s",
-  async (path) => {
-    vi.stubGlobal("fetch", vi.fn(async () =>
+  /** Check save responses receive version validation. */ async (path) => {
+    vi.stubGlobal("fetch", vi.fn(/** Return a saved version with an invalid timestamp. */ async () =>
       Response.json({ ...version, created_at: "invalid" }),
     ));
     await expect(
@@ -101,8 +101,8 @@ it.each(["/imports", "/versions"])(
   },
 );
 
-it("retains actionable API refusals instead of reporting schema errors", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () =>
+it("retains actionable API refusals instead of reporting schema errors", /** Verify server refusals retain their actionable detail. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Return the upstream permission refusal. */ async () =>
     Response.json({ detail: "Source access revoked" }, { status: 403 }),
   ));
   await expect(harnessRequest("/codex/tree", harnessTreeSchema)).rejects.toThrow(
@@ -110,24 +110,24 @@ it("retains actionable API refusals instead of reporting schema errors", async (
   );
 });
 
-it("rejects unknown source views instead of accepting arbitrary strings", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...tree, view: "unknown" })));
+it("rejects unknown source views instead of accepting arbitrary strings", /** Check unknown response views fail runtime validation. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Return unsupported view metadata. */ async () => Response.json({ ...tree, view: "unknown" })));
   await expect(harnessRequest("/codex/tree", harnessTreeSchema)).rejects.toThrow(
     "Harness response was invalid. Reload and try again.",
   );
 });
 
-it("accepts the private view returned by saved-version trees", async () => {
+it("accepts the private view returned by saved-version trees", /** Verify private trees retain their legitimate response view. */ async () => {
   const privateTree = {
     ...tree, kind: "private", repository: "Private upload",
     revision: `sha256:${"b".repeat(64)}`, view: "private",
   };
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json(privateTree)));
+  vi.stubGlobal("fetch", vi.fn(/** Return valid private-source metadata. */ async () => Response.json(privateTree)));
   await expect(harnessRequest("/versions/one/tree", harnessTreeSchema))
     .resolves.toEqual(privateTree);
 });
 
-it("restricts public source URL views to original and adapter", () => {
+it("restricts public source URL views to original and adapter", /** Check public helper types exclude private and arbitrary views. */ () => {
   expectTypeOf<Parameters<typeof harnessFileUrl>[1]>()
     .toEqualTypeOf<"original" | "adapter">();
   expectTypeOf<Parameters<typeof harnessArchiveUrl>[1]>()
