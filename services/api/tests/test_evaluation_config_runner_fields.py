@@ -165,3 +165,19 @@ def test_a_routed_custom_harness_on_a_gateway_alias_is_reproduced() -> None:
     )
 
     assert derived is not None and derived.inference == ("gateway.example",)
+
+
+def test_a_multi_agent_jobs_shared_setup_hosts_keep_each_run_comparable() -> None:
+    """`local_runner` gives one environment every agent's setup hosts, so a claude-code
+    trial in a job with devin carries devin's installer host too."""
+    from ge_core.harbor.harness_hosts import harness_hosts
+
+    payload = _payload("claude_code_byo_oauth")
+    setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    devin = harness_hosts("devin")
+    assert devin is not None
+    extra = [host for host in devin.setup if host not in setup]
+    assert extra, "devin must need a setup host claude-code does not"
+    setup.extend(extra)
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None

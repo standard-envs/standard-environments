@@ -307,6 +307,7 @@ async def backfill_evaluation_configs(
                     and trial.job_id in gateway_models_by_job
                     else False
                 ),
+                agent_uses_gateway_route=agent_job_id in route_facts,
             )
         except (TypeError, ValueError, OverflowError):
             document = None

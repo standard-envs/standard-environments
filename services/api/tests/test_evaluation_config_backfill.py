@@ -790,18 +790,25 @@ async def test_backfill_checks_compaction_against_the_setting_the_job_froze(
     assert todays_value.trial_id in report.unresolved_trial_ids
 
 
-async def _regrade_of(session, source_job_id: UUID, trial_id: UUID) -> UUID:
-    """A judge-only regrade job of *trial_id* whose agent ran in *source_job_id*."""
+async def _regrade_of(
+    session, source_job_id: UUID, trial_id: UUID, *, routed: bool = True
+) -> UUID:
+    """A judge-only regrade job of *trial_id* whose agent ran in *source_job_id*; a
+    credentialed judge's regrade has no gateway route of its own."""
     regrade_job_id = uuid4()
     regrade = JobSubmission(
         job_id=regrade_job_id,
         submitted_by="dev-admin",
         harbor_job_config={},
-        gateway_route=JobGatewayRoute(
-            gateway_id="https://gateway.test",
-            key_alias=f"regrade-{regrade_job_id}",
-            model="judge",
-            secret_ref=f"secret:regrade:{regrade_job_id}",
+        gateway_route=(
+            JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"regrade-{regrade_job_id}",
+                model="judge",
+                secret_ref=f"secret:regrade:{regrade_job_id}",
+            )
+            if routed
+            else None
         ),
     )
     session.add(regrade)
@@ -864,14 +871,15 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
     assert backfilled.evaluation_config["model_parameters"] == expected
 
 
-@pytest.mark.parametrize("regrade", [False, True])
+@pytest.mark.parametrize("regrade", [None, "routed", "route-less"])
 async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
-    session, users, regrade: bool
+    session, users, monkeypatch, regrade: str | None
 ) -> None:
-    """Shared database, trial 9936ea3f (2026-10-14): ingest left every self-hosted
-    run unresolved because only the backfill read the route's endpoint model; a
-    judge-only regrade reads its source agent job's route."""
+    """Shared database, trial 9936ea3f (2026-10-14): ingest left every self-hosted run
+    unresolved; it now reads the agent job's route once per job, as the backfill does,
+    including a regrade whose credentialed judge left it no route of its own."""
     from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_api.services import results as results_service
     from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 
     alias = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
@@ -912,55 +920,78 @@ async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
         )
     )
     await session.flush()
-    session.add(Job(job_id=job_id, n_total_trials=1))
-    await session.flush()
     ingest_job_id = job_id
-    if regrade:
+    if regrade is not None:
+        session.add(Job(job_id=job_id, n_total_trials=1))
         source = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
         session.add(source)
         await session.flush()
-        ingest_job_id = await _regrade_of(session, job_id, source.trial_id)
+        ingest_job_id = await _regrade_of(
+            session, job_id, source.trial_id, routed=regrade == "routed"
+        )
         job = await session.get(JobSubmission, ingest_job_id)
         job.retry_of_trial_id = source.trial_id
         job.source_agent_job_id = job_id
         await session.flush()
-    live_id = uuid4()
-    payload = {
-        **_trial(trial_id=live_id, job_id=ingest_job_id).harbor_payload,
-        "agent_info": {
-            "name": "claude-code",
-            "version": "2.1.291",
-            "model_info": {"name": alias, "provider": "anthropic"},
-        },
-        "config": {
-            "agent": {
+    live_ids = [uuid4(), uuid4()]
+    payloads = [
+        {
+            **_trial(trial_id=live_id, job_id=ingest_job_id).harbor_payload,
+            "agent_info": {
                 "name": "claude-code",
-                "import_path": None,
-                "model_name": alias,
-                "kwargs": {"version": "2.1.291"},
-                "env": {
-                    "ANTHROPIC_API_KEY": "[redacted:credential]",
-                    "ANTHROPIC_BASE_URL": "https://gateway.test",
-                },
-            }
-        },
-        "id": str(live_id),
-        "trial_name": "live",
-        "task_name": "org/task",
-    }
+                "version": "2.1.291",
+                "model_info": {"name": alias, "provider": "anthropic"},
+            },
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "import_path": None,
+                    "model_name": alias,
+                    "kwargs": {"version": "2.1.291"},
+                    "env": {
+                        "ANTHROPIC_API_KEY": "[redacted:credential]",
+                        "ANTHROPIC_BASE_URL": "https://gateway.test",
+                    },
+                }
+            },
+            "id": str(live_id),
+            "trial_name": f"live-{index}",
+            "task_name": "org/task",
+        }
+        for index, live_id in enumerate(live_ids)
+    ]
+    reads: list[object] = []
+    reader = results_service.self_hosted_route_facts
 
-    await ingest_trial_result(
+    async def counted(session, job_ids):
+        """Count route reads made while ingesting the job."""
+        reads.append(job_ids)
+        return await reader(session, job_ids)
+
+    monkeypatch.setattr(results_service, "self_hosted_route_facts", counted)
+    await results_service.ingest_job_result(
         session,
-        payload,
-        job_id=ingest_job_id,
+        ingest_job_id,
+        {"id": str(uuid4()), "trial_results": payloads},
         submitted_by="dev-admin",
         credential_source=CredentialSource.PLATFORM,
     )
 
-    live = await session.get(Trial, live_id)
-    assert live is not None and live.evaluation_config is not None
-    assert live.evaluation_config["model_provider"] == "self-hosted"
-    assert live.evaluation_config["model_name"] == model_id
+    assert len(reads) == 1
+    ingested = []
+    for live_id in live_ids:
+        live = await session.get(Trial, live_id)
+        assert live is not None and live.evaluation_config is not None
+        assert live.evaluation_config["model_provider"] == "self-hosted"
+        assert live.evaluation_config["model_name"] == model_id
+        ingested.append(live.evaluation_config)
+        live.evaluation_config = None
+        live.evaluation_config_digest = None
+    await session.flush()
+    await backfill_evaluation_configs(session)
+    for live_id, expected in zip(live_ids, ingested, strict=True):
+        backfilled = await session.get(Trial, live_id)
+        assert backfilled is not None and backfilled.evaluation_config == expected
 
 
 async def test_backfill_gives_a_route_with_load_settings_the_write_time_configuration(

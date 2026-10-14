@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass
+from functools import cache
 from urllib.parse import urlparse
 
 from ge_core.harbor.harness_releases import harness_release
@@ -20,6 +21,7 @@ __all__ = [
     "harness_hosts",
     "provider_hosts",
     "run_hosts",
+    "offered_setup_hosts",
     "runner_route_hosts",
 ]
 
@@ -155,6 +157,16 @@ def harness_hosts(harness: str) -> HarnessHosts | None:
     named = [host for host in _source_hosts(source) if host not in endpoints]
     setup = [*INSTALLER_HOSTS, *(release.setup_hosts if release else ()), *named]
     return HarnessHosts(setup=tuple(dict.fromkeys(setup)), inference=inference)
+
+
+@cache
+def offered_setup_hosts() -> frozenset[str]:
+    """Every offered harness's setup hosts: what `local_runner` may give one environment
+    shared by several agents. Derived from pinned code, so it is a process constant."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    rows = [harness_hosts(harness) for harness in PINNED_HARNESS_PROVIDER_SUPPORT]
+    return frozenset(host for row in rows if row is not None for host in row.setup)
 
 
 def run_hosts(

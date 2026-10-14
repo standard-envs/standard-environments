@@ -471,9 +471,10 @@ Controls the runner sets for itself are not identity (2026-10-14). On a source-b
 hosts to `environment.extra_allowed_hosts` (`harness_hosts.run_hosts`); Harbor 0.24 also
 writes `environment.stream: false`. `evaluation_config` removes both host lists only when
 `runner_route_hosts` reproduces them from the harness and model; a gateway-routed run
-may add exactly one endpoint host (its gateway), and an empty environment list (runs
-ingested before 2026-10-12) is also accepted; any other host leaves the run unresolved, as does
-`stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
+may add exactly one endpoint host (its gateway). The environment list may be empty (runs
+ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
+(`offered_setup_hosts`), since one job's agents share one environment. Any other host leaves
+the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
 requires a resolved configuration, so a new runner or Harbor field fails there first.
@@ -509,8 +510,11 @@ digest moved. Until 2026-10-06 such a run was left unresolved on purpose (#473),
 its only name was the gateway alias, which names an endpoint, not a model.
 
 Live ingest reads the endpoint model through the same `self_hosted_route_facts` the
-backfill uses, for the agent's own job (the source agent job on a regrade); until
-2026-10-14 only the backfill did, so every self-hosted trial was ingested unresolved.
+backfill uses, once per job, for the job the agent ran in (the source agent job on a
+regrade); until 2026-10-14 only the backfill did, so every self-hosted trial was ingested
+unresolved. Both also judge the agent's gateway channel by that job's route and the
+grader's by the regrade job's, so a regrade whose credentialed judge left it routeless
+still resolves.
 
 A run stored before the change still carries the alias as its model. Its row is not
 rewritten; `evaluation-config-backfill` names it by the endpoint model its route's entry
