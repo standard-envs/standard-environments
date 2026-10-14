@@ -218,6 +218,9 @@ it("a root reward whose prefix names a step stays the trial's unless that step r
   const row = executions.find((r) => r.trial_id)!;
   // The fixture's security step recorded only reward and findings, so security/quality is a root dimension.
   expect(row["reward.security/quality"]).toBe("0.7");
+  // An inherited object key is not a reward the step recorded.
+  const own = await exported(false, { rewards: [{ dimension: "security/toString", value: 0.4, status: "scored", error: null }] });
+  expect(own.executions.find((r) => r.trial_id)!["reward.security/toString"]).toBe("0.4");
   expect(row).not.toHaveProperty("reward.security/reward");
 });
 

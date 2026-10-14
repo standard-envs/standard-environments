@@ -175,7 +175,7 @@ function position(e: ExecutionMetrics, runs: readonly string[]): number[] {
  *  (Harbor keeps root dimensions verbatim, so a prefix alone proves nothing). */
 function isTrialReward(e: ExecutionMetrics, key: string): boolean {
   const step = recordedStep(e, key);
-  return !(step && key.slice(key.indexOf("/") + 1) in step.rewards);
+  return !(step && Object.hasOwn(step.rewards, key.slice(key.indexOf("/") + 1)));
 }
 
 /** The recorded step a `<step>/<key>` name's prefix names, if the trial recorded one. */
