@@ -1230,6 +1230,7 @@ async def read_run_group_cohort(
     limit: int,
     offset: int,
 ) -> RunGroupCohortRead:
+    """Page receipt-eligible comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
     if not can_read_run_group(anchor, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
@@ -1543,6 +1544,7 @@ async def list_run_groups(
     limit: int,
     offset: int,
 ) -> tuple[list[RunGroupRead], int]:
+    """List authorized groups and their total for a dataset or private benchmark."""
     filters = [
         RunGroup.dataset_id == dataset_id
         if dataset_id is not None

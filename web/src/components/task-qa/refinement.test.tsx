@@ -221,3 +221,35 @@ it("withholds adoption while retained review artifacts are unavailable", async (
   expect(screen.queryByPlaceholderText("Explain your decision, including quality and regressions.")).not.toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("retry refresh");
 });
+
+
+it("activates an evaluated candidate with review feedback and the expected active revision", async () => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) return { saved: true };
+    return [{
+      refinement_id: "reviewed", objective: "Improve checked claims", status: "proposed",
+      execution_status: "ready", candidate: { rationale: "Require checked sources" },
+      diffs: [], feedback: [], experiment: null, target: {},
+      evaluation: { group_ids: ["baseline", "candidate"] },
+      active_refinement_id: "previous",
+    }];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  const activate = await screen.findByRole("button", { name: "Activate privately after review" });
+  expect(activate).toBeDisabled();
+  await user.type(
+    screen.getByPlaceholderText("Explain your decision, including quality and regressions."),
+    "Reviewed both arms; no regressions",
+  );
+  expect(activate).toBeEnabled();
+  await user.click(activate);
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements/reviewed/decision", "POST", {
+      decision: "activate", reason: "Reviewed both arms; no regressions",
+      expected_active_id: "previous",
+    },
+  ));
+});

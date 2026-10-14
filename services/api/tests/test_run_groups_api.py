@@ -479,6 +479,7 @@ async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
 async def test_receipt_eligible_groups_pool_across_attributed_users(
     client, session, users
 ) -> None:
+    """Pool compatible attributed runs while excluding another owner’s private group."""
     dataset_id, tasks = await _benchmark(session, count=1)
     first = await client.post(
         "/run-groups",
