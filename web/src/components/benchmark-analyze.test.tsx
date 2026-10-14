@@ -72,6 +72,13 @@ it("leaves out a run group whose every slot was cancelled, even when the URL sel
   expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: CANCELLED }, undefined);
 });
 
+it("moves the baseline to the first remaining run when the URL names a cancelled group as baseline", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${CANCELLED}&compare=${FIRST}&compare=${SECOND}&baseline=${CANCELLED}`);
+  mount();
+  await screen.findByText(/1 matched tasks · 1 improved/);
+  expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
+});
+
 it("carries the earlier recommendations into each follow-up analysis", async () => {
   window.history.replaceState(null, "", `${window.location.href}&previous_analysis=${FIRST}`);
   const user = userEvent.setup();

@@ -118,7 +118,12 @@ function AnalysisState({ newest, onCancelled }: { newest: Analysis; onCancelled:
 
 /** An Analyze button for one target that also links its newest analysis, polling
  *  while that one is running, with Cancel beside it. */
-export function AnalyzeControl({ target, label = "GE analyze" }: { target: AnalysisTarget; label?: string }) {
+export function AnalyzeControl({ target, label = "GE analyze", launchable = true }: {
+  target: AnalysisTarget;
+  label?: string;
+  /** False hides only the launch button; earlier reports and a queued analysis's Cancel stay. */
+  launchable?: boolean;
+}) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const key = analysesKey(identity.userId, target);
@@ -148,7 +153,7 @@ export function AnalyzeControl({ target, label = "GE analyze" }: { target: Analy
           View analysis
         </Link>
       ) : null}
-      {newest?.status === "queued" ? null : (
+      {newest?.status === "queued" || !launchable ? null : (
         <AnalyzeButton
           target={target}
           label={label}

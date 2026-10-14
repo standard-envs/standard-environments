@@ -369,7 +369,7 @@ view or selected groups in the shared Analyze tab, so an analysis reads a run so
 picked (`okf/architectures/run-submission.md`). A run group whose every slot was
 cancelled and never retried (`hasAnalyzableSlots` in `web/src/data/run-groups-client.ts`)
 is not offered in either place: the Analyze tab leaves it out of its run list, even when
-the URL selects it, and the Runs view shows no GE analyze on it. A partly cancelled group
+the URL selects it (a baseline it named falls back to the first remaining run), and the Runs view shows no GE analyze button on it while still linking an earlier report and a queued analysis's Cancel. A partly cancelled group
 stays, analyzed over the slots that ran; this applies to every lane. Analyze keeps selection and baseline in
 the URL, displays frozen per-configuration metrics, and can queue individual master
 reports followed by a comparison of their saved outputs. Reports without structured

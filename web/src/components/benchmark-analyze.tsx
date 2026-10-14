@@ -218,9 +218,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["analyze-candidates", identity.userId, source], queryFn: ({ signal }) => candidates(source, signal) });
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
-  const baseline = params.get("baseline") ?? selected[0];
+  const available = (list.data ?? []).filter((c) => selected.includes(c.id));
+  // A requested baseline the run list left out (a fully cancelled group) falls back to the first remaining run.
+  const requestedBaseline = params.get("baseline") ?? selected[0];
+  const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id ?? requestedBaseline;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
-  const chosen = (list.data ?? []).filter((c) => selected.includes(c.id)).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  const chosen = available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId),
