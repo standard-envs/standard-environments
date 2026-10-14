@@ -129,6 +129,7 @@ export function TaskRunExpansion({
   const runs = useInfiniteQuery({
     queryKey: ["runs", "task-scroll", devUserId, taskId, batchResult !== undefined],
     initialPageParam: 0,
+    /** Reuse the batch first page, then fetch older graded runs by offset. */
     queryFn: async ({ pageParam, signal }): Promise<RunPage | TaskRunBatchPage | null> => {
       if (pageParam === 0 && batchResult) return batchResult.page ?? null;
       const page = await fetchRuns({
@@ -139,6 +140,7 @@ export function TaskRunExpansion({
       if (!page && pageParam > 0) throw new Error("Graded runs unavailable.");
       return page ?? null;
     },
+    /** Continue at the next offset only while the last page reports more runs. */
     getNextPageParam: (page) => {
       if (!page || page.items.length === 0) return undefined;
       const more = "hasMore" in page ? page.hasMore : page.offset + page.limit < page.total;
