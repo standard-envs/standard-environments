@@ -37,3 +37,9 @@ describe("settings sections", () => {
     expect(sectionVisibleTo("write", { isAdmin: false, isOwner: false, canWrite: true })).toBe(true);
   });
 });
+
+it("keeps private skill recovery available after an admin downgrade", () => {
+  const section = SETTINGS_SECTIONS.find((item) => String(item.id) === "skill-revisions");
+  expect(section).toMatchObject({ audience: "all" });
+  expect(sectionVisibleTo(section!.audience, { isAdmin: false, isOwner: false, canWrite: true })).toBe(true);
+});

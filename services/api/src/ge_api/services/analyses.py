@@ -431,27 +431,77 @@ async def analysis_facts(
         source_facts = None
 
     refinement_access: set[UUID] = set()
-    for row in rows:
-        if (
-            row.target_kind != AnalysisTarget.REFINEMENT
-            and row.skill_overlay_id is None
-        ) or row.submitted_by != principal.user_id:
-            continue
+    private_rows = [
+        row
+        for row in rows
+        if row.submitted_by == principal.user_id
+        and (
+            row.target_kind == AnalysisTarget.REFINEMENT
+            or row.skill_overlay_id is not None
+        )
+    ]
+    if private_rows:
         from ge_api.db.tables.skill_refinements import SkillRefinement
-        from ge_api.services.skill_refinement import authorized_refinement
+        from ge_api.db.tables.task_qa import TaskQaSession
+        from ge_api.services.task_qa import authorize_context
 
-        refinement_id = await session.scalar(
-            sa.select(SkillRefinement.refinement_id).where(
-                (SkillRefinement.analysis_id == row.analysis_id)
-                if row.target_kind == AnalysisTarget.REFINEMENT
-                else (SkillRefinement.candidate_overlay_id == row.skill_overlay_id)
+        refinement_rows = list(
+            await session.execute(
+                sa.select(SkillRefinement, TaskQaSession)
+                .join(
+                    TaskQaSession,
+                    TaskQaSession.session_id == SkillRefinement.session_id,
+                )
+                .where(
+                    TaskQaSession.owner_id == principal.user_id,
+                    sa.or_(
+                        SkillRefinement.analysis_id.in_(
+                            [r.analysis_id for r in private_rows]
+                        ),
+                        SkillRefinement.candidate_overlay_id.in_(
+                            [
+                                r.skill_overlay_id
+                                for r in private_rows
+                                if r.skill_overlay_id
+                            ]
+                        ),
+                    ),
+                )
             )
         )
-        try:
-            await authorized_refinement(session, principal, refinement_id)
-        except HTTPException:
-            continue
-        refinement_access.add(row.analysis_id)
+        by_analysis = {
+            revision.analysis_id: (revision, conversation)
+            for revision, conversation in refinement_rows
+        }
+        by_overlay = {
+            revision.candidate_overlay_id: (revision, conversation)
+            for revision, conversation in refinement_rows
+        }
+        checked: dict[tuple[UUID | None, str], bool] = {}
+        for row in private_rows:
+            match = (
+                by_analysis.get(row.analysis_id)
+                if row.target_kind == AnalysisTarget.REFINEMENT
+                else by_overlay.get(row.skill_overlay_id)
+            )
+            if match is None:
+                continue
+            revision, conversation = match
+            key = (
+                conversation.benchmark_id,
+                json.dumps(revision.context, sort_keys=True),
+            )
+            if key not in checked:
+                try:
+                    await authorize_context(
+                        session, principal, conversation.benchmark_id, revision.context
+                    )
+                except HTTPException:
+                    checked[key] = False
+                else:
+                    checked[key] = True
+            if checked[key]:
+                refinement_access.add(row.analysis_id)
 
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""

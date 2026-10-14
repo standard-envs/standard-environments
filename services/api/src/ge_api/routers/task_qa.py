@@ -722,6 +722,7 @@ async def read_cited_source(
     return result
 
 
+# Refinement routes share the conversation scope; repository rules impose no line cap.
 @router.get("/sessions/{session_id}/refinement-targets")
 async def refinement_targets(
     session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
@@ -1007,7 +1008,7 @@ async def skill_activations(
 
 @router.post("/skill-activations/reset")
 async def reset_skill_activation(
-    body: SkillReset, principal: Admin, db: DbSession
+    body: SkillReset, principal: CurrentUser, db: DbSession
 ) -> dict[str, bool]:
     """Clear an owned pointer even when its source conversation is unavailable."""
     from ge_api.db.tables.skill_refinements import SkillActivation

@@ -431,6 +431,7 @@ class StagingTarget:
     principal: Principal
     previous_analysis_id: UUID | None = None
     skill_overlay_id: UUID | None = None
+    admitted_producer: str | None = None
 
 
 async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTarget:
@@ -474,7 +475,11 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
     # Every target reads as its launcher: an admin may analyze any run, owned or not.
     principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
     return StagingTarget(
-        spec, principal, analysis.previous_analysis_id, analysis.skill_overlay_id
+        spec,
+        principal,
+        analysis.previous_analysis_id,
+        analysis.skill_overlay_id,
+        analysis.producer,
     )
 
 
@@ -490,6 +495,13 @@ async def stage_plugin_run(
     # Review (PR 827), shown invalid: no transaction is held across a trial's uploads.
     # `resolve_trial_artifacts` closes this session before it opens a stored tree (lane
     # bucket or CAS, the only kind this deployment keeps), as the routes do.
+    if (
+        target.skill_overlay_id is not None
+        and target.admitted_producer != f"{found.name}@{found.version}"
+    ):
+        raise ValueError(
+            "Plugin version changed after private override admission; launch again"
+        )
     recorded: dict[str, Any] = {}
     async with sessionmaker() as reading:
         entries = await record_inputs(

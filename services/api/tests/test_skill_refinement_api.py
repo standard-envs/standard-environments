@@ -218,9 +218,10 @@ async def test_override_preserves_nested_assets_and_adds_inputs(
     from ge_core.bundle import skill_reference_parts
 
     staged = await read_manifest(bundle_storage, skill_reference_parts(reference)[0])
-    assert (
-        next(entry for entry in staged if entry.path.endswith("check.py")).mode == 0o755
-    )
+    script = next(entry for entry in staged if entry.path.endswith("check.py"))
+    assert script.mode == 0o755
+    assert script.digest == blob.digest
+    assert await bundle_storage.get_bytes(script.digest) == b"script"
     assert {"analyze-runs/inputs/deep", "analyze-runs/inputs/deep/a"}.issubset(
         {entry.path for entry in staged if entry.directory}
     )
@@ -719,8 +720,9 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
         previous = stored
 
 
+@pytest.mark.parametrize("downgraded", [False, True])
 async def test_reset_and_stale_version_remain_recoverable(
-    client, session, bundle_storage, refinement
+    client, session, bundle_storage, refinement, downgraded
 ):
     """Settings can clear a stale revision without exposing any source content."""
     from ge_api.db.tables.skill_refinements import SkillActivation
@@ -745,14 +747,33 @@ async def test_reset_and_stale_version_remain_recoverable(
         )
         is None
     )
-    response = await client.get("/task-qa/skill-activations", headers=as_user(ADMIN))
+    user = ADMIN
+    if downgraded:
+        from ge_api.db.tables.task_qa import TaskQaSession
+
+        user = "dev-contributor"
+        conversation = await session.get(TaskQaSession, row.session_id)
+        conversation.owner_id = user
+        activation = await session.get(SkillActivation, (ADMIN, row.target["key"]))
+        activation.owner_id = user
+        await session.commit()
+    denied = await client.post(
+        "/task-qa/skill-activations/reset",
+        headers=as_user("dev-lab"),
+        json={
+            "target_key": row.target["key"],
+            "expected_active_id": str(row.refinement_id),
+        },
+    )
+    assert denied.status_code in {403, 404}
+    response = await client.get("/task-qa/skill-activations", headers=as_user(user))
     assert response.json()[0]["refinement_id"] == str(row.refinement_id)
     assert (
         await client.get("/task-qa/skill-activations", headers=as_user("dev-lab"))
     ).json() == []
     response = await client.post(
         "/task-qa/skill-activations/reset",
-        headers=as_user(ADMIN),
+        headers=as_user(user),
         json={
             "target_key": row.target["key"],
             "expected_active_id": str(row.refinement_id),
@@ -763,7 +784,7 @@ async def test_reset_and_stale_version_remain_recoverable(
     assert row.status == "rolled_back"
     assert row.feedback[-1]["decision"] == "reset"
     assert (
-        await client.get("/task-qa/skill-activations", headers=as_user(ADMIN))
+        await client.get("/task-qa/skill-activations", headers=as_user(user))
     ).json() == []
 
 
@@ -961,8 +982,9 @@ async def test_revision_inputs_retain_prior_candidate_without_sql_file_text(
     )
 
 
+@pytest.mark.parametrize("deployed_version", [None, "next-version"])
 async def test_adopted_plugin_is_frozen_at_admission_and_staged(
-    client, session, api_app, bundle_storage, refinement
+    client, session, api_app, bundle_storage, refinement, deployed_version
 ):
     """The shared launcher and worker staging use the exact adopted bundle."""
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -1015,9 +1037,22 @@ async def test_adopted_plugin_is_frozen_at_admission_and_staged(
         expire_on_commit=False,
         join_transaction_mode="create_savepoint",
     )
+    found = plugin("run-analysis", plugins_root())
+    if deployed_version:
+        from dataclasses import replace
+
+        found = replace(
+            found,
+            manifest=found.manifest.model_copy(update={"version": deployed_version}),
+        )
+        with pytest.raises(ValueError, match="version changed"):
+            await stage_plugin_run(
+                target, found, sessionmaker=sessions, reads=_reads(api_app, no_lane)
+            )
+        return
     reference, _ = await stage_plugin_run(
         target,
-        plugin("run-analysis", plugins_root()),
+        found,
         sessionmaker=sessions,
         reads=_reads(api_app, no_lane),
     )
@@ -1487,3 +1522,59 @@ async def test_artifact_reads_are_isolated_and_retryable(
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()[0]["status"] == "proposed"
     assert not recovered.json()[0].get("artifact_unavailable")
+
+
+async def test_analysis_listing_batches_repeated_refinement_authorization(
+    session, bundle_storage, refinement
+):
+    """More reports on one frozen revision do not repeat its source queries."""
+    from sqlalchemy import event
+
+    from ge_api.db.tables import AnalysisJob
+    from ge_api.services.analyses import analysis_facts
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    reports = [
+        Analysis(
+            target_kind="jobs",
+            submitted_by=ADMIN,
+            producer="run-analysis@0.4.2",
+            model="test",
+            status="queued",
+            public_inputs=False,
+            skill_overlay_id=row.candidate_overlay_id,
+        )
+        for _ in range(24)
+    ]
+    session.add_all(reports)
+    await session.flush()
+    for report in reports:
+        session.add(
+            AnalysisJob(
+                analysis_id=report.analysis_id, job_id=UUID(row.context["job_ids"][0])
+            )
+        )
+    await session.commit()
+    connection = await session.connection()
+    queries = []
+
+    def count(conn, cursor, statement, parameters, context, many):
+        """Count actual SQL round trips rather than helper invocations."""
+        queries.append(statement)
+
+    event.listen(connection.sync_connection, "before_cursor_execute", count)
+    try:
+        first = await analysis_facts(session, reports[:1], principal)
+        single = len(queries)
+        queries.clear()
+        facts = await analysis_facts(session, reports, principal)
+        assert len(facts.readable) == len(reports)
+        assert facts.current_revisions == {}
+        assert first.readable == {reports[0].analysis_id}
+        assert len(queries) <= single + 2
+    finally:
+        event.remove(connection.sync_connection, "before_cursor_execute", count)

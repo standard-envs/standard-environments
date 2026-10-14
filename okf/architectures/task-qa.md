@@ -53,6 +53,8 @@ covers:
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
+  - "services/api/src/ge_api/plugin_inputs.py"
+  - "services/api/src/ge_api/services/analyses.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
@@ -71,6 +73,8 @@ covers:
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
   - "web/src/app/(app)/settings/plugins.tsx"
+  - "web/src/app/(app)/settings/settings-sections.ts"
+  - "web/src/app/(app)/settings/settings-surface.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/page.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/task-inspector.tsx"
@@ -290,7 +294,10 @@ while polling; collection commits each revision separately and marks malformed o
 invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep
 the revision retryable; packet digests are checked before parsing. Diff reads also
 isolate unavailable artifacts, and the panel keeps polling with adoption disabled
-until review artifacts recover. Revoked evidence yields only owner recovery
+until review artifacts recover. Analysis listings batch revision/conversation lookup
+and reauthorize each distinct frozen benchmark/context once per request, including
+failed authorization results. Distinct source scopes still receive separate checks.
+Revoked evidence yields only owner recovery
 metadata, with no objective, paths, candidate, feedback or report content.
 
 A completed candidate must name this refinement, existing editable paths, exact
@@ -318,10 +325,14 @@ user's active pointer only if its expected predecessor still matches. Plugin
 activation affects that user's newly admitted executions of the same plugin version.
 A private override must belong to the configured credential owner, checked at admission
 and again by the worker before staging and secret materialization. Shared sponsored
-launches still work for shipped plugin instructions;
-a version change uses the shipped bundle until a compatible revision is prepared.
+launches still work for shipped plugin instructions. Before staging any private
+override, the installed plugin name/version must match the admitted producer; a
+deployment change refuses the queued override and requires a fresh launch.
+New admissions use the shipped bundle until a compatible revision is prepared.
 Settings shows incompatible revisions and lets the owner reset any active pointer
-without reading its source evidence. Benchmark activation supplies the overlay only
+without reading its source evidence. Every signed-in owner can also reset through
+Settings → Private skill revisions after losing the admin role; ownership and the
+expected active pointer are still checked. Benchmark activation supplies the overlay only
 when the user opts into `use_active_skill` and supplies no explicit overlay. Frozen
 QA experiments refuse that opt-in so the approved arms cannot change. Request replay retains the original run. Rollback restores
 the previous pointer or the shipped default. Cross-version fallback records a visible
