@@ -1127,7 +1127,7 @@ export async function fetchRecordedTrajectory(
   artifactPath = "agent/trajectory.json",
 ): Promise<RecordedTrajectory | null> {
   const root = artifactPath === "agent/trajectory.json";
-  const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal);
+  const detail = root ? await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal) : null;
   const retained = retainedMetricsSchema.safeParse(typeof detail === "object" && detail !== null && "retained_metrics" in detail ? detail.retained_metrics : null);
   /** Attach retained coverage without changing trajectory playback evidence. */
   const withMetrics = (trajectory: AtifTrajectory): AtifTrajectory => retained.success ? { ...trajectory, extra: { ...trajectory.extra, _ge_retained_metrics: retained.data } } : trajectory;

@@ -765,6 +765,8 @@ describe("trial traces", () => {
     const source = await fetchRecordedTrajectory(TRIAL, undefined, "steps/security/agent/trajectory.json");
 
     expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe("security step");
+    // A step read needs no trial detail; reading it once per step would repeat it N times.
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).split("?")[0].endsWith(`/trials/${TRIAL}`))).toBe(false);
   });
 
   it("prefers a trajectory embedded in harbor_payload when one exists", async () => {

@@ -8,7 +8,8 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
+import { fetchRunObservability } from "@/data/run-observability";
+import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
@@ -219,7 +220,12 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
   const exporter = useMutation({
     mutationFn: async () => {
       const ids = chosen.flatMap((c) => c.target.kind === "run_group" ? [c.target.groupId] : []);
-      const reports = await Promise.all(ids.map(async (id) => loadRunTraces(await client.fetchQuery(indexedObservability(userId, id)))));
+      const reports = await Promise.all(ids.map(async (id) => {
+        const report = await client.fetchQuery(indexedObservability(userId, id));
+        // The revision the dashboard keys this live report by, so both read one trace load.
+        const revision = client.getQueryState(indexedObservability(userId, id).queryKey)?.dataUpdatedAt;
+        return client.fetchQuery(runTracesQuery(userId, id, revision, report));
+      }));
       const now = new Date();
       const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter, includeCriterionText: includeText }), now);
       const link = document.createElement("a");

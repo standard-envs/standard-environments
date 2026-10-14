@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { loadRunTraces } from "@/data/run-observability";
+import { runTracesQuery } from "@/data/run-traces-query";
 import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { useState } from "react";
@@ -190,10 +190,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const [trendMetric, setTrendMetric] = useState("reward");
   const { identity } = useIdentity();
   // Selected traces load automatically by request; cancellation stops further reads after the bounded in-flight batch.
-  const traceQueries = useQueries({ queries: sourceRuns.map((run) => ({
-    queryKey: ["observability-traces", identity.userId, run.id, run.revision ?? run.report],
-    queryFn: ({ signal }: { signal: AbortSignal }) => loadRunTraces(run.report, signal), staleTime: 300_000,
-  })) });
+  const traceQueries = useQueries({ queries: sourceRuns.map((run) => runTracesQuery(identity.userId, run.id, run.revision, run.report)) });
   const runs = sourceRuns.map((run, index) => ({ ...run, report: traceQueries[index].data ?? run.report }));
   const active = runs.find((r) => r.id === activeId) ?? runs.find((r) => r.id === baselineId) ?? runs[0];
   if (!active) return null;

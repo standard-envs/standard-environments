@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
+import { loadRunTraces } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -199,6 +200,23 @@ it("exports only the ticked runs of a custom benchmark, adding criterion text on
   await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
   await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
   await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ includeCriterionText: true })));
+  click.mockRestore();
+});
+
+it("exports from the traces the dashboard already loaded when both read live data", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // No saved report, so the dashboard shows the same live indexed data the export reads.
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => []);
+  const user = userEvent.setup();
+  mount();
+  const exportButton = await screen.findByRole("button", { name: "Export CSV (2)" });
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledTimes(2));
+  await user.click(exportButton);
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(loadRunTraces).toHaveBeenCalledTimes(2);
   click.mockRestore();
 });
 

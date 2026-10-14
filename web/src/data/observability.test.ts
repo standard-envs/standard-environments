@@ -115,7 +115,7 @@ describe("per-task resource summaries", () => {
     const requested = { harness: "codex", harness_version: "0.162.1", model: "alias", provider: "openai", execution_lane: "gcpbatch" };
     const failed = { ...execution("a", null, "failed"), requested, configuration: { agent_version: "0.162.1" } };
     const scored = { ...execution("b", 1), requested, configuration: { agent_name: "codex", reported_agent_version: "0.162.2", resolved_model_name: "alias-2026" } };
-    // Before: the scored trial's reported fields split one requested target into two configurations.
+    // Without a requested target, the reported fields are part of the key.
     expect(configurationKey({ ...failed, requested: undefined })).not.toBe(configurationKey({ ...scored, requested: undefined }));
     expect(configurationKey(failed)).toBe(configurationKey(scored));
     expect(configurationKey(failed)).not.toBe(configurationKey({ ...scored, requested: { ...requested, harness_version: "0.163.0" } }));
