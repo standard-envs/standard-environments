@@ -112,3 +112,23 @@ it("refreshes the current leaderboard when repository membership changes", async
   await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
   expect(await screen.findByText("0.4200")).toBeInTheDocument();
 });
+
+it("returns to a live Current selection after browsing history", async () => {
+  const fetch = mount();
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes(encodeURIComponent(OLD)))).toBe(true));
+  fireEvent.change(screen.getByLabelText("Benchmark revision"), { target: { value: CURRENT } });
+  await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).not.toContain("revision="));
+});
+
+it("can return from an out-of-range page after membership changes", async () => {
+  let total = 51;
+  const fetch = mount((url) => page({ total, items: url.includes("offset=50") && total < 51 ? [] : [row()] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=50"));
+  total = 1;
+  await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
+  fireEvent.click(await screen.findByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=0"));
+});

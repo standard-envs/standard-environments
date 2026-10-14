@@ -233,8 +233,8 @@ def community_scope(dataset_id: UUID) -> RoundScope:
 def eligible_round_trials(
     scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
 ) -> sa.CTE:
-    """Every trial counting toward a round of `scope`, numbered into its round, or with
-    `ungraded` the scope's errored trials, which hold no position."""
+    """Number scope trials into rounds; `ungraded` selects unpositioned errors.
+    `rank_samples` additionally projects a cross-launch `sample_rank` column."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = scope.restrict_lineage(
         sa.select(

@@ -1748,3 +1748,17 @@ it("refreshes an open leaderboard when its watched run settles", async () => {
     vi.useRealTimers();
   }
 });
+
+it("refreshes an in-flight leaderboard when the first group read is already settled", async () => {
+  serve([member(1)]);
+  let finishGroups!: (value: ReturnType<typeof groupPage>) => void;
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockImplementationOnce(() => new Promise((resolve) => { finishGroups = resolve; }));
+  const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard")
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [] });
+  renderDetail("leaderboard");
+  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
+  await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
+  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+});

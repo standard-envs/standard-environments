@@ -82,7 +82,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
         <select
           aria-label="Benchmark revision"
           value={revision ?? data.revision}
-          onChange={(event) => { setRevision(event.target.value); setOffset(0); }}
+          onChange={(event) => { setRevision(data.revisions.find((item) => item.digest === event.target.value)?.current ? null : event.target.value); setOffset(0); }}
         >
           {data.revisions.map((item) => (
             <option key={item.digest} value={item.digest}>
@@ -136,10 +136,10 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
           </table>
         </div>
       )}
-      {data.total > 50 ? (
+      {data.total > 50 || offset > 0 ? (
         <nav aria-label="Leaderboard pages">
           <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button>
-          {" "}<span>{offset + 1}–{Math.min(offset + 50, data.total)} of {data.total}</span>{" "}
+          {" "}<span>{data.items.length ? `${offset + 1}–${Math.min(offset + 50, data.total)} of ${data.total}` : `No results on this page · ${data.total} total`}</span>{" "}
           <button disabled={offset + 50 >= data.total} onClick={() => setOffset(offset + 50)}>Next</button>
         </nav>
       ) : null}

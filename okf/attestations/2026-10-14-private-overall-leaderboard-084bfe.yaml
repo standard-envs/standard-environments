@@ -124,3 +124,10 @@
   status: pass
   method: "Read snapshot paragraphs against BenchmarkMembershipSnapshot, retain_benchmark_snapshot, group foreign key and leaderboard snapshot reads. Other note sections were not reread."
   details: "Deduplicate full membership per benchmark and content digest instead of copying it on every launch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:11:03Z"
+  kind: reread
+  status: pass
+  method: "Read Current selection, empty-page navigation and initial-settlement statements against the component and shared refresh hook; all three new regressions failed before the fixes. Other note sections were not reread."
+  details: "Keep current membership live and refresh initial settled observations."

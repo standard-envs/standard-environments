@@ -643,6 +643,9 @@ only when the stored source digest matches current membership or a retained full
 launch, using typed run-group task slots; unresolved groups are disclosed and remain available in Run scores.
 
 The current revision opens by default; historical revisions remain selectable.
+Choosing Current resumes tracking live membership, and an out-of-range page keeps
+its Previous action. A first observation of settled runs cancels stale in-flight
+member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
 Reads share public leaderboard admission: one request per principal, four per process,
 and a ten-second deadline including the queue and ownership read. A timeout returns
