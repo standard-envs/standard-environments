@@ -79,3 +79,10 @@
   status: pass
   method: "Bot review round 3 (2026-10-14): read the step row's cancellation clause against _step_failure (a 'cancel' type returns None, as cli_run_import._status reads the trial level). Nothing else re-read."
   details: "A cancelled step keeps the run's cancellation."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T15:36:11Z"
+  kind: reread
+  status: pass
+  method: "Bot review (2026-10-14): read the multi-step sentence's cancellation clause against _cancelled and classify_step_failures (a trial-level cancellation returns None first). Nothing else re-read."
+  details: "Cancelled steps and cancelled runs are not step failures."

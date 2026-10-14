@@ -353,6 +353,8 @@ def classify_step_failures(
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than an agent
     timeout or a cancellation; a split run's agent steps are in its agent record."""
+    if _cancelled(trial_result.get("exception_info")):
+        return None  # the run's cancellation outranks any step's earlier failure
     for record in (agent_record, trial_result):
         steps = record.get("step_results") if record is not None else None
         for step in steps if isinstance(steps, list) else ():
@@ -364,6 +366,12 @@ def classify_step_failures(
     return None
 
 
+def _cancelled(info: object) -> bool:
+    """A cancellation, as CLI import reads the trial level: its type says cancel."""
+    kind = info.get("exception_type") if isinstance(info, Mapping) else None
+    return isinstance(kind, str) and "cancel" in kind.lower()
+
+
 def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
     """One step's failure: a Harbor verifier exception, a grader image that did not
     build, or the agent-side mapping; None for a clean step or an agent timeout."""
@@ -371,8 +379,7 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
     kind = info.get("exception_type") if isinstance(info, Mapping) else None
     if not isinstance(info, Mapping) or kind == AGENT_TIMEOUT:
         return None
-    # A cancelled step is the run's cancellation, read as the trial level reads it.
-    if isinstance(kind, str) and "cancel" in kind.lower():
+    if _cancelled(info):
         return None
     if isinstance(kind, str) and kind in STEP_VERIFIER_EXCEPTIONS:
         message = " ".join(str(info.get("exception_message") or "").split())

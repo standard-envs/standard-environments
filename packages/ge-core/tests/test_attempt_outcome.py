@@ -1090,3 +1090,25 @@ def test_a_step_name_with_a_space_still_names_its_grader_image() -> None:
     failure = classify_step_failures(trial)
 
     assert failure is not None and failure.phase == "verifier"
+
+
+def test_a_split_runs_grader_step_failure_counts_beside_a_clean_agent_record() -> None:
+    """With a clean agent record, a step grader failure in the result still counts."""
+    info = {"exception_type": "VerifierTimeoutError", "exception_message": "slow"}
+    agent_record = {"step_results": [_step("security"), _step("validator")]}
+    grader = {"step_results": [_step("security"), _step("validator", info, None)]}
+
+    failure = classify_step_failures(grader, agent_record=agent_record)
+
+    assert failure is not None and failure.phase == "verifier"
+
+
+def test_a_run_cancelled_after_a_failed_step_stays_cancelled() -> None:
+    """A trial-level cancellation outranks an earlier step's failure."""
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    trial = {
+        "exception_info": {"exception_type": "CancelledError"},
+        "step_results": [_step("security", crashed, None), _step("tests")],
+    }
+
+    assert classify_step_failures(trial) is None
