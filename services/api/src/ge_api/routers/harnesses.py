@@ -22,6 +22,7 @@ from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Github,
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
+    is_exact_commit,
     package_source_files,
     repository_name,
     source_file,
@@ -225,8 +226,6 @@ async def source_archive(
     view: Literal["original", "adapter"] = "original",
 ) -> Response:
     """Download the displayed source revision, separately from its Harbor adapter."""
-    import re
-
     try:
         location, current_revision, roots = await source_thread(
             source_location, name, view
@@ -237,7 +236,7 @@ async def source_archive(
             contents = await source_thread(package_source_files, roots)
         else:
             repo = repository_name(location)
-            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            if not is_exact_commit(revision):
                 raise ValueError("Source downloads require an exact commit")
             return RedirectResponse(
                 f"https://github.com/{repo}/archive/{revision}.tar.gz", status_code=303
@@ -460,6 +459,7 @@ async def import_repository(
     except SourceUnavailable as exc:
         raise HTTPException(403, str(exc)) from exc
     except ValueError as exc:
+        # UnicodeEncodeError is a ValueError, including non-UTF-8 archive filenames.
         raise HTTPException(422, str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(

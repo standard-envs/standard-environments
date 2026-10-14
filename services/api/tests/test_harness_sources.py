@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from ge_api.services.harness_sources import (
+    is_exact_commit,
     repository_name,
     source_file,
     source_location,
@@ -463,3 +464,20 @@ async def test_archive_tree_budget_fallback_never_caches_rejected_metadata(
         assert requests == ["codeload.github.com", "api.github.com"]
     finally:
         harness_upstream._TREES.clear()
+
+
+@pytest.mark.parametrize(
+    "revision,expected",
+    [
+        ("0123456789abcdef" * 2 + "01234567", True),
+        ("a" * 39, False),
+        ("a" * 41, False),
+        ("A" * 40, False),
+        ("g" * 40, False),
+        ("main", False),
+        ("a" * 40 + "\n", False),
+    ],
+)
+def test_exact_commit_predicate(revision, expected):
+    """Tree, file and archive routes share the same full lowercase commit rule."""
+    assert is_exact_commit(revision) is expected

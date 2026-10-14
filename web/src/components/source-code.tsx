@@ -48,12 +48,12 @@ export function SourceCode({
   content: string;
   path: string;
 }) {
-  const lines = useMemo(() => content.split("\n", MAX_PREVIEW_LINES + 1), [content]);
+  const lines = useMemo(/** Split only enough lines to detect preview truncation. */ () => content.split("\n", MAX_PREVIEW_LINES + 1), [content]);
   const truncated = lines.length > MAX_PREVIEW_LINES;
   const preview = truncated ? lines.slice(0, MAX_PREVIEW_LINES).join("\n") : content;
   const language = languages[path.split(".").pop() ?? ""];
   const highlighted = useMemo(
-    () =>
+    /** Highlight the bounded preview when its language is known. */ () =>
       language
         ? hljs.highlight(preview, { language, ignoreIllegals: true }).value
         : null,
@@ -71,7 +71,7 @@ export function SourceCode({
           aria-hidden="true"
           className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-bg py-4 pr-3 pl-4 text-right text-faint"
         >
-          {lines.slice(0, MAX_PREVIEW_LINES).map((_, index) => (
+          {lines.slice(0, MAX_PREVIEW_LINES).map(/** Render a line anchor for each visible source line. */ (_, index) => (
             <a
               id={`L${index + 1}`}
               key={index}

@@ -285,6 +285,30 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     assert (
         await client.post("/harnesses/imports", headers=headers, json=body)
     ).status_code == 422
+    import io
+    import tarfile
+
+    import sqlalchemy as sa
+
+    archive_buffer = io.BytesIO()
+    with tarfile.open(
+        fileobj=archive_buffer, mode="w:gz", format=tarfile.USTAR_FORMAT
+    ) as archive:
+        invalid_name = tarfile.TarInfo("root/bad\udcff.py")
+        invalid_name.size = 1
+        archive.addfile(invalid_name, io.BytesIO(b"x"))
+    github.archive.return_value = archive_buffer.getvalue()
+    previous_count = await session.scalar(
+        sa.select(sa.func.count()).select_from(HarnessVersion)
+    )
+    invalid = await client.post("/harnesses/imports", headers=headers, json=body)
+    assert invalid.status_code == 422, invalid.text
+    assert "surrogates not allowed" in invalid.json()["detail"]
+    assert len(invalid.content) < 1024
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(HarnessVersion))
+        == previous_count
+    )
     github.can_read.return_value = False
     assert (
         await client.post("/harnesses/imports", headers=headers, json=body)

@@ -28,7 +28,7 @@ export function HarnessLibrary() {
   const [ref, setRef] = useState("");
   const repositories = useQuery({
     queryKey: ["harness-repositories", identity.userId],
-    queryFn: ({ signal }) => fetchRepoSources(signal),
+    queryFn: /** Load connected repositories with request cancellation. */ ({ signal }) => fetchRepoSources(signal),
     enabled: mine,
   });
   /** Save either transport with one loading, error and cache refresh lifecycle. */
@@ -50,7 +50,7 @@ export function HarnessLibrary() {
   }
   /** Import a selected repository revision without updating earlier versions. */
   async function importRepository() {
-    await saveVersion(() => harnessRequest("/imports", harnessVersionSchema, {
+    await saveVersion(/** Import the selected repository at the requested ref. */ () => harnessRequest("/imports", harnessVersionSchema, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ source_id: sourceId, ref: ref || null }),
@@ -58,17 +58,17 @@ export function HarnessLibrary() {
   }
   const versions = useQuery({
     queryKey: ["harness-versions", identity.userId, offset, query],
-    queryFn: ({ signal }) => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema, { signal }),
+    queryFn: /** Load the current page of matching private versions. */ ({ signal }) => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema, { signal }),
     enabled: mine,
   });
-  const items = (catalog.data?.items ?? []).filter((item) =>
+  const items = (catalog.data?.items ?? []).filter(/** Match catalog names, families, and descriptions against the search. */ (item) =>
     `${item.name} ${item.family} ${item.description}`
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
   /** Upload through the same bounded archive endpoint used by ge harness push. */
   async function upload(file: File) {
-    await saveVersion(() => harnessRequest("/versions", harnessVersionSchema, {
+    await saveVersion(/** Upload the selected gzip archive as a private version. */ () => harnessRequest("/versions", harnessVersionSchema, {
       method: "POST",
       body: file,
       headers: { "Content-Type": "application/gzip" },
@@ -83,14 +83,14 @@ export function HarnessLibrary() {
       <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">
         <button
           aria-pressed={!mine}
-          onClick={() => setMine(false)}
+          onClick={/** Show the public harness catalog. */ () => setMine(false)}
           className={!mine ? "text-accent" : "text-muted"}
         >
           Library
         </button>
         <button
           aria-pressed={mine}
-          onClick={() => setMine(true)}
+          onClick={/** Show the user’s private harness versions. */ () => setMine(true)}
           className={mine ? "text-accent" : "text-muted"}
         >
           My harnesses
@@ -101,7 +101,7 @@ export function HarnessLibrary() {
           placeholder="Search harnesses…"
           value={query}
           maxLength={200}
-          onChange={(event) => {
+          onChange={/** Restart pagination when the search changes. */ (event) => {
             setQuery(event.target.value);
             setOffset(0);
           }}
@@ -115,7 +115,7 @@ export function HarnessLibrary() {
             <button
               className="ml-3 text-accent disabled:opacity-50"
               disabled={catalog.isFetching}
-              onClick={() => void catalog.refetch()}
+              onClick={/** Retry loading the public catalog. */ () => void catalog.refetch()}
             >
               Retry library
             </button>
@@ -136,7 +136,7 @@ export function HarnessLibrary() {
                 type="file"
                 accept=".tar.gz,.tgz"
                 className="sr-only"
-                onChange={(event) => {
+                onChange={/** Upload the chosen file and allow selecting it again. */ (event) => {
                   const file = event.target.files?.[0];
                   if (file) void upload(file);
                   event.target.value = "";
@@ -148,11 +148,11 @@ export function HarnessLibrary() {
             <select
               aria-label="Connected repository"
               value={sourceId}
-              onChange={(event) => setSourceId(event.target.value)}
+              onChange={/** Remember the repository selected for import. */ (event) => setSourceId(event.target.value)}
               className="rounded border border-border bg-bg p-2"
             >
               <option value="">Choose connected repository</option>
-              {repositories.data?.map((repo) => (
+              {repositories.data?.map(/** Render a connected repository option. */ (repo) => (
                 <option key={repo.source_id} value={repo.source_id}>
                   {repo.full_name}
                 </option>
@@ -162,12 +162,12 @@ export function HarnessLibrary() {
               aria-label="Repository revision"
               placeholder="Default branch, tag, or commit"
               value={ref}
-              onChange={(event) => setRef(event.target.value)}
+              onChange={/** Remember the requested branch, tag, or revision. */ (event) => setRef(event.target.value)}
               className="rounded border border-border bg-bg p-2"
             />
             <button
               disabled={!sourceId || uploading}
-              onClick={() => void importRepository()}
+              onClick={/** Start importing the selected repository. */ () => void importRepository()}
               className="text-accent disabled:opacity-50"
             >
               Import version
@@ -183,7 +183,7 @@ export function HarnessLibrary() {
             <p>Loading your harnesses…</p>
           ) : (
             <div className="divide-y divide-border">
-              {versions.data?.map((item) => (
+              {versions.data?.map(/** Render a saved version with its source and download actions. */ (item) => (
                   <article
                     key={item.version_id}
                     className="flex flex-wrap items-center justify-between gap-3 py-4"
@@ -219,13 +219,13 @@ export function HarnessLibrary() {
           <nav aria-label="Saved versions pages" className="flex items-center justify-between gap-4 text-sm">
             <button
               disabled={offset === 0 || versions.isFetching || uploading}
-              onClick={() => setOffset(Math.max(0, offset - 200))}
+              onClick={/** Show the previous page of private versions. */ () => setOffset(Math.max(0, offset - 200))}
               className="text-accent disabled:opacity-50"
             >Previous page</button>
             <span className="text-muted">Page {offset / 200 + 1} · Up to 200 versions per page</span>
             <button
               disabled={versions.data?.length !== 200 || versions.isFetching || uploading}
-              onClick={() => setOffset(offset + 200)}
+              onClick={/** Show the next page of private versions. */ () => setOffset(offset + 200)}
               className="text-accent disabled:opacity-50"
             >Next page</button>
           </nav>
@@ -237,7 +237,7 @@ export function HarnessLibrary() {
           </p>
           {catalog.isPending && <p>Loading harnesses…</p>}
           <div className="divide-y divide-border">
-            {items.map((item) => (
+            {items.map(/** Link each catalog result to its source browser. */ (item) => (
               <Link
                 key={item.id}
                 href={`/harnesses/${item.id}`}

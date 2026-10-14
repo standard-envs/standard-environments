@@ -36,14 +36,14 @@ export async function harnessRequest<T>(
 ): Promise<T> {
   const response = await fetch(`${API_BASE_URL}/harnesses${path}`, init);
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
+    const body = await response.json().catch(/** Treat an unreadable error body as missing error details. */ () => null);
     throw new Error(
       typeof body?.detail === "string"
         ? body.detail
         : `Request failed (${response.status})`,
     );
   }
-  const payload: unknown = await response.json().catch(() => null);
+  const payload: unknown = await response.json().catch(/** Let schema validation report malformed success JSON. */ () => null);
   const parsed = schema.safeParse(payload);
   if (!parsed.success) {
     throw new Error("Harness response was invalid. Reload and try again.");
@@ -83,7 +83,7 @@ export function harnessArchiveUrl(
 export async function harnessText(url: string, signal?: AbortSignal): Promise<string> {
   const response = await fetch(url, { signal });
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
+    const body = await response.json().catch(/** Treat an unreadable file error body as missing error details. */ () => null);
     throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`);
   }
   return response.text();

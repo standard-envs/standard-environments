@@ -29,6 +29,11 @@ from ge_core.harness_package import repository_name as repository_name
 from ge_core.harness_package import safe_path
 
 
+def is_exact_commit(revision: str) -> bool:
+    """Accept only a full lowercase Git commit identifier."""
+    return re.fullmatch(r"[0-9a-f]{40}", revision) is not None
+
+
 class SourceTree(BaseModel):
     """A repository tree and the commit every file read must use."""
 
@@ -165,7 +170,7 @@ async def source_tree(
             view=view,
         )
     repo = repository_name(url)
-    if requested_revision and not re.fullmatch(r"[0-9a-f]{40}", requested_revision):
+    if requested_revision and not is_exact_commit(requested_revision):
         raise ValueError("Source revision must be an exact commit")
     revision = requested_revision or (None if refresh else revision)
     if not revision:
@@ -215,7 +220,7 @@ async def source_file(
             raise LookupError("Adapter file not found")
         contents = await source_thread(package_source_files, [path])
         return contents[path]
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    if not is_exact_commit(revision):
         raise ValueError("File reads require an exact commit")
     repo = repository_name(url)
     return await harness_upstream.file_bytes(client, repo, revision, path)

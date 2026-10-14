@@ -63,7 +63,7 @@ export function FileTree({
   compact = false,
   revealSelected = false,
 }: FileTreeProps) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
+  const [open, setOpen] = useState<ReadonlySet<string>>(/** Expand the initially selected file’s ancestor directories when requested. */ () => {
     const ancestors = new Set<string>();
     if (revealSelected && selectedPath) {
       for (

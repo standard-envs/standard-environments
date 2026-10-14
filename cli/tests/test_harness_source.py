@@ -125,21 +125,23 @@ def test_github_pull_checks_out_displayed_commit(tmp_path, monkeypatch):
     monkeypatch.setattr(
         _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "fixture")
     )
+
+    def tree(request):
+        """Resolve the exact revision requested through the CLI HTTP boundary."""
+        assert request.url.path == "/api/ge/harnesses/codex/tree"
+        assert request.url.params["view"] == "original"
+        assert request.url.params.get("revision") == revision
+        return httpx.Response(
+            200,
+            json={
+                "kind": "github",
+                "repository": "https://github.com/example/source",
+                "revision": request.url.params["revision"],
+            },
+        )
+
     monkeypatch.setattr(
-        _push,
-        "client",
-        lambda: httpx.Client(
-            transport=httpx.MockTransport(
-                lambda request: httpx.Response(
-                    200,
-                    json={
-                        "kind": "github",
-                        "repository": "https://github.com/example/source",
-                        "revision": revision,
-                    },
-                )
-            )
-        ),
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(tree))
     )
     monkeypatch.setattr(
         _harness.subprocess, "run", lambda argv, **kwargs: commands.append(argv)

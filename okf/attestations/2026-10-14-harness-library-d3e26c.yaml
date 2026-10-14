@@ -264,3 +264,10 @@
   status: pass
   method: "Read CAS draining, portable collision preflight and retained integration fields against the note. Verified 27 admission/ingest/API, 91 package/CLI and 15 source UI tests; inspected mypy and browser Aider metadata/source rendering."
   details: "Retain CAS capacity on cancellation; reject portable path aliases before extraction; preserve integration metadata in collapsed source details."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:36:45Z"
+  kind: reread
+  status: pass
+  method: "Read the source-library note against the shared commit predicate, three route errors, actual CLI revision query and non-UTF-8 import regression; inspected 76 backend and 17 CLI passing tests, isolated CLI mutation failure, mypy and comment-free TypeScript AST/ESLint evidence."
+  details: "Centralize commit validation; prove existing malformed filename 422 handling and requested CLI revision; document remaining PR-added callbacks."

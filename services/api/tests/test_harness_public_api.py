@@ -239,3 +239,24 @@ async def test_public_installed_archive_head_matches_get_headers(
         url, params={**params, "revision": "b" * 40}, headers=headers
     )
     assert stale.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "endpoint,detail",
+    [
+        ("tree", "Source revision must be an exact commit"),
+        ("file", "File reads require an exact commit"),
+        ("archive", "Source downloads require an exact commit"),
+    ],
+)
+async def test_public_source_commit_errors_keep_route_messages(
+    client, endpoint, detail
+):
+    """Shared commit validation preserves each route's existing refusal message."""
+    response = await client.get(
+        f"/harnesses/codex/{endpoint}",
+        params={"revision": "main", "path": "main.py"},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == detail
