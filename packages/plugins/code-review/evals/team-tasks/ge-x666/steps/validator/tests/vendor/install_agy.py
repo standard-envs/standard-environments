@@ -1,22 +1,44 @@
-"""Install agy 1.2.14 from Google's release bucket, checked against the digest GE pins."""
+"""Install agy 1.2.14, the build pinned for this machine, checked against its digest."""
 
 import hashlib
 import io
+import platform
 import tarfile
 import urllib.request
 
-URL = (
-    "https://storage.googleapis.com/antigravity-public/antigravity-cli/"
-    "1.2.14-4571742832820224/linux-x64/cli_linux_x64.tar.gz"
-)
-SHA512 = (
-    "fd771dfc74ddd07b61c8b0a6fd7a238f53a3a098a51052583a01d97ab84ee60d"
-    "b741ce5f041e87a9da3c1a9aabe95b053113374437df1e231773552781edaf09"
-)
+BUILDS = {
+    "arm64": {
+        "url": (
+            "https://github.com/google-antigravity/antigravity-cli/releases/d"
+            "ownload/1.2.14/agy_cli_linux_arm64.tar.gz"
+        ),
+        "digest": (
+            "sha256:3b40c3baab245b43a41007c1db64df51f5f162b6059fcc4a4504731f2"
+            "689d301"
+        ),
+        "member": "antigravity",
+    },
+    "x86_64": {
+        "url": (
+            "https://github.com/google-antigravity/antigravity-cli/releases/d"
+            "ownload/1.2.14/agy_cli_linux_x64.tar.gz"
+        ),
+        "digest": (
+            "sha256:68cf4d221cb62e0289245439d3d37f599bdc8e0c4e1e3dae03f326463"
+            "a0c26dc"
+        ),
+        "member": "antigravity",
+    },
+}
 
-data = urllib.request.urlopen(URL, timeout=300).read()
-if hashlib.sha512(data).hexdigest() != SHA512:
+machine = platform.machine().lower()
+build = BUILDS.get({"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine))
+if build is None:
+    raise SystemExit(f"no agy build is pinned for {machine}")
+data = urllib.request.urlopen(build["url"], timeout=300).read()
+algo, _, digest = build["digest"].partition(":")
+if hashlib.new(algo, data).hexdigest() != digest:
     raise SystemExit("agy download does not match its pinned digest")
-member = tarfile.open(fileobj=io.BytesIO(data)).extractfile("antigravity")
+member = tarfile.open(fileobj=io.BytesIO(data)).extractfile(build["member"])
 with open("/usr/local/bin/agy", "wb") as out:
     out.write(member.read())
