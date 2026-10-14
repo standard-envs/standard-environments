@@ -61,8 +61,15 @@ it("keeps all ten batch-started runs accessible without paging controls", async 
   setup({ batchResult: { page: { ...first, limit: 5, hasMore: true }, unavailable: false, error: null } });
   const region = await screen.findByRole("region");
   expect(region).toHaveAttribute("tabindex", "0");
+  Object.defineProperties(region, {
+    scrollHeight: { value: 1000, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+  });
+  fireEvent.scroll(region, { target: { scrollTop: 399 } });
   expect(load).not.toHaveBeenCalled();
-  fireEvent.scroll(region);
+  fireEvent.scroll(region, { target: { scrollTop: 100 } });
+  expect(load).not.toHaveBeenCalled();
+  fireEvent.scroll(region, { target: { scrollTop: 400 } });
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(11));
   expect(load).toHaveBeenCalledWith(expect.objectContaining({ offset: 5, allVersions: true, gradedOnly: true }), expect.anything());
   fireEvent.scroll(region);
