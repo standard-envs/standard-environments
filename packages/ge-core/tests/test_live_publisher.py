@@ -16,7 +16,7 @@ import pytest
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.publisher as publisher_module
 import ge_core.live_trajectory as live_trajectory_module
-from ge_core.live.native_tail import CodexNativeTailer
+from ge_core.live.native_tail import CodexNativeTailer, TailLimitError
 from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -1641,6 +1641,23 @@ def test_an_instruction_too_big_for_the_stream_pauses_without_being_read(
     assert meta.state is LiveStreamState.DEGRADED
     assert meta.detail == "live view paused; full text when the run ends"
     assert 4096 not in read_sizes
+
+
+def test_an_instruction_whose_json_outgrows_the_stream_pauses_while_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Characters JSON escapes count at their encoded size: 300 NULs are 1,800
+    bytes in the stream, so the read pauses before the text is held or decoded."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "\x00" * 300)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+    monkeypatch.setattr(publisher_module, "MAX_LIVE_STREAM_BYTES", 1024, raising=False)
+    with pytest.raises(TailLimitError):
+        publisher_module._read_unfollowed(task / "instruction.md")
+    assert (
+        publisher_module._json_string_bytes(b'a"\\\n\x00\x1f\xc3\xa9')
+        == len(json.dumps('a"\\\n\x00\x1fé', ensure_ascii=False).encode()) - 2
+    )
 
 
 def test_a_multi_step_task_opens_on_its_first_step_instruction(

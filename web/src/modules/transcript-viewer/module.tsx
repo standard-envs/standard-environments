@@ -880,6 +880,9 @@ function OutputBlock({
   steps: readonly TranscriptStep[];
   config: TranscriptViewerConfig;
   /** A slice of a longer run: drawn as one panel with the slices beside it. */
+  // Segments mount apart, so a slice cannot share a line box across one. A run splits
+  // at a line end when one comes within a budget; only 400+ chunks with none wrap at
+  // the boundary, and the text itself is unchanged.
   joinedBefore?: boolean;
   joinedAfter?: boolean;
   runDurationMs?: number;

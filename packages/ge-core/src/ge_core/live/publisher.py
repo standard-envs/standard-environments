@@ -859,6 +859,18 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
             os.close(descriptor)
 
 
+#: Bytes the stream's JSON writes as-is, and the escapes that take two bytes.
+_PLAIN = bytes(b for b in range(256) if b >= 0x20 and b not in b'"\\')
+_SHORT_ESCAPES = b'\b\f\n\r\t"\\'
+
+
+def _json_string_bytes(chunk: bytes) -> int:
+    """*chunk*'s size inside a JSON string: control bytes become `\\uXXXX` (six
+    bytes) or a two-byte escape, as do `"` and `\\`; UTF-8 is written as-is."""
+    escaped = chunk.translate(None, _PLAIN)
+    return len(chunk) + len(escaped) + 4 * len(escaped.translate(None, _SHORT_ESCAPES))
+
+
 def _read_unfollowed(path: Path) -> bytes | None:
     """A regular file read whole; the final component is never a link (its
     directory is the caller's to vouch for). Pauses the view past the stream file."""
@@ -878,9 +890,11 @@ def _read_unfollowed(path: Path) -> bytes | None:
         if info.st_size > MAX_LIVE_STREAM_BYTES:
             raise TailLimitError(LIVE_PAUSED)
         payload = bytearray()
+        encoded = 0
         while chunk := os.read(descriptor, 1024 * 1024):
             payload.extend(chunk)
-            if len(payload) > MAX_LIVE_STREAM_BYTES:
+            encoded += _json_string_bytes(chunk)
+            if encoded > MAX_LIVE_STREAM_BYTES:
                 raise TailLimitError(LIVE_PAUSED)
         return bytes(payload)
     except OSError:
