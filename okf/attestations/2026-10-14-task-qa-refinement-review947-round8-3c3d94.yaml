@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:47:04Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement candidate/report contract against the checker and CLI regression. Ran four checker tests serially and verified the valid-candidate case fails under a checker mutant that rejects all candidates; other architecture and runtime claims were not revalidated."
+  details: "Add a subprocess CLI regression for valid candidate plus summary; production checker unchanged."

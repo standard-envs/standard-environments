@@ -32,3 +32,42 @@ def test_report_retains_both_optional_candidate_and_summary():
     found = plugin("trace-to-skill", Path(__file__).parents[2])
     assert found.records("candidate.json")
     assert found.records("SUMMARY.md")
+
+
+def test_valid_candidate_and_summary_pass_cli(tmp_path):
+    """The checker accepts an actual proposal through its command-line entry point."""
+    import json
+    import subprocess
+
+    candidate = {
+        "schema_version": 1,
+        "refinement_id": "fixture",
+        "rationale": "Check inspected evidence before naming a cause",
+        "changes": [
+            {
+                "path": "analysis/SKILL.md",
+                "base_digest": "sha256:" + "a" * 64,
+                "content": "Inspect the trace before asserting a cause.\n",
+                "claims": [
+                    {
+                        "rationale": "The analyst skipped verification",
+                        "basis": "observed",
+                        "source_ids": ["trace-step-3"],
+                        "expected_effect": "Cite inspected evidence",
+                        "limitations": ["The trace must be available"],
+                    }
+                ],
+            }
+        ],
+        "counterexamples": ["Missing traces require an explicit limitation"],
+        "evaluation_notes": "Compare on independent cases",
+    }
+    (tmp_path / "candidate.json").write_text(json.dumps(candidate))
+    (tmp_path / "SUMMARY.md").write_text("Require inspected evidence for causal claims.")
+    result = subprocess.run(
+        [sys.executable, str(CHECK), "--out", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
