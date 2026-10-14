@@ -1,0 +1,247 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { WorkspaceHeader } from "@/components/workspace-header";
+import { useAgentCatalog } from "@/data/agent-catalog-hooks";
+import { harnessRequest, type HarnessVersion } from "@/data/harness-client";
+import { useIdentity } from "@/lib/identity";
+import { fetchRepoSources } from "@/data/repo-sources-client";
+import { API_BASE_URL } from "@/lib/api-base";
+
+/** Searchable upstream library and the caller's immutable local modifications. */
+export function HarnessLibrary() {
+  const { identity } = useIdentity();
+  const catalog = useAgentCatalog(identity.userId);
+  const [query, setQuery] = useState("");
+  const [mine, setMine] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const cache = useQueryClient();
+  const [sourceId, setSourceId] = useState("");
+  const [ref, setRef] = useState("");
+  const repositories = useQuery({
+    queryKey: ["harness-repositories", identity.userId],
+    queryFn: ({ signal }) => fetchRepoSources(signal),
+    enabled: mine,
+  });
+  /** Import a selected repository revision without updating earlier versions. */
+  async function importRepository() {
+    setUploading(true);
+    setError(null);
+    try {
+      await harnessRequest("/imports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: sourceId, ref: ref || null }),
+      });
+      await cache.invalidateQueries({
+        queryKey: ["harness-versions", identity.userId],
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Import failed");
+    } finally {
+      setUploading(false);
+    }
+  }
+  const versions = useQuery({
+    queryKey: ["harness-versions", identity.userId],
+    queryFn: () => harnessRequest<HarnessVersion[]>("/versions"),
+    enabled: mine,
+  });
+  const items = (catalog.data?.items ?? []).filter((item) =>
+    `${item.name} ${item.family} ${item.description}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  /** Upload through the same bounded archive endpoint used by ge harness push. */
+  async function upload(file: File) {
+    setUploading(true);
+    setError(null);
+    try {
+      await harnessRequest("/versions", {
+        method: "POST",
+        body: file,
+        headers: { "Content-Type": "application/gzip" },
+      });
+      await cache.invalidateQueries({
+        queryKey: ["harness-versions", identity.userId],
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  }
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 p-6">
+      <WorkspaceHeader
+        title="Harnesses"
+        description="Explore the code. Make it your own."
+      />
+      <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">
+        <button
+          aria-pressed={!mine}
+          onClick={() => setMine(false)}
+          className={!mine ? "text-accent" : "text-muted"}
+        >
+          Library
+        </button>
+        <button
+          aria-pressed={mine}
+          onClick={() => setMine(true)}
+          className={mine ? "text-accent" : "text-muted"}
+        >
+          My harnesses
+        </button>
+        <input
+          type="search"
+          aria-label="Search harnesses"
+          placeholder="Search harnesses…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="ml-auto rounded-lg border border-border bg-bg px-3 py-2 text-sm"
+        />
+      </div>
+      {(error || catalog.error || (mine && versions.error)) && (
+        <p role="alert" className="text-warn">
+          {error || catalog.error?.message || versions.error?.message}
+        </p>
+      )}
+      {mine ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
+            <p className="text-muted">
+              Edit locally, then <code>ge harness push ./my-harness</code>.
+              Versions are private.
+            </p>
+            <label className="cursor-pointer rounded-lg border border-border px-3 py-2">
+              {uploading ? "Uploading…" : "Upload .tar.gz"}
+              <input
+                disabled={uploading}
+                type="file"
+                accept=".tar.gz,.tgz"
+                className="sr-only"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void upload(file);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <select
+              aria-label="Connected repository"
+              value={sourceId}
+              onChange={(event) => setSourceId(event.target.value)}
+              className="rounded border border-border bg-bg p-2"
+            >
+              <option value="">Choose connected repository</option>
+              {repositories.data?.map((repo) => (
+                <option key={repo.source_id} value={repo.source_id}>
+                  {repo.full_name}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label="Repository revision"
+              placeholder="Default branch, tag, or commit"
+              value={ref}
+              onChange={(event) => setRef(event.target.value)}
+              className="rounded border border-border bg-bg p-2"
+            />
+            <button
+              disabled={!sourceId || uploading}
+              onClick={() => void importRepository()}
+              className="text-accent disabled:opacity-50"
+            >
+              Import version
+            </button>
+            <Link href="/settings?section=repositories" className="text-muted">
+              Connect a repository
+            </Link>
+            {repositories.error && (
+              <p role="alert">{repositories.error.message}</p>
+            )}
+          </div>
+          {versions.isPending ? (
+            <p>Loading your harnesses…</p>
+          ) : (
+            <div className="divide-y divide-border">
+              {versions.data
+                ?.filter((item) =>
+                  item.name.toLowerCase().includes(query.toLowerCase()),
+                )
+                .map((item) => (
+                  <article
+                    key={item.version_id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-4"
+                  >
+                    <div>
+                      <h2 className="font-medium">
+                        <Link href={`/harnesses/versions/${item.version_id}`}>
+                          {item.name}
+                        </Link>
+                      </h2>
+                      <p className="mt-1 font-mono text-xs text-muted">
+                        {item.digest.slice(0, 19)} ·{" "}
+                        {new Date(item.created_at).toLocaleString()}
+                      </p>
+                    </div>
+                    <a
+                      className="text-sm text-accent"
+                      href={`${API_BASE_URL}/harnesses/versions/${item.version_id}/archive`}
+                    >
+                      Download version
+                    </a>
+                  </article>
+                ))}
+              {versions.data?.length === 0 && (
+                <p className="py-12 text-muted">
+                  Your modified harnesses will appear here after you push or
+                  upload them.
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-muted">
+            {items.length} harnesses · Original source and Harbor integrations
+          </p>
+          {catalog.isPending && <p>Loading harnesses…</p>}
+          <div className="divide-y divide-border">
+            {items.map((item) => (
+              <Link
+                key={item.id}
+                href={`/harnesses/${item.id}`}
+                className="group grid gap-2 py-4 sm:grid-cols-[220px_1fr_24px]"
+              >
+                <div>
+                  <h2 className="font-medium group-hover:text-accent">
+                    {item.name}
+                  </h2>
+                  <p className="mt-1 text-xs text-faint">
+                    {item.origin === "harbor_native" ? "Harbor" : item.family}
+                  </p>
+                </div>
+                <p className="line-clamp-2 text-sm text-muted">
+                  {item.description}
+                </p>
+                <span aria-hidden className="text-muted">
+                  →
+                </span>
+              </Link>
+            ))}
+          </div>
+          {!catalog.isPending && !catalog.error && items.length === 0 && (
+            <p>No harnesses match your search.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
-import { AgentsCatalog } from "./agents-catalog";
+import { redirect } from "next/navigation";
 
+/** Preserve old library links after the harness rename. */
 export default function AgentsPage() {
-  return <AgentsCatalog />;
+  return redirect("/harnesses");
 }

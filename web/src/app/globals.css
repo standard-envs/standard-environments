@@ -374,3 +374,10 @@
     transform: translateY(-3px);
   }
 }
+
+/* Source tokens use the app palette in both themes. */
+.harness-code .hljs-keyword, .harness-code .hljs-selector-tag { color: var(--color-accent); }
+.harness-code .hljs-string, .harness-code .hljs-attr { color: #3a9968; }
+.harness-code .hljs-comment, .harness-code .hljs-quote { color: var(--color-faint); }
+.harness-code .hljs-number, .harness-code .hljs-literal { color: #b77a40; }
+.harness-code .hljs-title, .harness-code .hljs-built_in { color: #668bd7; }

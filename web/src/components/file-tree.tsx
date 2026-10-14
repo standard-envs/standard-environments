@@ -51,6 +51,7 @@ interface FileTreeProps {
   readonly selectedPath?: string | null;
   readonly onSelectFile?: (entry: ManifestEntry) => void;
   readonly compact?: boolean;
+  readonly revealSelected?: boolean;
 }
 
 export function FileTree({
@@ -58,8 +59,20 @@ export function FileTree({
   selectedPath,
   onSelectFile,
   compact = false,
+  revealSelected = false,
 }: FileTreeProps) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => {
+    const ancestors = new Set<string>();
+    if (revealSelected && selectedPath) {
+      for (
+        let parent = parentOf(selectedPath);
+        parent !== null;
+        parent = parentOf(parent)
+      )
+        ancestors.add(parent);
+    }
+    return ancestors;
+  });
   const rows = ordered(entries);
   const files = rows.filter((entry) => !entry.directory);
   const directories = rows.length - files.length;

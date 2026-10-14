@@ -18,7 +18,7 @@ const always = () => true;
 
 export const NAV: readonly NavItem[] = [
   { href: "/tasks", label: "Tasks", visible: always },
-  { href: "/agents", label: "Agents & harnesses", visible: always },
+  { href: "/harnesses", label: "Harnesses", visible: always },
   {
     // The benchmark hierarchy: domains/categories -> benchmarks -> tasks -> runs ->
     // traces. Visible to everyone: the benchmark corpus is

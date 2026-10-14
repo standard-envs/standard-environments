@@ -142,7 +142,7 @@ export function presentedApiKey(request: Request): string | null {
 
 /** Routes whose POST streams a large body into one of the API's eight `store_streamed_bundle`
  *  readers (task bundles, skill overlays, every analysis upload), and Skill2Env sources. */
-const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
+const UPLOAD_ROUTES = [/^harnesses\/versions$/,/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
@@ -179,6 +179,7 @@ const MAX_SESSION_LIST_BYTES = 1024 * 1024;
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
+  if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }

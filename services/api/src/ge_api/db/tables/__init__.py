@@ -100,6 +100,7 @@ from ge_api.db.tables.harbor import (
     TrialReward,
     TrialTranscriptProjection,
 )
+from ge_api.db.tables.harness_library import HarnessVersion
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
     Contributor,
@@ -183,6 +184,7 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "HarnessVersion",
     "TaskQaSession",
     "TaskQaTurn",
     "TaskQaEvent",

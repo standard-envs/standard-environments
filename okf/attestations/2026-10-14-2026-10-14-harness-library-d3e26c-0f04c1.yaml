@@ -1,0 +1,7 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:32:36Z"
+  kind: reread
+  status: pass
+  method: "Read harness-library note against source registry, source service, catalog descriptions and tests; verified 45 installed adapter trees and 25 public repository URLs, 18 API tests, 6 web tests, scoped mypy, tsc and eslint. Browser confirms 71 entries."
+  details: "Aligned Harbor to main pin 59a06495; added Pi and Eve originals and explicit source decisions for every factory entry, with upgrade coverage regression."

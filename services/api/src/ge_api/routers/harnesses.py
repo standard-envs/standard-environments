@@ -1,0 +1,336 @@
+"""Harness source browsing and private immutable source versions."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+import httpx
+import sqlalchemy as sa
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.responses import RedirectResponse
+
+from ge_api.db.tables import HarnessVersion
+from ge_api.deps import ApiConfig, CurrentUser, DbSession, Github, Storage
+from ge_api.services.harness_sources import (
+    SourceTree,
+    installed_harbor_source,
+    repository_name,
+    source_file,
+    source_location,
+    source_tree,
+)
+from ge_api.services.harness_versions import ingest, owned, version_files
+from ge_api.services.repo_sources import SourceUnavailable
+from ge_core.harness_package import (
+    MAX_ARCHIVE,
+    MAX_FILES,
+    MAX_UNPACKED,
+    SourceFiles,
+    pack,
+    safe_path,
+    unpack,
+)
+
+router = APIRouter(prefix="/harnesses", tags=["harnesses"])
+
+
+class VersionRead(BaseModel):
+    """Private version identity and metadata, with no mutable source reference."""
+
+    model_config = ConfigDict(from_attributes=True)
+    version_id: UUID
+    name: str
+    digest: str
+    parent: str | None
+    entrypoint: str | None
+    upstream_url: str | None
+    upstream_revision: str | None
+    created_at: datetime
+
+
+@router.get("/versions", response_model=list[VersionRead])
+async def versions(principal: CurrentUser, session: DbSession) -> list[HarnessVersion]:
+    """List the caller's most recent private source snapshots."""
+    return list(
+        await session.scalars(
+            sa.select(HarnessVersion)
+            .where(HarnessVersion.owner_id == principal.user_id)
+            .order_by(HarnessVersion.created_at.desc())
+            .limit(200)
+        )
+    )
+
+
+@router.post("/versions", response_model=VersionRead, status_code=201)
+async def upload(
+    principal: CurrentUser, session: DbSession, storage: Storage, request: Request
+) -> HarnessVersion:
+    """Ingest a bounded archive through the same path for browser and CLI uploads."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAX_ARCHIVE:
+            raise HTTPException(413, "Harness archive exceeds 32 MiB")
+    try:
+        files = await asyncio.to_thread(unpack, bytes(content))
+        return await ingest(session, storage, principal.user_id, files)
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/versions/{version_id}/archive")
+async def download(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    version_id: UUID,
+    settings: ApiConfig,
+) -> Response:
+    """Download the exact version the caller owns."""
+    row = await owned(session, principal.user_id, version_id, settings)
+
+    def read() -> bytes:
+        """Verify stored bytes through the object store reader."""
+        with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
+            return handle.read()
+
+    data = await asyncio.to_thread(read)
+    return Response(
+        data,
+        media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="{row.name}.tar.gz"'},
+    )
+
+
+@router.get("/{name}/tree", response_model=SourceTree)
+async def tree(
+    principal: CurrentUser,
+    name: str,
+    view: Literal["original", "adapter"] = "original",
+    refresh: bool = False,
+    revision: str | None = None,
+) -> SourceTree:
+    """Expose source files independently of runtime availability."""
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            return await source_tree(client, name, view, refresh, revision)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except SourceUnavailable as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            502, "Source repository unavailable or rate limited; retry or open upstream"
+        ) from exc
+
+
+@router.get("/{name}/archive")
+async def source_archive(
+    principal: CurrentUser,
+    name: str,
+    revision: str,
+    view: Literal["original", "adapter"] = "original",
+) -> Response:
+    """Download the displayed source revision, separately from its Harbor adapter."""
+    import re
+    from importlib.resources import files
+
+    try:
+        location, current_revision, roots = source_location(name, view)
+        if location == "harbor-package":
+            current_revision, contents = await asyncio.to_thread(
+                installed_harbor_source
+            )
+        elif location == "ge-package":
+            contents = {
+                path: files("ge_core").joinpath(path).read_bytes() for path in roots
+            }
+        else:
+            repo = repository_name(location)
+            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                raise ValueError("Source downloads require an exact commit")
+            return RedirectResponse(
+                f"https://github.com/{repo}/archive/{revision}.tar.gz", status_code=303
+            )
+        if revision != current_revision:
+            raise ValueError("Installed source changed; reload before downloading")
+        archive = await asyncio.to_thread(pack, contents)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(
+        archive,
+        media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="{name}-{view}.tar.gz"'},
+    )
+
+
+@router.get("/{name}/file")
+async def file(
+    principal: CurrentUser,
+    name: str,
+    revision: str,
+    path: str,
+    view: Literal["original", "adapter"] = "original",
+    raw: bool = False,
+) -> Response:
+    """Read text at a commit; never interpret source as executable browser content."""
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            content = await source_file(client, name, view, revision, path)
+        content.decode("utf-8")
+        if b"\x00" in content:
+            raise ValueError("Binary file; use clone or download")
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            502, "Source file unavailable; retry or open upstream"
+        ) from exc
+    return Response(
+        content,
+        media_type="text/plain",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            **({"Content-Disposition": "attachment"} if raw else {}),
+        },
+    )
+
+
+@router.get("/versions/{version_id}", response_model=VersionRead)
+async def version(
+    principal: CurrentUser, session: DbSession, settings: ApiConfig, version_id: UUID
+) -> HarnessVersion:
+    """Read one private version after rechecking its source access."""
+    return await owned(session, principal.user_id, version_id, settings)
+
+
+@router.get("/versions/{version_id}/tree", response_model=SourceTree)
+async def private_tree(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    storage: Storage,
+    version_id: UUID,
+) -> SourceTree:
+    """List immutable source files for the same browser used by upstream harnesses."""
+    row = await owned(session, principal.user_id, version_id, settings)
+    files = await version_files(storage, row)
+    entrypoint = (row.entrypoint or "").split(":")[0].replace(".", "/") + ".py"
+    return SourceTree(
+        sizes={path: len(content) for path, content in files.items()},
+        repository=row.upstream_url or "Private upload",
+        revision=row.digest,
+        paths=sorted(files),
+        entrypoints=[entrypoint] if entrypoint in files else [],
+        view="private",
+    )
+
+
+@router.get("/versions/{version_id}/file")
+async def private_file(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    storage: Storage,
+    version_id: UUID,
+    path: str,
+) -> Response:
+    """Return escaped-as-text source only to its authorized owner."""
+    row = await owned(session, principal.user_id, version_id, settings)
+    files = await version_files(storage, row)
+    if path not in files:
+        raise HTTPException(404, "File not found")
+    content = files[path]
+    if len(content) > 1024 * 1024 or b"\x00" in content:
+        raise HTTPException(
+            422, "File is binary or exceeds 1 MiB; download the archive"
+        )
+    try:
+        content.decode("utf-8")
+    except UnicodeError as exc:
+        raise HTTPException(422, "File is not UTF-8; download the archive") from exc
+    return Response(
+        content, media_type="text/plain", headers={"X-Content-Type-Options": "nosniff"}
+    )
+
+
+class RepositoryImport(BaseModel):
+    """A user-selected connected repository and immutable-or-branch reference."""
+
+    source_id: UUID
+    ref: str | None = Field(default=None, max_length=1024)
+
+
+@router.post("/imports", response_model=VersionRead, status_code=201)
+async def import_repository(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    github: Github,
+    body: RepositoryImport,
+) -> HarnessVersion:
+    """Import a repository commit through the same packaging path as CLI push."""
+    from ge_api.services.repo_sources import authorize_source, load_repo_source
+
+    try:
+        source = await load_repo_source(session, principal, body.source_id)
+        token = await authorize_source(session, source, github)
+        revision = await github.head_commit(
+            token, source.full_name, body.ref or source.default_branch
+        )
+        tree = await github.tree(token, source.full_name, revision)
+        if any(entry.kind == "commit" or entry.mode == "120000" for entry in tree):
+            raise ValueError(
+                "Repository contains symlinks or submodules; "
+                "push a source folder with the CLI"
+            )
+        entries = [
+            entry
+            for entry in tree
+            if entry.kind == "blob" and entry.mode in {"100644", "100755"}
+        ]
+        if (
+            len(entries) > MAX_FILES
+            or sum(entry.size for entry in entries) > MAX_UNPACKED
+        ):
+            raise ValueError(
+                "Repository exceeds the harness package limit; "
+                "push a selected folder with the CLI"
+            )
+        files = SourceFiles()
+        for entry in entries:
+            chunks = bytearray()
+            async for chunk in github.blob(token, source.full_name, entry.sha):
+                chunks.extend(chunk)
+                if len(chunks) > entry.size:
+                    raise ValueError("Repository blob exceeded its declared size")
+            if len(chunks) != entry.size:
+                raise ValueError(
+                    "Repository blob length differs from its declared size"
+                )
+            files[safe_path(entry.path)] = bytes(chunks)
+            if entry.mode == "100755":
+                files.executables.add(entry.path)
+        return await ingest(
+            session, storage, principal.user_id, files, source=source, revision=revision
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except SourceUnavailable as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            502, "Repository import failed; retry after checking GitHub access"
+        ) from exc

@@ -1,0 +1,18 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T14:00:29Z"
+  kind: reread
+  status: pass
+  method: "Read the new note against package validation, source routes, version ingestion, CLI commands and browser components; verified focused package/API/CLI tests and live original/adapter browsing. Custom execution is explicitly unimplemented."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T14:26:49Z"
+  kind: reread
+  status: pass
+  method: "Read source browsing code and regression tests after replacing anonymous private-fork requests with installed Harbor package reads. Checked all 45 Harbor-native adapter trees and file contents; verified Terminus in browser."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T16:29:58Z"
+  kind: reread
+  status: pass
+  method: "Read download route, revision-bound archive links and Python/shell rendering against the note. Five API tests and five focused web tests pass; browser shows original Archipelago Python source and its upstream commit archive link."
