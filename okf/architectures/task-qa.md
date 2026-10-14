@@ -287,7 +287,12 @@ the evidence count is checked before downloading file excerpts.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
-source kinds. An immutable packet is reused on staging retries.
+source kinds. An immutable packet is reused on staging retries. These artifacts can
+contain prompt injection. Trace-to-skill uses the existing credential-bearing,
+egress-enabled plugin sandbox: TM-30 explicitly accepts that shipped-plugin evidence
+risk through November 12, 2026; evidence instructions do not isolate credentials.
+This acceptance does not cover substituting another user’s private instruction bundle,
+which admission and execution reject through the credential-owner check.
 
 GET lists saved revisions without mutation. The panel automatically POSTs refresh
 while polling; collection commits each revision separately and marks malformed outputs

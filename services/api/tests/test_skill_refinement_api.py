@@ -1633,3 +1633,51 @@ async def test_cited_packet_integrity_and_authorization(
     recovered = await client.get(path, headers=as_user(ADMIN))
     assert recovered.status_code == 200
     assert recovered.json()["text"] == packet.sources[0].text
+
+
+async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays(
+    client, session, bundle_storage, refinement
+):
+    """The picker exposes usable registered paths and no other owner's metadata."""
+    base, _, _ = refinement
+    blob = await bundle_storage.put_bytes(b"skill instructions")
+    owned = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            LayerEntry("private", directory=True),
+            LayerEntry("private/SKILL.md", blob.digest, 18),
+            LayerEntry("private/check.py", blob.digest, 18),
+        ],
+        "My private skill",
+    )
+    foreign = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        "dev-lab",
+        [
+            LayerEntry("confidential", directory=True),
+            LayerEntry("confidential/SKILL.md", blob.digest, 18),
+        ],
+        "Other owner secret",
+    )
+    await session.commit()
+    path = base.removesuffix("/refinements") + "/refinement-targets"
+    response = await client.get(path, headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    options = {item["key"]: item for item in response.json()}
+    registered = options["plugin:run-analysis"]
+    assert registered["label"] == "Run analysis"
+    assert "analyze-runs/SKILL.md" in registered["paths"]
+    assert "analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl" in registered["paths"]
+    assert options[f"overlay:{owned.overlay_id}"] == {
+        "key": f"overlay:{owned.overlay_id}",
+        "overlay_id": str(owned.overlay_id),
+        "label": "My private skill",
+        "paths": ["private/SKILL.md"],
+    }
+    assert f"overlay:{foreign.overlay_id}" not in options
+    assert "Other owner secret" not in response.text
+    assert "confidential" not in response.text
+    assert (await client.get(path, headers=as_user("dev-lab"))).status_code == 404

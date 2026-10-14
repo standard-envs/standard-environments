@@ -421,6 +421,9 @@ async def refinement_inputs(
     sources = []
     for entry in evidence_files:
         assert entry.digest
+        # TM-30 accepts untrusted evidence in the credential-bearing plugin sandbox
+        # through 2026-11-12; see security-threat-model.md:607-612.
+        # Private instruction bundles still require credential-owner agreement.
         body = await storage.get_prefix(entry.digest, min(entry.size or 0, 16000))
         text = body.decode("utf-8", errors="replace")
         sources.append(
