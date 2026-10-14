@@ -61,6 +61,16 @@ def write_all_reports(out, capsys):
     return groups["briefs"], master["brief"]
 
 
+def test_rendered_group_and_master_briefs_keep_the_graders_answers_out(analyzed, out, capsys):
+    """The briefs the analysts read, as ra_report renders them, carry the suggestion rules."""
+    groups, master = write_all_reports(out, capsys)
+    assert groups and master
+    for brief in (*groups, master):
+        text = " ".join(Path(brief).read_text().split())
+        assert "never what a task's grader expects" in text, brief
+        assert "two criteria check" in text, brief
+
+
 def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, capsys):
     """Csv has one line per execution and the agreed columns."""
     _, printed = report("finish", out, capsys)
