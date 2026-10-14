@@ -208,3 +208,10 @@
   kind: reread
   status: pass
   method: "Read owned transaction release/metadata commit, catalog retry/private isolation and closed public source views with private response compatibility against the note. Regressions failed before fixes; 11 versions API, 28 client/source and 15 library tests passed; touched Ruff/mypy/TypeScript/ESLint passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:44:52Z"
+  kind: reread
+  status: pass
+  method: "Read the full note against archive HEAD routing, shared repository unpacking and CLI lstat filtering; reviewed focused regression output and mypy results."
+  details: "HEAD header parity; repository-root removal before source path limits; reject nonregular local files before reads."

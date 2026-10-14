@@ -1,6 +1,7 @@
 """Harness CLI packaging preserves local source and immutable download identity."""
 
 import httpx
+import pytest
 from typer.testing import CliRunner
 
 from ge_cli import _harness, _push
@@ -283,3 +284,47 @@ def test_adapter_pull_distinguishes_missing_from_temporary_refusals(tmp_path):
         else:
             assert str(failure.value) == detail
             assert "ge harness init" not in str(failure.value)
+
+
+@pytest.mark.parametrize("kind", ["fifo", "socket"])
+@pytest.mark.parametrize("ignored", [False, True])
+def test_local_files_refuses_special_files_before_reading(
+    tmp_path, monkeypatch, kind, ignored
+):
+    """FIFO and socket entries are never opened; Git exclusions still take priority."""
+    import os
+    import socket
+    from contextlib import ExitStack
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    monkeypatch.chdir(tmp_path)
+    special = tmp_path / "special"
+    with ExitStack() as stack:
+        if kind == "fifo":
+            if not hasattr(os, "mkfifo"):
+                pytest.skip("Named pipes are unavailable")
+            os.mkfifo(special)
+        else:
+            if not hasattr(socket, "AF_UNIX"):
+                pytest.skip("Unix sockets are unavailable")
+            connection = stack.enter_context(socket.socket(socket.AF_UNIX))
+            connection.bind("special")
+        if ignored:
+            (tmp_path / ".gitignore").write_text("special\n")
+        original_read = Path.read_bytes
+
+        def guarded_read(path):
+            """Fail immediately if code attempts a potentially blocking special read."""
+            if path == special:
+                raise AssertionError("Special file was opened")
+            return original_read(path)
+
+        read = Mock(side_effect=guarded_read)
+        monkeypatch.setattr(Path, "read_bytes", lambda path: read(path))
+        if ignored:
+            assert "special" not in _harness.local_files(tmp_path)
+        else:
+            with pytest.raises(ValueError, match="not a regular file: special"):
+                _harness.local_files(tmp_path)
+        assert all(call.args[0] != special for call in read.call_args_list)

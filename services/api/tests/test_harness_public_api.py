@@ -191,3 +191,51 @@ async def test_public_raw_preserves_source_size_refusal(client, monkeypatch):
     assert response.status_code == 422
     assert response.json()["detail"] == "File exceeds 1 MiB"
     source.assert_awaited_once_with(ANY, "codex", "original", REVISION, "src/main.py")
+
+
+async def test_public_archive_head_redirect_and_auth(client):
+    """HEAD preserves the original-repository redirect and authentication boundary."""
+    url = f"/harnesses/codex/archive?revision={REVISION}"
+    response = await client.head(
+        url, headers=as_user("dev-contributor"), follow_redirects=False
+    )
+    assert response.status_code == 303, response.text
+    assert (
+        response.headers["location"]
+        == f"https://github.com/openai/codex/archive/{REVISION}.tar.gz"
+    )
+    assert response.content == b""
+    denied = await client.head(url, headers=as_user("not-a-fixture-identity"))
+    assert denied.status_code == 401
+
+
+@pytest.mark.parametrize("location", ["harbor-package", "ge-package"])
+async def test_public_installed_archive_head_matches_get_headers(
+    client, monkeypatch, location
+):
+    """Installed HEAD retains archive identity, length and validation without a body."""
+    from unittest.mock import Mock
+
+    files = {"main.py": b"print(42)\n"}
+    monkeypatch.setattr(
+        harnesses,
+        "source_location",
+        Mock(return_value=(location, REVISION, ("main.py",))),
+    )
+    monkeypatch.setattr(
+        harnesses, "installed_harbor_source", Mock(return_value=(REVISION, files))
+    )
+    monkeypatch.setattr(harnesses, "package_source_files", Mock(return_value=files))
+    url = "/harnesses/codex/archive"
+    headers = as_user("dev-contributor")
+    params = {"revision": REVISION, "view": "adapter"}
+    downloaded = await client.get(url, params=params, headers=headers)
+    response = await client.head(url, params=params, headers=headers)
+    assert downloaded.status_code == response.status_code == 200
+    assert response.content == b""
+    for name in ("content-type", "content-length", "content-disposition"):
+        assert response.headers[name] == downloaded.headers[name]
+    stale = await client.head(
+        url, params={**params, "revision": "b" * 40}, headers=headers
+    )
+    assert stale.status_code == 422

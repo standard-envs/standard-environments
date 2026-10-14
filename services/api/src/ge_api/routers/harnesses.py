@@ -249,6 +249,19 @@ async def source_archive(
     )
 
 
+@router.head("/{name}/archive", dependencies=[Depends(source_slot)])
+async def source_archive_head(
+    principal: CurrentUser,
+    name: str,
+    revision: str,
+    view: Literal["original", "adapter"] = "original",
+) -> Response:
+    """Validate the same archive and return its GET headers without a response body."""
+    response = await source_archive(principal, name, revision, view)
+    response.body = b""
+    return response
+
+
 @router.get("/{name}/file")
 async def file(
     principal: CurrentUser,

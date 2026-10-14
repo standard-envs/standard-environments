@@ -109,18 +109,33 @@ def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
 
 
 def unpack(data: bytes) -> SourceFiles:
-    """Read bounded regular files; archives never extract onto the API filesystem."""
+    """Read bounded regular files without extracting onto the API filesystem."""
+    return _unpack(data, repository=False)
+
+
+def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
+    """Apply package limits to relative files after optional repository wrapping."""
     if len(data) > MAX_ARCHIVE:
         raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     result = SourceFiles()
+    root: str | None = None
     size = 0
     with source_archive(data) as archive:
         for count, member in enumerate(archive, start=1):
             if count > MAX_FILES:
                 raise SourceBudgetExceeded("Harness archive exceeds member count limit")
+            name = member.name
+            if repository:
+                prefix, separator, name = name.partition("/")
+                safe_path(prefix)
+                if root is not None and prefix != root:
+                    raise ValueError("Repository archive must have one root")
+                root = prefix
+                if not separator and not member.isdir():
+                    raise ValueError("Repository archive file has no root")
             if member.isdir():
                 continue
-            name = safe_path(member.name)
+            name = safe_path(name)
             if not member.isfile() or name in result:
                 raise ValueError(f"Duplicate or non-regular file: {name}")
             size += member.size
@@ -134,6 +149,8 @@ def unpack(data: bytes) -> SourceFiles:
             result[name] = handle.read()
             if member.mode & 0o111:
                 result.executables.add(name)
+    if repository and not result:
+        raise ValueError("Repository archive must have one root")
     _reject_file_collisions(result)
     return result
 
@@ -297,17 +314,5 @@ def repository_name(url: str) -> str:
 
 
 def unpack_repository(data: bytes) -> SourceFiles:
-    """Remove GitHub's single archive root while preserving validated file modes."""
-    archived = unpack(data)
-    files = SourceFiles()
-    roots = {path.split("/", 1)[0] for path in archived}
-    if len(roots) != 1:
-        raise ValueError("Repository archive must have one root")
-    for path, content in archived.items():
-        if "/" not in path:
-            raise ValueError("Repository archive file has no root")
-        relative = safe_path(path.split("/", 1)[1])
-        files[relative] = content
-        if path in archived.executables:
-            files.executables.add(relative)
-    return files
+    """Strip one validated GitHub archive root before checking source path limits."""
+    return _unpack(data, repository=True)

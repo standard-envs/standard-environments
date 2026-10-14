@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -76,7 +77,7 @@ def git_ignored(root: Path, path: Path, *, directory: bool = False) -> bool:
 
 
 def local_files(root: Path) -> SourceFiles:
-    """Collect publishable files without symlinks or local environment files."""
+    """Collect regular source files, skipping links and ignored local files."""
     root = root.resolve()
     files = SourceFiles()
     total = 0
@@ -92,22 +93,25 @@ def local_files(root: Path) -> SourceFiles:
         ]
         for name in filenames:
             file = current / name
-            if (
-                name in ignored
-                or file.is_symlink()
-                or any(part.startswith(".env") for part in file.relative_to(root).parts)
+            if name in ignored or any(
+                part.startswith(".env") for part in file.relative_to(root).parts
             ):
+                continue
+            metadata = file.lstat()
+            if stat.S_ISLNK(metadata.st_mode):
                 continue
             relative = safe_path(file.relative_to(root).as_posix())
             if git_ignored(root, file):
                 continue
-            total += file.stat().st_size
+            if not stat.S_ISREG(metadata.st_mode):
+                raise ValueError(f"Harness source is not a regular file: {relative}")
+            total += metadata.st_size
             if total > MAX_UNPACKED or len(files) >= MAX_FILES:
                 raise ValueError(
                     "Harness tree exceeds expanded size or file count limit"
                 )
             files[relative] = file.read_bytes()
-            if file.stat().st_mode & 0o111:
+            if metadata.st_mode & 0o111:
                 files.executables.add(relative)
     return files
 

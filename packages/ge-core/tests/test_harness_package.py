@@ -356,3 +356,46 @@ def test_corrupt_deflate_is_a_package_validation_error(operation):
                 list(archive)
         else:
             getattr(harness_package, operation)(corrupted)
+
+
+def test_repository_wrapper_does_not_consume_relative_path_budget():
+    """The same 1024-byte source path is accepted via CLI and repository import."""
+    from ge_core.harness_package import unpack_repository
+
+    path = "/".join(["a" * 255] * 3 + ["b" * 254, "c"])
+    assert len(path.encode()) == 1024
+    files = {path: b"executable source"}
+    assert unpack(pack(files)) == files
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        member = tarfile.TarInfo("repository-commit/" + path)
+        member.size = len(files[path])
+        member.mode = 0o755
+        archive.addfile(member, io.BytesIO(files[path]))
+    imported = unpack_repository(data.getvalue())
+    assert imported == files
+    assert imported.executables == {path}
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["../main.py"],
+        ["/root/main.py"],
+        ["./main.py"],
+        ["root/main.py", "other/next.py"],
+        ["root/" + "/".join(["a" * 255] * 5)],
+    ],
+)
+def test_repository_root_and_relative_paths_remain_validated(paths):
+    """Removing transport wrapping does not admit traversal or oversized paths."""
+    from ge_core.harness_package import unpack_repository
+
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path in paths:
+            member = tarfile.TarInfo(path)
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    with pytest.raises(ValueError):
+        unpack_repository(data.getvalue())
