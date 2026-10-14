@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eval-config-runner-fields"
+  at: "2026-10-14T14:01:44Z"
+  kind: reread
+  status: pass
+  method: "Read the two new paragraphs against _without_runner_hosts and _safe_environment in services/api/src/ge_api/services/evaluation_config.py, runner_route_hosts in packages/ge-core/src/ge_core/harbor/harness_hosts.py, and the self_hosted_route_facts call in services/ingest results.py; the rest of the note was not re-read."
+  details: "Runner-owned allowlists and Harbor's stream flag no longer leave a run unresolved; live ingest names self-hosted models as the backfill does."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-eval-config-runner-fields"
+  at: "2026-10-14T14:41:10Z"
+  kind: reread
+  status: pass
+  method: "Codex review round (2026-10-14): read the multi-agent setup-host sentence against evaluation_config._without_runner_hosts and harness_hosts.offered_setup_hosts, and the ingest paragraph against results._agent_route_of, the agent_uses_gateway_route argument in ingest and evaluation_config_backfill, and _safe_options' split channels. The rest of the note was not re-read."
+  details: "Multi-agent jobs' shared setup hosts and route-less regrades of routed runs resolve; ingest reads route facts once per job."
