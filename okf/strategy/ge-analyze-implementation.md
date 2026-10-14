@@ -507,7 +507,8 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
   `error_message` (`<dimension>: <error>`), and each criterion row carries its own `error`.
 - A criterion's `step` is set only when that recorded step's rewards hold the criterion's
   key, the same proof a reward column uses.
-- A step's status is `errored` when Harbor recorded an exception for it, else `scored`
+- A step's status is `errored` when Harbor recorded an exception for it or the trial read
+  has an errored `<step>/<dimension>` reward for it (a step's `reward-errors.json`), else `scored`
   when its verifier recorded at least one reward, else `ungraded` (`rewards: {}` too).
 - A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying
   its top-level reward dimensions; its `step_count` is 1. If the trial failed, that row is

@@ -65,3 +65,10 @@
   status: pass
   method: "Re-read the reward-provenance rule ('leaves out a <step>/<key> dimension only when that recorded step's own rewards hold <key>') and the criterion step rule against analysis-export.ts isTrialReward after 98fa55e8b switched to Object.hasOwn; the text already says 'own', so no note edit was needed. Nothing else in the section changed since the previous record."
   details: "Own-key check for step rewards."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T08:25:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited step-status rule against run-observability.ts (payloadDetail step status and the trial loop's errored <step>/ reward check), ge_core harbor/reward_errors.collect_reward_errors (step sidecars namespaced <step>/<dimension>) and ge_api services/results.py (errored rows stored in trial rewards). Nothing else in the section changed since the previous record."
+  details: "Step status errored from step grading errors."

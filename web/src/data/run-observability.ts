@@ -197,7 +197,9 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
         criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
         rewards: Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),
-        steps: payload.steps,
+        // Ingest stores a step's grading error as an errored `<step>/<dimension>` reward (collect_reward_errors).
+        steps: payload.steps.map((step) => (step.status !== "errored" && trial.rewards.some((r) => r.status === "errored" && r.dimension.startsWith(`${step.step_name}/`))
+          ? { ...step, status: "errored" } : step)),
         criterion_results: trial.criterion_results.map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, weight: c.weight, score: c.score, status: c.status,
           kind: c.kind, judge_agent: c.judge_agent, judge_model: c.judge_model, attempts: c.attempts, description: c.description, error: c.error })),
         detail: { credential_source: trial.credential_source, reported_agent: trial.agent_name, reported_agent_version: trial.reported_agent_version,

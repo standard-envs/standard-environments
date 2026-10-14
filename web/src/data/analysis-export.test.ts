@@ -204,6 +204,14 @@ it("steps.csv has one row per execution step with recorded tokens and no cost wh
   expect(steps[1]).toMatchObject({ step_name: "validator", status: "scored", reward: "0.2222", input_tokens: "", agent_seconds: "", "reward.format": "1" });
 });
 
+it("a step with a recorded grading error is errored, even beside a scored dimension", async () => {
+  // Ingest stores a step's reward-errors.json outcome as a `<step>/<dimension>` errored row (collect_reward_errors).
+  const rewards = [...(["reward", "validator/reward", "validator/format"] as const).map((dimension) => ({ dimension, value: 1 as number | null, status: "scored", error: null as string | null })),
+    { dimension: "validator/recall", value: null, status: "errored", error: "judge timed out" }];
+  const { steps } = await exported(false, { rewards });
+  expect(steps.find((s) => s.step_name === "validator")).toMatchObject({ status: "errored" });
+});
+
 it("a failed single-step trial's step row is errored and keeps its recorded exception", async () => {
   const { steps } = await exported(false, { harbor_payload: null, exception_type: "AgentTimeoutError" });
   expect(steps).toHaveLength(1);
