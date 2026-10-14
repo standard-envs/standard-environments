@@ -466,6 +466,24 @@ def test_snapshot_records_the_digest_the_app_takes_and_only_for_its_target(tmp_p
     assert snapshot.input_digest(found, "run_group", tmp_path) is None
 
 
+def test_local_scoring_hands_the_collect_hook_the_same_order_as_a_task(tmp_path: Path) -> None:
+    """Review (PR 950): score.py writes the order a generated task carries, report caps
+    included, so its collect step checks the report instead of failing on a missing key."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ra_score", GENERATOR / "score.py")
+    assert spec is not None and spec.loader is not None
+    score = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(score)
+    case = _case(tmp_path / "cases")
+    (case / generate.LOCAL_INPUTS).mkdir()
+    artifacts = score.collect(case, tmp_path / "run")
+    assert (artifacts / "check.json").is_file()
+    facts = tomllib.loads((case / "case.toml").read_text())
+    order = json.loads((tmp_path / "run" / "order.json").read_text())
+    assert order == generate.order_facts(facts, case)
+
+
 def test_a_snapshot_without_a_report_drops_the_earlier_oracle(tmp_path: Path) -> None:
     """Review (Codex, PR 950): re-snapshotting a case with no report removes the old
     report.tar.gz, so the task replays no stale analysis."""

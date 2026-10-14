@@ -158,6 +158,14 @@ def scan_input_digest(folder: Path) -> str | None:
     return json.loads((folder / SCAN).read_text(encoding="utf-8")).get("input_digest")
 
 
+def order_facts(case: dict, folder: Path) -> dict:
+    """The order.json the collect hook reads for a case, in a task and in score.py alike."""
+    order = {"target": case["target"], "target_ids": list(case["target_ids"]), "report_limits": report_limits()}
+    if (digest := scan_input_digest(folder)) is not None:
+        order["input_digest"] = digest
+    return order
+
+
 def report_limits() -> dict:
     """The app's report caps (`ge_core.plugin_exec`), for the collect hook to apply."""
     return {"max_files": MAX_REPORT_FILES, "max_bytes": MAX_REPORT_BYTES,
@@ -548,9 +556,7 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
                          shared=shared)  # fmt: skip
     task = out / case["slug"]
     shutil.rmtree(task, ignore_errors=True)
-    order = {"target": case["target"], "target_ids": list(case["target_ids"]), "report_limits": report_limits()}
-    if (digest := scan_input_digest(folder)) is not None:
-        order["input_digest"] = digest
+    order = order_facts(case, folder)
     files: dict[str, str | bytes] = {
         "task.toml": task_toml(bundle, shared, found, case, keyed, multi_step),
         "instruction.md": instruction(found, case, bundle),

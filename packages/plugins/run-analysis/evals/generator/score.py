@@ -66,7 +66,7 @@ def collect(case: Path, run: Path) -> Path:
     with tarfile.open(case / generate.REPORT) as tar:
         tar.extractall(out, filter="data")
     order = run / "order.json"
-    order.write_text(json.dumps({"target": facts["target"], "target_ids": facts["target_ids"]}))
+    order.write_text(json.dumps(generate.order_facts(facts, case)))
     artifacts = run / "artifacts"
     collect_report.collect(found.folder / "plugin.toml", skill, inputs, order, out, artifacts)
     return artifacts
