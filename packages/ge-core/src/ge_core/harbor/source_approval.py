@@ -132,7 +132,9 @@ def mirror_source_images(
     for alias, original in approved.items():
         host, _, path = normalized_image(original).partition("/")
         prefix = registries.get(host)
-        selected[alias] = f"{prefix.rstrip('/')}/{path}" if prefix else original
+        selected[alias] = (
+            f"{prefix.rstrip('/')}/{path}" if prefix is not None else original
+        )
     return approved_mirrors(approved, selected)
 
 

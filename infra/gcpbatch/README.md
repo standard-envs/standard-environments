@@ -259,8 +259,9 @@ Set `GE_RUNNER__SOURCE_IMAGE_MIRRORS` to
 plane. New source-build admissions freeze that address with the approved digest;
 existing jobs keep their frozen references. GCP Batch environment and verifier images pull
 from Artifact Registry using the runner's existing reader identity. Local Docker
-operators must configure their daemon's Artifact Registry credentials before
-enabling this mapping; worker credentials are not granted to new repositories.
+operators must configure their Docker client's Artifact Registry credentials before
+enabling this mapping. Local source builds retain credentials only for configured
+mirror hosts; worker credentials are not granted to new repositories.
 
 The repository caches requested manifests and layers on first use. Prewarm needed
 platforms by pulling the digest from the mirror on Cloud Build; Macs are not part

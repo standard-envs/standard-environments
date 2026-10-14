@@ -205,8 +205,9 @@ async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
 
 
 @pytest.mark.parametrize("mirrored", [False, True])
-async def test_gcpbatch_single_submit_reads_only_admission_files(
-    tmp_path, monkeypatch, mirrored
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+async def test_single_submit_reads_only_admission_files(
+    tmp_path, monkeypatch, mirrored, provider
 ) -> None:
     """Freeze single source images with optional mirrors without reading world data."""
     from ge_api.services.sandbox import resolve_sandbox
@@ -227,16 +228,51 @@ async def test_gcpbatch_single_submit_reads_only_admission_files(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
 
+    liveness = AsyncMock(return_value=set())
     _, kwargs = await resolve_sandbox(
-        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        SandboxSelection(provider="docker")
+        if provider == "docker"
+        else SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
         settings=settings,
         storage=guard,
         task=task,
         session=AsyncMock(scalars=AsyncMock(return_value=[])),
+        image_liveness=liveness,
     )
 
     assert kwargs["images"] == {"alpine:3.22": expected}
     assert world not in guard.reads
+    if provider == "gcpbatch":
+        liveness.assert_awaited_once_with({expected})
+
+
+async def test_single_submit_refuses_an_unavailable_mirror(tmp_path, monkeypatch):
+    """Probe the selected mirror and refuse admission when its digest is missing."""
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_sandbox
+
+    settings = _source_settings()
+    settings.runner.source_image_mirrors = {"registry.example": "mirror.example/cache"}
+    expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = await _stored(storage, _source_root(tmp_path / "source"))
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    liveness = AsyncMock(return_value={expected})
+
+    with pytest.raises(
+        JobSubmissionRefused, match="source image approval is no longer available"
+    ):
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=settings,
+            storage=storage,
+            task=_indexed(digest, "terminal-fixture"),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
+            image_liveness=liveness,
+        )
+    liveness.assert_awaited_once_with({expected})
 
 
 async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> None:

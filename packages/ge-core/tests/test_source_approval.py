@@ -435,9 +435,10 @@ def test_registry_mirror_preserves_approved_digest_and_alias(host):
     assert mirror_source_images(original, {}) == original
 
 
-def test_registry_mirror_rejects_invalid_target():
+@pytest.mark.parametrize("prefix", ["", "/", " ", "https://bad/path"])
+def test_registry_mirror_rejects_invalid_target(prefix):
     """An operator typo refuses resolution rather than weakening approvals."""
     from ge_core.harbor.source_approval import mirror_source_images
 
     with pytest.raises(ImageSourceError):
-        mirror_source_images({"base": BASE}, {"docker.io": "https://bad/path"})
+        mirror_source_images({"base": BASE}, {"docker.io": prefix})

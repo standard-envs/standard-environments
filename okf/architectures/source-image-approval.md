@@ -102,6 +102,8 @@ repository prefix at admission, for individual and grouped Docker and GCP Batch
 runs. The mapping preserves aliases, repository paths and approved digests;
 invalid targets are refused. Both environment and verifier closures use the
 frozen mapping. Existing jobs retain their original selections.
+Local Docker source builds retain operator credentials for configured mirror hosts
+in their isolated Docker configuration; task-provided hosts cannot extend that scope.
 The deployed Docker Hub prefix is `us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-source-mirror`.
 This Artifact Registry remote repository caches requested upstream content and
 serves subsequent pulls from GCP; it does not resolve a newer tag or approve a
