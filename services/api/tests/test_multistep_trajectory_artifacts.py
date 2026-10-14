@@ -839,9 +839,11 @@ def test_fold_in_small_batches_matches_one_whole_feed(tmp_path, monkeypatch):
     (agent / "trajectory.json").write_text(
         json.dumps({"session_id": "s", "steps": [{"source": "agent", "message": "x"}]})
     )
-    whole = trial_artifacts.project_oversized_transcript(tmp_path / "trial", "goose")
+    whole = trial_artifacts.project_single_step_transcript(tmp_path / "trial", "goose")
     monkeypatch.setattr(trial_artifacts, "_FOLD_BATCH_LINES", 2)
-    batched = trial_artifacts.project_oversized_transcript(tmp_path / "trial", "goose")
+    batched = trial_artifacts.project_single_step_transcript(
+        tmp_path / "trial", "goose"
+    )
     assert whole is not None and len(whole.steps) > 2
     assert batched == whole
 
@@ -878,6 +880,33 @@ def test_truncated_direct_download_ends_with_an_error_and_releases_the_file(
             emitted.append(piece)
     assert secret not in "".join(emitted)
     assert closed
+
+
+def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
+    """Each colliding key takes the next free name; earlier names are not rescanned."""
+    from ge_api.services import trial_artifacts
+
+    names: list[int] = []
+    original = trial_artifacts.credential_key_name
+
+    def counted(rank):
+        """Count each candidate name, then make it."""
+        names.append(rank)
+        return original(rank)
+
+    monkeypatch.setattr(trial_artifacts, "credential_key_name", counted)
+    keys = ["sk-" + "aB3xY9" * 7 + f"{index:06d}" for index in range(2_000)]
+    document = {key: index for index, key in enumerate(keys)}
+    rendered = json.loads(
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([json.dumps(document)])
+            )
+        )
+    )
+    assert len(rendered) == 2_000
+    assert sorted(rendered.values()) == list(range(2_000))
+    assert len(names) < 3 * 2_000
 
 
 def test_streamed_scrub_masks_colliding_credential_keys_like_the_parsed_path():

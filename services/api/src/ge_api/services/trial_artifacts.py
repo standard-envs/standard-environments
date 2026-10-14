@@ -67,7 +67,7 @@ from ge_api.services.run_outputs import (
     job_output_reference,
     load_stored_tree,
 )
-from ge_core.codex_projection import TailLimitError
+from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
@@ -84,6 +84,7 @@ from ge_core.live_trajectory import (
 )
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
+    IncrementalProjector,
     agent_log_name,
     incremental_projector_for,
 )
@@ -1255,7 +1256,7 @@ def projection_eligible(agent_name: str | None) -> bool:
     )
 
 
-def project_oversized_transcript(
+def project_single_step_transcript(
     trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
 ) -> ProjectedTranscriptRead | None:
     """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
@@ -1309,8 +1310,8 @@ _FOLD_BATCH_LINES = 256
 
 
 def _fold_stream(
-    projector: Any, opened: _Opened
-) -> tuple[Any, list[dict[str, Any]]] | None:
+    projector: IncrementalProjector, opened: _Opened
+) -> tuple[Projection, list[dict[str, Any]]] | None:
     """Fold a raw transcript line by line (181); None when the file changed.
     Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
     # The steps are the response and its one stored row, so they stay whole: a 42 MB
@@ -2615,6 +2616,7 @@ class _ScrubFrame:
     containing: str | None  # the key this container is the value of
     key: str | None = None  # an object's current member key
     safe_keys: set[str] = field(default_factory=set)  # an object's emitted keys
+    next_rank: int = 1  # the first collision name not yet tried in this object
 
 
 def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
@@ -2649,10 +2651,9 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
             # Collisions are named in arrival order: an emitted key cannot be renamed,
             # so the first colliding key keeps its marker where the parsed path renames
             # all. Both mask every key; matching would take a second read of the file.
-            rank = 1
             while safe_key in frame.safe_keys:
-                safe_key = credential_key_name(rank)
-                rank += 1
+                safe_key = credential_key_name(frame.next_rank)
+                frame.next_rank += 1
             frame.safe_keys.add(safe_key)
             frame.key = value
             yield json.dumps(safe_key, ensure_ascii=False)

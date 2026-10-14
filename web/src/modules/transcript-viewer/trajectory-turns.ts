@@ -95,20 +95,40 @@ export function segmentTimeline(
     count = 0;
   };
   for (const turn of turns) {
-    const groups = groupRows(turn.rows);
     let prelude: readonly TranscriptStep[] = turn.prelude;
-    let start = 0;
+    let groups: RowGroup[] = [];
     let continued = false;
-    do {
-      const take = Math.max(size - count - prelude.length, 1);
-      const slice = groups.slice(start, start + take);
-      parts.push({ turn, prelude, groups: slice, continued });
-      count += prelude.length + slice.length;
-      start += slice.length;
+    count += prelude.length;
+    const closePart = () => {
+      parts.push({ turn, prelude, groups, continued });
       prelude = [];
+      groups = [];
       continued = true;
-      if (count >= size) closeSegment();
-    } while (start < groups.length);
+    };
+    for (const group of groupRows(turn.rows)) {
+      if (group.kind === "row") {
+        groups.push(group);
+        count += 1;
+      } else {
+        // A raw-output run counts by its steps, so a long one spans segments too.
+        for (let start = 0; start < group.steps.length; ) {
+          const take = Math.max(size - count, 1);
+          const steps = group.steps.slice(start, start + take);
+          groups.push({ kind: "output", steps });
+          count += steps.length;
+          start += steps.length;
+          if (count >= size && start < group.steps.length) {
+            closePart();
+            closeSegment();
+          }
+        }
+      }
+      if (count >= size) {
+        closePart();
+        closeSegment();
+      }
+    }
+    if (prelude.length > 0 || groups.length > 0) closePart();
   }
   closeSegment();
   return segments;

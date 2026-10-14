@@ -42,7 +42,7 @@ from ge_api.services.trial_artifacts import (
     MAX_OUTPUT_ARCHIVE_BYTES,
     MAX_SOURCE_BYTES,
     open_job_trial,
-    project_oversized_transcript,
+    project_single_step_transcript,
     read_live_control,
     read_sealed_trajectory,
     resolve_job_trial,
@@ -366,7 +366,7 @@ async def relay_final_trajectory(
             session,
             ingested.trial_id if ingested is not None else None,
             agent_name,
-            lambda: project_oversized_transcript(
+            lambda: project_single_step_transcript(
                 artifacts.trial_dir, agent_name, artifacts.tree
             ),
         )

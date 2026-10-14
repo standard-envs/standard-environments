@@ -116,7 +116,7 @@ from ge_api.services.trial_artifacts import (
     open_output_member_download,
     open_run_file_download,
     open_run_folder_archive,
-    project_oversized_transcript,
+    project_single_step_transcript,
     projection_eligible,
     read_artifact,
     read_output_member,
@@ -187,7 +187,7 @@ def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
     """The sealed document, or its structured re-fold (181) when it is one
     oversized agent step."""
     # Both inputs are already scrubbed: `publish_terminal` writes the `.ge-live`
-    # trajectory through `scrub_structure`, and `project_oversized_transcript` scrubs
+    # trajectory through `scrub_structure`, and `project_single_step_transcript` scrubs
     # every folded step and field before it is stored or returned.
     if projected is None:
         return trajectory
@@ -223,7 +223,7 @@ async def _authoritative_or_projected_trajectory(
             projection_session,
             resolved.meta.trial_id,
             agent_name,
-            lambda: project_oversized_transcript(trial_dir, agent_name),
+            lambda: project_single_step_transcript(trial_dir, agent_name),
         )
         await projection_session.commit()
     return _fold_into(trajectory, projected), availability
@@ -1285,7 +1285,7 @@ async def get_trial_projected_transcript(
             async with transcript_projection.PROJECTION_SLOTS:
                 projected = await _run_reader(
                     resolved,
-                    lambda artifacts: project_oversized_transcript(
+                    lambda artifacts: project_single_step_transcript(
                         artifacts.trial_dir, artifacts.agent_name, artifacts.tree
                     ),
                 )

@@ -177,7 +177,7 @@ from ge_api.services.run_outputs import StoredTree
 from ge_api.services.transcript_projection import record_projection
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
-    project_oversized_transcript,
+    project_single_step_transcript,
     projection_eligible,
 )
 from ge_api.services.trial_policy import timeout_grade_evidence
@@ -632,7 +632,7 @@ def _read_trial_results(
             if isinstance(harness, str) and projection_eligible(harness):
                 # Parsed once here so no page view of this trial parses it again.
                 source, stored = _projection_source(result_path.parent)
-                transcript_projection = project_oversized_transcript(
+                transcript_projection = project_single_step_transcript(
                     source, harness, stored
                 )
                 projection_decided = True
@@ -805,7 +805,7 @@ def _run_scrubbed_projection(
 
 
 def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None]:
-    """Where `project_oversized_transcript` reads a trial: its disk path, or, for a
+    """Where `project_single_step_transcript` reads a trial: its disk path, or, for a
     remote trial (SN-U11), its path inside the phase's stored tree."""
     if isinstance(trial_dir, ManifestPath) and isinstance(trial_dir.tree, PhaseTree):
         job, phase, *rest = trial_dir.parts

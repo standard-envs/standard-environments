@@ -202,7 +202,7 @@ async def test_a_bucket_outage_while_projecting_leaves_no_row(
 
     from ge_api.services.run_outputs import LaneOutputUnavailable, StoredTree
     from ge_api.services.transcript_projection import projected_transcript
-    from ge_api.services.trial_artifacts import project_oversized_transcript
+    from ge_api.services.trial_artifacts import project_single_step_transcript
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 
@@ -259,7 +259,7 @@ async def test_a_bucket_outage_while_projecting_leaves_no_row(
             session,
             trial_id,
             "goose",
-            lambda: project_oversized_transcript(trial_dir, "goose", tree),
+            lambda: project_single_step_transcript(trial_dir, "goose", tree),
         )
 
     with pytest.raises(LaneOutputUnavailable):

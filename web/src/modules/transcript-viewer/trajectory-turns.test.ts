@@ -156,6 +156,14 @@ describe("segmentTimeline", () => {
     expect(segments[1]!.parts[0]!.prelude).toEqual([]);
   });
 
+  it("splits a long raw-output run across segments by its steps", () => {
+    const steps = Array.from({ length: 10 }, (_, i) => step({ id: `o${i}`, kind: "output" }));
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    expect(segments.map((s) => s.rowCount)).toEqual([4, 4, 2]);
+    expect(segments.every((s) => s.parts.every((p) => p.groups.every((g) => g.kind === "output")))).toBe(true);
+  });
+
   it("packs whole small turns into one segment", () => {
     const steps = ["a", "b", "c"].flatMap((name) => [
       step({ id: `${name}-u`, kind: "setup" }),
