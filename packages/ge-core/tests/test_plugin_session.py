@@ -310,6 +310,110 @@ async def test_startup_failure_does_not_publish_an_unresumable_thread(tmp_path):
     assert events == []
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_completed_checkpoint_waits_for_native_write(
+    tmp_path, monkeypatch, cancel
+):
+    """A delayed native write can complete retention; cancellation publishes nothing."""
+    home = tmp_path / "home"
+    trace = home / ".claude/projects/session/thread.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("old transcript\n")
+    previous = runtime._native_digests(home, "claude-code", ())
+    sleeping, release = asyncio.Event(), asyncio.Event()
+    events, snapshots = [], []
+    original_checkpoint = runtime.checkpoint
+
+    async def pause(delay):
+        """Hold the retry boundary until native persistence or cancellation occurs."""
+        sleeping.set()
+        await release.wait()
+
+    async def checkpoint(*args):
+        """Count expensive retention calls while exercising real local CAS writes."""
+        snapshots.append(True)
+        return await original_checkpoint(*args)
+
+    async def event(kind, payload):
+        """Capture the checkpoint published for the next runtime generation."""
+        events.append((kind, payload))
+
+    monkeypatch.setattr(runtime.asyncio, "sleep", pause)
+    monkeypatch.setattr(runtime, "checkpoint", checkpoint)
+    monkeypatch.setattr(runtime, "_converter", lambda *args: None)
+    storage = LocalFileStorage(tmp_path / "cas")
+    task = asyncio.create_task(
+        runtime._publish_checkpoint(
+            storage,
+            home,
+            tmp_path,
+            order(cli="claude-code"),
+            SimpleNamespace(usage={}),
+            SimpleNamespace(event=event),
+            (),
+            thread_id="thread",
+            required=True,
+            previous=previous,
+        )
+    )
+    try:
+        await asyncio.wait_for(sleeping.wait(), 1)
+        assert snapshots == []
+        if cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert events == snapshots == []
+            assert not list(tmp_path.glob("checkpoint-*"))
+        else:
+            trace.write_text("old transcript\nnew answer\n")
+            release.set()
+            await task
+            assert len(snapshots) == len(events) == 1
+            restored = tmp_path / "restored"
+            await storage.materialise_dir(events[0][1]["digest"], restored)
+            assert "new answer" in (restored / trace.relative_to(home)).read_text()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_native_fingerprint_cancellation_drains_worker(tmp_path, monkeypatch):
+    """Cancellation cannot leave fingerprint file work running during HOME cleanup."""
+    import threading
+
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = runtime._native_digests
+
+    def read(*args):
+        """Hold the filesystem worker until cancellation has reached its caller."""
+        entered.set()
+        assert release.wait(2)
+        try:
+            return original(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(runtime, "_native_digests", read)
+    task = asyncio.create_task(
+        runtime._read_native_digests(tmp_path, "claude-code", ())
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_recovery_checkpoint_failure_still_terminates_turn():
     """Storage failure cannot suppress the active turn's failed and idle events."""
     events = []

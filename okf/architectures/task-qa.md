@@ -166,9 +166,11 @@ a preallocated native ID, so failure before the first transcript remains recover
 A completed turn requires changed native content before acknowledgement. Each turn
 fingerprints masked native content after restore/open; retained digests must include
 new content. Path moves, auth rotation and ATIF changes cannot make stale history
-fresh. Missing or unchanged traces fail the turn; failed-turn recovery still retains
-partial evidence. Native terminal events trigger retention without an assumed flush
-delay; this gate does not establish a stronger native protocol durability guarantee.
+fresh. Completed turns allow a bounded two-second grace period for new native
+content before conversion/upload; unchanged traces then fail the turn. Fingerprint
+workers drain on cancellation before HOME cleanup. Failed-turn recovery still
+retains partial evidence. This gate does not prove every terminal line has flushed
+or establish a stronger native protocol durability guarantee.
 A missing transcript for an established thread still refuses resume. Claude result
 errors retain their explanation as text, joining native error lists with newlines;
 successive text blocks retain paragraph breaks.

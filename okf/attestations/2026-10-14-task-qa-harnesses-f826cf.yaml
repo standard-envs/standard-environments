@@ -61,3 +61,10 @@
   status: pass
   method: "Read session checkpoint publication and adapter terminal behavior; verified restored and warm-turn retention with focused tests"
   details: "Require changed masked native content before completed acknowledgement; retain optional startup/failure recovery and reject path/auth-only freshness"
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T04:47:00Z"
+  kind: reread
+  status: pass
+  method: "Read native terminal handlers and checkpoint lifecycle; tested delayed write, timeout, cancellation, and worker drain"
+  details: "Bound native-content freshness wait to two seconds before conversion/upload; preserve staged verification and fail-closed behavior without claiming native flush acknowledgement"

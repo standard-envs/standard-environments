@@ -159,6 +159,41 @@ def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]
     return digests
 
 
+async def _read_native_digests(
+    home: Path, cli: str, material: tuple[str, ...]
+) -> set[str]:
+    """Drain fingerprint work on cancellation before the session removes HOME."""
+    reading = asyncio.create_task(
+        asyncio.to_thread(_native_digests, home, cli, material)
+    )
+    try:
+        return await asyncio.shield(reading)
+    finally:
+        while not reading.done():
+            try:
+                await asyncio.shield(reading)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if not reading.cancelled():
+            reading.exception()
+
+
+async def _wait_native_change(
+    home: Path, cli: str, material: tuple[str, ...], previous: set[str]
+) -> None:
+    """Allow two seconds for native persistence without repeating conversion/upload."""
+    deadline = time.monotonic() + 2
+    while not (await _read_native_digests(home, cli, material)) - previous:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                "Completed turn has no fresh native transcript checkpoint"
+            )
+        await asyncio.sleep(min(0.1, remaining))
+
+
 def _stage_checkpoint(
     kept: Path,
     home: Path,
@@ -416,6 +451,8 @@ async def _publish_checkpoint(
     previous: set[str] | None = None,
 ) -> None:
     """Retain artifacts before publishing the native thread and cumulative usage."""
+    if required and thread_id:
+        await _wait_native_change(home, order.cli, material, previous or set())
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
@@ -627,9 +664,7 @@ async def run_session(
                 current = None
                 continue
 
-            previous = await asyncio.to_thread(
-                _native_digests, home, order.cli, refresh_material()
-            )
+            previous = await _read_native_digests(home, order.cli, refresh_material())
             await _run_turn(
                 harness,
                 broker,
