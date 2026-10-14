@@ -7,10 +7,6 @@ tags: [run-analysis, ge-analyze, evals, rewardkit]
 sources:
   - resource: "packages/plugins/run-analysis/ge.toml"
   - resource: "packages/plugins/run-analysis/evals/generator/bundle.toml"
-verified:
-  by: "claude/run-analysis-evals"
-  at: "2026-10-14T18:00:00Z"
-  status: pass
 stale_after: "2027-04-01"
 related:
   - "okf/architectures/code-review-plugin.md"
