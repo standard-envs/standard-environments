@@ -2596,3 +2596,22 @@ def test_import_status_keeps_a_cancelled_step_cancelled():
     payload["step_results"][1]["exception_info"] = {"exception_type": "CancelledError"}
 
     assert cli_run_import._status(payload) == RunStatus.CANCELLED
+
+
+def test_a_split_runs_failed_agent_step_fails_import_and_admission():
+    """A split run's grader result has no steps; status and admission read the agent
+    record's, so a failed agent step is never imported or admitted as a score."""
+    from types import SimpleNamespace
+
+    from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
+
+    agent_record = _crashed_step_payload()
+    grader = {
+        key: value for key, value in agent_record.items() if key != "step_results"
+    }
+    evidence = _TrialEvidence(agent_record=agent_record)
+
+    assert cli_run_import._status(grader, evidence=evidence) == RunStatus.FAILED
+    candidate = SimpleNamespace(result=grader, evidence=evidence)
+    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+    assert failure is not None and failure.message.startswith("step tests:")
