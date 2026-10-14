@@ -12,6 +12,8 @@ depends_on = None
 
 def upgrade() -> None:
     """Add refinement state without changing existing prompt approval semantics."""
+    for table in ("skill_overlays", "analyses", "trials", "run_groups"):
+        op.add_column(table, sa.Column("owner_only", sa.Boolean(), nullable=False, server_default=sa.false()))
     op.drop_constraint(op.f("ck_analyses_target_kind_known"), "analyses", type_="check")
     op.create_check_constraint("target_kind_known", "analyses", "target_kind IN ('round','run_group','jobs','comparison','refinement')")
     op.alter_column("task_qa_proposals", "turn_id", existing_type=sa.Uuid(), nullable=True)
@@ -51,9 +53,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Refuse lossy downgrade while retained refinement executions exist."""
-    count = op.get_bind().execute(sa.text("SELECT (SELECT count(*) FROM analyses WHERE target_kind = 'refinement' OR skill_overlay_id IS NOT NULL) + (SELECT count(*) FROM skill_refinements)")).scalar_one()
+    count = op.get_bind().execute(sa.text("SELECT (SELECT count(*) FROM analyses WHERE target_kind = 'refinement' OR skill_overlay_id IS NOT NULL) + (SELECT count(*) FROM skill_refinements) + (SELECT count(*) FROM skill_overlays WHERE owner_only) + (SELECT count(*) FROM trials WHERE owner_only) + (SELECT count(*) FROM run_groups WHERE owner_only) + (SELECT count(*) FROM analyses WHERE owner_only) + (SELECT count(*) FROM job_submissions WHERE harbor_job_config->'skill_overlay'->>'owner_only' = 'true')")).scalar_one()
     if count:
         raise RuntimeError("Retained refinement executions require the refinement schema")
+    for table in ("skill_overlays", "analyses", "trials", "run_groups"):
+        op.drop_column(table, "owner_only")
     op.drop_table("skill_activations")
     op.drop_table("skill_refinements")
     op.alter_column("task_qa_proposals", "turn_id", existing_type=sa.Uuid(), nullable=False)

@@ -1010,6 +1010,10 @@ latency before changing the worker count.
 
 ## Plugin runs (2026-10-11)
 
+Staging persists owner-only provenance when recorded inputs include a private skill
+execution. Reports retain that protection after source jobs are removed, including
+round reports discovered during staging rather than named at admission.
+
 Task QA skill refinement uses this same workflow with a `refinement` target. Its
 execution instruction names the analysis ID; the candidate takes its distinct
 refinement ID from the retained packet. No evaluation trial starts during induction.

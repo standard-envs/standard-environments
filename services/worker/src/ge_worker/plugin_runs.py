@@ -23,6 +23,7 @@ from ge_api.db.tables import Analysis, UserCredential
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
+    owner_only_inputs,
     public_inputs,
     stage_plugin_run,
     staging_target,
@@ -304,6 +305,9 @@ class PluginRunActivities:
             if not self._owns(analysis):
                 return ""
             bind_recorded_round(analysis, recorded)
+            analysis.owner_only = analysis.owner_only or await owner_only_inputs(
+                session, recorded
+            )
             if analysis.target_kind == AnalysisTarget.ROUND:
                 analysis.public_inputs = analysis.public_inputs and await public_inputs(
                     session, recorded, analysis.submitted_by

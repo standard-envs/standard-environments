@@ -368,6 +368,13 @@ the previous pointer or the shipped default. Cross-version fallback records a vi
 system outcome separate from the unchanged human reason; incompatible predecessors remain superseded and stale candidates must be
 prepared again against the current baseline. Neither action changes queued work.
 
+Generated refinement overlays carry a durable owner-only marker. Their frozen job
+records, groups, ingested trials and derived analyses retain that privacy independently
+of revision history or nullable job links. Other admins cannot read or launch those
+bundles, select their jobs in QA, or retrieve their run details, logs and trial artifacts.
+Ordinary uploaded overlays and executions retain existing admin access. Downgrade
+refuses while private execution evidence remains rather than dropping its access marker.
+
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
 owned activation does not require access to its old evidence. Generic plugin
 diagnostics apply source authorization to refinements, private overlays and derived

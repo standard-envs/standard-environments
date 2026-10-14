@@ -32,6 +32,9 @@ class SkillOverlay(Base):
     )
 
     overlay_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    owner_only: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     owner_id: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
     )

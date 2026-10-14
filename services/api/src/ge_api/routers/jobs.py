@@ -85,6 +85,7 @@ from ge_api.services.jobs import (
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
+from ge_api.services.runs import viewer_owns
 from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.skill_overlays import (
@@ -493,7 +494,7 @@ async def get_job(
     else's spend rather than anything the catalog publishes.
     """
     job = await session.get(JobSubmission, job_id)
-    if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
+    if job is None or not viewer_owns(job, principal):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
@@ -515,7 +516,7 @@ async def cancel_job(
     job = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
     )
-    if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
+    if job is None or not viewer_owns(job, principal):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
@@ -586,7 +587,7 @@ async def get_job_logs(
 ) -> list[JobLogRead]:
     """The job's phase logs, for its submitter or an admin."""
     job = await session.get(JobSubmission, job_id)
-    if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
+    if job is None or not viewer_owns(job, principal):
         raise HTTPException(status_code=404, detail=f"no job {job_id}")
 
     async def read() -> list[JobLogRead]:

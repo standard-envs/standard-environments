@@ -125,6 +125,7 @@ async def overlay_from_entries(
         encode_layer_manifest(sorted(entries, key=lambda e: e.path))
     )
     row = SkillOverlay(
+        owner_only=True,
         owner_id=owner,
         manifest_digest=stored.digest,
         folders=sorted(e.path for e in entries if e.directory and "/" not in e.path),

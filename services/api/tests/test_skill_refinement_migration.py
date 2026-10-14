@@ -76,3 +76,68 @@ def test_refinement_downgrade_preserves_ordinary_override_analysis(database_url)
             command.check(config)
         finally:
             engine.dispose()
+
+
+@pytest.mark.parametrize("kind", ["overlay", "trial", "analysis", "job"])
+def test_private_evidence_blocks_downgrade_after_lineage_deletion(database_url, kind):
+    """Durable private artifacts cannot lose their owner-only flag on downgrade."""
+    from ge_api.db.tables import JobSubmission, Trial
+    from ge_core.models.market import CredentialSource
+
+    with temporary_migrated_database(database_url, purpose="private-evidence") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with Session(engine) as session:
+                user = User(user_id=str(uuid4()), role=Role.ADMIN)
+                session.add(user)
+                session.flush()
+                if kind == "overlay":
+                    row = SkillOverlay(
+                        owner_id=user.user_id,
+                        owner_only=True,
+                        manifest_digest="sha256:" + "a" * 64,
+                        folders=["private"],
+                        file_count=1,
+                        unpacked_bytes=1,
+                    )
+                elif kind == "trial":
+                    row = Trial(
+                        trial_id=uuid4(),
+                        trial_name="private",
+                        task_name="private",
+                        agent_name="nop",
+                        credential_source=CredentialSource.UNKNOWN,
+                        submitted_by=user.user_id,
+                        owner_only=True,
+                    )
+                elif kind == "job":
+                    row = JobSubmission(
+                        submitted_by=user.user_id,
+                        harbor_job_config={"skill_overlay": {"owner_only": True}},
+                    )
+                else:
+                    row = Analysis(
+                        target_kind="jobs",
+                        producer="run-analysis@1",
+                        status="failed",
+                        submitted_by=user.user_id,
+                        owner_only=True,
+                    )
+                session.add(row)
+                session.commit()
+                with pytest.raises(RuntimeError, match="require the refinement schema"):
+                    command.downgrade(config, "5e7a1c2d9b40")
+                session.refresh(row)
+                assert (
+                    row.harbor_job_config["skill_overlay"]["owner_only"]
+                    if kind == "job"
+                    else row.owner_only
+                )
+                session.delete(row)
+                session.commit()
+            command.downgrade(config, "5e7a1c2d9b40")
+            command.upgrade(config, "head")
+            command.check(config)
+        finally:
+            engine.dispose()

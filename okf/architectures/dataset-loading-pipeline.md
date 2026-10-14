@@ -350,6 +350,10 @@ The publish step is the Import Module of [conversion-import-boundary.md](convers
 
 ## Stage 6: Trial Execution and Ingest (`ge_worker`)
 
+Trial ingestion retains owner-only provenance from private skill execution metadata.
+The marker survives source-job deletion and subsequent ingestion cannot clear it;
+trial details, streams and artifact routes enforce it for admins as well as other users.
+
 Once published, tasks are runnable through the durable job service in `services/worker/src/ge_worker/service.py`:
 
 ```

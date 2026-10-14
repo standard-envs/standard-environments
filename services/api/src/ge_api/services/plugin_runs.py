@@ -493,7 +493,12 @@ async def launch_plugin_run(
     )
     if refusal:
         raise PluginRunRefused(refusal, code="credential_unusable")
+    from ge_api.services.analyses import target_owner_only
+
     analysis = Analysis(
+        owner_only=target_owner_only(target)
+        or overlay_id is not None
+        or spec.kind == AnalysisTarget.REFINEMENT,
         skill_overlay_id=overlay_id,
         analysis_id=uuid4(),
         target_kind=spec.kind,

@@ -1392,3 +1392,33 @@ async def test_private_override_owner_is_checked_before_secret_materialization(
         await activities.launch(str(analysis_id), "cas:sha256:" + "b" * 64 + "/skill")
     assert jobs.runs == []
     assert secrets.versions == {}
+
+
+async def test_staging_retains_private_source_provenance(
+    sessions, store, tmp_path, monkeypatch
+):
+    """A staged report retains private source provenance."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        job = JobSubmission(
+            submitted_by=LAUNCHER,
+            harbor_job_config={"skill_overlay": {"owner_only": True}},
+        )
+        session.add(job)
+        await session.flush()
+        job_id = job.job_id
+
+    async def stage(*args, **kwargs):
+        """Return the recorder's private source while bypassing artifact I/O."""
+        return "cas:sha256:" + "b" * 64 + "/analyze-runs", {f"/jobs/{job_id}": {}}
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    assert await activities.stage(str(analysis_id))
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis.owner_only

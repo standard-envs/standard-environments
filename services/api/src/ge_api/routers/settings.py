@@ -966,7 +966,8 @@ PluginRunFiles = Annotated[RunFiles | None, Depends(plugin_run_files)]
 def _source_scoped_diagnostics(row: Analysis) -> bool:
     """Private runs and derived comparisons retain their report source authorization."""
     return (
-        row.target_kind in {AnalysisTarget.REFINEMENT, AnalysisTarget.COMPARISON}
+        row.owner_only
+        or row.target_kind in {AnalysisTarget.REFINEMENT, AnalysisTarget.COMPARISON}
         or row.skill_overlay_id is not None
     )
 

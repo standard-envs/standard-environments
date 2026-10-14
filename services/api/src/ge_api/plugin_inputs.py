@@ -397,6 +397,26 @@ def bind_recorded_round(analysis: Analysis, recorded: dict[str, Any]) -> None:
         analysis.membership_digest = found["membership_digest"]
 
 
+async def owner_only_inputs(session: AsyncSession, recorded: dict[str, Any]) -> bool:
+    """Retain private execution provenance even after source jobs are deleted."""
+    from ge_api.services.visibility import job_evidence_allowed
+
+    ids = [
+        UUID(route.removeprefix("/jobs/"))
+        for route in recorded
+        if route.startswith("/jobs/") and route.count("/") == 2
+    ]
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    JobSubmission.job_id.in_(ids), ~job_evidence_allowed(None)
+                )
+            )
+        )
+    )
+
+
 async def public_inputs(
     session: AsyncSession, recorded: dict[str, Any], launcher: str | None
 ) -> bool:

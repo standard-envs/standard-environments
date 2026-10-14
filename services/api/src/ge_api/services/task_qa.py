@@ -35,7 +35,7 @@ from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.plugin_runs import load, parties_active
 from ge_api.services.run_groups import can_read_run_group, read_run_group
-from ge_api.services.runs import skill_overlay_read
+from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.visibility import visible_to
 from ge_api.task_qa_schemas import QaContext, QaCreate, QaMessage, QaRuntimeEvent
@@ -361,8 +361,7 @@ async def authorize_context(
             )
         )
         if len(jobs) != len(direct_jobs) or any(
-            job.task_id not in task_ids
-            or (not principal.is_admin and job.submitted_by != principal.user_id)
+            job.task_id not in task_ids or not viewer_owns(job, principal)
             for job in jobs
         ):
             raise HTTPException(404, "A selected task run is unavailable")

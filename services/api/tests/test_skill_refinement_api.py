@@ -973,7 +973,7 @@ async def test_benchmark_default_is_explicit_and_preserves_frozen_arms(
 
 @pytest.mark.parametrize("opt_in", [False, True])
 async def test_benchmark_active_skill_is_frozen_through_submit_route(
-    client, session, bundle_storage, refinement, opt_in
+    client, session, bundle_storage, refinement, opt_in, api_app
 ):
     """HTTP launches freeze the active overlay only when the caller opts in."""
     from test_custom_benchmarks_api import _create
@@ -1019,10 +1019,25 @@ async def test_benchmark_active_skill_is_frozen_through_submit_route(
     stored = await session.get(RunGroup, UUID(group["group_id"]))
     expected = str(row.candidate_overlay_id) if opt_in else None
     assert stored.launch_request["run"]["skill_overlay_id"] == expected
+    assert stored.owner_only is opt_in
     for child in group["children"]:
         job = await session.get(JobSubmission, UUID(child["job_id"]))
         overlay = job.harbor_job_config.get(SKILL_OVERLAY_CONFIG_KEY)
         assert (overlay["overlay_id"] if overlay else None) == expected
+        assert bool(overlay and overlay.get("owner_only")) is opt_in
+    from ge_api.deps import get_current_user
+
+    async def foreign_admin():
+        """Use an admin other than the private revision owner."""
+        return Principal(user_id="dev-reviewer", role=Role.ADMIN)
+
+    api_app.dependency_overrides[get_current_user] = foreign_admin
+    try:
+        for path in [f"/run-groups/{stored.group_id}", f"/jobs/{job.job_id}"]:
+            foreign = await client.get(path, headers=as_user(ADMIN))
+            assert foreign.status_code == (404 if opt_in else 200), foreign.text
+    finally:
+        api_app.dependency_overrides.pop(get_current_user, None)
 
 
 async def test_benchmark_deletion_preserves_active_skill_history(
@@ -1241,6 +1256,7 @@ async def test_adopted_plugin_is_frozen_at_admission_and_staged(
     assert response.status_code == 201, response.text
     analysis = await session.get(Analysis, UUID(response.json()["analysis_id"]))
     assert analysis.skill_overlay_id == row.candidate_overlay_id
+    assert analysis.owner_only
     assert not analysis.public_inputs
     activation = await session.get(SkillActivation, (ADMIN, row.target["key"]))
     activation.refinement_id = None
@@ -2426,3 +2442,109 @@ async def test_diagnostics_limit_counts_authorized_rows(client, session, users):
     assert [item["analysis_id"] for item in response.json()] == [
         str(readable.analysis_id)
     ]
+
+
+@pytest.mark.parametrize(
+    "surface", ["overlay", "launch", "qa", "run", "trial", "analysis"]
+)
+async def test_private_refinement_evidence_survives_revision_deletion(
+    session, refinement, bundle_storage, surface, client, tmp_path
+):
+    """Deleting revision history preserves candidate and execution privacy."""
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+
+    from ge_api.db.tables import Job, JobSubmission, Trial
+    from ge_api.services.analyses import analysis_facts
+    from ge_api.services.runs import viewer_owns
+    from ge_api.services.skill_overlays import (
+        SkillOverlayNotFound,
+        launch_overlay_record,
+        load_skill_overlay,
+        overlay_record,
+    )
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.services.visibility import trial_visible_to
+
+    _, record, context = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    revision = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    owner = Principal(user_id=ADMIN, role=Role.ADMIN)
+    foreign = Principal(user_id="dev-reviewer", role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, owner, revision)
+    overlay = await session.get(SkillOverlay, revision.candidate_overlay_id)
+    job = await session.get(JobSubmission, UUID(revision.context["job_ids"][0]))
+    job.harbor_job_config = {"skill_overlay": overlay_record(overlay)}
+    context = {"task_ids": list(revision.context["task_ids"])}
+    await session.delete(revision)
+    await session.commit()
+    if surface == "overlay":
+        with pytest.raises(SkillOverlayNotFound):
+            await load_skill_overlay(session, foreign, overlay.overlay_id)
+        assert (
+            await load_skill_overlay(session, owner, overlay.overlay_id)
+        ).overlay_id == overlay.overlay_id
+    elif surface == "launch":
+        with pytest.raises(SkillOverlayNotFound):
+            await launch_overlay_record(session, foreign, overlay.overlay_id)
+    elif surface == "qa":
+        with pytest.raises(HTTPException, match="unavailable"):
+            await authorize_context(
+                session, foreign, None, {**context, "job_ids": [str(job.job_id)]}
+            )
+    elif surface == "run":
+        assert not viewer_owns(job, foreign)
+        assert viewer_owns(job, owner)
+    elif surface == "trial":
+        from test_attempt_outcome_ingest import _trial_result
+
+        from ge_api.services.results import ingest_trial_result
+        from ge_api.services.trial_projection import visible_trial
+
+        trial_id = uuid4()
+        session.add(Job(job_id=job.job_id))
+        await session.flush()
+        await ingest_trial_result(
+            session,
+            _trial_result(trial_id, usage=1, rewards={"reward": 1}),
+            job_id=job.job_id,
+            submitted_by=ADMIN,
+        )
+        trial = await session.get(Trial, trial_id)
+        assert trial.owner_only
+        assert (
+            await session.scalar(
+                sa.select(Trial.trial_id).where(
+                    Trial.trial_id == trial_id, trial_visible_to(foreign)
+                )
+            )
+            is None
+        )
+        assert (await visible_trial(session, owner, trial_id)).trial_id == trial_id
+        await session.delete(job)
+        await session.flush()
+        await session.refresh(trial)
+        assert trial.job_id is None
+        with pytest.raises(HTTPException):
+            await visible_trial(session, foreign, trial_id)
+    else:
+        from test_analyses_api import _report
+
+        published = await client.post(
+            f"/analyses?job_id={job.job_id}&producer=run-analysis",
+            content=_report(tmp_path / "report"),
+            headers={**as_user(ADMIN), "content-type": "application/gzip"},
+        )
+        assert published.status_code == 201, published.text
+        analysis = await session.get(Analysis, UUID(published.json()["analysis_id"]))
+        assert analysis.owner_only
+        assert (
+            analysis.analysis_id
+            not in (await analysis_facts(session, [analysis], foreign)).readable
+        )
+        await session.delete(job)
+        await session.flush()
+        assert (
+            analysis.analysis_id
+            not in (await analysis_facts(session, [analysis], foreign)).readable
+        )

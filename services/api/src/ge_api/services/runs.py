@@ -187,7 +187,11 @@ def viewer_owns(job: JobSubmission, principal: Principal | None) -> bool:
     """
     if principal is None:
         return False
-    return principal.is_admin or job.submitted_by == principal.user_id
+    from ge_api.services.visibility import private_job
+
+    return job.submitted_by == principal.user_id or (
+        principal.is_admin and not private_job(job)
+    )
 
 
 # --------------------------------------------------------------------------

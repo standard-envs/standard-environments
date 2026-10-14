@@ -2309,6 +2309,11 @@ Single-job and run-group launch preflight share the registered lane readiness he
 
 ## Skill overlays (2026-10-08)
 
+Task QA refinement bundles are an owner-only exception to ordinary overlay admin
+access. Their launch metadata preserves that marker; generated groups, trials and
+derived reports retain it after revision or source-job deletion. Other admins cannot
+read those bundles, launch them or retrieve their private execution evidence.
+
 A run may replace a task image's own skills with uploaded ones, so edited prompts run
 before they are committed. `POST /skill-overlays` takes a `.tar.gz` whose top level is
 skill folders, each holding a `SKILL.md` (Harbor injects only such a folder); a file at

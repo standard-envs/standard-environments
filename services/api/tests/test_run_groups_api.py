@@ -543,6 +543,18 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
     assert paged.json()["limit"] == 1
     assert paged.json()["offset"] == 1
     assert paged.json()["members"] == expected_members[1:]
+    private = await session.get(RunGroup, UUID(second.json()["group_id"]))
+    private.owner_only = True
+    await session.commit()
+    for reader in (USER, "dev-admin"):
+        restricted = await client.get(
+            f"/run-groups/{first.json()['group_id']}/cohort", headers=as_user(reader)
+        )
+        assert restricted.status_code == 200, restricted.text
+        assert restricted.json()["run_count"] == 1
+        assert [member["group_id"] for member in restricted.json()["members"]] == [
+            first.json()["group_id"]
+        ]
 
 
 @pytest.mark.parametrize(

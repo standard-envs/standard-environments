@@ -1495,7 +1495,11 @@ async def _owned_run_folder_trial(
 ) -> Trial:
     """The folder holds the run configuration the detail route redacts, so it is
     the submitter's and an admin's only, decided before any tree is fetched."""
-    trial = await session.get(Trial, trial_id)
+    from ge_api.services.visibility import trial_readable_to
+
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.trial_id == trial_id, trial_readable_to(principal))
+    )
     if trial is None or not viewer_owns(trial, principal):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"

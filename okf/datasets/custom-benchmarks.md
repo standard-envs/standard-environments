@@ -348,6 +348,10 @@ the push first binds the new version to the superseded one's images it still nam
 
 ## Runs
 
+Runs using private Task QA skill revisions retain owner-only groups and execution
+evidence. The ordinary admin override does not expose those revisions through
+benchmark run details, trial artifacts or derived reports.
+
 A run group names exactly one task source: `dataset_id` or `custom_benchmark_id`
 (`ck_run_groups_one_task_source`, added `NOT VALID` then validated after a
 commit so the scan of existing rows blocks no writes, and a validator on the

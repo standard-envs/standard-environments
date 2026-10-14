@@ -163,6 +163,22 @@ def target_spec(
     )
 
 
+def target_owner_only(
+    target: CompletedRound | RunGroup | list[JobSubmission] | list[Analysis],
+) -> bool:
+    """Propagate private execution provenance into retained derived reports."""
+    from ge_api.services.visibility import private_job
+
+    if isinstance(target, RunGroup):
+        return bool(target.owner_only)
+    if isinstance(target, list):
+        return any(
+            private_job(row) if isinstance(row, JobSubmission) else row.owner_only
+            for row in target
+        )
+    return False
+
+
 async def resolve_target(
     session: AsyncSession,
     spec: AnalysisTargetSpec,
@@ -294,6 +310,7 @@ async def store_analysis(
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
+        owner_only=target_owner_only(target),
         target_kind=spec.kind,
         group_id=spec.group_id,
         manifest_digest=streamed.manifest.digest,
@@ -400,6 +417,7 @@ async def analysis_facts(
     )
     every_job = {job_id for named in job_ids.values() for job_id in named}
     owners: dict[UUID, str | None] = {}
+    private_jobs: set[UUID] = set()
     if every_job:
         found_owners = await session.execute(
             sa.select(JobSubmission.job_id, JobSubmission.submitted_by).where(
@@ -407,6 +425,16 @@ async def analysis_facts(
             )
         )
         owners = {job_id: owner for job_id, owner in found_owners.all()}
+        from ge_api.services.visibility import job_evidence_allowed
+
+        private_jobs = set(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id.in_(every_job),
+                    ~job_evidence_allowed(principal),
+                )
+            )
+        )
 
     comparison_ids = [
         row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON
@@ -505,6 +533,10 @@ async def analysis_facts(
 
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
+        if row.owner_only and row.submitted_by != principal.user_id:
+            return False
+        if private_jobs.intersection(job_ids.get(row.analysis_id, [])):
+            return False
         if not row.public_inputs and not (
             principal.is_admin or row.submitted_by == principal.user_id
         ):
@@ -649,6 +681,11 @@ async def list_analyses(
         )
         if not principal.is_admin:
             query = query.where(Analysis.submitted_by == principal.user_id)
+    query = query.where(
+        sa.or_(
+            Analysis.owner_only.is_(False), Analysis.submitted_by == principal.user_id
+        )
+    )
     rows = await session.execute(
         query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
             limit

@@ -158,7 +158,8 @@ def can_read_run_group(
 ) -> TypeIs[RunGroup]:
     """A run group exists and its submitter, or an admin, is asking."""
     return group is not None and (
-        principal.is_admin or group.submitted_by == principal.user_id
+        group.submitted_by == principal.user_id
+        or (principal.is_admin and not group.owner_only)
     )
 
 
@@ -865,6 +866,8 @@ async def finalize_run_group(
         raise RunGroupRefused("an existing run group cannot be finalized again")
     if not jobs:
         raise RunGroupRefused("run-group fan-out created no child jobs")
+    from ge_api.services.visibility import private_job
+
     snapshots = tuple(execution_snapshot(job) for job in jobs)
     snapshot = snapshots[0]
     selected_by_id = {row.task.task_id: row for row in prepared.tasks}
@@ -959,6 +962,7 @@ async def finalize_run_group(
         dataset_images,
     )
     group = RunGroup(
+        owner_only=any(private_job(job) for job in jobs),
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
         custom_benchmark_id=body.custom_benchmark_id,
@@ -1299,6 +1303,10 @@ async def read_run_group_cohort(
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest
             == anchor.comparison_fingerprint_digest,
+            sa.or_(
+                RunGroup.owner_only.is_(False),
+                RunGroup.submitted_by == principal.user_id,
+            ),
         )
         .group_by(current_jobs.c.group_id, RunGroup.planned_trial_count)
         .having(
@@ -1540,6 +1548,11 @@ async def list_run_groups(
         if dataset_id is not None
         else RunGroup.custom_benchmark_id == custom_benchmark_id
     ]
+    filters.append(
+        sa.or_(
+            RunGroup.owner_only.is_(False), RunGroup.submitted_by == principal.user_id
+        )
+    )
     if not principal.is_admin:
         filters.append(RunGroup.submitted_by == principal.user_id)
     total = await session.scalar(
