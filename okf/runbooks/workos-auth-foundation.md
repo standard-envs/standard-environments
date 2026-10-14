@@ -209,9 +209,11 @@ manual acceptance checks.
 ## User and request flow
 
 Protected app layouts load account identity from `/identity/current` through a
-server-held access token. That identity carries GE's `display_name` only: it is empty
-until the user saves a profile name, and the WorkOS session's names and email are not
-used (2026-10-07). Every app page needs a session (since 2026-09-30; visitors
+server-held access token. That identity carries GE's stored `display_name`, populated
+by a profile save or recovery of missing WorkOS names when configured. The web layout
+does not copy names or email directly from the WorkOS session; the API owns recovery
+and preserves saved names (see Profiles and names below). Every app page needs a session
+(since 2026-09-30; visitors
 no longer browse benchmarks): a missing session redirects to GE's sign-in page
 (`/auth/sign-in`), which says access is by invitation and continues to `/auth/start`,
 the route handler that starts PKCE. The root redirects to `/benchmarks`, whose
