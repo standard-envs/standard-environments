@@ -1,0 +1,77 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import { metricsReportSchema } from "./observability";
+import { fetchRunObservability, loadRunTraces } from "./run-observability";
+import { apiUrl } from "./test-support";
+
+const GROUP = "11111111-1111-4111-8111-111111111111";
+const TASK = "22222222-2222-4222-8222-222222222222";
+const JOB = "33333333-3333-4333-8333-333333333333";
+const TRIAL = "44444444-4444-4444-8444-444444444444";
+const SLOT = "55555555-5555-4555-8555-555555555555";
+const BENCHMARK = "66666666-6666-4666-8666-666666666666";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("loads a run-group snapshot through the production wire parser and reuses warm traces", async () => {
+  const projection = {
+    trace_status: "available",
+    trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: 80, cost_usd: null }],
+    metrics: { trace_cost_usd: { value: 0.4, covered: 1, eligible: 1, source: "primary ATIF final_metrics.total_cost_usd" } },
+    tools: { exec: 2 }, inner_tools: { exec_command: 2 }, commands: { rg: 2 },
+  };
+  const fetcher = vi.fn(async () => Response.json({
+    group: {
+      group_id: GROUP, dataset_id: null, custom_benchmark_id: BENCHMARK,
+      dataset_manifest_digest: DIGEST, task_set_digest: DIGEST,
+      comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: DIGEST },
+      selected_task_count: 1, total_task_count: 1, target_count: 1,
+      n_attempts: 1, planned_trial_count: 1, submitted_by: "dev-contributor",
+      created_at: "2026-10-12T12:00:00Z", environment: "gcpbatch",
+      targets: [{ harness: "codex", harness_version: "0.162.1", model_name: "openai/gpt-6-luna",
+        reasoning_effort: "high", model_provider: "openai", credential_source: null,
+        judge: { backend: "rewardkit", model: "judge-model", effort: "medium" } }],
+      children: [{ task_id: TASK, job_id: JOB, status: "succeeded" }],
+      progress: { queued_count: 0, running_count: 0, terminal_count: 1, succeeded_count: 1, failed_count: 0, cancelled_count: 0 },
+      attempts: { complete_count: 1, scored_count: 1, void_count: 0, unscored_count: 0, total_count: 1 },
+      elapsed_seconds: 60, cost_usd: 0.5, harbor_aggregates: [],
+    },
+    lineage: [{ slot_id: SLOT, task_id: TASK, task_ordinal: 0, target_ordinal: 0, sample_ordinal: 0,
+      attempt_number: 0, job_id: JOB, predecessor_job_id: null, status: "succeeded", reason_code: null,
+      failure_reason: null, operator_retry_reason: null, next_attempt_at: null, automatic_retry_decision: null,
+      automatic_retry_state: "not_applicable", automatic_retry_error: null, automatic_retry_evaluated_at: null, is_current: true }],
+    jobs: { [JOB]: { status: "succeeded", trial_ids: [TRIAL], environment: "gcpbatch",
+      draft_revision_id: null, model_sampling: { temperature: 0.2 }, model_load_settings: {} } },
+    trials: { [TRIAL]: { trial_id: TRIAL, task_id: TASK, task_name: null, task_digest: DIGEST,
+      agent_name: "codex", agent_version: "0.162.1", model_name: "openai/gpt-6-luna", model_provider: "openai",
+      reasoning_effort: "high", exception_type: null, started_at: "2026-10-12T12:00:00Z",
+      finished_at: "2026-10-12T12:01:00Z", cost_usd: 0.5, n_input_tokens: 100,
+      n_output_tokens: 0, n_cache_tokens: 80, reward: 1, reward_dimension: "reward",
+      rewards: [{ dimension: "reward", value: 1, status: "scored", error: null }], criterion_results: [], harbor_payload: {} } },
+    tasks: { [TASK]: { org: "private-review", name: "find-regression", digest: DIGEST } },
+    projections: { [TRIAL]: projection },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const signal = new AbortController().signal;
+
+  const report = metricsReportSchema.parse(await fetchRunObservability(GROUP, signal));
+
+  expect(fetcher).toHaveBeenCalledWith(apiUrl(`/observability/run_group/${GROUP}`), { signal });
+  expect(report.executions).toHaveLength(1);
+  expect(report.executions[0]).toMatchObject({
+    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: "private-review/find-regression",
+    harness: "codex", model: "openai/gpt-6-luna", outcome: "scored", reward: 1,
+    configuration: { agent_version: "0.162.1", reasoning_effort: "high", model_provider: "openai",
+      execution_lane: "gcpbatch", model_sampling: { temperature: 0.2 }, task_digest: DIGEST },
+    requested: { harness: "codex", harness_version: "0.162.1", model: "openai/gpt-6-luna",
+      reasoning_effort: "high", judge_backend: "rewardkit", judge_model: "judge-model", judge_effort: "medium" },
+    lineage: { run_group_id: GROUP, job_id: JOB, task_ordinal: 0, target_ordinal: 0, sample_ordinal: 0, attempt_number: 0 },
+    trace_status: "available", trace_steps: projection.trace_steps,
+    tools: projection.tools, inner_tools: projection.inner_tools, commands: projection.commands,
+    metrics: { cost_usd: { value: 0.5 }, trace_cost_usd: { value: 0.4 },
+      input_tokens: { value: 100 }, output_tokens: { value: 0 }, wall_seconds: { value: 60 } },
+  });
+  await loadRunTraces(report, signal);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

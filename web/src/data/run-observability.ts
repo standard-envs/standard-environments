@@ -275,24 +275,46 @@ export function withIndexedSteps(saved: MetricsReport, indexed: MetricsReport): 
 /** Enrich primary traces automatically; retain indexed usage and expose trace totals separately. */
 export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal, progress?: (report: MetricsReport) => void): Promise<MetricsReport> {
   const current = new Map<string, ExecutionMetrics>();
-  const executions = await boundedMap(report.executions, async (entry) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  /** Retire pending progress on abort or settlement, including late in-flight completions. */
+  const stopProgress = () => { stopped = true; if (timer !== undefined) clearTimeout(timer); timer = undefined; };
+  /** Coalesce completed trials before allocating a full progress report. */
+  const queueProgress = () => {
+    if (!progress || stopped || timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!stopped) progress({ ...report, executions: report.executions.map((e) => current.get(e.execution_id) ?? e) });
+    }, 100);
+  };
+  signal?.addEventListener("abort", stopProgress, { once: true });
+  try {
+    const executions = await boundedMap(report.executions, async (entry) => {
+      signal?.throwIfAborted();
+      if (!entry.trial_id || entry.trace_status === "available") return entry;
+      let enriched = entry;
+      try {
+        const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });
+        if (!response.ok) throw new Error(`Trace metrics failed (${response.status})`);
+        const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional() }).parse(await response.json());
+        if (wire.state === "available") {
+          enriched = enrichTrace(entry, wire.projection);
+          if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
+        } else {
+          enriched = { ...entry, trace_error: wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
+        }
+      } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
+      signal?.throwIfAborted();
+      current.set(entry.execution_id, enriched);
+      queueProgress();
+      return enriched;
+    });
     signal?.throwIfAborted();
-    if (!entry.trial_id || entry.trace_status === "available") return entry;
-    let enriched = entry;
-    try {
-      const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });
-      if (!response.ok) throw new Error(`Trace metrics failed (${response.status})`);
-      const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional() }).parse(await response.json());
-      if (wire.state === "available") {
-        enriched = enrichTrace(entry, wire.projection);
-        if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
-      } else {
-        enriched = { ...entry, trace_error: wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
-      }
-    } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
-    current.set(entry.execution_id, enriched);
-    progress?.({ ...report, executions: report.executions.map((e) => current.get(e.execution_id) ?? e) });
-    return enriched;
-  });
-  return { ...report, executions };
+    const complete = { ...report, executions };
+    if (current.size) progress?.(complete);
+    return complete;
+  } finally {
+    stopProgress();
+    signal?.removeEventListener("abort", stopProgress);
+  }
 }

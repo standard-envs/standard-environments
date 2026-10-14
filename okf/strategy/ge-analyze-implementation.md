@@ -573,6 +573,8 @@ fetch full trajectory bodies. Both responses share a typed compact projection co
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
 Missing or temporarily unreadable traces remain retryable without a permanent negative
 cache, since files can become readable without a database revision change.
+The browser coalesces trace progress over 100 ms before rebuilding chart reports;
+completion publishes the full result immediately, and cancellation clears queued updates.
 
 Charts show model, harness/version, effort and submission time. Configuration rows
 name the recorded fields that differ rather than assigning config ordinals. Task

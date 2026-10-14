@@ -33,3 +33,10 @@
   status: pass
   method: "Read the final cache-write check and both job-locking purge paths against the updated cache lifecycle passage."
   details: "Cache writers acquire the purge job lock only after artifact I/O; a PostgreSQL blocking-graph regression verifies deletion wins without recreating metrics."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:17:34Z"
+  kind: reread
+  status: pass
+  method: "Read the batched comparison section against loadRunTraces and its burst, completion and cancellation regressions."
+  details: "Document coalesced progress with immediate complete results."

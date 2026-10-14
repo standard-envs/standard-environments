@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadRunTraces, fetchRunObservability } from "./run-observability";
 import { metricsReportSchema } from "./observability";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 /** Indexed rows remain authoritative while compact trace data arrives. */
 function report(count = 1) {
@@ -132,4 +132,53 @@ it.each([
   expect(recovered.trace_error).toBeUndefined();
   expect(recovered.trace_steps).toEqual(projection.trace_steps);
   expect(recovered.metrics.cost_usd.value).toBe(.5);
+});
+
+
+it("coalesces burst completions before publishing and flushes the complete report immediately", async () => {
+  vi.useFakeTimers();
+  let resolveSlow!: (response: Response) => void;
+  const fetcher = vi.fn((url: string) => url.includes("/trial-0/")
+    ? new Promise<Response>((resolve) => { resolveSlow = resolve; })
+    : Promise.resolve(Response.json({ state: "available", projection })));
+  vi.stubGlobal("fetch", fetcher);
+  const progress = vi.fn();
+  const loading = loadRunTraces(report(200), undefined, progress);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(200);
+  expect(progress).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(progress).toHaveBeenCalledTimes(1);
+  const partial = progress.mock.calls[0][0];
+  expect(partial.executions.filter((row: { trace_status: string }) => row.trace_status === "available")).toHaveLength(199);
+  resolveSlow(Response.json({ state: "available", projection }));
+  const complete = await loading;
+  expect(complete.executions.every((row) => row.trace_status === "available")).toBe(true);
+  expect(progress).toHaveBeenCalledTimes(2);
+  expect(progress).toHaveBeenLastCalledWith(complete);
+  expect(partial.executions[0].trace_status).toBe("unavailable");
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(progress).toHaveBeenCalledTimes(2);
+});
+
+it("clears queued progress on abort and ignores late responses from an aborted load", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  let resolveSlow!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/trial-0/")
+    ? new Promise<Response>((resolve) => { resolveSlow = resolve; })
+    : Promise.resolve(Response.json({ state: "available", projection }))));
+  const progress = vi.fn();
+  const loading = loadRunTraces(report(2), controller.signal, progress).catch((error) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  controller.abort();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(progress).not.toHaveBeenCalled();
+  resolveSlow(Response.json({ state: "available", projection }));
+  expect(await loading).toBe(controller.signal.reason);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(progress).not.toHaveBeenCalled();
 });
