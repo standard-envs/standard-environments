@@ -16,6 +16,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.scrubber import scrub, scrub_structure
 
 
 def _trial(root):
@@ -553,10 +554,34 @@ async def test_direct_trajectory_download_masks_boundary_credentials(
     assert json.loads(rendered) == scrub_structure(document, scrub)
 
 
-@pytest.mark.parametrize(
-    "name", ["agent/trajectory.json", "steps/first/agent/trajectory.json"]
-)
-def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch, name):
+def test_direct_trajectory_download_streams_past_parse_limits(tmp_path, monkeypatch):
+    """A step trace past the old parse budget streams concurrently, still scrubbed."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    document = {
+        "steps": [{"message": "m" * 4096, "api_key": "opaque credential"}] * 8,
+        "nested": {"api_key": {"value": ["inner secret"]}},
+    }
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr(trial_artifacts, "MAX_AUTHORITATIVE_BYTES", 1024)
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 97)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    downloads = [
+        open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+        for _ in range(3)
+    ]
+    assert all(download is not None for download in downloads)
+    for download in downloads:
+        rendered = "".join(download.chunks)
+        assert "opaque credential" not in rendered
+        assert "inner secret" not in rendered
+        assert json.loads(rendered) == scrub_structure(document, scrub)
+
+
+def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch):
     """Unstarted and suspended responses hold admission until explicit close."""
     import threading
 
@@ -568,6 +593,7 @@ def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch, name)
         trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots, raising=False
     )
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    name = "agent/trajectory.json"
     download = open_artifact_download(resolved, name)
     assert download is not None
     try:

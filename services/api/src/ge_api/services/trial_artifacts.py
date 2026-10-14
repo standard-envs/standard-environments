@@ -1580,11 +1580,17 @@ def open_artifact_download(
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None
-    if entry.kind == "agent-trajectory":
-        return _open_trajectory_download(resolved, name, entry)
     opened = _open_entry(entry)
     if opened is None:
         return None
+    if entry.kind == "agent-trajectory":
+        return ArtifactDownload(
+            name=entry.name,
+            kind=entry.kind,
+            media_type="application/json",
+            filename=download_filename(resolved.trial_id, entry.name),
+            chunks=_scrubbed_json_file_chunks(opened),
+        )
     if entry.kind == "output-file":
         with opened:
             if opened.size > MAX_OUTPUT_MEMBER_BYTES:
@@ -1651,18 +1657,14 @@ class _TrajectoryDownloadChunks(Iterator[str]):
 
 
 def _open_trajectory_download(
-    resolved: ResolvedTrialArtifacts, name: str, entry: _Entry | None = None
+    resolved: ResolvedTrialArtifacts, name: str
 ) -> ArtifactDownload | None:
-    """Reserve response memory before reading either a combined or direct trace."""
+    """Reserve response memory before combining a multi-step trial's step traces."""
     if not _TRAJECTORY_DOWNLOAD_SLOTS.acquire(blocking=False):
         return None
     transferred = False
     try:
-        if entry is None:
-            document = read_sealed_trajectory(resolved)
-        else:
-            opened = _open_entry(entry)
-            document = _read_download_trajectory(opened) if opened is not None else None
+        document = read_sealed_trajectory(resolved)
         if document is None:
             return None
         chunks = _TrajectoryDownloadChunks(document)
@@ -1677,30 +1679,6 @@ def _open_trajectory_download(
     finally:
         if not transferred:
             _TRAJECTORY_DOWNLOAD_SLOTS.release()
-
-
-def _read_download_trajectory(
-    opened: _Opened,
-) -> dict[str, Any] | None:
-    """Parse direct trajectory downloads within the shared byte and structure bounds."""
-    with opened:
-        if opened.size > MAX_AUTHORITATIVE_BYTES:
-            return None
-        if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
-            return None
-        try:
-            payload = opened.read_exact()
-            if (
-                payload is None
-                or _trajectory_structure_budget(payload, _MAX_TRAJECTORY_STRUCTURE) < 0
-            ):
-                return None
-            document = json.loads(payload)
-            return document if isinstance(document, dict) else None
-        except (OSError, ValueError, RecursionError):
-            return None
-        finally:
-            _TRAJECTORY_READ_SLOTS.release()
 
 
 # -- the run folder (451) -----------------------------------------------------
@@ -2396,6 +2374,155 @@ def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
         yield from _scrubbed_text_chunks(decoded())
     finally:
         opened.close()
+
+
+def _scrubbed_json_file_chunks(opened: _Opened) -> Iterator[str]:
+    """Stream one JSON file through the structured scrub, holding one value at a time.
+
+    Blocking; a malformed document ends the stream with ``ValueError``."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def decoded() -> Iterator[str]:
+        """Decode file chunks without splitting a UTF-8 sequence."""
+        for chunk in opened.chunks():
+            yield decoder.decode(chunk)
+        yield decoder.decode(b"", final=True)
+
+    try:
+        pending: list[str] = []
+        size = 0
+        for piece in _scrubbed_json_tokens(_JsonTokens(decoded())):
+            pending.append(piece)
+            size += len(piece)
+            if size >= _FLUSH_CHARS:
+                yield "".join(pending)
+                pending, size = [], 0
+        if pending:
+            yield "".join(pending)
+    finally:
+        opened.close()
+
+
+class _JsonTokens:
+    """JSON tokens read from text chunks: punctuation, raw strings and raw literals."""
+
+    _PLAIN = re.compile(r'[^"\\]*')
+    _LITERAL = re.compile(r'[^\s,:\[\]{}"]+')
+    _SPACE = re.compile(r"\s*")
+
+    def __init__(self, chunks: Iterable[str]) -> None:
+        """Read *chunks* lazily; only the current token stays buffered."""
+        self._chunks = iter(chunks)
+        self._buffer = ""
+        self._pos = 0
+
+    def _end(self, pattern: re.Pattern[str], start: int) -> int:
+        """Where *pattern*'s run from *start* ends; *start* when nothing matches."""
+        match = pattern.match(self._buffer, start)
+        return match.end() if match else start
+
+    def _refill(self, keep_from: int) -> bool:
+        """Keep the buffer from *keep_from* and append a chunk; False at the end."""
+        for chunk in self._chunks:
+            if chunk:
+                self._buffer = self._buffer[keep_from:] + chunk
+                self._pos -= keep_from
+                return True
+        return False
+
+    def __iter__(self) -> Iterator[str]:
+        """Yield each token's raw text in document order."""
+        while True:
+            self._pos = self._end(self._SPACE, self._pos)
+            if self._pos == len(self._buffer):
+                if not self._refill(self._pos):
+                    return
+                continue
+            first = self._buffer[self._pos]
+            if first in "{}[],:":
+                self._pos += 1
+                yield first
+            elif first == '"':
+                yield self._string()
+            else:
+                yield self._literal()
+
+    def _string(self) -> str:
+        """One quoted string, joined from parts so a long message is copied once."""
+        parts: list[str] = []
+        start = self._pos
+        index = start + 1
+        while True:
+            index = self._end(self._PLAIN, index)
+            if index < len(self._buffer) and self._buffer[index] == '"':
+                parts.append(self._buffer[start : index + 1])
+                self._pos = index + 1
+                return "".join(parts)
+            if index + 1 < len(self._buffer):  # an escape and the character it names
+                index += 2
+                continue
+            parts.append(self._buffer[start:index])
+            self._pos = index
+            if not self._refill(index):
+                raise ValueError("unterminated JSON string")
+            start, index = 0, 0
+
+    def _literal(self) -> str:
+        """One number, ``true``, ``false`` or ``null``, completed across chunks."""
+        while True:
+            end = self._end(self._LITERAL, self._pos)
+            if end < len(self._buffer):
+                literal = self._buffer[self._pos : end]
+                self._pos = end
+                return literal
+            if not self._refill(self._pos):
+                literal = self._buffer[self._pos :]
+                self._pos = len(self._buffer)
+                return literal
+
+
+def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
+    """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time."""
+    # Each frame: [is_object, containing key, current key, expecting a key, safe keys].
+    stack: list[list[Any]] = []
+
+    def context() -> str | None:
+        """The key a value at this position is scrubbed under."""
+        if not stack:
+            return None
+        is_object, containing, key = stack[-1][:3]
+        if not is_object:
+            return containing
+        return containing if containing and is_sensitive_key(containing) else key
+
+    for token in tokens:
+        if token in ("{", "["):
+            stack.append([token == "{", context(), None, token == "{", set()])
+            yield token
+        elif token in ("}", "]"):
+            if not stack or stack.pop()[0] != (token == "}"):
+                raise ValueError("unbalanced JSON document")
+            yield token
+        elif token == ",":
+            if stack and stack[-1][0]:
+                stack[-1][3] = True
+            yield ", "
+        elif token == ":":
+            yield ": "
+        elif stack and stack[-1][0] and stack[-1][3]:
+            raw_key = json.loads(token)
+            safe_key = scrub(raw_key)
+            seen = stack[-1][4]
+            if safe_key in seen:
+                safe_key = f"[redacted:credential-key-{len(seen) + 1}]"
+            seen.add(safe_key)
+            stack[-1][2], stack[-1][3] = raw_key, False
+            yield json.dumps(safe_key, ensure_ascii=False)
+        else:
+            safe = scrub_structure(json.loads(token), scrub, containing_key=context())
+            yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
+    if stack:
+        raise ValueError("unterminated JSON document")
 
 
 def _scrubbed_json_chunks(document: dict[str, Any]) -> Generator[str, None, None]:

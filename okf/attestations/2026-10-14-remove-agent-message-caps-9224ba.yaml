@@ -96,3 +96,10 @@
   status: pass
   method: "Read the two edited passages (stored-file tail sentence; trace artifact paragraph) against trial_artifacts.read_artifact (MAX_ARTIFACT_BYTES tail restored), routers/trials.py download_trial_artifact (StreamingResponse) and web trial-stream.ts fetchTrialTrace (agent kinds read whole from /download). The rest of each note was not re-read."
   details: "Controller fix (2026-10-14): JSON trace reads keep the 4 MiB tail so no request holds a whole file; the web reads a cut agent trace whole through the streaming download."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/remove-agent-message-caps"
+  at: "2026-10-14T15:30:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory download paragraph and the No agent message is cut bullet against open_artifact_download, _scrubbed_json_file_chunks, _open_trajectory_download and goose_projection.PENDING_FLUSH_CHARS, with test_direct_trajectory_download_streams_past_parse_limits and test_a_long_turn_is_written_out_in_steps_with_nothing_cut (both red before, green after)."
+  details: "Direct step and original-root downloads stream with no size limit or slot; the two download slots cover the combined multi-step download only; a goose turn past 4 MiB of pending text is written out as consecutive steps."

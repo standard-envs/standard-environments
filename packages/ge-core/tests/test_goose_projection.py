@@ -118,6 +118,25 @@ def test_consecutive_thinking_and_text_deltas_fold_into_one_message() -> None:
     assert flushed[0]["message"] == "Hmm, let me think.\n\nDone."
 
 
+def test_a_long_turn_is_written_out_in_steps_with_nothing_cut(monkeypatch) -> None:
+    """Deltas past the flush size become consecutive steps whose text joins whole."""
+    from ge_core import goose_projection
+
+    monkeypatch.setattr(goose_projection, "PENDING_FLUSH_CHARS", 10)
+    projector = IncrementalGooseProjector()
+    deltas = [f"part{index:02d}-" for index in range(9)]
+    steps = []
+    for delta in deltas:
+        line = _message("m1", "assistant", [{"type": "text", "text": delta}])
+        steps.extend(projector.feed_line(line))
+    assert len(steps) == 4
+    assert projector.pending_chars < 10
+    final = projector.feed([], finalize=True).steps
+    messages = [step["message"] for step in steps + final]
+    assert "".join(messages) == "".join(deltas)
+    assert [step["step_id"] for step in steps + final] == [1, 2, 3, 4, 5]
+
+
 def test_a_new_message_id_flushes_the_previous_turn() -> None:
     projector = IncrementalGooseProjector()
     steps: list[dict] = []
