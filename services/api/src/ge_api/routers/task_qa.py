@@ -749,15 +749,40 @@ async def refinements(
             .order_by(SkillRefinement.created_at)
         )
     )
-    return [
-        await detailed_record(
-            db,
-            storage,
-            principal,
-            await authorized_refinement(db, principal, refinement_id),
-        )
-        for refinement_id in ids
-    ]
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.services.skill_refinement import owned_refinement
+
+    records: list[dict[str, Any]] = []
+    for refinement_id in ids:
+        try:
+            row = await authorized_refinement(db, principal, refinement_id)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            row = await owned_refinement(db, principal, refinement_id)
+            activation = await db.get(
+                SkillActivation, (principal.user_id, row.target["key"])
+            )
+            records.append(
+                {
+                    "refinement_id": str(row.refinement_id),
+                    "status": row.status,
+                    "objective": "Evidence unavailable",
+                    "target": {},
+                    "candidate": {},
+                    "feedback": [],
+                    "experiment": None,
+                    "evaluation": {},
+                    "proposal_id": None,
+                    "evidence_unavailable": True,
+                    "active_refinement_id": str(activation.refinement_id)
+                    if activation and activation.refinement_id
+                    else None,
+                }
+            )
+            continue
+        records.append(await detailed_record(db, storage, principal, row))
+    return records
 
 
 @router.post("/sessions/{session_id}/refinements/refresh")
@@ -783,7 +808,13 @@ async def refresh_refinements(
         )
     )
     for refinement_id in ids:
-        row = await authorized_refinement(db, principal, refinement_id, lock=True)
+        try:
+            row = await authorized_refinement(db, principal, refinement_id, lock=True)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            await db.rollback()
+            continue
         try:
             await collect_candidate(db, storage, principal, row)
         except (ValueError, HTTPException) as exc:
@@ -897,7 +928,7 @@ async def refinement_decision(
     body: RefinementDecision,
     principal: Admin,
     db: DbSession,
-) -> dict[str, bool]:
+) -> dict[str, Any]:
     """Only authenticated user actions may reject, activate or roll back candidates."""
     from ge_api.services.skill_refinement import decide, owned_refinement
 
@@ -905,7 +936,7 @@ async def refinement_decision(
     if row.session_id != session_id:
         raise HTTPException(404, "Refinement is not in this conversation")
     await decide(db, principal, row, body)
-    return {"saved": True}
+    return {"saved": True, "outcome": row.feedback[-1].get("outcome")}
 
 
 @router.get("/sessions/{session_id}/refinements/{refinement_id}/evidence")
@@ -964,7 +995,9 @@ async def reset_skill_activation(
 ) -> dict[str, bool]:
     """Clear an owned pointer even when its source conversation is unavailable."""
     from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.services.skill_refinement import owned_refinement
 
+    row = await owned_refinement(db, principal, body.expected_active_id, lock=True)
     await db.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"skill-activation:{principal.user_id}:{body.target_key}"},
@@ -979,6 +1012,16 @@ async def reset_skill_activation(
         {
             "decision": "reset",
             "refinement_id": str(activation.refinement_id),
+            "actor": principal.user_id,
+        },
+    ]
+    row.status = "rolled_back"
+    row.feedback = [
+        *row.feedback,
+        {
+            "decision": "reset",
+            "reason": "",
+            "outcome": "Reset to the shipped skill in Settings",
             "actor": principal.user_id,
         },
     ]

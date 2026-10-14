@@ -790,7 +790,11 @@ async def submit_comparison(
             )
         # Run again replays the comparison from its totals, not each sibling's share.
         group.launch_request = launch_record(
-            body.selection.mode, body.runs[index - 1], rerun_of
+            body.selection.mode,
+            body.runs[index - 1].model_copy(
+                update={"skill_overlay_id": sibling.run.skill_overlay_id}
+            ),
+            rerun_of,
         )
         created.append(group)
         jobs.extend(children)

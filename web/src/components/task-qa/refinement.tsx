@@ -49,7 +49,8 @@ type Revision = {
     }[];
   };
   diffs?: { path: string; diff: string }[];
-  feedback: { reason: string }[];
+  feedback: { reason: string; outcome?: string }[];
+  evidence_unavailable?: boolean;
   proposal_id: string | null;
   experiment: (QaExperiment & { benchmark_id: string }) | null;
   evaluation: { group_ids?: string[]; benchmark_id?: string };
@@ -306,7 +307,7 @@ function RevisionCard({
         signal,
       ),
   });
-  const ready = revision.status === "proposed";
+  const ready = revision.status === "proposed" && !revision.evidence_unavailable;
   const benchmarks = useQuery({
     queryKey: ["refinement-benchmarks", base],
     enabled: ready && !revision.experiment,
@@ -362,7 +363,8 @@ function RevisionCard({
           {error || revision.error}
         </p>
       ) : null}
-      {revision.status === "prepared" ? (
+      {revision.evidence_unavailable ? <p>Source access is unavailable. You can still roll back an active revision or reset it in Settings.</p> : null}
+      {revision.status === "prepared" && !revision.evidence_unavailable ? (
         <button
           className="button-primary"
           disabled={busy}
@@ -580,12 +582,13 @@ function RevisionCard({
       {revision.feedback.map((item, index) => (
         <p key={index} className="text-xs">
           {item.reason}
+          {item.outcome ? <span className="block">{item.outcome}</span> : null}
         </p>
       ))}
       {["rejected", "invalid", "rolled_back"].includes(revision.status) ||
       ["failed", "cancelled"].includes(revision.execution_status ?? "") ||
       revision.status === "no_candidate" ? (
-        <button className="button-secondary" onClick={onRevise}>
+        <button className="button-secondary" onClick={onRevise} disabled={revision.evidence_unavailable}>
           Revise with feedback
         </button>
       ) : null}

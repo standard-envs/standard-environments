@@ -83,6 +83,13 @@ function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
 }
 
 describe("AnalysisView", () => {
+  it("opens a refinement report without querying an empty jobs target", async () => {
+    renderView({ ...DETAIL, targetKind: "refinement", jobIds: [], roundId: null });
+    expect(await screen.findByRole("heading", { name: "Skill refinement" })).toBeInTheDocument();
+    expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     CONTENT["results.csv"] = RESULTS_CSV;

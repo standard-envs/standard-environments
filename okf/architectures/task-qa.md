@@ -273,7 +273,8 @@ Run-analysis declares its skill and briefing templates. Uploaded skill overlays
 can be refined for a private benchmark; code review uses this same path.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
-and evidence scope. A request UUID deduplicates preparation. Staging retains one
+and evidence scope. Explicit benchmark overlay selections stay authoritative even
+when the benchmark has an active revision. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
 16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
 A linked revision also receives the prior candidate as a proposal, not evidence.
@@ -286,7 +287,8 @@ source kinds. An immutable packet is reused on staging retries.
 
 GET lists saved revisions without mutation. The panel automatically POSTs refresh
 while polling; collection commits each revision separately and marks malformed outputs
-invalid without hiding healthy siblings.
+invalid without hiding healthy siblings. Revoked evidence yields only owner recovery
+metadata, with no objective, paths, candidate, feedback or report content.
 
 A completed candidate must name this refinement, existing editable paths, exact
 baseline digests and known evidence IDs. The API checks these independently of the
@@ -301,7 +303,8 @@ Evaluation uses the existing comparison launcher with two frozen skill overlays.
 For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
 skills can run on separately authored analysis eval tasks. The evaluator is not
 rewritten by refinement. Model, judge, effort, repetition and lane settings must
-match between arms. A skill proposal has `evaluation_ready` status and can lack a
+match between arms. Configuration share-locks the evaluation benchmark and requires
+every selected task to be a current member before retaining a proposal. A skill proposal has `evaluation_ready` status and can lack a
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
 approval rules remain unchanged.
 
@@ -316,13 +319,16 @@ without reading its source evidence. Benchmark activation supplies the overlay o
 when the user opts into `use_active_skill` and supplies no explicit overlay. Frozen
 QA experiments refuse that opt-in so the approved arms cannot change. Request replay retains the original run. Rollback restores
 the previous pointer or the shipped default. Cross-version fallback records a visible
-explanation; incompatible predecessors remain superseded and stale candidates must be
+system outcome separate from the unchanged human reason; incompatible predecessors remain superseded and stale candidates must be
 prepared again against the current baseline. Neither action changes queued work.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
 owned activation does not require access to its old evidence. Benchmark deletion
 refuses while it would remove an active revision or a rollback predecessor; the
-owner can reset that activation in Settings first. The QA broker can list and read revisions; it cannot launch,
+owner can reset that activation in Settings first. Reset marks the revision rolled
+back as it clears the pointer. Mutation share-locks the source benchmark before the
+revision, serializing adoption with deletion's benchmark lock. Refinement reports open with their own heading and no empty jobs-history lookup.
+The QA broker can list and read revisions; it cannot launch,
 activate or reject them. Target, context, candidate metadata, feedback and activation
 history documents are retained in JSONB; candidate file bodies stay in CAS; SQL queries use relational identities.
 

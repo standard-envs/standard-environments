@@ -287,6 +287,7 @@ async def test_skill_comparison_has_independent_eval_scope_and_fixed_arms(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
     )
     task_ids = stored.context["task_ids"]
+    await add_evaluation_members(session, benchmark["benchmark_id"], task_ids)
     response = await client.post(
         base + f"/{row['refinement_id']}/experiment",
         headers=as_user(ADMIN),
@@ -347,6 +348,9 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
         SkillRefinement, UUID(row["refinement_id"]), populate_existing=True
     )
     benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], stored.context["task_ids"]
+    )
     prepared = await service.prepare_comparison(
         session,
         bundle_storage,
@@ -595,6 +599,10 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
     base, record, body = refinement
     principal = Principal(user_id=ADMIN, role=Role.ADMIN)
     benchmark = await _create(client, user=ADMIN)
+    initial = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], initial.context["task_ids"]
+    )
     groups = [evaluation_group(), evaluation_group()]
     for group in groups:
         group.custom_benchmark_id = UUID(benchmark["benchmark_id"])
@@ -751,6 +759,9 @@ async def test_reset_and_stale_version_remain_recoverable(
         },
     )
     assert response.status_code == 200, response.text
+    await session.refresh(row)
+    assert row.status == "rolled_back"
+    assert row.feedback[-1]["decision"] == "reset"
     assert (
         await client.get("/task-qa/skill-activations", headers=as_user(ADMIN))
     ).json() == []
@@ -1151,7 +1162,282 @@ async def test_cross_version_rollback_explains_shipped_fallback(
     current_record = next(
         item for item in rows if item["refinement_id"] == str(current_id)
     )
-    assert any("shipped skill" in item["reason"] for item in current_record["feedback"])
+    assert current_record["feedback"][-1]["reason"] == "Regression"
+    assert "shipped skill" in current_record["feedback"][-1]["outcome"]
+    assert "shipped skill" in response.json()["outcome"]
     assert (
         await session.get(SkillRefinement, prior.refinement_id, populate_existing=True)
     ).status == "superseded"
+
+
+async def test_revoked_revision_lists_only_recovery_metadata(
+    client, session, bundle_storage, refinement, monkeypatch
+):
+    """Revocation hides all retained content while preserving owner recovery actions."""
+    from fastapi import HTTPException
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    base, record, body = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    await service.collect_candidate(
+        session, bundle_storage, Principal(user_id=ADMIN, role=Role.ADMIN), row
+    )
+    row.status = "active"
+    row.context = {**row.context, "revoked_test": True}
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=row.target["key"],
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    sibling = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    assert sibling.status_code == 200
+    original = service.authorize_context
+
+    async def authorize(db, principal, benchmark_id, context):
+        """Refuse only the deliberately revoked frozen context."""
+        if context.get("revoked_test"):
+            raise HTTPException(404, "Source revoked")
+        return await original(db, principal, benchmark_id, context)
+
+    monkeypatch.setattr(service, "authorize_context", authorize)
+    for method, path in [(client.get, base), (client.post, base + "/refresh")]:
+        response = await method(path, headers=as_user(ADMIN))
+        assert response.status_code == 200, response.text
+        records = response.json()
+        assert len(records) == 2
+        revoked = next(
+            item for item in records if item["refinement_id"] == record["refinement_id"]
+        )
+        assert revoked["evidence_unavailable"]
+        assert revoked["active_refinement_id"] == record["refinement_id"]
+        assert revoked["candidate"] == {} and revoked["feedback"] == []
+        assert row.objective not in str(revoked)
+        assert "analyze-runs" not in str(revoked)
+    assert (await client.get(base, headers=as_user("dev-lab"))).status_code == 404
+
+
+async def test_evaluation_nonmember_does_not_pin_proposal(
+    client, session, bundle_storage, refinement
+):
+    """An invalid membership selection can be corrected without losing the candidate."""
+    from test_custom_benchmarks_api import _create
+
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    await client.post(base + "/refresh", headers=as_user(ADMIN))
+    benchmark = await _create(client, user=ADMIN)
+    row = await session.get(
+        SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
+    )
+    response = await client.post(
+        base + f"/{row.refinement_id}/experiment",
+        headers=as_user(ADMIN),
+        json={
+            "benchmark_id": benchmark["benchmark_id"],
+            "task_ids": row.context["task_ids"],
+        },
+    )
+    assert response.status_code == 422, response.text
+    await session.refresh(row)
+    assert row.proposal_id is None
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    corrected = await client.post(
+        base + f"/{row.refinement_id}/experiment",
+        headers=as_user(ADMIN),
+        json={
+            "benchmark_id": benchmark["benchmark_id"],
+            "task_ids": row.context["task_ids"],
+        },
+    )
+    assert corrected.status_code == 200, corrected.text
+
+
+async def test_explicit_benchmark_baseline_survives_active_revision(
+    client, session, bundle_storage, refinement
+):
+    """An uploaded benchmark bundle is an explicit selection, not an active default."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.refinement_schemas import RefinementCreate
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark = await _create(client, user=ADMIN)
+    conversation = await session.get(TaskQaSession, row.session_id)
+    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+    row.target = {
+        "key": f"benchmark:{conversation.benchmark_id}",
+        "benchmark_id": str(conversation.benchmark_id),
+    }
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=row.target["key"],
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.flush()
+    chosen = await service.create_refinement(
+        session,
+        bundle_storage,
+        principal,
+        conversation,
+        RefinementCreate(
+            request_id=uuid4(),
+            objective="Selected original bundle",
+            overlay_id=row.base_overlay_id,
+            editable_paths=["analyze-runs/SKILL.md"],
+            expected_context_revision=conversation.context_revision,
+        ),
+    )
+    assert chosen.base_overlay_id == row.base_overlay_id
+    assert chosen.base_overlay_id != row.candidate_overlay_id
+
+
+async def add_evaluation_members(session, benchmark_id, task_ids):
+    """Pin evaluation fixtures to the same exact membership shape as production."""
+    from ge_api.db.tables import CustomBenchmarkTask, Task
+
+    for ordinal, task_id in enumerate(task_ids):
+        task = await session.get(Task, UUID(task_id))
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=UUID(benchmark_id),
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+
+
+@pytest.mark.parametrize("deletion_first", [True, False])
+async def test_deletion_and_adoption_serialize_on_source_benchmark(
+    isolated_engine, monkeypatch, deletion_first
+):
+    """Deletion and adoption serialize across two committed database sessions."""
+    import asyncio
+
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import CustomBenchmark, User
+    from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
+    from ge_api.refinement_schemas import RefinementDecision
+    from ge_api.services import run_groups
+    from ge_api.services.benchmark_deletion import _deletable
+    from ge_api.services.custom_benchmarks import CustomBenchmarkConflict
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = Principal(user_id="race-owner", role=Role.ADMIN)
+    async with factory() as seed:
+        seed.add(User(user_id=principal.user_id, role=Role.ADMIN))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id=principal.user_id,
+            name="race",
+            domain_keys=[],
+            capability_keys=[],
+            taxonomy_version="1",
+        )
+        overlay = SkillOverlay(
+            owner_id=principal.user_id,
+            manifest_digest="sha256:" + "a" * 64,
+            folders=["skill"],
+            file_count=1,
+            unpacked_bytes=1,
+        )
+        seed.add_all([benchmark, overlay])
+        await seed.flush()
+        conversation = TaskQaSession(
+            owner_id=principal.user_id,
+            benchmark_id=benchmark.benchmark_id,
+            plugin_version="1",
+            model="fixture",
+        )
+        seed.add(conversation)
+        await seed.flush()
+        proposal = TaskQaProposal(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            rationale="fixture",
+            changes=[],
+            result={"group_ids": [str(uuid4()), str(uuid4())]},
+        )
+        seed.add(proposal)
+        await seed.flush()
+        row = SkillRefinement(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            target={
+                "key": "benchmark:" + str(benchmark.benchmark_id),
+                "expected_active_id": None,
+            },
+            context={},
+            objective="fixture",
+            base_overlay_id=overlay.overlay_id,
+            candidate_overlay_id=overlay.overlay_id,
+            proposal_id=proposal.proposal_id,
+            status="proposed",
+        )
+        seed.add(row)
+        await seed.commit()
+        row_id, benchmark_id = row.refinement_id, benchmark.benchmark_id
+
+    async def scored(*args):
+        """Use retained scored-result projections; exercise real adoption locking."""
+        return evaluation_group()
+
+    monkeypatch.setattr(run_groups, "read_run_group", scored)
+    async with factory() as adopting, factory() as deleting:
+        if deletion_first:
+            benchmark, _ = await _deletable(deleting, principal, benchmark_id)
+            pending = asyncio.create_task(
+                service.owned_refinement(adopting, principal, row_id, lock=True)
+            )
+            try:
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(pending), 0.2)
+                await deleting.delete(benchmark)
+                await deleting.commit()
+                with pytest.raises(HTTPException, match="Skill refinement not found"):
+                    await asyncio.wait_for(pending, 3)
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+        else:
+            row = await service.owned_refinement(adopting, principal, row_id, lock=True)
+            pending = asyncio.create_task(_deletable(deleting, principal, benchmark_id))
+            try:
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(pending), 0.2)
+                await service.decide(
+                    adopting,
+                    principal,
+                    row,
+                    RefinementDecision(decision="activate", reason="Reviewed"),
+                )
+                await adopting.commit()
+                with pytest.raises(
+                    CustomBenchmarkConflict, match="Reset the active skill"
+                ):
+                    await asyncio.wait_for(pending, 3)
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)

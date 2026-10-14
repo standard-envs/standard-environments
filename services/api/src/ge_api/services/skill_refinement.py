@@ -57,9 +57,7 @@ async def owned_refinement(
 ) -> SkillRefinement:
     """Load an owned revision without reading any of its source evidence."""
     row = (
-        await db.get(
-            SkillRefinement, refinement_id, with_for_update=lock, populate_existing=lock
-        )
+        await db.get(SkillRefinement, refinement_id, populate_existing=lock)
         if refinement_id
         else None
     )
@@ -68,6 +66,22 @@ async def owned_refinement(
     conversation = await db.get(TaskQaSession, row.session_id)
     if conversation is None or conversation.owner_id != principal.user_id:
         raise HTTPException(404, "Skill refinement not found")
+    if lock:
+        from ge_api.db.tables import CustomBenchmark
+
+        if conversation.benchmark_id:
+            benchmark = await db.scalar(
+                sa.select(CustomBenchmark.benchmark_id)
+                .where(CustomBenchmark.benchmark_id == conversation.benchmark_id)
+                .with_for_update(read=True)
+            )
+            if benchmark is None:
+                raise HTTPException(404, "Skill refinement not found")
+        row = await db.get(
+            SkillRefinement, refinement_id, with_for_update=True, populate_existing=True
+        )
+        if row is None:
+            raise HTTPException(404, "Skill refinement not found")
     return row
 
 
@@ -267,7 +281,7 @@ async def create_refinement(
     if not set(request.editable_paths).issubset(allowed):
         raise HTTPException(422, "A selected file is not an editable instruction")
     activation = await db.get(SkillActivation, (principal.user_id, target["key"]))
-    if activation and activation.refinement_id:
+    if target.get("plugin") and activation and activation.refinement_id:
         active = await owned_refinement(db, principal, activation.refinement_id)
         if active.candidate_overlay_id and active.target.get(
             "plugin_version"
@@ -435,7 +449,7 @@ async def refinement_inputs(
         base_digest=baseline.manifest_digest,
         files=files,
         sources=sources,
-        feedback=[item["reason"] for item in row.feedback],
+        feedback=[item["reason"] for item in row.feedback if item.get("reason")],
     )
     data = packet.model_dump_json().encode()
     if len(data) > 16 * 1024 * 1024:
@@ -552,7 +566,7 @@ async def prepare_comparison(
     benchmark_id: UUID,
 ) -> TaskQaProposal:
     """Prepare inactive overlay arms for the existing fixed-configuration launcher."""
-    from ge_api.db.tables import Task
+    from ge_api.db.tables import CustomBenchmarkTask, Task
     from ge_api.services.custom_benchmarks import (
         CustomBenchmarkConflict,
         CustomBenchmarkNotFound,
@@ -562,7 +576,7 @@ async def prepare_comparison(
     from ge_api.services.visibility import visible_to
 
     try:
-        benchmark = await load_owned(db, principal, benchmark_id)
+        benchmark = await load_owned(db, principal, benchmark_id, for_share=True)
         require_live(benchmark)
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -587,6 +601,18 @@ async def prepare_comparison(
     )
     if visible != set(ids):
         raise HTTPException(404, "An evaluation task is unavailable")
+    members = set(
+        await db.scalars(
+            sa.select(CustomBenchmarkTask.task_id).where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id,
+                CustomBenchmarkTask.task_id.in_(ids),
+            )
+        )
+    )
+    if not ids or members != set(ids):
+        raise HTTPException(
+            422, "Select evaluation tasks that belong to this benchmark"
+        )
     if row.proposal_id:
         proposal = await db.get(TaskQaProposal, row.proposal_id)
         assert proposal
@@ -677,8 +703,8 @@ async def decide(
             "plugin_version"
         ):
             # Incompatible predecessors remain historical; they must not become active.
-            record["reason"] += (
-                " Restored the shipped skill because the previous revision uses"
+            record["outcome"] = (
+                "Restored the shipped skill because the previous revision uses"
                 " a different plugin version. Prepare a new refinement"
                 " for this baseline."
             )

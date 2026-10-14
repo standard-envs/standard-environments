@@ -187,3 +187,21 @@ it("offers revision after a cancelled execution", async () => {
   await screen.findByText("Cancelled refinement");
   expect(screen.getByRole("button", { name: /Revise/ })).toBeInTheDocument();
 });
+
+it("keeps rollback available for a metadata-only revoked revision", async () => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "revoked", objective: "Evidence unavailable", status: "active",
+      active_refinement_id: "revoked", evidence_unavailable: true, candidate: {},
+      feedback: [], experiment: null, evaluation: {}, target: {} }];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Evidence unavailable");
+  await user.type(screen.getByPlaceholderText("Explain your decision, including quality and regressions."), "Recover default");
+  await user.click(screen.getByRole("button", { name: "Roll back" }));
+  expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/revoked/decision", "POST", {
+    decision: "rollback", reason: "Recover default", expected_active_id: "revoked",
+  });
+});
