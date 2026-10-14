@@ -3,10 +3,11 @@ content address is checked as bytes flow, so nothing is held whole or staged."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -188,3 +189,15 @@ async def read_entry(storage: ObjectStorage, entry: LayerEntry, *, cap: int) -> 
     if len(data) != entry.size or digest_bytes(data) != entry.digest:
         raise CorruptObject(f"object content does not match digest {entry.digest}")
     return data
+
+
+async def stored_chunks(
+    storage: ObjectStorage, digest: str, size: int
+) -> AsyncGenerator[bytes]:
+    """A stored object's bytes, verified at the end and never held whole."""
+    reader = storage.open_reader(digest, expected_size=size)
+    try:
+        while chunk := await asyncio.to_thread(reader.read, STREAM_CHUNK_BYTES):
+            yield chunk
+    finally:
+        reader.close()

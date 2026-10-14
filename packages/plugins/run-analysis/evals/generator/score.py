@@ -42,7 +42,7 @@ PLATFORM = "linux/amd64"
 
 def stage(analysis: str, case: Path) -> None:
     """Snapshot *analysis*'s inputs and report into *case*, unless an earlier run already did."""
-    if (case / generate.INPUTS).is_file() and (case / generate.REPORT).is_file():
+    if (case / generate.LOCAL_INPUTS).is_dir() and (case / generate.REPORT).is_file():
         return
 
     async def run() -> None:
@@ -61,10 +61,10 @@ def collect(case: Path, run: Path) -> Path:
     copy_skill(found, skill)
     inputs = skill / found.inputs.folder
     out = run / "analysis"
-    for archive, into in ((case / generate.INPUTS, inputs), (case / generate.REPORT, out)):
-        into.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(archive) as tar:
-            tar.extractall(into, filter="data")
+    shutil.copytree(case / generate.LOCAL_INPUTS, inputs)
+    out.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(case / generate.REPORT) as tar:
+        tar.extractall(out, filter="data")
     order = run / "order.json"
     order.write_text(json.dumps({"target": facts["target"], "target_ids": facts["target_ids"]}))
     artifacts = run / "artifacts"
@@ -118,7 +118,7 @@ def score(analysis: str, root: Path, bundle: dict, shared: dict, rows: dict[str,
     run = work / "run"
     shutil.rmtree(run, ignore_errors=True)
     artifacts = collect(case, run)
-    criteria, multi_step = generate.scan_inputs(case / generate.INPUTS)
+    criteria, multi_step = generate.load_scan(case)
     facts = {"previous": tomllib.loads((case / "case.toml").read_text()).get("previous")}
     tests = run / "tests"
     generate.write_files(tests, generate.grader_files(

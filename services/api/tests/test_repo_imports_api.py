@@ -42,6 +42,7 @@ from ge_api.services.repo_imports import (
     pending_paths,
 )
 from ge_api.testing import as_user, write_bundle
+from ge_core.bundle import bundle_entries
 
 REPO = "/repos/davidbzyk/Ollama"
 ADMIN = "dev-admin"
@@ -818,6 +819,91 @@ async def test_a_folder_holding_a_code_snapshot_imports(
     [done] = await _imports(client, source_id)
     alpha, beta = done["tasks"]
     assert (alpha["state"], beta["state"]) == ("done", "done"), beta["reason"]
+
+
+async def test_a_pointer_file_imports_the_files_it_names_from_the_content_store(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """A committed `<name>.cas.toml` puts the manifest's files under its prefix at
+    `<name>/`, byte for byte, beside the git files; the rest stays out."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs" / "runs").mkdir(parents=True)
+    (staged / "skill" / "SKILL.md").write_text("not under the prefix")
+    (staged / "skill" / "inputs" / "run.json").write_text('{"run": 1}')
+    (staged / "skill" / "inputs" / "runs" / "a.log").write_bytes(b"x" * 70_000)
+    stored = await bundle_storage.put_dir_layered(staged)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert beta["state"] == "done", beta["reason"]
+    task = await session.get_one(Task, UUID(beta["task_id"]))
+    held = {
+        e.path: e.digest
+        for e in await bundle_entries(bundle_storage, task.archive_digest)
+    }
+    staged_files = {
+        e.path: e.digest for e in await bundle_entries(bundle_storage, stored.digest)
+    }
+    assert held["environment/inputs/run.json"] == staged_files["skill/inputs/run.json"]
+    assert (
+        held["environment/inputs/runs/a.log"] == staged_files["skill/inputs/runs/a.log"]
+    )
+    assert "environment/inputs.cas.toml" in held
+    assert not any(
+        path.endswith("SKILL.md")
+        for path in held
+        if path.startswith("environment/inputs")
+    )
+
+
+async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """A pointed-to file may not land on a path git already holds, so no bundle carries
+    two different files under one name."""
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / "task.toml").write_text("shadow")
+    stored = await bundle_storage.put_dir_layered(staged)
+    folder = repo.folders["evals/tasks/beta"]
+    (folder / "environment" / "task.toml").write_text("committed")
+    (folder / "environment.cas.toml").write_text(f'manifest = "{stored.digest}"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        "environment/task.toml is both committed and named by a pointer",
+    )
+
+
+async def test_a_pointer_to_a_digest_the_store_lacks_refuses_the_folder(
+    client, session, users, repo
+) -> None:
+    """A pointer naming nothing the content store holds fails its folder with why."""
+    missing = "sha256:" + "0" * 64
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{missing}"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    alpha, beta = done["tasks"]
+    assert alpha["state"] == "done"
+    assert beta["state"] == "failed"
+    assert (
+        beta["reason"]
+        == f"environment/inputs.cas.toml: {missing} is not in the content store"
+    )
 
 
 async def test_a_folder_holding_a_key_under_a_custom_prefix_is_refused(

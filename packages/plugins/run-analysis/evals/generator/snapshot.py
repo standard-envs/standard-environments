@@ -1,12 +1,13 @@
-"""A case's frozen inputs: what GE Analyze stages for one run group, as a tarball.
+"""A case's frozen inputs: what GE Analyze stages for one run group, named in the content store.
 
 Runs the app's own staging (`ge_api.plugin_inputs.stage_plugin_run`) for a target, as the
 principal the app would read it as, so the case holds exactly what the plugin reads in production.
 The target is a recorded analysis's (its launcher reads it, and its report becomes the case's
 solution) or a run group's (its submitter reads it; `--report` names a recorded analysis of that
 group to replay); `--previous` stages an earlier analysis's recommendations, which the app allows
-only for a different run group. Run once per case from a checkout holding the root `.env`; later
-generations rebuild the task from the committed archives and `case.toml`.
+only for a different run group. Run once per case from a checkout holding the root `.env`. It
+writes the pointer to the staged files (`inputs.cas.toml`), what they hold (`scan.json`) and
+`case.toml`, all committed, plus the files themselves in `inputs/` for local runs (gitignored).
 
     uv run python packages/plugins/run-analysis/evals/generator/snapshot.py \
         --analysis 183ea869 --out packages/plugins/run-analysis/evals/generator/cases/<slug>
@@ -21,6 +22,7 @@ import shutil
 import tarfile
 from pathlib import Path, PurePosixPath
 
+import generate
 import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisTarget
@@ -36,10 +38,9 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import plugin, plugins_root
 
-#: The archive names inside a case folder; `generate.py` reads them.
-INPUTS_ARCHIVE = "inputs.tar.gz"
+#: The recorded report's archive inside a case folder; `generate.py` reads it.
 REPORT_ARCHIVE = "report.tar.gz"
-#: The case's machine facts, written beside the archive.
+#: The case's machine facts, written beside the pointer.
 CASE_FILE = "case.toml"
 #: Every archive member gets this time and mode, so a snapshot is byte-stable.
 FIXED_MTIME = 946684800
@@ -79,7 +80,7 @@ def case_toml(target: StagingTarget, report: Analysis | None) -> str:
         ids = [str(spec.group_id if spec.kind is AnalysisTarget.RUN_GROUP else spec.round_id)]
     previous = target.previous_analysis_id
     lines = [
-        "# Written by snapshot.py beside inputs.tar.gz; regenerate both together.",
+        "# Written by snapshot.py beside inputs.cas.toml and scan.json; regenerate them together.",
         f'target = "{spec.kind.value}"',
         "target_ids = [" + ", ".join(f'"{i}"' for i in ids) + "]",
         f'previous = "{previous}"' if previous else "# previous: none staged",
@@ -87,6 +88,24 @@ def case_toml(target: StagingTarget, report: Analysis | None) -> str:
     if report is not None:
         lines.append(f'report = "{report.analysis_id}"  # {report.producer}, {report.agent} {report.model}')
     return "\n".join(lines) + "\n"
+
+
+async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
+    """Stream every file under *prefix* of a layer manifest into the folder *out*, emptied
+    first; (files, bytes)."""
+    entries = decode_layer_manifest(await read_layer_manifest(storage, manifest_digest))
+    files = [e for e in entries if e.path.startswith(prefix) and not e.directory]
+    shutil.rmtree(out, ignore_errors=True)
+    total = 0
+    for entry in files:
+        assert entry.digest is not None and entry.size is not None
+        target = out / PurePosixPath(entry.path[len(prefix) :])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        reader = await asyncio.to_thread(storage.open_reader, entry.digest, expected_size=entry.size)
+        with reader, target.open("wb") as written:
+            await asyncio.to_thread(shutil.copyfileobj, reader, written)
+        total += entry.size
+    return len(files), total
 
 
 async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
@@ -128,7 +147,13 @@ async def snapshot(target: StagingTarget, previous: str | None, report: str | No
     assert parts is not None
     out.mkdir(parents=True, exist_ok=True)
     prefix = f"{parts[1]}/{found.inputs.folder}/"
-    count, size = await _write_tar(services.storage, parts[0], prefix, out / INPUTS_ARCHIVE)
+    # The pointer names the staged files in the content store; the local copy serves runs here.
+    (out / generate.POINTER).write_text(f'manifest = "{parts[0]}"\nprefix = "{prefix}"\n', encoding="utf-8")
+    local = out / generate.LOCAL_INPUTS
+    count, size = await _write_files(services.storage, parts[0], prefix, local)
+    files = sorted(p for p in local.rglob("*") if p.is_file())
+    generate.write_scan(out, *generate.scan_files(
+        (f.relative_to(local).as_posix(), f.stat().st_size, f.open) for f in files))  # fmt: skip
     recorded = await _one(Analysis, Analysis.analysis_id, report) if report else None
     if recorded is not None:
         async with get_sessionmaker()() as session:
@@ -146,7 +171,7 @@ async def snapshot(target: StagingTarget, previous: str | None, report: str | No
         await _write_tar(services.storage, recorded.manifest_digest, "", out / REPORT_ARCHIVE)
     (out / CASE_FILE).write_text(case_toml(target, recorded), encoding="utf-8")
     print(f"{target.spec.kind.value} previous {target.previous_analysis_id}: {count} files,"
-          f" {size} bytes staged, archive {(out / INPUTS_ARCHIVE).stat().st_size} bytes")  # fmt: skip
+          f" {size} bytes staged, named by {parts[0]}")  # fmt: skip
     await dispose_engine()
 
 
@@ -157,7 +182,7 @@ async def _main(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    """Parse the command line and write one case's inputs archive and facts."""
+    """Parse the command line and write one case's inputs pointer, scan and facts."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--group", help="run group id or unique prefix")

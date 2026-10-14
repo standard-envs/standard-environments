@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -216,10 +217,12 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
 
 
 def _case(cases: Path, *, report: bool = True) -> Path:
-    """A case folder: staged inputs, case.toml and, by default, a recorded report to replay."""
+    """A case folder as snapshot.py writes it: the inputs pointer, what the scan found,
+    case.toml and, by default, a recorded report to replay."""
     folder = cases / "c"
     folder.mkdir(parents=True)
-    staged_inputs(folder / generate.INPUTS)
+    (folder / generate.POINTER).write_text(f'manifest = "sha256:{"a" * 64}"\nprefix = "s/inputs/"\n')
+    generate.write_scan(folder, *generate.scan_inputs(staged_inputs(cases / "in.tar.gz")))
     (folder / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\nprevious = "183ea869"\n'
                                       'report = "c974dceb"\n')  # fmt: skip
     if report:
@@ -242,6 +245,18 @@ def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Pat
     assert (task / "environment/skills/analyze-runs/SKILL.md").is_file()
     assert (task / "solution" / generate.REPORT).read_bytes() == (case / generate.REPORT).read_bytes()
     assert 'reference_analysis = "c974dceb"' in (task / "task.toml").read_text()
+
+
+def test_a_written_task_names_its_inputs_by_pointer_and_holds_no_archive(tmp_path: Path) -> None:
+    """The task carries the case's content-store pointer, which the import fills in at
+    environment/inputs/; no archive is committed, and the image copies that folder."""
+    case = _case(tmp_path / "cases")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    env = tmp_path / "tasks" / "c" / "environment"
+    assert (env / generate.POINTER).read_bytes() == (case / generate.POINTER).read_bytes()
+    assert not list(env.glob("*.tar.gz"))
+    dockerfile = (env / "Dockerfile").read_text()
+    assert "COPY inputs/ " in dockerfile and "ADD " not in dockerfile
 
 
 def test_a_case_with_no_recorded_report_writes_no_task(tmp_path: Path) -> None:
@@ -388,16 +403,19 @@ def _staged(tmp_path: Path, case: Path):
     skill = tmp_path / "skills" / found.skill.name
     copy_skill(found, skill)
     inputs = skill / found.inputs.folder
-    inputs.mkdir()
-    with tarfile.open(case / generate.INPUTS) as tar:
-        tar.extractall(inputs, filter="data")
+    shutil.copytree(case / generate.LOCAL_INPUTS, inputs)
     facts = tomllib.loads((case / "case.toml").read_text())
     order = tmp_path / "order.json"
     order.write_text(json.dumps({"target": facts["target"], "target_ids": facts["target_ids"]}))
     return found, skill, inputs, order
 
 
-REPLAYED = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.REPORT}"))
+#: Cases with a recorded report and their inputs written locally by snapshot.py.
+REPLAYED = sorted(
+    p.parent
+    for p in (GENERATOR / "cases").glob(f"*/{generate.REPORT}")
+    if (p.parent / generate.LOCAL_INPUTS).is_dir()
+)
 
 
 @pytest.mark.parametrize("case", REPLAYED, ids=[p.name for p in REPLAYED])
@@ -414,9 +432,9 @@ def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: 
 
 def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:
     """The nop agent: nothing written, so the restore runs and finish reports what is missing."""
-    cases = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.INPUTS}"))
+    cases = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.LOCAL_INPUTS}"))
     if not cases:
-        pytest.skip("no case has been snapshotted")
+        pytest.skip("no case has its inputs written locally (snapshot.py)")
     found, skill, inputs, order = _staged(tmp_path, cases[0])
     (tmp_path / "analysis").mkdir()
     collect_report.collect(found.folder / "plugin.toml", skill, inputs, order, tmp_path / "analysis", tmp_path / "a")
@@ -429,8 +447,13 @@ def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:
 def test_the_committed_evals_match_a_fresh_regeneration(tmp_path: Path) -> None:
     assert generate.main(["--out", str(tmp_path)]) == 0
     committed = generate.OUT
-    fresh = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*") if p.is_file())
-    held = sorted(p.relative_to(committed) for p in committed.rglob("*") if p.is_file()) if committed.is_dir() else []
+
+    def tracked(root: Path) -> list[Path]:
+        """The files under *root* git keeps: not the inputs copied in for local runs."""
+        found = (p.relative_to(root) for p in root.rglob("*") if p.is_file()) if root.is_dir() else ()
+        return sorted(p for p in found if p.parts[1:3] != ("environment", generate.LOCAL_INPUTS))
+
+    fresh, held = tracked(tmp_path), tracked(committed)
     assert fresh == held
     for rel in fresh:
         assert (tmp_path / rel).read_bytes() == (committed / rel).read_bytes(), rel

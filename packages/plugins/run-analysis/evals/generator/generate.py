@@ -1,7 +1,8 @@
 """Write the run-analysis evals: one Harbor task per folder under cases/.
 
-Each task runs the shipped analyze-runs skill on one frozen GE Analyze input (the case's
-inputs.tar.gz, from snapshot.py) with the instruction the app gives it, then grades the report
+Each task runs the shipped analyze-runs skill on one frozen GE Analyze input (staged in the
+content store and named by the case's inputs.cas.toml, from snapshot.py) with the instruction the
+app gives it, then grades the report
 the way the app records and checks it, against one rubric for any benchmark (rubric/criteria.toml).
 The solution replays a recorded analysis of the same target (the case's report.tar.gz). A case is a
 folder; a weight, pin or host a row in bundle.toml; a criterion a row in criteria.toml.
@@ -20,7 +21,10 @@ import shutil
 import sys
 import tarfile
 import tomllib
+from collections.abc import Callable, Iterable
+from functools import partial
 from pathlib import Path
+from typing import IO
 
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
@@ -31,7 +35,14 @@ REPO_ROOT = PACKAGE.parents[2]
 CASES = HERE / "cases"
 OUT = EVALS / "tasks"
 RUBRIC = HERE / "rubric"
-INPUTS = "inputs.tar.gz"
+#: A case's pointer to its staged inputs in the content store (snapshot.py writes it); the
+#: import fills them in at `environment/inputs/`, so no archive is committed.
+POINTER = "inputs.cas.toml"
+#: What snapshot.py found in the staged inputs, so generating never reads the store.
+SCAN = "scan.json"
+#: The staged files snapshot.py also writes beside a case, and generate.py into its task, for
+#: local runs; never committed (.gitignore), since the import fills them in from the store.
+LOCAL_INPUTS = "inputs"
 #: A recorded analysis's report files, from snapshot.py; the solution replays it.
 REPORT = "report.tar.gz"
 #: The fetch flag for each target kind, as the plugin's instruction names it.
@@ -75,8 +86,9 @@ def load_case(folder: Path) -> dict:
     case = {"slug": folder.name, **tomllib.loads((folder / "case.toml").read_text())}
     if case["target"] not in TARGET_FLAG:
         raise GenerationError(f"{folder.name}: target {case['target']!r} is not one this eval runs")
-    if not (folder / INPUTS).is_file():
-        raise GenerationError(f"{folder.name}: no {INPUTS}; run snapshot.py first")
+    for name in (POINTER, SCAN):
+        if not (folder / name).is_file():
+            raise GenerationError(f"{folder.name}: no {name}; run snapshot.py first")
     return case
 
 
@@ -99,26 +111,43 @@ def load_criteria(bundle: dict, path: Path = RUBRIC / "criteria.toml") -> dict[s
     return rows
 
 
-def scan_inputs(archive: Path) -> tuple[dict[str, list[str]], bool]:
+def scan_files(files: Iterable[tuple[str, int, Callable[[], IO[bytes]]]]) -> tuple[dict[str, list[str]], bool]:
     """The hidden judge criteria in the staged run files (by file) and whether any trial is
-    multi-step, read from the archive one member at a time."""
+    multi-step; *files* gives each file's path, size and an opener, called only for files read."""
     criteria: dict[str, list[str]] = {}
     multi_step = False
-    with tarfile.open(archive) as tar:
-        for member in tar:
-            name = member.name
-            if not member.isfile():
-                continue
-            if name.endswith("/verifier/reward-details.json"):
-                doc = json.load(tar.extractfile(member))  # type: ignore[arg-type]
-                found = [c["description"] for dim in doc.values() if isinstance(dim, dict)
-                         for c in dim.get("criteria", []) if isinstance(c, dict) and c.get("description")]  # fmt: skip
-                if found:
-                    criteria[name] = found
-            elif name.endswith("/result.json") and member.size < 5_000_000:
-                doc = json.load(tar.extractfile(member))  # type: ignore[arg-type]
-                multi_step = multi_step or bool(isinstance(doc, dict) and doc.get("step_results"))
+    for name, size, opened in files:
+        if name.endswith("/verifier/reward-details.json"):
+            with opened() as stream:
+                doc = json.load(stream)
+            found = [c["description"] for dim in doc.values() if isinstance(dim, dict)
+                     for c in dim.get("criteria", []) if isinstance(c, dict) and c.get("description")]  # fmt: skip
+            if found:
+                criteria[name] = found
+        elif name.endswith("/result.json") and size < 5_000_000:
+            with opened() as stream:
+                doc = json.load(stream)
+            multi_step = multi_step or bool(isinstance(doc, dict) and doc.get("step_results"))
     return criteria, multi_step
+
+
+def scan_inputs(archive: Path) -> tuple[dict[str, list[str]], bool]:
+    """`scan_files` over an inputs archive, one member at a time."""
+    with tarfile.open(archive) as tar:
+        members = [m for m in tar if m.isfile()]
+        return scan_files((m.name, m.size, partial(tar.extractfile, m)) for m in members)  # type: ignore[misc]
+
+
+def write_scan(folder: Path, criteria: dict[str, list[str]], multi_step: bool) -> None:
+    """Record what the scan found beside the case's pointer."""
+    body = {"criteria": criteria, "multi_step": multi_step}
+    (folder / SCAN).write_text(json.dumps(body, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def load_scan(folder: Path) -> tuple[dict[str, list[str]], bool]:
+    """The scan snapshot.py recorded for a case: (hidden criteria by file, multi-step)."""
+    body = json.loads((folder / SCAN).read_text(encoding="utf-8"))
+    return body["criteria"], body["multi_step"]
 
 
 # --- file templates ------------------------------------------------------------------------
@@ -184,7 +213,7 @@ RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \\
  && codex --version \\
  && useradd --create-home --uid 1000 --shell /bin/bash {a["user"]}
 COPY skills {a["skills_dir"]}
-ADD {INPUTS} {inputs}/
+COPY inputs/ {inputs}/
 COPY skills/{found.skill.name} {a["eval_dir"]}/skill
 COPY plugin.toml order.json collect_report.py {a["eval_dir"]}/
 RUN chmod -R a+rX,go-w {a["skills_dir"]} {a["eval_dir"]} \\
@@ -457,8 +486,8 @@ def readme(b: dict, case: dict, keyed: bool) -> str:
 <!-- harbor-canary GUID {b["canary"]} -->
 
 GE Analyze (the `run-analysis` plugin's analyze-runs skill) explains one recorded benchmark run:
-the inputs GE Analyze stages for {case["target"]} {", ".join(case["target_ids"])}, frozen in
-`environment/{INPUTS}`{f" with earlier analysis {case['previous']}'s recommendations" if case.get("previous") else ""}. Generated by `packages/plugins/run-analysis/evals/generator/generate.py`
+the inputs GE Analyze stages for {case["target"]} {", ".join(case["target_ids"])}, frozen in the
+content store and named by `environment/{POINTER}`, which the import fills in at `environment/inputs/`{f" with earlier analysis {case['previous']}'s recommendations" if case.get("previous") else ""}. Generated by `packages/plugins/run-analysis/evals/generator/generate.py`
 from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
 
 - **Agent**: the app's own instruction (`instruction.md`), the skill at the path it names.
@@ -514,7 +543,7 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
                cases: Path, out: Path) -> Path:  # fmt: skip
     """Write one task folder under out; returns it."""
     folder = cases / case["slug"]
-    criteria, multi_step = scan_inputs(folder / INPUTS)
+    criteria, multi_step = load_scan(folder)
     keyed = bool(criteria)
     tests = grader_files(case=case, criteria=criteria, multi_step=multi_step, rows=rows, bundle=bundle,
                          shared=shared)  # fmt: skip
@@ -534,7 +563,9 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
     }
     write_files(task, files)
     copy_skill(found, task / "environment" / "skills" / found.skill.name)
-    shutil.copyfile(folder / INPUTS, task / "environment" / INPUTS)
+    shutil.copyfile(folder / POINTER, task / "environment" / POINTER)
+    if (folder / LOCAL_INPUTS).is_dir():
+        shutil.copytree(folder / LOCAL_INPUTS, task / "environment" / LOCAL_INPUTS)
     shutil.copyfile(folder / REPORT, task / "solution" / REPORT)
     return task
 
