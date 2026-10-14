@@ -640,7 +640,12 @@ digest. New launches store full membership once per benchmark and digest in
 `benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
 with executed revision overrides applied before hashing. `TaskSelection` names
 the frozen source digest, selected tasks, total membership and snapshot. Repeated launches and
-changes to display order reuse the same document. The writer and reader share
+changes to display order reuse the same document. New revisions share an atomic
+per-owner retention quota of 256 MiB of uncompressed JSON and 10,000 snapshots
+across all owned benchmarks. Existing revisions remain reusable at the quota;
+new revisions are refused explicitly before submission commits, on every execution
+lane. Deleting a benchmark releases its snapshots. Stored computed byte counts
+avoid decoding retained documents for quota accounting. The writer and reader share
 `snapshot_digest` for this identity. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
 launch, using typed run-group task slots collected by `_snapshot_evidence`; unresolved groups are disclosed and remain available in Run scores.
@@ -656,7 +661,7 @@ and a ten-second deadline including the queue and ownership read. A timeout retu
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
 read statement. An empty size probe returns immediately at that read snapshot.
 Snapshot reconstruction and scoring each allow at most 250,000
-membership cells. Serialization stays inside admission and responses cap at 8 MiB.
+actual reconstructed membership cells, independent of later benchmark growth. Serialization stays inside admission and responses cap at 8 MiB.
 Exceeding capacity returns 503 without Retry-After, never partial rankings; individual
 Run scores remain available. These limits apply to every private execution lane.
 Cross-launch sample ranking is opt-in; public leaderboard

@@ -19,13 +19,15 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import custom_benchmark_limits
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CustomBenchmark,
     Dataset,
     DraftRevision,
     EnvironmentImage,
@@ -691,16 +693,53 @@ async def retain_benchmark_snapshot(
 ) -> str:
     """Retain exact membership once, independent of launch keys and display order."""
     digest = snapshot_digest(members)
+    owner = await session.scalar(
+        sa.select(CustomBenchmark.owner_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtextextended(f"benchmark-snapshots:{owner}", 0)
+            )
+        )
+    )
+    if await session.get(BenchmarkMembershipSnapshot, (benchmark_id, digest)):
+        return digest
+    document = [
+        {"task_id": task, "task_digest": content}
+        for task, content in sorted(members.items())
+    ]
+    used_bytes, count = (
+        await session.execute(
+            sa.select(
+                sa.func.coalesce(
+                    sa.func.sum(BenchmarkMembershipSnapshot.size_bytes), 0
+                ),
+                sa.func.count(),
+            )
+            .select_from(BenchmarkMembershipSnapshot)
+            .join(CustomBenchmark)
+            .where(CustomBenchmark.owner_id == owner)
+        )
+    ).one()
+    incoming = await session.scalar(
+        sa.select(
+            sa.func.octet_length(sa.cast(sa.literal(document, type_=JSONB), sa.Text))
+        )
+    )
+    if (
+        count >= custom_benchmark_limits.BENCHMARK_SNAPSHOT_COUNT_LIMIT
+        or used_bytes + incoming > custom_benchmark_limits.BENCHMARK_SNAPSHOT_BYTE_LIMIT
+    ):
+        raise RunGroupRefused(
+            "benchmark snapshot retention limit exceeded; reuse an existing revision "
+            "or remove an obsolete benchmark"
+        )
     await session.execute(
         insert(BenchmarkMembershipSnapshot)
-        .values(
-            benchmark_id=benchmark_id,
-            digest=digest,
-            members=[
-                {"task_id": task, "task_digest": content}
-                for task, content in sorted(members.items())
-            ],
-        )
+        .values(benchmark_id=benchmark_id, digest=digest, members=document)
         .on_conflict_do_nothing()
     )
     return digest

@@ -180,3 +180,17 @@
   status: pass
   method: "Read leaderboard polling and pagination statements against the mounted tab, interval fallback and data.limit navigation. Both regressions failed before the changes. Member polling remains unchanged."
   details: "Refresh for active groups outside the watched page and honor clamped page sizes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T20:14:54Z"
+  kind: reread
+  status: pass
+  method: "Read overall leaderboard and launch snapshot paragraphs against retention writer and workload guards; other sections not reread."
+  details: "Atomic per-owner snapshot retention quota and actual historical membership accounting."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T20:14:54Z"
+  kind: reread
+  status: pass
+  method: "Read overall leaderboard and launch snapshot paragraphs against retention writer and workload guards; other sections not reread."
+  details: "Atomic per-owner snapshot retention quota and actual historical membership accounting."

@@ -22,6 +22,11 @@ def upgrade() -> None:
         ),
         sa.Column("digest", sa.Text(), primary_key=True),
         sa.Column("members", JSONB(), nullable=False),
+        sa.Column(
+            "size_bytes", sa.Integer(),
+            sa.Computed("octet_length(members::text)", persisted=True),
+            nullable=False,
+        ),
         sa.CheckConstraint(
             "digest IS NULL OR digest ~ '^sha256:[0-9a-f]{64}$'", name="digest_format"
         ),

@@ -2661,7 +2661,10 @@ the benchmark and returns the completed run deletions with outcome `kept`.
 
 Private benchmark launches reference a full exact membership snapshot, including
 when the selection contains one task. Each benchmark stores a membership digest
-once in `benchmark_membership_snapshots`, avoiding copies per launch. Preparation captures
+once in `benchmark_membership_snapshots`, avoiding copies per launch. An owner-scoped
+transaction lock enforces the shared 256 MiB / 10,000-snapshot retention quota
+before a new revision is inserted; exceeding it refuses the launch without committing
+child jobs, while existing revisions remain reusable. Preparation captures
 this membership with the source digest in one query; finalization applies
 the executed revision overrides to the snapshot. The overall private leaderboard
 uses this snapshot to pool comparable attempts across launches; see

@@ -29,6 +29,9 @@ class BenchmarkMembershipSnapshot(Base):
     )
     digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     members: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(
+        sa.Integer, sa.Computed("octet_length(members::text)", persisted=True)
+    )
 
 
 class RunGroup(Base):

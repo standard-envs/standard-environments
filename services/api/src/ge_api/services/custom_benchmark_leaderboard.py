@@ -145,8 +145,6 @@ async def leaderboard_snapshots(
             .order_by(RunGroup.created_at, RunGroup.group_id),
         )
     ]
-    if len(groups) * len(current) > leaderboard_budget.MAX_AGGREGATION_CELLS:
-        raise capacity_error()
     proven, overrides, retained = await _snapshot_evidence(
         session, benchmark.benchmark_id, groups, budget
     )

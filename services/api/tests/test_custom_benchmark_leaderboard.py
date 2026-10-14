@@ -453,3 +453,17 @@ async def test_historical_snapshot_cells_are_cumulative(
     response = await _read(client, benchmark)
     assert response.status_code == 503
     assert "capacity" in response.json()["detail"]
+
+
+async def test_small_retained_revisions_survive_current_membership_growth(
+    client, session, users, monkeypatch
+):
+    """Budget actual historical membership rather than the current benchmark size."""
+    from ge_api import leaderboard_budget
+
+    benchmark, tasks = await _benchmark(session, 3)
+    for _ in range(2):
+        await _launch(session, benchmark, tasks[:1], tasks[:1])
+    monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 3)
+    response = await _read(client, benchmark)
+    assert response.status_code == 200
