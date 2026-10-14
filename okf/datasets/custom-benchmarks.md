@@ -662,3 +662,6 @@ Unavailable k values remain absent. Rows expose configuration details and per-ta
 round grades linked to their trials and groups. The API paginates ranked rows and
 returns incomplete coverage and unresolved group references separately. The view
 polls while runs are active and refreshes when they settle or membership changes.
+
+Public leaderboard, Run scores and overall leaderboard share pure configuration
+formatters in `web/src/lib/leaderboard-format.ts`, without page component imports.

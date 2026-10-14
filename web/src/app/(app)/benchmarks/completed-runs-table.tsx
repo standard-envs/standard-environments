@@ -1,3 +1,4 @@
+import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
@@ -62,15 +63,6 @@ export function runModelLabel(run: Run): string {
       `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
     withQuant(displayRunModels(run.model), run.modelQuantization),
   ) ?? "—";
-}
-
-/** Frozen values as "name value" pairs; an argument list reads as it was typed. */
-export function frozenValuesLabel(
-  values: Readonly<Record<string, number | string | readonly string[]>>,
-): string[] {
-  return Object.entries(values).map(
-    ([name, value]) => `${name} ${typeof value === "object" ? value.join(" ") : value}`,
-  );
 }
 
 /** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6": its

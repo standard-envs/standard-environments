@@ -40,7 +40,7 @@ import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
-import { frozenSuffix, judgesText, optionsText } from "./leaderboard-cells";
+import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.

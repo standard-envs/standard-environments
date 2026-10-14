@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { frozenSuffix, judgesText, optionsText } from "@/app/(app)/benchmarks/leaderboard-cells";
+import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 
