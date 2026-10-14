@@ -4,12 +4,12 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from ge_api.services.task_workspace import _await_without_cancelling
+from ge_api.async_tasks import await_without_cancelling
 
 
 async def source_operation[Result](operation: Coroutine[Any, Any, Result]) -> Result:
     """Drain only the current operation before propagating its caller's cancellation."""
-    return await _await_without_cancelling(asyncio.create_task(operation))
+    return await await_without_cancelling(asyncio.create_task(operation))
 
 
 async def source_thread[Result, **Params](

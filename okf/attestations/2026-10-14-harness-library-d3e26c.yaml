@@ -278,3 +278,22 @@
   status: pass
   method: "Read the source location record and all tree/file/archive consumers against the note; inspected three-lane identity assertions, preserved response metadata, 68 passing source/public API tests, Ruff and scoped mypy."
   details: "Replace positional URL/package discriminators with a typed source location; preserve wire metadata and revision behavior."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:53:08Z"
+  kind: reread
+  status: pass
+  method: "Read the extracted cancellation algorithm and all three consumers against the note; verified the algorithm is unchanged and inspected 16 passing focused cancellation/admission tests plus Ruff and mypy."
+  details: "Move shared task draining out of task_workspace into ge_api.async_tasks."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cancellation, task_workspace and job_logs references and read the helper extraction diff. These notes were not fully reread; this is an unchanged algorithm relocated with its three callers, not a policy or storage change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cancellation, task_workspace and job_logs references and read the helper extraction diff. These notes were not fully reread; this is an unchanged algorithm relocated with its three callers, not a policy or storage change."
