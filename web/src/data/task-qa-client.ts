@@ -37,7 +37,7 @@ export interface QaSession {
   turns: QaTurn[];
   proposals: QaProposal[];
   cursor: number;
-  artifacts: { path: string; format: string; atif_status?: string }[];
+  artifacts: { path: string; format: string; atif_status?: "converted" | "failed" | "unavailable" }[];
 }
 export interface QaExperiment {
   prompt_diffs: { path: string; diff: string }[];
