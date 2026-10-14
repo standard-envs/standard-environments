@@ -287,7 +287,10 @@ source kinds. An immutable packet is reused on staging retries.
 
 GET lists saved revisions without mutation. The panel automatically POSTs refresh
 while polling; collection commits each revision separately and marks malformed outputs
-invalid without hiding healthy siblings. Revoked evidence yields only owner recovery
+invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep
+the revision retryable; packet digests are checked before parsing. Diff reads also
+isolate unavailable artifacts, and the panel keeps polling with adoption disabled
+until review artifacts recover. Revoked evidence yields only owner recovery
 metadata, with no objective, paths, candidate, feedback or report content.
 
 A completed candidate must name this refinement, existing editable paths, exact
@@ -312,7 +315,10 @@ Activation requires both comparison arms to finish with every planned trial scor
 plus an explicit human decision and reason. Completion alone does not claim improved
 quality. The decision retains the evaluation summary and atomically replaces the
 user's active pointer only if its expected predecessor still matches. Plugin
-activation affects that user's newly admitted executions of the same plugin version;
+activation affects that user's newly admitted executions of the same plugin version.
+A private override must belong to the configured credential owner, checked at admission
+and again by the worker before staging and secret materialization. Shared sponsored
+launches still work for shipped plugin instructions;
 a version change uses the shipped bundle until a compatible revision is prepared.
 Settings shows incompatible revisions and lets the owner reset any active pointer
 without reading its source evidence. Benchmark activation supplies the overlay only

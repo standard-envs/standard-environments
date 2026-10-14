@@ -807,6 +807,10 @@ async def refresh_refinements(
             )
         )
     )
+    from ge_api.services.skill_overlays import SkillOverlayNotFound
+    from ge_api.services.task_tree import TaskTreeError
+
+    unavailable: set[str] = set()
     for refinement_id in ids:
         try:
             row = await authorized_refinement(db, principal, refinement_id, lock=True)
@@ -817,6 +821,11 @@ async def refresh_refinements(
             continue
         try:
             await collect_candidate(db, storage, principal, row)
+        except (TaskTreeError, OSError, SkillOverlayNotFound):
+            # CAS reads can recover; rollback partial collection and continue siblings.
+            unavailable.add(str(refinement_id))
+            await db.rollback()
+            continue
         except (ValueError, HTTPException) as exc:
             if isinstance(exc, HTTPException) and exc.status_code not in {
                 404,
@@ -835,7 +844,14 @@ async def refresh_refinements(
                 },
             ]
         await db.commit()
-    return await refinements(session_id, principal, db, storage)
+    records = await refinements(session_id, principal, db, storage)
+    for record in records:
+        if record["refinement_id"] in unavailable:
+            record["artifact_unavailable"] = True
+            record["error"] = (
+                "Retained refinement artifacts are unavailable; retry refresh."
+            )
+    return records
 
 
 @router.post("/sessions/{session_id}/refinements")

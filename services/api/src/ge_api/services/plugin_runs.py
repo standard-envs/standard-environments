@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     CompletedRound,
     PluginSettings,
+    SkillOverlay,
     UserCredential,
 )
 from ge_api.services.analyses import (
@@ -172,6 +173,19 @@ async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
     return True
 
 
+async def _override_credential_refusal(
+    session: AsyncSession, overlay_id: UUID | None, credential_id: UUID
+) -> str | None:
+    """Private replacement instructions require the credential owner's own overlay."""
+    if overlay_id is None:
+        return None
+    overlay = await session.get(SkillOverlay, overlay_id)
+    credential = await session.get(UserCredential, credential_id)
+    if overlay is None or credential is None or overlay.owner_id != credential.user_id:
+        return "private plugin overrides must belong to the credential owner"
+    return None
+
+
 async def queued_run_refusal(
     session: AsyncSession, analysis: Analysis, name: str
 ) -> str | None:
@@ -193,7 +207,9 @@ async def queued_run_refusal(
     assert row is not None
     if analysis.credential_id is None or row.credential_id != analysis.credential_id:
         return "an admin withdrew the credential this run was queued with"
-    return None
+    return await _override_credential_refusal(
+        session, analysis.skill_overlay_id, analysis.credential_id
+    )
 
 
 async def launch_options(
@@ -467,6 +483,11 @@ async def launch_plugin_run(
     overlay_id = await active_plugin_overlay(
         session, principal, found.name, found.version
     )
+    refusal = await _override_credential_refusal(
+        session, overlay_id, credential.credential_id
+    )
+    if refusal:
+        raise PluginRunRefused(refusal, code="credential_unusable")
     analysis = Analysis(
         skill_overlay_id=overlay_id,
         analysis_id=uuid4(),

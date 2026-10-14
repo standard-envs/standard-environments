@@ -1,4 +1,5 @@
-"""GE-owned snapshots and candidate adoption for the trace-to-skill plugin."""
+"""Coordinate refinement through shared analysis, overlay and proposal services.
+The core packet schema and plugin runtime remain independent of this orchestration."""
 
 from __future__ import annotations
 
@@ -21,7 +22,12 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.task_qa import authorize_context
-from ge_api.services.task_tree import read_manifest, read_manifest_file
+from ge_api.services.task_tree import (
+    TaskTreeError,
+    TaskTreeUnavailable,
+    read_manifest,
+    read_manifest_file,
+)
 from ge_api.services.upload_secrets import check_written_files
 from ge_core.bundle import skill_reference_parts
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -347,6 +353,7 @@ async def refinement_inputs(
             for j in group
         }
     )
+    # Re-enter the shared recorder with JOBS, never REFINEMENT: dispatch cannot recurse.
     entries = await record_inputs(
         db,
         reads,
@@ -491,10 +498,12 @@ async def collect_candidate(
         return row
     if not row.packet_digest:
         raise HTTPException(409, "Refinement has no retained input packet")
-    packet = Packet.model_validate_json(
-        await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
-    )
-    assert analysis.manifest_digest
+    packet_bytes = await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
+    if content_digest(packet_bytes) != row.packet_digest:
+        raise TaskTreeUnavailable("Retained packet does not match its content address")
+    packet = Packet.model_validate_json(packet_bytes)
+    if not analysis.manifest_digest:
+        raise TaskTreeUnavailable("Completed refinement has no retained report")
     report = await read_manifest(storage, analysis.manifest_digest)
     if not any(entry.path == "candidate.json" for entry in report):
         summary = await read_analysis_file(storage, analysis, "SUMMARY.md")
@@ -893,7 +902,13 @@ async def detailed_record(
             result["experiment"] = proposal.experiment
             result["evaluation"] = proposal.result
     if row.candidate:
-        result["diffs"] = await candidate_diffs(db, storage, principal, row)
+        try:
+            result["diffs"] = await candidate_diffs(db, storage, principal, row)
+        except (TaskTreeError, OSError, SkillOverlayNotFound, ValueError):
+            result["artifact_unavailable"] = True
+            result["error"] = (
+                "Retained refinement artifacts are unavailable; retry refresh."
+            )
     return result
 
 

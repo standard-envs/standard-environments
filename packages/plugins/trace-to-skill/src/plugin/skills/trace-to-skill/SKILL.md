@@ -24,6 +24,7 @@ to reconsider, not evidence that its claims are true. Preserve the current skill
    improvement without a controlled comparison. If evidence is insufficient, explain that
    in SUMMARY.md and stop without inventing a candidate; the job will not yield an adoptable revision.
 
+<!-- This schema is the machine-readable candidate contract consumed by check.py. -->
 ```json
 {
   "schema_version": 1,

@@ -51,6 +51,7 @@ type Revision = {
   diffs?: { path: string; diff: string }[];
   feedback: { reason: string; outcome?: string }[];
   evidence_unavailable?: boolean;
+  artifact_unavailable?: boolean;
   proposal_id: string | null;
   experiment: (QaExperiment & { benchmark_id: string }) | null;
   evaluation: { group_ids?: string[]; benchmark_id?: string };
@@ -92,7 +93,7 @@ export function Refinement({
     refetchInterval: (query) =>
       open &&
       query.state.data?.some((item) =>
-        ["queued", "running"].includes(item.execution_status ?? ""),
+        item.artifact_unavailable || ["queued", "running"].includes(item.execution_status ?? ""),
       )
         ? 5000
         : false,
@@ -268,7 +269,7 @@ export function Refinement({
   );
 }
 
-/** Display one immutable candidate and the human decisions made about it. */
+/** Keep one revision’s evidence, evaluation selection and decision state together. */
 function RevisionCard({
   revision,
   base,
@@ -307,7 +308,7 @@ function RevisionCard({
         signal,
       ),
   });
-  const ready = revision.status === "proposed" && !revision.evidence_unavailable;
+  const ready = revision.status === "proposed" && !revision.evidence_unavailable && !revision.artifact_unavailable;
   const benchmarks = useQuery({
     queryKey: ["refinement-benchmarks", base],
     enabled: ready && !revision.experiment,

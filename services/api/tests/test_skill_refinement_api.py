@@ -1441,3 +1441,49 @@ async def test_deletion_and_adoption_serialize_on_source_benchmark(
             finally:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize("artifact", ["packet", "report", "baseline", "candidate_blob"])
+@pytest.mark.parametrize("failure", ["missing", "corrupt"])
+async def test_artifact_reads_are_isolated_and_retryable(
+    client, session, bundle_storage, refinement, monkeypatch, artifact, failure
+):
+    """Unavailable CAS reads keep siblings usable and recover when storage recovers."""
+    base, record, body = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    analysis = await session.get(Analysis, row.analysis_id)
+    baseline = await session.get(SkillOverlay, row.base_overlay_id)
+    if artifact == "candidate_blob":
+        await client.post(base + "/refresh", headers=as_user(ADMIN))
+        await session.refresh(row)
+        overlay = await session.get(SkillOverlay, row.candidate_overlay_id)
+        entries = await read_manifest(bundle_storage, overlay.manifest_digest)
+        digest = next(e.digest for e in entries if e.path == "analyze-runs/SKILL.md")
+    else:
+        digest = {
+            "packet": row.packet_digest,
+            "report": analysis.manifest_digest,
+            "baseline": baseline.manifest_digest,
+        }[artifact]
+    original = bundle_storage.get_prefix
+
+    async def unavailable(key, limit):
+        """Fail one exact CAS object without masking other revisions."""
+        if key == digest:
+            if failure == "missing":
+                raise FileNotFoundError(key)
+            return b"invalid retained bytes"
+        return await original(key, limit)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", unavailable)
+    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    shown = response.json()[0]
+    assert shown["artifact_unavailable"]
+    assert shown["status"] in {"queued", "proposed"}
+    monkeypatch.setattr(bundle_storage, "get_prefix", original)
+    recovered = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()[0]["status"] == "proposed"
+    assert not recovered.json()[0].get("artifact_unavailable")

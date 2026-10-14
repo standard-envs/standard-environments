@@ -1327,3 +1327,31 @@ async def test_claude_subscription_launch_skips_unsupported_refresh(
     assert secrets.versions[f"ge-plugin-{analysis_id}"][0].decode() == token
     order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
     assert order.cli == "claude-code" and order.credential.value == "signin"
+
+
+async def test_private_override_owner_is_checked_before_secret_materialization(
+    sessions, store, tmp_path
+):
+    """Queued private instructions cannot use another user's sponsor secrets."""
+    from ge_api.db.tables import SkillOverlay
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        overlay = SkillOverlay(
+            owner_id=LAUNCHER,
+            manifest_digest="sha256:" + "a" * 64,
+            folders=["skill"],
+            file_count=1,
+            unpacked_bytes=1,
+        )
+        session.add(overlay)
+        await session.flush()
+        analysis = await session.get(Analysis, analysis_id)
+        analysis.skill_overlay_id = overlay.overlay_id
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    with pytest.raises(PluginRunUnavailable, match="credential owner"):
+        await activities.launch(str(analysis_id), "cas:sha256:" + "b" * 64 + "/skill")
+    assert jobs.runs == []
+    assert secrets.versions == {}

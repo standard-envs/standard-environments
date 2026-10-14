@@ -1336,3 +1336,38 @@ async def test_conversational_settings_refuse_missing_adapter(
     )
     assert saved.status_code == 422
     assert saved.json()["detail"] == "claude-code cannot run plugins yet; choose codex"
+
+
+async def test_private_override_cannot_use_another_users_sponsored_credential(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Sponsor consent to shipped plugins does not authorize private instructions."""
+    from test_skill_overlays_api import _skills, _upload
+
+    from ge_api.services import skill_refinement
+
+    await _set_up(client)
+    job = await _job(session, OWNER)
+    job_id = job.job_id
+    await session.commit()
+    uploaded = await _upload(client, _skills(tmp_path / "private-skill"), user=OWNER)
+    overlay_id = UUID(uploaded.json()["overlay_id"])
+    shipped = await _launch(client, job_ids=[job_id])
+    assert shipped.status_code == 201, shipped.text
+    queued = await session.get(Analysis, UUID(shipped.json()["analysis_id"]))
+    queued.skill_overlay_id = overlay_id
+    await session.flush()
+    assert "credential owner" in await plugin_runs.queued_run_refusal(
+        session, queued, "run-analysis"
+    )
+
+    async def active(*args):
+        """Select the launcher's own adopted private skill."""
+        return overlay_id
+
+    queued.status = AnalysisStatus.FAILED
+    await session.commit()
+    monkeypatch.setattr(skill_refinement, "active_plugin_overlay", active)
+    refused = await _launch(client, job_ids=[job_id])
+    assert refused.status_code == 409, refused.text
+    assert "credential owner" in refused.json()["detail"]["message"]

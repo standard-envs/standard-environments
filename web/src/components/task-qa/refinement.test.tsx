@@ -205,3 +205,18 @@ it("keeps rollback available for a metadata-only revoked revision", async () => 
     decision: "rollback", reason: "Recover default", expected_active_id: "revoked",
   });
 });
+
+it("withholds adoption while retained review artifacts are unavailable", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "broken", objective: "Retry retained artifacts", status: "proposed",
+      execution_status: "ready", artifact_unavailable: true, candidate: {},
+      feedback: [], experiment: null, evaluation: {}, target: {},
+      error: "Retained refinement artifacts are unavailable; retry refresh." }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Retry retained artifacts");
+  expect(screen.queryByPlaceholderText("Explain your decision, including quality and regressions.")).not.toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("retry refresh");
+});
