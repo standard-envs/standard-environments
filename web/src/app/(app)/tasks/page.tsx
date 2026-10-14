@@ -444,6 +444,15 @@ function IdentityTasksPage({
                 </button>
               </span>
             ) : null}
+            {repoSets.unread.length > 0 ? (
+              <span role="alert" className="font-mono text-[10.5px] text-warn">
+                Could not read the eval sets of{" "}
+                {repoSets.unread.map((source) => source.full_name).join(", ")}.{" "}
+                <button type="button" className="underline" onClick={repoSets.retry}>
+                  Retry
+                </button>
+              </span>
+            ) : null}
             <span className="font-mono text-[10.5px] text-faint">
               Its evals are imported at the newest commit and kept current; connect
               repositories in Settings › Repositories.

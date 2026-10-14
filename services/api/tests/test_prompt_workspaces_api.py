@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tracemalloc
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -37,6 +38,7 @@ from ge_api.db.tables import (
     PromptWorkspace,
     RepoBenchmark,
     RepoImport,
+    RepoImportTask,
     SkillOverlay,
     Task,
     TaskDraft,
@@ -200,6 +202,60 @@ async def test_a_benchmark_imported_before_eval_sets_still_lists_its_prompts(
         .execution_options(populate_existing=True)
     )
     assert named == "ge.toml"
+
+
+async def test_opening_an_older_import_names_that_import_alone(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): the Prompts tab reads the sets at its import's commit, which may
+    differ from the default branch's, so it names only the import it opens."""
+    benchmark_id, source_id = await _linked(client, repo)
+    opened = await session.scalar(
+        sa.select(RepoImport).where(RepoImport.source_id == UUID(source_id))
+    )
+    assert opened is not None
+    folder = await session.scalar(
+        sa.select(RepoImportTask.path).where(
+            RepoImportTask.import_id == opened.import_id
+        )
+    )
+    other = RepoImport(
+        source_id=UUID(source_id),
+        commit_sha="b" * 40,
+        gate_evidence="gate.json",
+        state="failed",
+        created_at=datetime.now(UTC),
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        RepoImportTask(
+            import_id=other.import_id, path=folder, tree_sha="t1", state="failed"
+        )
+    )
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+    listed = await _listing(client, benchmark_id)
+
+    assert listed.status_code == 200, listed.text
+    rows = await session.execute(
+        sa.select(RepoImport.import_id, RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert dict(rows.all()) == {opened.import_id: "ge.toml", other.import_id: None}
+    link = await session.scalar(
+        sa.select(RepoBenchmark.manifest_path)
+        .where(RepoBenchmark.benchmark_id == UUID(benchmark_id))
+        .execution_options(populate_existing=True)
+    )
+    assert link is None
 
 
 async def test_a_benchmark_lists_the_prompts_of_its_own_eval_set(

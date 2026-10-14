@@ -487,6 +487,28 @@ describe("TasksPage", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("names a repository whose eval sets could not be read, with a Retry", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([REPO_SOURCE]);
+    const read = vi
+      .spyOn(repoSourcesApi, "fetchRepoManifest")
+      .mockRejectedValueOnce(new Error("GitHub did not answer"))
+      .mockResolvedValue(ONE_SET);
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent("davidbzyk/code_review");
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+
+    expect(
+      await within(form).findByRole("option", { name: "davidbzyk/code_review" }),
+    ).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("forgets the repository when the form closes, so a reopened form links nothing", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();

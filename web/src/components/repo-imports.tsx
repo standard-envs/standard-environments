@@ -91,7 +91,12 @@ export function useFreeRepoSets(enabled: boolean) {
       .filter((set) => !taken.has(set.path))
       .map((set) => ({ source, set }));
   });
-  return { sources, free, reading: manifests.some((query) => query.isPending) };
+  // A repository whose sets could not be read is named, so it is not mistaken for full.
+  const unread = (sources.data ?? []).filter((_, index) => manifests[index]?.isError);
+  const retry = () => {
+    for (const query of manifests) if (query.isError) void query.refetch();
+  };
+  return { sources, free, unread, retry, reading: manifests.some((query) => query.isPending) };
 }
 
 /** The caller's connected repositories, one query for every page that lists them. */
@@ -127,10 +132,13 @@ export function useStartImport(
   return useMutation({
     mutationFn: () => startRepoImport(sourceId, manifestPath),
     onSuccess: onStarted,
-    onSettled: () =>
-      queryClient.invalidateQueries({
+    onSettled: async () => {
+      // A start names a link from before eval sets; the sources reread so it follows.
+      await queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });
+      await queryClient.invalidateQueries({
         queryKey: repoImportKeys.imports(identity.userId, sourceId),
-      }),
+      });
+    },
   });
 }
 

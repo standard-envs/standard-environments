@@ -216,6 +216,24 @@ describe("RepoBenchmarkPanel", () => {
     expect(imports.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it("keeps watching an import whose start names a link from before eval sets", async () => {
+    const legacy = { ...source(BENCHMARK), benchmarks: [{ ...source(BENCHMARK).benchmarks[0]!, manifest_path: null }] };
+    vi.spyOn(repoSources, "fetchRepoSources")
+      .mockResolvedValueOnce([legacy])
+      .mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockImplementation(async (_id, path) =>
+      path === null ? [{ ...finished(OLDER, "a"), manifest_path: null }] : [finished(NEWER, "b")],
+    );
+    vi.spyOn(repoSources, "startRepoImport").mockResolvedValue(finished(NEWER, "b"));
+    const user = userEvent.setup();
+    const moved = mount();
+
+    await user.click(await screen.findByRole("button", { name: "Import newest commit" }));
+
+    // The start names the link's set, so the panel follows it to the import it began.
+    await vi.waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
+  });
+
   it("shows the reason a finished import gives, such as a benchmark it could not move", async () => {
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([

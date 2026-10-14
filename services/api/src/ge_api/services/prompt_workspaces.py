@@ -74,7 +74,7 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
 )
-from ge_api.services.repo_imports import resolve_legacy
+from ge_api.services.repo_imports import name_import
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source,
@@ -208,9 +208,10 @@ async def open_repo(
     if path is not None:
         report = await manifest_at(base.source, github, token, commit, path)
     else:
-        # An import from before eval sets: name its set from the folders it read.
+        # An import from before eval sets: name its set from the folders it read, and
+        # only it, since its commit's sets may differ from the default branch's.
         reports = await eval_sets(base.source, github, token, commit)
-        await resolve_legacy(session, base.source.source_id, reports)
+        await name_import(session, base.imported, reports)
         named = [r for r in reports if r.path == base.imported.manifest_path]
         if not named:
             raise WorkspaceRefused(

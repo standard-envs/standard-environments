@@ -112,23 +112,52 @@ async def chosen_set(
     return report
 
 
-async def resolve_legacy(
-    session: AsyncSession, source_id: UUID, reports: Sequence[ManifestReport]
-) -> None:
-    """Name the set of finished imports and links made before eval sets: an import by
-    the one set holding every folder it read, a link without one by the only set."""
-    # A default-path read with no tree (truncated, unlisted, or no commit) hides the
-    # other sets, so it names nothing.
+def _set_roots(reports: Sequence[ManifestReport]) -> dict[str, str]:
+    """Each readable set's tasks folder by path; none when a default-path read with no
+    tree (truncated, unlisted, or no commit) hides the other sets."""
     if any(r.path == DEFAULT_MANIFEST_PATH and r.tree is None for r in reports):
-        return
-    roots = {
+        return {}
+    return {
         report.path: report.tasks_root()
         for report in reports
         if report.path is not None and report.status != "invalid"
     }
+
+
+async def name_import(
+    session: AsyncSession, imported: RepoImport, reports: Sequence[ManifestReport]
+) -> None:
+    """Name an import from before eval sets by the one set of *reports* whose folder
+    holds every folder it read; left unnamed when none or several do."""
+    roots = _set_roots(reports)
+    folders = list(
+        await session.scalars(
+            sa.select(RepoImportTask.path).where(
+                RepoImportTask.import_id == imported.import_id
+            )
+        )
+    )
+    matches = [
+        path
+        for path, root in roots.items()
+        if folders and all(under(root, f) for f in folders)
+    ]
+    if len(matches) == 1:
+        imported.manifest_path = matches[0]
+
+
+async def resolve_legacy(
+    session: AsyncSession, source_id: UUID, reports: Sequence[ManifestReport]
+) -> None:
+    """Name the set of finished imports and links made before eval sets from the default
+    branch's *reports*: imports by `name_import`, a link without one by the only set."""
+    roots = _set_roots(reports)
     if not roots:
         return
     # A running import keeps its null set until it finishes, beside its null link.
+    # Review note (eval sets): a second import of that set can start only if one was
+    # running across the deploy; both read the newest commit, and the stale sweep
+    # fails a stuck one after an hour.
     legacy = await session.scalars(
         sa.select(RepoImport).where(
             RepoImport.source_id == source_id,
@@ -136,21 +165,8 @@ async def resolve_legacy(
             RepoImport.state != "running",
         )
     )
-    for imported in legacy:
-        folders = list(
-            await session.scalars(
-                sa.select(RepoImportTask.path).where(
-                    RepoImportTask.import_id == imported.import_id
-                )
-            )
-        )
-        matches = [
-            path
-            for path, root in roots.items()
-            if folders and all(under(root, f) for f in folders)
-        ]
-        if len(matches) == 1:
-            imported.manifest_path = matches[0]
+    for imported in list(legacy):
+        await name_import(session, imported, reports)
     await session.flush()
     links = await session.scalars(
         sa.select(RepoBenchmark).where(
