@@ -378,6 +378,8 @@ Generated refinement overlays carry a durable owner-only marker. Their frozen jo
 records, groups, ingested trials and derived analyses retain that privacy independently
 of revision history or nullable job links. Other admins cannot read or launch those
 bundles, select their jobs in QA, or retrieve their run details, logs and trial artifacts.
+Live trial previews and final streamed trajectories enforce the same owner policy
+before output reads, for UUIDs and live references on local and remote lanes.
 Ordinary uploaded overlays and executions retain existing admin access. Downgrade
 refuses while private execution evidence remains rather than dropping its access marker.
 

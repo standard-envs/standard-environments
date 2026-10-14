@@ -1503,3 +1503,59 @@ async def test_stream_notices_a_seal_the_file_watcher_never_reported(
     assert response.status_code == 200, response.text
     assert "event: complete" in response.text
     assert '"message":"authoritative answer"' in response.text
+
+
+@pytest.mark.parametrize(
+    "reference_kind", ["live", "uuid", "retained-live", "retained-uuid"]
+)
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize("viewer", ["dev-contributor", "dev-admin"])
+async def test_private_execution_streams_require_owner_before_output_reads(
+    client,
+    session,
+    users,
+    stream_task,
+    tmp_path,
+    monkeypatch,
+    reference_kind,
+    private,
+    viewer,
+):
+    """Both reference forms enforce frozen job and retained trial privacy before I/O."""
+    from ge_api.services import trial_stream
+
+    job, trial_dir = await _stream_job(session, stream_task, tmp_path)
+    reference = _terminal_stream(job, trial_dir)
+    if private and not reference_kind.startswith("retained"):
+        job.harbor_job_config = {"skill_overlay": {"owner_only": True}}
+    if reference_kind != "live":
+        session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+        session.add(
+            Trial(
+                trial_id=FINAL_TRIAL_ID,
+                job_id=job.job_id,
+                trial_name=trial_dir.name,
+                task_id=stream_task.task_id,
+                task_name=stream_task.qualified_name,
+                agent_name="codex",
+                submitted_by=job.submitted_by,
+                owner_only=private,
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload={},
+            )
+        )
+    await session.flush()
+    if reference_kind.endswith("uuid"):
+        reference = str(FINAL_TRIAL_ID)
+    denied = private and viewer != job.submitted_by
+    if denied:
+
+        async def no_output(*args, **kwargs):
+            """Authorization must refuse before opening relay or local artifacts."""
+            pytest.fail("opened private execution output for another admin")
+
+        monkeypatch.setattr(trial_stream, "_open_relay", no_output)
+    response = await client.get(f"/trials/{reference}/stream", headers=as_user(viewer))
+    assert response.status_code == (404 if denied else 200), response.text
+    if not denied:
+        assert "authoritative answer" in response.text
