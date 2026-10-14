@@ -8,7 +8,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from difflib import unified_diff
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -354,19 +354,43 @@ async def create_refinement(
 async def refinement_inputs(
     db: AsyncSession, reads: Any, principal: Principal, refinement_id: UUID | None
 ) -> list[LayerEntry]:
-    """Stage full authorized artifacts plus bounded excerpts for the induction job."""
-    from ge_api.analysis_targets import AnalysisTarget
-    from ge_api.plugin_inputs import record_inputs
-    from ge_api.services.analyses import AnalysisTargetSpec, may_read_analysis_file
-
+    """Collect artifacts, then reauthorize and freeze one input snapshot."""
     storage = reads.services.storage
     row = await authorized_refinement(db, principal, refinement_id)
     if row.inputs_digest:
         return list(await read_manifest(storage, row.inputs_digest))
     root = plugins_root()
     assert root
-    context = row.context
     await db.commit()
+    entries, baseline, baseline_entries = await _collect_refinement_evidence(
+        db, reads, principal, row, root
+    )
+    packet_digest, manifest_digest = await _store_refinement_packet(
+        storage, row, baseline, baseline_entries, entries
+    )
+    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    if row.inputs_digest:
+        return list(await read_manifest(storage, row.inputs_digest))
+    row.packet_digest = packet_digest
+    row.inputs_digest = manifest_digest
+    await db.commit()
+    return entries
+
+
+async def _collect_refinement_evidence(
+    db: AsyncSession,
+    reads: Any,
+    principal: Principal,
+    row: SkillRefinement,
+    root: Path,
+) -> tuple[list[LayerEntry], SkillOverlay, tuple[LayerEntry, ...]]:
+    """Collect authorized executions, their identities and the complete baseline."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.plugin_inputs import record_inputs
+    from ge_api.services.analyses import AnalysisTargetSpec, may_read_analysis_file
+
+    storage = reads.services.storage
+    context = row.context
     jobs = sorted(
         {UUID(j) for j in context.get("job_ids", [])}
         | {
@@ -455,6 +479,17 @@ async def refinement_inputs(
                     "previous-candidate.json", prior_blob.digest, len(prior_bytes)
                 )
             )
+    return entries, baseline, baseline_entries
+
+
+async def _store_refinement_packet(
+    storage: ObjectStorage,
+    row: SkillRefinement,
+    baseline: SkillOverlay,
+    baseline_entries: tuple[LayerEntry, ...],
+    entries: list[LayerEntry],
+) -> tuple[str, str]:
+    """Store bounded excerpts and the input manifest without changing SQL state."""
     files = []
     for path in row.target["paths"]:
         value = await read_manifest_file(storage, baseline_entries, path)
@@ -532,13 +567,7 @@ async def refinement_inputs(
     manifest = await storage.put_bytes(
         encode_layer_manifest(sorted(entries, key=lambda e: e.path))
     )
-    row = await authorized_refinement(db, principal, refinement_id, lock=True)
-    if row.inputs_digest:
-        return list(await read_manifest(storage, row.inputs_digest))
-    row.packet_digest = packet_digest
-    row.inputs_digest = manifest.digest
-    await db.commit()
-    return entries
+    return packet_digest, manifest.digest
 
 
 async def read_packet(storage: ObjectStorage, digest: str) -> Packet:

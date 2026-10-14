@@ -296,7 +296,9 @@ source kinds. Selected analyses with private overrides stage the actually execut
 overlay manifest and full files as owned `executed_skill` evidence, separately from
 the editable baseline. Execution receipts name both overlays and manifest digests,
 flag content mismatches, and never infer execution identity from the current pointer.
-Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. These artifacts can
+Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. The staging coordinator delegates
+evidence collection and CAS packet assembly, then reauthorizes under a row lock
+before persisting the winning snapshot. These artifacts can
 contain prompt injection. Trace-to-skill uses the existing credential-bearing,
 egress-enabled plugin sandbox: TM-30 explicitly accepts that shipped-plugin evidence
 risk through November 12, 2026; evidence instructions do not isolate credentials.
