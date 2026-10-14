@@ -460,6 +460,83 @@ def test_missing_or_ambiguous_established_session_is_refused(tmp_path, copies):
         harness._restore("session")
 
 
+async def test_mcp_discovery_handshake_through_control_reader(tmp_path):
+    """Native MCP discovery negotiates protocol and exposes only declared GE tools."""
+    from types import SimpleNamespace
+
+    responses = asyncio.Queue()
+
+    async def write(event):
+        """Capture the outer control acknowledgement and inner JSON-RPC response."""
+        await responses.put(event)
+
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+    stream = asyncio.StreamReader()
+    harness.process = SimpleNamespace(stdout=stream, returncode=0)
+    declared = [
+        {key: tool[key] for key in ("name", "description", "inputSchema")}
+        for tool in TOOL_SPEC
+    ]
+    harness.tools = {tool["name"]: tool for tool in declared}
+    harness._write = write
+    harness.reader = asyncio.create_task(harness._read())
+    messages = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "claude-code", "version": "2.1.296"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    expected = [
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "ge", "version": "1"},
+        },
+        {},
+        {"tools": declared},
+    ]
+    try:
+        for index, (message, result) in enumerate(zip(messages, expected, strict=True)):
+            request_id = f"discovery-{index}"
+            stream.feed_data(
+                (
+                    json.dumps(
+                        {
+                            "type": "control_request",
+                            "request_id": request_id,
+                            "request": {
+                                "subtype": "mcp_message",
+                                "server_name": "ge",
+                                "message": message,
+                            },
+                        }
+                    )
+                    + "\n"
+                ).encode()
+            )
+            reply = await asyncio.wait_for(responses.get(), 5)
+            assert reply["type"] == "control_response"
+            response = reply["response"]
+            assert response["request_id"] == request_id
+            assert response["subtype"] == "success"
+            assert response["response"]["mcp_response"] == {
+                "jsonrpc": "2.0",
+                "result": result,
+                **({"id": message["id"]} if "id" in message else {}),
+            }
+        assert not harness.active
+    finally:
+        await harness.close()
+
+
 async def test_control_cancel_and_concurrency_limit(tmp_path):
     """Cancel native handlers and refuse a ninth concurrent request."""
     from types import SimpleNamespace
