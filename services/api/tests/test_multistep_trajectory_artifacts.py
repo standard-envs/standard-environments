@@ -882,6 +882,26 @@ def test_truncated_direct_download_ends_with_an_error_and_releases_the_file(
     assert closed
 
 
+def test_a_long_literal_across_chunks_is_not_recopied_per_chunk():
+    """Each chunk of a long number is copied once, as a long string's are."""
+    from ge_api.services import trial_artifacts
+
+    class Counted(trial_artifacts._JsonTokens):
+        """Tokens that count the characters each refill carries over."""
+
+        carried = 0
+
+        def _refill(self, keep_from: int) -> bool:
+            """Count what stays buffered, then refill."""
+            Counted.carried += len(self._buffer) - keep_from
+            return super()._refill(keep_from)
+
+    chunks = ["[", *("1234567890" for _ in range(2_000)), "]"]
+    tokens = list(Counted(chunks))
+    assert tokens == ["[", "1234567890" * 2_000, "]"]
+    assert Counted.carried < 100_000
+
+
 def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
     """Each colliding key takes the next free name; earlier names are not rescanned."""
     from ge_api.services import trial_artifacts

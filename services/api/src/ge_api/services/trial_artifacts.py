@@ -2556,17 +2556,18 @@ class _JsonTokens:
             start, index = 0, 0
 
     def _literal(self) -> str:
-        """One number, ``true``, ``false`` or ``null``, completed across chunks."""
+        """One number, ``true``, ``false`` or ``null``, joined across chunks."""
+        parts: list[str] = []
         while True:
             end = self._end(self._LITERAL, self._pos)
             if end < len(self._buffer):
-                literal = self._buffer[self._pos : end]
+                parts.append(self._buffer[self._pos : end])
                 self._pos = end
-                return literal
+                return "".join(parts)
+            parts.append(self._buffer[self._pos :])
+            self._pos = len(self._buffer)
             if not self._refill(self._pos):
-                literal = self._buffer[self._pos :]
-                self._pos = len(self._buffer)
-                return literal
+                return "".join(parts)
 
 
 _PUNCTUATION = frozenset("{}[],:")

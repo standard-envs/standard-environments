@@ -57,6 +57,7 @@ class IncrementalClaudeCodeProjector:
         self.pending_text: list[str] = []
         self.pending_usage: dict[str, Any] | None = None
         self.pending_tool_calls: list[dict[str, Any]] = []
+        self.pending_call_ids: set[str] = set()  # each pending call's id
         self.pending_tool_results: dict[str, str] = {}
         self.saw_content = False
 
@@ -158,6 +159,7 @@ class IncrementalClaudeCodeProjector:
             arguments = {}
         call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
         self.pending_tool_calls.append(call)
+        self.pending_call_ids.add(call_id)
         self.saw_content = True
 
     def _consume_user(
@@ -199,7 +201,7 @@ class IncrementalClaudeCodeProjector:
         call_id = block.get("tool_use_id")
         if not isinstance(call_id, str):
             return
-        if call_id not in {call["tool_call_id"] for call in self.pending_tool_calls}:
+        if call_id not in self.pending_call_ids:
             return  # a result for no pending call is never retained
         self.pending_tool_results[call_id] = _tool_result_text(block, native)
 
@@ -245,6 +247,7 @@ class IncrementalClaudeCodeProjector:
         self.pending_text.clear()
         self.pending_usage = None
         self.pending_tool_calls.clear()
+        self.pending_call_ids.clear()
         self.pending_tool_results.clear()
         self.saw_content = False
 

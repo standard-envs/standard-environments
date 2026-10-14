@@ -168,6 +168,76 @@ def test_grok_build_keeps_every_outstanding_call_past_the_old_64() -> None:
     assert ids == [f"g{index}" for index in range(100)]
 
 
+class _CountingList(list):
+    """A list that counts the items its iterations visit."""
+
+    visits = 0
+
+    def __iter__(self):
+        """Count each visited item, then yield it."""
+        for item in super().__iter__():
+            type(self).visits += 1
+            yield item
+
+
+CALLS = 2_000
+
+
+def test_claude_code_results_find_their_call_without_rescanning() -> None:
+    """Each result checks its pending call in constant work: a wide turn is linear."""
+
+    class Counted(_CountingList):
+        """Visits for this test only."""
+
+    projector = IncrementalClaudeCodeProjector()
+    projector.pending_tool_calls = Counted()
+    uses = [
+        {"type": "tool_use", "id": f"c{i}", "name": "Bash", "input": {}}
+        for i in range(CALLS)
+    ]
+    message = {"id": "m1", "role": "assistant", "content": uses}
+    projector.feed_line(json.dumps({"type": "assistant", "message": message}))
+    results = [
+        {"type": "tool_result", "tool_use_id": f"c{i}", "content": "ok"}
+        for i in range(CALLS)
+    ]
+    reply = {"role": "user", "content": results}
+    projector.feed_line(json.dumps({"type": "user", "message": reply}))
+    assert len(projector.pending_tool_results) == CALLS
+    assert Counted.visits < 10 * CALLS
+
+
+def test_goose_results_find_their_call_without_rescanning() -> None:
+    """Each goose tool response checks its pending call in constant work."""
+
+    class Counted(_CountingList):
+        """Visits for this test only."""
+
+    projector = IncrementalGooseProjector()
+    projector.pending_tool_calls = Counted()
+    requests = [
+        {
+            "type": "toolRequest",
+            "id": f"c{i}",
+            "toolCall": {"value": {"name": "shell", "arguments": {}}},
+        }
+        for i in range(CALLS)
+    ]
+    responses = [
+        {
+            "type": "toolResponse",
+            "id": f"c{i}",
+            "toolResult": {"value": {"content": [{"text": "ok"}]}},
+        }
+        for i in range(CALLS)
+    ]
+    for role, content in (("assistant", requests), ("user", responses)):
+        message = {"id": "m1", "role": role, "created": 1, "content": content}
+        projector.feed_line(json.dumps({"type": "message", "message": message}))
+    assert len(projector.pending_tool_results) == CALLS
+    assert Counted.visits < 10 * CALLS
+
+
 def test_universal_pending_calls_are_deduplicated_without_rescanning() -> None:
     """Thousands of open calls in one turn: each new call costs constant work."""
 

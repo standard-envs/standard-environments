@@ -2085,9 +2085,17 @@ function parsedArguments(args: unknown): unknown {
   }
 }
 
+/** The first non-blank line of *value*, found by walking lines, never splitting it whole. */
 function firstLine(value: unknown): string {
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  return (text ?? "").split("\n").find((line) => line.trim()) ?? "";
+  const text = (typeof value === "string" ? value : JSON.stringify(value)) ?? "";
+  for (let start = 0; start <= text.length; ) {
+    const end = text.indexOf("\n", start);
+    const line = text.slice(start, end < 0 ? text.length : end);
+    if (line.trim()) return line;
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return "";
 }
 
 function clip(text: string, max: number): string {

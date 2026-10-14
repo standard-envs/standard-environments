@@ -21,6 +21,7 @@ import { settingsLayout } from "./layouts";
 import { MODULE_REGISTRY } from "@/modules/registry";
 import {
   queryKeys,
+  summarizeArguments,
   transcriptFromAtif,
   useAgentRoster,
   useDatasetLeaderboard,
@@ -4250,4 +4251,16 @@ it("preserves recorded partial usage when terminal playback replaces the transcr
   const { Wrapper } = wrapper();
   const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
   await waitFor(() => expect(mounted.result.current.resources.transcript?.retainedMetrics).toEqual(retainedMetrics));
+});
+
+it("summarizes a huge argument without splitting the whole value into lines", () => {
+  const command = "\n" + "echo line\n".repeat(200_000);
+  const split = vi.spyOn(String.prototype, "split");
+  try {
+    expect(summarizeArguments({ command, path: "/tmp/x" })).toBe("echo line  path=/tmp/x");
+    const largest = Math.max(0, ...split.mock.contexts.map((text) => String(text).length));
+    expect(largest).toBeLessThan(10_000);
+  } finally {
+    split.mockRestore();
+  }
 });
