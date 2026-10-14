@@ -110,3 +110,17 @@
   status: pass
   method: "Read historical snapshot proof against the typed RunGroupTask slot collection; other note sections were not reread."
   details: "Preserve static field checking during historical snapshot reconstruction."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:05:43Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot paragraphs against BenchmarkMembershipSnapshot, retain_benchmark_snapshot, group foreign key and leaderboard snapshot reads. Other note sections were not reread."
+  details: "Deduplicate full membership per benchmark and content digest instead of copying it on every launch."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:05:43Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot paragraphs against BenchmarkMembershipSnapshot, retain_benchmark_snapshot, group foreign key and leaderboard snapshot reads. Other note sections were not reread."
+  details: "Deduplicate full membership per benchmark and content digest instead of copying it on every launch."

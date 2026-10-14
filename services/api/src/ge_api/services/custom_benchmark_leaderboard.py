@@ -15,6 +15,7 @@ from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    BenchmarkMembershipSnapshot,
     CustomBenchmark,
     CustomBenchmarkTask,
     RunGroup,
@@ -110,11 +111,29 @@ async def leaderboard_snapshots(
         )
         if proof == group.dataset_manifest_digest:
             known[proof] = base
+    retained = {
+        row.digest: row.members
+        for row in await session.scalars(
+            sa.select(BenchmarkMembershipSnapshot).where(
+                BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
+                BenchmarkMembershipSnapshot.digest.in_(
+                    {
+                        g.benchmark_snapshot_digest
+                        for g in groups
+                        if g.benchmark_snapshot_digest
+                    }
+                ),
+            )
+        )
+    }
     pools: dict[str, str] = {}
     unresolved = []
     for group in groups:
-        if group.benchmark_snapshot is not None:
-            full = {m["task_id"]: m["task_digest"] for m in group.benchmark_snapshot}
+        if group.benchmark_snapshot_digest in retained:
+            full = {
+                m["task_id"]: m["task_digest"]
+                for m in retained[group.benchmark_snapshot_digest]
+            }
         elif group.dataset_manifest_digest in known:
             full = {**known[group.dataset_manifest_digest], **overrides[group.group_id]}
         else:

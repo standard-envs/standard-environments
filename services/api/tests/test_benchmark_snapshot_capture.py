@@ -5,7 +5,7 @@ from uuid import UUID
 import pytest
 from test_run_groups_drafts import OWNER, _benchmark, _draft, _pick, _request
 
-from ge_api.db.tables import RunGroup
+from ge_api.db.tables import BenchmarkMembershipSnapshot, RunGroup
 from ge_api.testing import as_user
 
 
@@ -32,13 +32,19 @@ async def test_subset_launch_retains_full_executed_snapshot(
     assert response.status_code == 202, response.text
     group = await session.get(RunGroup, UUID(response.json()["group_id"]))
     assert group.selected_task_count == 1
-    assert group.benchmark_snapshot == [
-        {
-            "task_id": str(tasks[0].task_id),
-            "task_digest": revision.harbor_digest if revision else tasks[0].digest,
-        },
-        {"task_id": str(tasks[1].task_id), "task_digest": tasks[1].digest},
-    ]
+    snapshot = await session.get(
+        BenchmarkMembershipSnapshot, (benchmark_id, group.benchmark_snapshot_digest)
+    )
+    assert sorted(snapshot.members, key=lambda m: m["task_id"]) == sorted(
+        [
+            {
+                "task_id": str(tasks[0].task_id),
+                "task_digest": revision.harbor_digest if revision else tasks[0].digest,
+            },
+            {"task_id": str(tasks[1].task_id), "task_digest": tasks[1].digest},
+        ],
+        key=lambda m: m["task_id"],
+    )
     replay = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert replay.json()["group_id"] == str(group.group_id)
 
@@ -62,3 +68,25 @@ async def test_selection_returns_full_membership_with_subset(
     assert [row.task.task_id for row in selected] == [tasks[0].task_id]
     assert total == 2
     assert membership == tuple((str(task.task_id), task.digest) for task in tasks)
+
+
+async def test_subset_relaunches_share_one_full_snapshot(
+    client, session, users, bundle_storage
+):
+    """Fresh launch keys share membership across different task selections."""
+    import sqlalchemy as sa
+
+    benchmark_id, tasks = await _benchmark(session, bundle_storage)
+    for index, task in enumerate(tasks):
+        body = _request(benchmark_id, f"snapshot-dedup-{index}")
+        body["selection"] = {"mode": "subset", "task_ids": [str(task.task_id)]}
+        response = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+        assert response.status_code == 202, response.text
+    count = await session.scalar(
+        sa.text(
+            "SELECT count(*) FROM benchmark_membership_snapshots "
+            "WHERE benchmark_id = :id"
+        ),
+        {"id": benchmark_id},
+    )
+    assert count == 1

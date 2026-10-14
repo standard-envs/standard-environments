@@ -19,7 +19,10 @@ from test_custom_benchmark_rounds_api import (
 from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmarkTask
 from ge_api.services.custom_benchmark_leaderboard import snapshot_digest
-from ge_api.services.run_groups import custom_benchmark_digest
+from ge_api.services.run_groups import (
+    custom_benchmark_digest,
+    retain_benchmark_snapshot,
+)
 from ge_api.testing import as_user
 
 
@@ -30,9 +33,9 @@ async def _launch(session, benchmark, tasks, full):
     group.dataset_manifest_digest = custom_benchmark_digest(
         benchmark.benchmark_id, list(enumerate(full))
     )
-    group.benchmark_snapshot = [
-        {"task_id": str(t.task_id), "task_digest": t.digest} for t in full
-    ]
+    group.benchmark_snapshot_digest = await retain_benchmark_snapshot(
+        session, benchmark.benchmark_id, {str(t.task_id): t.digest for t in full}
+    )
     await session.flush()
     return group
 
@@ -161,10 +164,10 @@ async def test_legacy_full_launch_proves_partial_launch_membership(
     """A retained full manifest proves older subsets after membership changes."""
     benchmark, tasks = await _benchmark(session, 2)
     full = await _launch(session, benchmark, tasks, tasks)
-    full.benchmark_snapshot = None
+    full.benchmark_snapshot_digest = None
     for task in tasks:
         group = await _launch(session, benchmark, [task], tasks)
-        group.benchmark_snapshot = None
+        group.benchmark_snapshot_digest = None
         await _trial(session, group, task)
     await session.flush()
     old = snapshot_digest({str(t.task_id): t.digest for t in tasks})
@@ -195,7 +198,7 @@ async def test_owner_isolation_pagination_and_ties(client, session, users):
     for model in ("a", "b", "c"):
         await _trial(session, group, tasks[0], model=model, reward=0.5)
     stranger = await _group(session, benchmark, tasks, submitted_by=STRANGER)
-    stranger.benchmark_snapshot = group.benchmark_snapshot
+    stranger.benchmark_snapshot_digest = group.benchmark_snapshot_digest
     await _trial(session, stranger, tasks[0], model="outsider", submitted_by=STRANGER)
     await session.flush()
     assert (await _read(client, benchmark, user=STRANGER)).status_code == 404
@@ -277,9 +280,9 @@ async def test_changed_task_content_is_a_distinct_revision(client, session, user
     await _trial(session, original, tasks[0], reward=0.2)
     changed = await _launch(session, benchmark, tasks, tasks)
     digest = await _slot_revision(session, changed, tasks[0])
-    changed.benchmark_snapshot = [
-        {"task_id": str(tasks[0].task_id), "task_digest": digest}
-    ]
+    changed.benchmark_snapshot_digest = await retain_benchmark_snapshot(
+        session, benchmark.benchmark_id, {str(tasks[0].task_id): digest}
+    )
     await _trial(session, changed, tasks[0], reward=0.8, digest=digest)
     await session.flush()
     page = (await _read(client, benchmark)).json()
@@ -294,7 +297,7 @@ async def test_legacy_draft_override_retains_full_revision(client, session, user
     """Legacy draft bytes replace only their slot in the proven full membership."""
     benchmark, tasks = await _benchmark(session, 2)
     group = await _launch(session, benchmark, tasks, tasks)
-    group.benchmark_snapshot = None
+    group.benchmark_snapshot_digest = None
     digest = await _slot_revision(session, group, tasks[0])
     await _trial(session, group, tasks[0], reward=0.8, digest=digest)
     await _trial(session, group, tasks[1], reward=0.4)

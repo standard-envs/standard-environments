@@ -19,10 +19,11 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    BenchmarkMembershipSnapshot,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
@@ -666,6 +667,28 @@ async def _select_custom_tasks(
     )
 
 
+async def retain_benchmark_snapshot(
+    session: AsyncSession, benchmark_id: UUID, members: Mapping[str, str]
+) -> str:
+    """Retain exact membership once, independent of launch keys and display order."""
+    digest = canonical_run_group_digest(
+        ["ge.private-leaderboard/v1", sorted(members.items())]
+    )
+    await session.execute(
+        insert(BenchmarkMembershipSnapshot)
+        .values(
+            benchmark_id=benchmark_id,
+            digest=digest,
+            members=[
+                {"task_id": task, "task_digest": content}
+                for task, content in sorted(members.items())
+            ],
+        )
+        .on_conflict_do_nothing()
+    )
+    return digest
+
+
 async def select_tasks(
     session: AsyncSession,
     principal: Principal,
@@ -973,15 +996,17 @@ async def finalize_run_group(
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
         custom_benchmark_id=body.custom_benchmark_id,
-        benchmark_snapshot=(
-            [
+        benchmark_snapshot_digest=(
+            await retain_benchmark_snapshot(
+                session,
+                body.custom_benchmark_id,
                 {
-                    "task_id": task_id,
-                    "task_digest": executed_digests.get(task_id, digest),
-                }
-                for task_id, digest in prepared.benchmark_snapshot
-            ]
+                    task: executed_digests.get(task, digest)
+                    for task, digest in prepared.benchmark_snapshot
+                },
+            )
             if prepared.benchmark_snapshot is not None
+            and body.custom_benchmark_id is not None
             else None
         ),
         dataset_manifest_digest=prepared.source_digest,

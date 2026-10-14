@@ -635,8 +635,10 @@ The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard
 It pools the owner's eligible task attempts across launches, including subsets,
 only within an identical full membership snapshot and evaluation configuration.
 The snapshot ignores task display order but includes each task id and exact content
-digest. New launches retain the full membership in `run_groups.benchmark_snapshot`,
-with executed revision overrides applied. Historical membership is reconstructed
+digest. New launches store full membership once per benchmark and digest in
+`benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
+with executed revision overrides applied before hashing. Repeated launches and
+changes to display order reuse the same document. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
 launch, using typed run-group task slots; unresolved groups are disclosed and remain available in Run scores.
 
