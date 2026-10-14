@@ -238,7 +238,7 @@ async def extract_async(
 
 
 async def authorized_trial(
-    session: AsyncSession, principal: Any, trial_id: UUID, *, lock: bool = False
+    session: AsyncSession, principal: Principal, trial_id: UUID, *, lock: bool = False
 ) -> tuple[Trial, JobSubmission] | None:
     """Authorize cache reads, locking the source against purge before a write."""
     query = (
