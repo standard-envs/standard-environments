@@ -401,6 +401,8 @@ Deletion planning caps analyses plus follow-ups at 1,000 rows and dependency lin
 1,000, limiting database result expansion before materialization. Larger graphs refuse
 with 409; delete smaller groups first. Cycles refuse without deleting a partial graph.
 Topological depth calculation visits each edge once, then sorts by depth and UUID.
+Observed result roots are read in batches of at most eight downloads before deletion;
+a failed or cancelled batch drains its reads before propagating the error.
 Deletion rules:
 
 - Every comparison built on it, as a source or baseline, directly or through another

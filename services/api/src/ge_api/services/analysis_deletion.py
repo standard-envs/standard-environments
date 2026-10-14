@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections import deque
 from dataclasses import dataclass
+from itertools import batched
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -29,7 +31,7 @@ from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
 
 if TYPE_CHECKING:
-    from ge_api.plugin_result_files import RunFiles
+    from ge_api.plugin_result_files import ResultFiles, RunFiles
 
 
 _MAX_PLAN_ITEMS = 1_000
@@ -177,6 +179,23 @@ async def preview_analysis_deletion(
     )
 
 
+async def _observed_report_roots(
+    store: ResultFiles, analysis_ids: list[UUID]
+) -> set[str]:
+    """Collect known report roots before any destructive file cleanup."""
+    observed: set[str] = set()
+    for batch in batched(analysis_ids, 8):
+        tasks = [asyncio.create_task(read_plugin_result(store, key)) for key in batch]
+        try:
+            results = await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        observed.update(result.report for result in results if result and result.report)
+    return observed
+
+
 async def delete_analysis(
     session: AsyncSession,
     root: Analysis,
@@ -191,11 +210,9 @@ async def delete_analysis(
     if plan.token != preview_token:
         raise PluginRunRefused(_STALE_MESSAGE, code="stale")
     if run_files_store is not None:
-        observed = set()
-        for row in plan.ordered:
-            result = await read_plugin_result(run_files_store, row.analysis_id)
-            if result is not None and result.report:
-                observed.add(result.report)
+        observed = await _observed_report_roots(
+            run_files_store, [row.analysis_id for row in plan.ordered]
+        )
         if observed:
             # Commit known roots before locks/files, releasing the one checkout.
             await remember_deleted_analysis_trees(session, observed)
