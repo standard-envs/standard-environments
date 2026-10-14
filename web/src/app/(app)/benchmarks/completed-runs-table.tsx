@@ -1,11 +1,12 @@
-import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
+import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
-import type {
-  EvaluationConfiguration,
-  Run,
-  SelfHostedReasoning,
+import {
+  displayRunModels,
+  type EvaluationConfiguration,
+  type Run,
+  type SelfHostedReasoning,
 } from "@/data/runs-client";
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
@@ -59,7 +60,7 @@ export function runModelLabel(run: Run): string {
     (configuration) => configurationModelLabel(configuration.modelProvider, configuration.modelName),
     (configuration) =>
       `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
-    withQuant(displayModelName(run.model), run.modelQuantization),
+    withQuant(displayRunModels(run.model), run.modelQuantization),
   ) ?? "—";
 }
 
