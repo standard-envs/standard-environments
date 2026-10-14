@@ -270,7 +270,8 @@ def test_malformed_optional_trace_objects_do_not_break_extraction():
 
 
 def test_deep_code_mode_argument_does_not_recurse():
-    """The migrated tool parser retains the browser's nesting bound."""
+    """Retain the removed browser regression: 50,000 brackets must not recurse
+    or hide the outer exec_command call in the production parser."""
     tools, commands = tool_usage(
         [
             {

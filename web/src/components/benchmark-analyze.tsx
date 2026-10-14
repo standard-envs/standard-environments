@@ -182,13 +182,12 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select 
 }
 
 /** Render measured dashboards and source reports for the selected runs. */
-function MetricsWorkspace({ chosen, reports, baseline, showDashboard }: WorkspaceProps & {
+function MetricsWorkspace({ chosen, reports, baseline }: WorkspaceProps & {
   baseline: string | undefined;
-  showDashboard: boolean;
 }) {
   const baseReport = reports[chosen.findIndex((c) => c.id === baseline)]?.data?.metrics;
   return <>
-    {showDashboard ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.map((c, i) => ({ id: c.id, label: c.label, date: c.date, loading: reports[i].isPending, error: reports[i].error?.message, revision: reports[i].data?.metricsRevision, report: reports[i].data?.metrics ?? { schema: 1 as const, extractor_version: 1 as const, scope: "Loading indexed metrics", executions: [] } }))} /> : null}
+    <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.map((c, i) => ({ id: c.id, label: c.label, date: c.date, loading: reports[i].isPending, error: reports[i].error?.message, revision: reports[i].data?.metricsRevision, report: reports[i].data?.metrics ?? { schema: 1 as const, extractor_version: 1 as const, scope: "Loading indexed metrics", executions: [] } }))} />
     <details><summary className="cursor-pointer text-sm text-muted">Detailed measurements and report sources</summary><div className="mt-4 space-y-4">{chosen.map((c, i) => {
       const result = reports[i], data = result.data;
       return <article key={c.id} className="space-y-3 rounded border border-border-soft p-4">
@@ -377,7 +376,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>No runs available to analyze yet.</p> : null}
     <RunSelector items={list.data ?? []} selected={selected} selectedCount={chosen.length} baseline={baseline} filter={filter} select={select} />
-    {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} showDashboard={true} /> : null}
+    {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
     {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} /> : null}
   </section>;
 }
