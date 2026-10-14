@@ -159,7 +159,8 @@ stdio. Claude disables built-in tools and accepts only the declared GE broker to
 Stop cancels pending tool handlers before another turn may use the process.
 Both adapters stay warm for ten idle minutes and checkpoint each turn. A later
 generation resumes the native thread; Claude restores its transcript under the new
-HOME's project path. Model and effort remain frozen for the session. Empty checkpoints do not publish
+HOME's project path on a worker thread. Cancellation waits for that copy to finish
+before HOME cleanup. Model and effort remain frozen for the session. Empty checkpoints do not publish
 a preallocated native ID, so failure before the first transcript remains recoverable.
 A missing transcript for an established thread still refuses resume. Claude result
 errors retain their explanation as text, joining native error lists with newlines;

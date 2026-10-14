@@ -481,3 +481,61 @@ async def test_control_cancel_and_concurrency_limit(tmp_path):
         assert harness.active
     finally:
         await harness.close()
+
+
+async def test_resume_filesystem_work_does_not_block_the_event_loop(tmp_path):
+    """Resume copies run outside the loop that serves cancellation and broker events."""
+    import threading
+
+    loop_thread = threading.get_ident()
+    harness = ClaudeConversation(
+        [sys.executable, "-u", "-c", SERVER], None, cwd=str(tmp_path)
+    )
+
+    def restore(thread_id):
+        """Assert the filesystem operation cannot stall the event-loop thread."""
+        assert threading.get_ident() != loop_thread
+
+    harness._restore = restore
+    try:
+        await harness.open(
+            thread_id="saved", model="fixture", instructions="", tools=[]
+        )
+    finally:
+        await harness.close()
+
+
+async def test_cancelled_resume_finishes_filesystem_work_before_cleanup(tmp_path):
+    """Cancellation cannot release HOME while the restore worker is still copying."""
+    import threading
+
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+
+    def restore(thread_id):
+        """Hold the filesystem worker until cancellation has been observed."""
+        started.set()
+        assert release.wait(3)
+        finished.set()
+
+    harness._restore = restore
+    opening = asyncio.create_task(
+        harness.open(thread_id="saved", model="fixture", instructions="", tools=[])
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 1)
+        opening.cancel()
+        await asyncio.sleep(0)
+        opening.cancel()
+        await asyncio.sleep(0)
+        assert not opening.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await opening
+        assert finished.is_set()
+        assert harness.process is None
+    finally:
+        release.set()
+        opening.cancel()
+        await asyncio.gather(opening, return_exceptions=True)
+        await harness.close()

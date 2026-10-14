@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read Task QA runtime and in-app plugin launch sections against frozen credential admission and both worker refresh guards; checked TM-30 acceptance and the original plugin plan for the unchanged one-shot credential boundary. Unrelated run lanes were not re-read."
   details: "Existing conversations retain their healthy credential across harness changes; both launch paths refresh only registered provider/kind pairs, and Claude one-shot retains the accepted TM-30 boundary."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T03:41:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA resume paragraph against ClaudeConversation._resume and its off-loop/cancellation tests; checked both ATIF status labels against the parameterized component coverage."
+  details: "Transcript relocation now runs on a worker thread and drains before cancellation releases HOME; unavailable ATIF native downloads have component coverage."

@@ -183,6 +183,22 @@ class ClaudeConversation:
             shutil.copytree(sessions[0].parent, destination, dirs_exist_ok=True)
             shutil.rmtree(sessions[0].parent)
 
+    async def _resume(self, thread_id: str) -> None:
+        """Move transcript files off the loop and finish before HOME can be removed."""
+        restoring = asyncio.create_task(asyncio.to_thread(self._restore, thread_id))
+        try:
+            await asyncio.shield(restoring)
+        finally:
+            while not restoring.done():
+                try:
+                    await asyncio.shield(restoring)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not restoring.cancelled():
+                restoring.exception()
+
     async def open(
         self,
         *,
@@ -195,7 +211,7 @@ class ClaudeConversation:
         """Start or resume the pinned CLI with only the in-process GE MCP server."""
         self.thread_id, self.effort = thread_id or str(uuid4()), effort
         if thread_id:
-            self._restore(thread_id)
+            await self._resume(thread_id)
         self.tools = {
             tool["name"]: {
                 key: tool[key] for key in ("name", "description", "inputSchema")
