@@ -207,6 +207,36 @@ def _order(skill: str, credential: CredentialKind) -> PluginOrder:
     )
 
 
+def test_main_uses_pinned_claude_when_base_binary_is_absent(tmp_path, monkeypatch):
+    """The image entrypoint passes its installed Claude fallback to the run path."""
+    from ge_core import pinned_clis, plugin_exec, plugin_session
+    from ge_core.adapters import gcs_storage
+    from ge_core.gcp_batch import client, objects
+
+    pinned = tmp_path / "claude-code"
+    pinned.write_text("installed CLI")
+    monkeypatch.setattr(pinned_clis, "CONVERSATION_CLI_DIR", tmp_path)
+    monkeypatch.setattr(pinned_clis.shutil, "which", lambda _: None)
+    monkeypatch.delenv(plugin_session.SESSION_ORDER_ENV, raising=False)
+    order = _order("cas:fixture/run-analysis", CredentialKind.API_KEY).model_copy(
+        update={"cli": "claude-code", "model": "claude-fixture", "effort": None}
+    )
+    monkeypatch.setenv(plugin_exec.ORDER_ENV, order.model_dump_json())
+    monkeypatch.setattr(gcs_storage, "GcsStorage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", lambda *args, **kwargs: None)
+    monkeypatch.setattr(client, "read_secret_version", lambda _: "fixture-secret")
+    launches = []
+
+    async def run(selected_order, **kwargs):
+        """Capture the real entrypoint's launch boundary without cloud/provider I/O."""
+        launches.append((selected_order.cli, kwargs["binary"]))
+        return PluginResult(exit_code=0)
+
+    monkeypatch.setattr(plugin_exec, "run_plugin", run)
+    assert plugin_exec.main(["--work", str(tmp_path)]) == 0
+    assert launches == [("claude-code", pinned)]
+
+
 async def _run(
     tmp_path: Path,
     credential: CredentialKind,
