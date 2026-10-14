@@ -6,7 +6,13 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    ValidationError,
+    computed_field,
+    field_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from ge_core.ports.identity import Role
@@ -56,28 +62,33 @@ def _https_host(value: str, what: str) -> tuple[str, str]:
     return host.lower(), parts.path
 
 
-class ProfileWrite(BaseModel):
-    """The fields an account types into its own profile; an empty field clears it."""
+def normalize_profile_name(value: str | None) -> str:
+    """Trim and validate a name shared by profile saves and WorkOS recovery."""
+    name = _typed(value)
+    if name is None:
+        raise _refuse("Enter your name")
+    if len(name) > _NAME_LIMIT:
+        raise _refuse(f"A name must be at most {_NAME_LIMIT} characters")
+    letters = [char for char in name if char not in _NAME_JOINERS]
+    if not letters or any(_unprintable(char) for char in letters):
+        raise _refuse("A name cannot contain line breaks or control characters")
+    return name
 
-    first_name: str | None = None
-    last_name: str | None = None
+
+class ProfileWrite(BaseModel):
+    """Required identity fields and optional links an account saves in its profile."""
+
+    first_name: str
+    last_name: str
     github_username: str | None = None
-    linkedin_url: str | None = None
+    linkedin_url: str
     website_url: str | None = None
 
     @field_validator("first_name", "last_name")
     @classmethod
     def _name(cls, value: str | None) -> str | None:
         """Trimmed, at most 80 characters, with no line break or control character."""
-        name = _typed(value)
-        if name is None:
-            return None
-        if len(name) > _NAME_LIMIT:
-            raise _refuse(f"A name must be at most {_NAME_LIMIT} characters")
-        letters = [char for char in name if char not in _NAME_JOINERS]
-        if not letters or any(_unprintable(char) for char in letters):
-            raise _refuse("A name cannot contain line breaks or control characters")
-        return name
+        return normalize_profile_name(value)
 
     @field_validator("github_username")
     @classmethod
@@ -99,7 +110,7 @@ class ProfileWrite(BaseModel):
         """An `https` link to a profile under `/in/` on a LinkedIn host."""
         typed = _typed(value)
         if typed is None:
-            return None
+            raise _refuse("Enter your LinkedIn profile URL")
         host, path = _https_host(typed, "LinkedIn")
         on_linkedin = host == "linkedin.com" or host.endswith(".linkedin.com")
         if not on_linkedin or not re.fullmatch(r"/in/[^/]+/?", path):
@@ -117,6 +128,23 @@ class ProfileWrite(BaseModel):
         return typed
 
 
+def profile_complete(
+    first_name: str | None, last_name: str | None, linkedin_url: str | None
+) -> bool:
+    """Apply save validation to an existing account's required fields."""
+    try:
+        ProfileWrite.model_validate(
+            {
+                "first_name": first_name,
+                "last_name": last_name,
+                "linkedin_url": linkedin_url,
+            }
+        )
+    except ValidationError:
+        return False
+    return True
+
+
 class ProfileRead(BaseModel):
     """An account's own profile, with the name others see, its email and its role."""
 
@@ -130,6 +158,12 @@ class ProfileRead(BaseModel):
     display_name: str | None
     email: str | None
     role: Role
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def profile_complete(self) -> bool:
+        """Whether the account can enter the authenticated application."""
+        return profile_complete(self.first_name, self.last_name, self.linkedin_url)
 
 
 class PersonNameRead(BaseModel):

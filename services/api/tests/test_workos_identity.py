@@ -148,7 +148,13 @@ async def test_current_identity_does_not_expose_provider_secrets(client, api_app
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert set(response.json()) == {"user_id", "role", "capabilities", "display_name"}
+    assert set(response.json()) == {
+        "user_id",
+        "role",
+        "capabilities",
+        "display_name",
+        "profile_complete",
+    }
 
 
 async def test_current_identity_rejects_unauthenticated_requests(client, api_app):
@@ -239,3 +245,242 @@ async def test_signed_users_cannot_read_each_others_credentials(
     assert (
         await client.get(path, headers={"X-Dev-User": users["contributor"]})
     ).status_code == 401
+
+
+async def test_workos_recovers_missing_claim_and_names_without_replacing_edits(
+    isolated_engine,
+):
+    """A verified WorkOS profile fills missing data and preserves user-entered names."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lookup = AsyncMock()
+    lookup.get.return_value = WorkOSUser(
+        id="user_alice",
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Smith",
+    )
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    first = await repository.resolve("workos-test", "user_alice")
+    assert first.display_name == "Alice Smith"
+    assert first.profile_complete is False
+    async with sessions() as session, session.begin():
+        row = await session.get(User, first.user_id)
+        assert row.email == "alice@example.com"
+        assert (row.first_name, row.last_name) == ("Alice", "Smith")
+        row.first_name, row.last_name, row.display_name = (
+            "Alicia",
+            "Jones",
+            "Alicia Jones",
+        )
+        row.linkedin_url = "https://www.linkedin.com/in/alicia"
+    updated = await repository.resolve(
+        "workos-test", "user_alice", email="new@example.com"
+    )
+    assert updated.profile_complete is True
+    async with sessions() as session:
+        row = await session.get(User, first.user_id)
+        assert (row.first_name, row.last_name, row.display_name) == (
+            "Alicia",
+            "Jones",
+            "Alicia Jones",
+        )
+        assert row.email == "new@example.com"
+
+    lookup.get.assert_awaited_once()
+    await repository.resolve("workos-test", "user_alice")
+    lookup.get.assert_awaited_once()
+
+
+@pytest.mark.parametrize("missing_profile", [False, True])
+async def test_workos_missing_fields_do_not_repeat_lookup_per_request(
+    isolated_engine, missing_profile
+):
+    """Empty names and upstream failures retain a durable lookup cooldown."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lookup = AsyncMock()
+    lookup.get.return_value = (
+        None
+        if missing_profile
+        else WorkOSUser(id="user_alice", email="alice@example.com")
+    )
+    first = await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+        "workos-test", "user_alice"
+    )
+    second = await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+        "workos-test", "user_alice"
+    )
+    assert second.user_id == first.user_id
+    lookup.get.assert_awaited_once()
+
+
+async def test_workos_retries_missing_names_after_cooldown(isolated_engine):
+    """An existing account can recover upstream names after an empty lookup."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lookup = AsyncMock()
+    lookup.get.return_value = WorkOSUser(id="user_alice", email="alice@example.com")
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    principal = await repository.resolve("workos-test", "user_alice")
+    async with sessions() as session, session.begin():
+        identity = await session.get(Identity, ("workos-test", "user_alice"))
+        assert identity.profile_lookup_at is not None
+        identity.profile_lookup_at = datetime.now(UTC) - timedelta(minutes=6)
+    lookup.get.return_value = WorkOSUser(
+        id="user_alice",
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Smith",
+    )
+    recovered = await repository.resolve("workos-test", "user_alice")
+    assert recovered.user_id == principal.user_id
+    assert recovered.display_name == "Alice Smith"
+    assert lookup.get.await_count == 2
+
+
+async def test_workos_concurrent_recovery_claims_one_lookup(isolated_engine):
+    """A pending lookup does not serialize or repeat across repository instances."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def lookup_profile(provider, subject):
+        """Hold one upstream request until another authentication completes."""
+        started.set()
+        await release.wait()
+        return None
+
+    lookup = AsyncMock()
+    lookup.get.side_effect = lookup_profile
+    async with asyncio.timeout(30):
+        first = asyncio.create_task(
+            DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+                "workos-test", "user_alice"
+            )
+        )
+        try:
+            await started.wait()
+            second = await DatabasePrincipalRepository(
+                sessions, workos_users=lookup
+            ).resolve("workos-test", "user_alice")
+        finally:
+            release.set()
+        assert (await first).user_id == second.user_id
+    lookup.get.assert_awaited_once()
+
+
+async def test_complete_account_avoids_recovery_transaction(isolated_engine):
+    """Ordinary authentication uses only resolution and principal-read transactions."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import event
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    principal = await repository.resolve("workos-test", "user_alice")
+    async with sessions() as session, session.begin():
+        row = await session.get(User, principal.user_id)
+        row.first_name, row.last_name, row.email = "Alice", "Smith", "old@example.com"
+    starts = []
+
+    def record_transaction(connection):
+        """Count database transactions used by one authentication request."""
+        starts.append(connection)
+
+    event.listen(isolated_engine.sync_engine, "begin", record_transaction)
+    lookup = AsyncMock()
+    try:
+        await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+            "workos-test", "user_alice", email="new@example.com"
+        )
+    finally:
+        event.remove(isolated_engine.sync_engine, "begin", record_transaction)
+    assert len(starts) == 2
+    lookup.get.assert_not_awaited()
+    async with sessions() as session:
+        assert (await session.get(User, principal.user_id)).email == "new@example.com"
+
+
+@pytest.mark.parametrize("saved_field", ["first_name", "last_name"])
+async def test_workos_recovers_only_missing_half_of_saved_name(
+    isolated_engine, saved_field
+):
+    """Partial profiles keep the saved name while recovering the missing half."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    first = await DatabasePrincipalRepository(sessions).resolve(
+        "workos-test", "user_alice"
+    )
+    async with sessions() as session, session.begin():
+        row = await session.get(User, first.user_id)
+        setattr(row, saved_field, "Saved")
+    lookup = AsyncMock()
+    lookup.get.return_value = WorkOSUser(
+        id="user_alice",
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Smith",
+    )
+    await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+        "workos-test", "user_alice"
+    )
+    async with sessions() as session:
+        row = await session.get(User, first.user_id)
+        assert row.first_name == ("Saved" if saved_field == "first_name" else "Alice")
+        assert row.last_name == ("Saved" if saved_field == "last_name" else "Smith")
+    lookup.get.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stored_email", [None, "original@example.com"])
+async def test_workos_fallback_preserves_concurrent_signed_email(
+    isolated_engine, stored_email
+):
+    """A delayed WorkOS response cannot replace a newer signed-token email."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = await DatabasePrincipalRepository(sessions).resolve(
+        "workos-test", "user_alice", email=stored_email
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def lookup_profile(provider, subject):
+        """Return the older upstream email only after the signed update commits."""
+        started.set()
+        await release.wait()
+        return WorkOSUser(id=subject, email="stale@example.com")
+
+    lookup = AsyncMock()
+    lookup.get.side_effect = lookup_profile
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    async with asyncio.timeout(30):
+        pending = asyncio.create_task(repository.resolve("workos-test", "user_alice"))
+        try:
+            await started.wait()
+            await repository.resolve(
+                "workos-test", "user_alice", email="new@example.com"
+            )
+        finally:
+            release.set()
+        await pending
+    async with sessions() as session:
+        assert (await session.get(User, principal.user_id)).email == "new@example.com"

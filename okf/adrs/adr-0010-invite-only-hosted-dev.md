@@ -95,6 +95,10 @@ an operator-level friend must not be able to spend them.
    Benchmarks is also the default after sign-in from the coming-soon page, which
    supplies no return path; explicit task and run links keep their destination.
    The API's `OptionalUser` reads remain, reachable only through that bridge.
+   Since 2026-10-14 new and existing OIDC accounts must complete first name, last
+   name and LinkedIn before entering the app. API requests enforce the same rule,
+   including API keys and authenticated optional-user reads. Identity lookup and
+   Profile stay available for completion; local development fixtures are exempt.
 4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
    host networking runs the API, worker, orchestrator, Temporal dev server, the
    Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages
