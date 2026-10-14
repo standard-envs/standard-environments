@@ -114,3 +114,10 @@
   status: pass
   method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head. Read against analysis-export.ts, run-observability.ts (phaseTotal whole-run-first verifier time, step status, null-prototype counters), tool-activity.ts toolUsage after 996e6d3 (null-prototype counters, own-entry SHELL_TOOLS and CODE_MODE_TOOLS lookups), and ge_core declared_step_names and is_step_name. Edited the verifier_seconds and turns rule to match phaseTotal. Not read: the run-analysis plugin."
   details: "Final record for the export section, covering the tool-count fix and the verifier time wording."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T10:13:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the export section after 7edb200 (dashboard tally made prototype-free; reward_dimension schema comment corrected). Read against run-observability-dashboard.tsx tally, observability.ts detail schema and the reward_dimension rule; the note says nothing about the tally's container and its reward_dimension rule already matched, so no note text changed. Nothing else in the section changed since the previous record."
+  details: "Re-read after the dashboard tally fix."

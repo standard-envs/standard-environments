@@ -214,6 +214,7 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
 it("sums programs named like object properties across trials", () => {
   const run = teamRun();
   // Built from entries: a literal `__proto__` key would set the prototype instead of a count.
+  /** One trial's program counts, named like object properties. */
   const commands = () => Object.fromEntries([["toString", 2], ["__proto__", 1]]);
   run.report.executions = run.report.executions.map((e) => (e.trial_id ? { ...e, commands: commands() } : e));
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="teamrun1" /></QueryClientProvider>);
