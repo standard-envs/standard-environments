@@ -667,13 +667,18 @@ async def _select_custom_tasks(
     )
 
 
+def snapshot_digest(members: Mapping[str, str]) -> str:
+    """Identity of exact membership, independent of presentation order."""
+    return canonical_run_group_digest(
+        ["ge.private-leaderboard/v1", sorted(members.items())]
+    )
+
+
 async def retain_benchmark_snapshot(
     session: AsyncSession, benchmark_id: UUID, members: Mapping[str, str]
 ) -> str:
     """Retain exact membership once, independent of launch keys and display order."""
-    digest = canonical_run_group_digest(
-        ["ge.private-leaderboard/v1", sorted(members.items())]
-    )
+    digest = snapshot_digest(members)
     await session.execute(
         insert(BenchmarkMembershipSnapshot)
         .values(

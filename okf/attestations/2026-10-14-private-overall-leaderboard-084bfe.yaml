@@ -131,3 +131,10 @@
   status: pass
   method: "Read Current selection, empty-page navigation and initial-settlement statements against the component and shared refresh hook; all three new regressions failed before the fixes. Other note sections were not reread."
   details: "Keep current membership live and refresh initial settled observations."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:13:50Z"
+  kind: reread
+  status: pass
+  method: "Read shared snapshot identity sentence against retain_benchmark_snapshot and leaderboard_snapshots using run_groups.snapshot_digest. Other note sections were not reread."
+  details: "One helper defines snapshot identity for both retention and reads."

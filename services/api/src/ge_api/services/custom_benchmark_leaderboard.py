@@ -38,17 +38,13 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     custom_benchmark_membership_digest,
 )
+from ge_api.services.run_groups import (
+    snapshot_digest as snapshot_digest,
+)
 
 
 class BenchmarkRevisionNotFound(LookupError):
     """The requested revision has no proven full benchmark membership."""
-
-
-def snapshot_digest(members: dict[str, str]) -> str:
-    """Identity of exact membership, independent of presentation order."""
-    return canonical_run_group_digest(
-        ["ge.private-leaderboard/v1", sorted(members.items())]
-    )
 
 
 async def leaderboard_snapshots(

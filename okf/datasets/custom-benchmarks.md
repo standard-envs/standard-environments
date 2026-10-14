@@ -638,7 +638,8 @@ The snapshot ignores task display order but includes each task id and exact cont
 digest. New launches store full membership once per benchmark and digest in
 `benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
 with executed revision overrides applied before hashing. Repeated launches and
-changes to display order reuse the same document. Historical membership is reconstructed
+changes to display order reuse the same document. The writer and reader share
+`snapshot_digest` for this identity. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
 launch, using typed run-group task slots; unresolved groups are disclosed and remain available in Run scores.
 
