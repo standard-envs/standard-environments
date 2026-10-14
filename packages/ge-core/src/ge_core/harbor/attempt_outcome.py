@@ -352,7 +352,7 @@ def classify_step_failures(
     trial_result: Mapping[str, Any], *, agent_record: Mapping[str, Any] | None = None
 ) -> AttemptFailure | None:
     """A multi-step trial is a failed attempt when a step raised other than an agent
-    timeout; on a split run the agent steps are in the agent-phase record."""
+    timeout or a cancellation; a split run's agent steps are in its agent record."""
     for record in (agent_record, trial_result):
         steps = record.get("step_results") if record is not None else None
         for step in steps if isinstance(steps, list) else ():
