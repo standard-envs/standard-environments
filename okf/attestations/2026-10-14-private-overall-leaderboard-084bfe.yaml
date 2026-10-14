@@ -173,3 +173,10 @@
   status: pass
   method: "Read TaskSelection and mean precision statements against run_groups and the leaderboard component. Historical cell regression detects removing the cumulative guard. Other note sections were not reread."
   details: "Name task selection fields and explain distinct ranks when rounded labels collide."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:59:02Z"
+  kind: reread
+  status: pass
+  method: "Read leaderboard polling and pagination statements against the mounted tab, interval fallback and data.limit navigation. Both regressions failed before the changes. Member polling remains unchanged."
+  details: "Refresh for active groups outside the watched page and honor clamped page sizes."

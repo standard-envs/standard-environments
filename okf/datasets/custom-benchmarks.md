@@ -678,7 +678,10 @@ No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and
 returns incomplete coverage and unresolved group references separately. The view
-polls while runs are active and refreshes when they settle or membership changes.
+polls every 10 seconds while observed runs are active and every 30 seconds otherwise
+while open, so older active groups outside the watched page cannot leave it stale.
+It also refreshes when runs settle or membership changes. Pagination uses the API
+response limit, including when the server clamps the requested page size.
 
 Public leaderboard, Run scores and overall leaderboard share pure configuration
 formatters in `web/src/lib/leaderboard-format.ts`, without page component imports.

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
@@ -138,4 +138,26 @@ it("shows extra mean precision when rounded scores have distinct ranks", async (
   mount(() => page({ items: [row({ mean_score: 0.140002, rank: 1 }), row({ configuration_id: OLD, mean_score: 0.140001, rank: 2 })], total: 2 }));
   expect(await screen.findByText("0.140002000000")).toBeInTheDocument();
   expect(screen.getByText("0.140001000000")).toBeInTheDocument();
+});
+
+it("uses the server page size for navigation and displayed ranges", async () => {
+  const fetch = mount(() => page({ limit: 20, total: 45 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=20"));
+  expect(screen.getByText("21–40 of 45")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=0"));
+});
+
+it("refreshes even when no active group is visible on the first group page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let reads = 0;
+    mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
+    await screen.findAllByText("0.1400");
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(await screen.findByText("0.4200")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });

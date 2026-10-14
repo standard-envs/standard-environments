@@ -55,7 +55,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const query = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), revision, offset],
     queryFn: ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, revision, offset, signal),
-    refetchInterval: working ? 10_000 : false,
+    refetchInterval: working ? 10_000 : 30_000,
     placeholderData: (previous) => previous,
   });
   if (query.isPending) return <p className="p-4 text-muted">Loading leaderboard…</p>;
@@ -145,11 +145,11 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
           </table>
         </div>
       )}
-      {data.total > 50 || offset > 0 ? (
+      {data.total > data.limit || offset > 0 ? (
         <nav aria-label="Leaderboard pages">
-          <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button>
-          {" "}<span>{data.items.length ? `${offset + 1}–${Math.min(offset + 50, data.total)} of ${data.total}` : `No results on this page · ${data.total} total`}</span>{" "}
-          <button disabled={offset + 50 >= data.total} onClick={() => setOffset(offset + 50)}>Next</button>
+          <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - data.limit))}>Previous</button>
+          {" "}<span>{data.items.length ? `${offset + 1}–${Math.min(offset + data.limit, data.total)} of ${data.total}` : `No results on this page · ${data.total} total`}</span>{" "}
+          <button disabled={offset + data.limit >= data.total} onClick={() => setOffset(offset + data.limit)}>Next</button>
         </nav>
       ) : null}
       {data.incomplete.length > 0 ? (
