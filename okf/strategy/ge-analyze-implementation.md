@@ -402,7 +402,10 @@ it changed. Rules, approved by the principal on 2026-10-14:
   (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
   instead (see "Follow-up references survive source deletion" below).
 - Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
-  immediately, and its report tree is reclaimed by `ge-ingest content-store-sweep`. A
+  immediately. Shared CAS report files remain until an operator runs
+  `ge-ingest content-store-sweep --delete --writers-stopped` after stopping all CAS
+  writers across deployments, as described in run-submission. Deleting an analysis
+  does not start a sweep. A
   cancelled run whose container is still stopping may upload traces after the delete; the
   worker's `plugin_run_finish` verifies the execution has ended before removing
   `plugin-runs/<id>/` when no row names it. A cancellation acknowledgment alone is

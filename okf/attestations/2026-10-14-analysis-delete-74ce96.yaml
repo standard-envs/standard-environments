@@ -115,3 +115,45 @@
   status: unknown
   method: "Dependency-only: Searched note bodies for analysis, delete, sweep and finish and read the Temporal PluginRunWorkflow paragraph. No Task QA or workflow sequencing implementation changed; the full notes were not re-read."
   details: "Shared run-submission note now documents renewed tombstones and retrying terminal-state proof before deleted plugin trace cleanup."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:01Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and analysis deletion passages against CLI parser/_run_content_store_sweep and sweep_content_store. Checked service callers and tests for destructive versus dry runs. Other note sections were not re-read."
+  details: "User approved manual reclamation. Destructive sweeps now require explicit operator confirmation that all CAS writers across deployments are stopped for the entire sweep; the idle count is secondary, and delete does not schedule automatic reclamation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:01Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and analysis deletion passages against CLI parser/_run_content_store_sweep and sweep_content_store. Checked service callers and tests for destructive versus dry runs. Other note sections were not re-read."
+  details: "User approved manual reclamation. Destructive sweeps now require explicit operator confirmation that all CAS writers across deployments are stopped for the entire sweep; the idle count is secondary, and delete does not schedule automatic reclamation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."

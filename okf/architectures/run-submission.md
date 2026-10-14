@@ -1075,10 +1075,16 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   (no `digest_check`, so it never counts as live), and the default-store pass traces its
   leaves. Each repeat delete renews the root's `deleted_at` from the database clock.
   A complete `--delete` pass drops only matching root and timestamp pairs captured
-  before tracing live references, so a new or renewed delete waits for the next pass. `--delete` is refused while any run is
-  not terminal or any analysis is queued, since a live run's or report's publisher
-  skips an upload whose digest already exists and would then reference a blob the
-  sweep just removed. The storage port gained `stat` and
+  before tracing live references, so a new or renewed delete waits for the next pass.
+  Reclamation is manual maintenance: first stop every writer to all configured CAS
+  stores across every deployment, including API uploads/imports, workers and
+  external plugin executions. Keep them stopped until the sweep exits. Run
+  `ge-ingest content-store-sweep` to inspect, then
+  `ge-ingest content-store-sweep --delete --writers-stopped` to reclaim.
+  `--delete` refuses without that explicit operator confirmation; the service also
+  requires `writers_stopped=True`. This assertion does not stop or lock writers.
+  The active-run/queued-analysis count is a secondary refusal only: an idle count
+  cannot detect in-flight uploads or prevent a new publisher from reusing a blob. The storage port gained `stat` and
   `delete`, one object by digest, no prefix delete, implemented on all three
   adapters. Since SN-U1 its whole-object reads are verified streams (`open_reader`,
   which raises `CorruptObject` at end of stream on a size or digest mismatch) and its

@@ -189,7 +189,9 @@ async def test_sweep_delete_keeps_a_purged_root_a_live_handle_still_names(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert report.deleted == []
     assert await storage.exists(stored.digest)
@@ -235,7 +237,9 @@ async def test_sweep_keeps_a_purged_root_another_live_row_still_names(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert report.deleted == []
     assert await storage.exists(stored.digest)
@@ -252,12 +256,16 @@ async def test_sweep_deletes_a_purged_root_only_after_a_complete_scan(
     )
     await _purged_job(session, uuid4(), output_digest=stored.digest)
 
-    truncated = await sweep_content_store(session, storage, limit=1, delete=True)
+    truncated = await sweep_content_store(
+        session, storage, limit=1, delete=True, writers_stopped=True
+    )
 
     assert stored.digest not in truncated.deleted
     assert await storage.exists(stored.digest)
 
-    complete = await sweep_content_store(session, storage, delete=True)
+    complete = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert stored.digest in complete.deleted
     assert complete.deleted.index(stored.digest) == len(complete.deleted) - 1
@@ -336,7 +344,9 @@ async def test_sweep_delete_removes_a_purged_runs_orphans_and_keeps_a_shared_lea
         session, name="kept-task", archive_digest=task_bundle.digest
     )
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert purged_only.digest in report.deleted
     assert unique_leaf in report.deleted
@@ -407,7 +417,7 @@ async def test_delete_is_refused_while_a_run_is_live(session, users, tmp_path) -
     await session.flush()
 
     with pytest.raises(SweepRefused, match="1 run"):
-        await sweep_content_store(session, storage, delete=True)
+        await sweep_content_store(session, storage, delete=True, writers_stopped=True)
     # A dry run still reports.
     assert (await sweep_content_store(session, storage)).scanned == 0
 
@@ -492,7 +502,9 @@ async def test_a_cli_snapshot_named_only_by_output_dir_is_kept(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert retained.digest not in {sample.digest for sample in report.samples}
     assert shared_leaf not in report.deleted
@@ -544,7 +556,9 @@ async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert shared_leaf not in report.deleted
     assert await storage.exists(shared_leaf)
@@ -622,7 +636,9 @@ async def test_sweep_delete_frees_a_deleted_analysiss_report_and_keeps_a_shared_
     session.add(_report_row(live.digest))
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert {deleted.digest, own} <= set(report.deleted)
     assert await storage.exists(kept)
@@ -658,7 +674,7 @@ async def test_a_delete_recorded_during_the_sweep_waits_for_the_next_one(
 
     storage.iter_digests = recording_midway  # type: ignore[method-assign]
 
-    await sweep_content_store(session, storage, delete=True)
+    await sweep_content_store(session, storage, delete=True, writers_stopped=True)
 
     left = list(await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest)))
     assert left == [late]
@@ -673,7 +689,7 @@ async def test_delete_is_refused_while_an_analysis_is_queued(
     await session.flush()
 
     with pytest.raises(SweepRefused, match="1 run"):
-        await sweep_content_store(session, storage, delete=True)
+        await sweep_content_store(session, storage, delete=True, writers_stopped=True)
 
 
 async def test_a_renewed_tombstone_survives_the_sweep(session, users, tmp_path) -> None:
@@ -697,12 +713,67 @@ async def test_a_renewed_tombstone_survives_the_sweep(session, users, tmp_path) 
             yield digest
 
     storage.iter_digests = renew_midway
-    await sweep_content_store(session, storage, delete=True)
+    await sweep_content_store(session, storage, delete=True, writers_stopped=True)
 
     assert (
         await session.scalar(sa.select(DeletedAnalysisTree.manifest_digest))
         == tree.digest
     )
     assert await storage.exists(tree.digest)
-    await sweep_content_store(session, storage, delete=True)
+    await sweep_content_store(session, storage, delete=True, writers_stopped=True)
     assert not await storage.exists(tree.digest)
+
+
+async def test_destructive_sweep_requires_stopped_writer_confirmation() -> None:
+    """Even an idle database cannot prove that uploads have stopped across stacks."""
+    from unittest.mock import Mock
+
+    session, storage = Mock(), Mock()
+    with pytest.raises(SweepRefused, match="writers"):
+        await sweep_content_store(session, storage, delete=True)
+    assert not session.mock_calls and not storage.mock_calls
+
+
+async def test_cli_refuses_delete_without_writer_confirmation(
+    monkeypatch, capsys
+) -> None:
+    """The destructive CLI refuses before connecting to any configured store."""
+    from ge_api import cli
+
+    def unexpected_settings():
+        """The refusal must happen before configuring a database or storage client."""
+        raise AssertionError("connected before confirming maintenance")
+
+    monkeypatch.setattr(cli, "get_settings", unexpected_settings)
+    args = cli.build_parser().parse_args(["content-store-sweep", "--delete"])
+    assert await cli._run_content_store_sweep(args) == 2
+    assert "--writers-stopped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("destructive", [False, True])
+async def test_cli_preserves_dry_run_and_accepts_confirmed_maintenance(
+    monkeypatch, session, tmp_path, destructive
+) -> None:
+    """The real CLI forwards maintenance confirmation, while dry runs need none."""
+    from contextlib import asynccontextmanager
+
+    from ge_api import cli
+
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    @asynccontextmanager
+    async def scope():
+        """Use this test's isolated transaction."""
+        yield session
+
+    async def stores(settings, default):
+        """Visit one local CAS with no publishers."""
+        yield "default", storage
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: None)
+    monkeypatch.setattr(cli, "build_object_storage", lambda _: storage)
+    monkeypatch.setattr(cli, "configured_content_stores", stores)
+    flags = ["--delete", "--writers-stopped"] if destructive else []
+    args = cli.build_parser().parse_args(["content-store-sweep", *flags])
+    assert await cli._run_content_store_sweep(args) == 0

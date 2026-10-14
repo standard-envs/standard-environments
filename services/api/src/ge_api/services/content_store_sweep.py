@@ -298,7 +298,7 @@ class SweepReport:
 
 
 class SweepRefused(RuntimeError):
-    """`--delete` while a run is live: a concurrent publisher may reuse a digest."""
+    """Destructive cleanup needs stopped publishers across every shared store."""
 
 
 async def active_job_count(session: AsyncSession) -> int:
@@ -364,10 +364,16 @@ async def sweep_content_store(
     store: str = "default",
     limit: int | None = None,
     delete: bool = False,
+    writers_stopped: bool = False,
 ) -> SweepReport:
-    """Report every `sha256/` object in *storage* no live reference reaches;
-    `delete` removes purged runs' and deleted analyses' leaves, then their roots
-    after a full scan."""
+    """Report unreferenced blobs; confirmed maintenance deletes purged/deleted trees,
+    with roots kept until every leaf has been scanned."""
+    if delete and not writers_stopped:
+        raise SweepRefused(
+            "stop all CAS writers across deployments before destructive cleanup; "
+            "confirm with writers_stopped=True (--writers-stopped in the CLI)"
+        )
+    # This count is a secondary check, not a publication lock: uploads precede rows.
     if delete and (active := await active_job_count(session)):
         raise SweepRefused(
             f"{active} run(s) or queued analyses are not terminal; sweep when idle"

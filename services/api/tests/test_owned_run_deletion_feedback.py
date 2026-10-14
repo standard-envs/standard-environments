@@ -480,7 +480,9 @@ async def test_cleanup_releases_only_selected_artifact_roots(
             assert selected.artifacts_digest is None
             assert (roots[0] in live) == shared_root
             assert source.purged_at is not None
-            report = await sweep_content_store(session, evidence.storage, delete=True)
+            report = await sweep_content_store(
+                session, evidence.storage, delete=True, writers_stopped=True
+            )
             assert (roots[0] in report.deleted) != shared_root
             assert await evidence.storage.exists(roots[0]) == shared_root
             assert await evidence.storage.exists(roots[1])
