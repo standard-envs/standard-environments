@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-runtime-config"
+  at: "2026-10-14T14:28:33Z"
+  kind: reread
+  status: pass
+  method: "Read callback routes and broker_session authorization, plugin runtime URL construction, worker launch and secret lifecycle, Terraform IAM condition and exact-prefix tests, and the main VM compose/secret provisioning path. Verified live invalid-capability rejection and applied the scoped IAM change; real model recovery still pending."
+  details: "Document the hosted capability callback route, shared-database local callback support, persistent worker URL and Task QA secret prefix."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/task-qa-runtime-config"
+  at: "2026-10-14T14:28:33Z"
+  kind: reread
+  status: pass
+  method: "Read callback routes and broker_session authorization, plugin runtime URL construction, worker launch and secret lifecycle, Terraform IAM condition and exact-prefix tests, and the main VM compose/secret provisioning path. Verified live invalid-capability rejection and applied the scoped IAM change; real model recovery still pending."
+  details: "Document the hosted capability callback route, shared-database local callback support, persistent worker URL and Task QA secret prefix."
