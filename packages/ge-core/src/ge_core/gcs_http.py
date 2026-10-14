@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from google.auth.credentials import Credentials
-    from google.cloud import storage
+    import google.cloud.storage as storage
 
 DEFAULT_HTTP_POOL_SIZE = 100
 
@@ -18,7 +18,7 @@ def gcs_client(
     http_pool_size: int = DEFAULT_HTTP_POOL_SIZE,
 ) -> storage.Client:
     """Keep burst connections reusable without changing SDK retries or admission."""
-    from google.cloud import storage
+    import google.cloud.storage as storage
     from requests.adapters import HTTPAdapter
 
     if http_pool_size < 1:
