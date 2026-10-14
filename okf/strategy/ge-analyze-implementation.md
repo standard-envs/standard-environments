@@ -394,7 +394,10 @@ that ID removed, including dependent comparisons; unrelated selections remain.
 Deleting from the detail page returns without that comparison parameter; its normal
 breadcrumb still selects the report while it exists. `POST
 /analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
-it changed. Deletion rules:
+it changed. Confirmation admits at most two requests per API process before
+authentication or database access, reserving at least one configured pool slot
+for other traffic; excess requests receive 429 and may retry. Preview is unchanged.
+Deletion rules:
 
 - Every comparison built on it, as a source or baseline, directly or through another
   comparison, goes with it.

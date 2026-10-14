@@ -2651,7 +2651,10 @@ valid report root from any bounded result document they observe. API deletion
 commits all observed roots using its current session before locking deletion rows,
 then reloads the root and revalidates permissions, state and the plan under locks.
 This needs one connection at a time and preserves roots across later file/commit
-failures while leaving rows retryable.
+failures while leaving rows retryable. Confirmation admission runs before auth/DB:
+at most two per API process, lowered to leave one slot in a finite configured pool.
+Excess requests fail fast with 429; a finite pool below two slots disables
+confirmation with 503. File cleanup still runs before the row-deletion commit.
 Filing that loses
 to cancellation or deletion retains both the original and normalized report roots.
 This preserves known roots for manual cleanup, not atomic publication: an aborted

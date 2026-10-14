@@ -22,6 +22,7 @@ from ge_api.deps import (
     ModelCatalogs,
     Storage,
     UploadSlot,
+    analysis_delete_slot,
 )
 from ge_api.plugin_run_files import PluginRunFiles
 from ge_api.schemas import (
@@ -568,6 +569,7 @@ async def preview_delete_analysis(
 @router.post(
     "/{analysis_id}/delete",
     response_model=AnalysisDeletionRead,
+    dependencies=[Depends(analysis_delete_slot)],
     summary="Delete a previewed analysis, its comparisons and their files",
 )
 async def confirm_delete_analysis(

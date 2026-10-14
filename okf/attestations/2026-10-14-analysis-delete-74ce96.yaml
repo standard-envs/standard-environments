@@ -290,3 +290,80 @@
   status: pass
   method: "Read ADR activity decoupling/recovery and current worker status, plus architecture control queue/plugin workflow paragraph against workflow finish call; only its module docstring changes, activity contracts and retry configuration unchanged. Other sections not reread."
   details: "Finish activity retains retry material; workflow scheduling and infrastructure decisions unchanged."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:24Z"
+  kind: reread
+  status: pass
+  method: "Read deletion transaction/admission passages against route decorator dependency ordering, ApiSettings pool configuration and blocked-cleanup route tests; other sections not reread."
+  details: "Confirmation admission fails fast before identity/DB access, caps at two and reserves finite pool headroom; previews and rollback semantics unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:24Z"
+  kind: reread
+  status: pass
+  method: "Read deletion transaction/admission passages against route decorator dependency ordering, ApiSettings pool configuration and blocked-cleanup route tests; other sections not reread."
+  details: "Confirmation admission fails fast before identity/DB access, caps at two and reserves finite pool headroom; previews and rollback semantics unchanged."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
