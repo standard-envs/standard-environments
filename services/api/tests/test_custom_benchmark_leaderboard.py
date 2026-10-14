@@ -340,3 +340,20 @@ def test_harbor_binary_adapter_matches_combinatorial_estimator():
             assert set(result) == {str(k) for k in (2, 4, 5, 8, 10) if k <= n}
             for k, score in result.items():
                 assert score == pytest.approx(1 - comb(n - c, int(k)) / comb(n, int(k)))
+
+
+async def test_unrelated_value_error_is_not_reported_as_missing_revision(
+    client, session, users, monkeypatch
+):
+    """Only a missing revision becomes 404; other service failures stay visible."""
+    benchmark, _ = await _benchmark(session, 1)
+
+    async def broken(*args, **kwargs):
+        """Represent an unrelated failure while decoding retained evidence."""
+        raise ValueError("invalid retained evidence")
+
+    monkeypatch.setattr(
+        "ge_api.routers.custom_benchmarks.benchmark_leaderboard", broken
+    )
+    with pytest.raises(ValueError, match="invalid retained evidence"):
+        await _read(client, benchmark)

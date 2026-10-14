@@ -68,3 +68,10 @@
   status: pass
   method: "Reread only the overall leaderboard and new snapshot paragraphs against the revised selection result, shared SQL ordering, Harbor adapter, rank comparison and UI recovery. Other sections were not reverified."
   details: "Selection now captures the full snapshot in its original query; mean ties use twelve decimal places."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:26:22Z"
+  kind: reread
+  status: pass
+  method: "Read the overall leaderboard paragraph against BenchmarkRevisionNotFound and the route catch; the regression test proves unrelated ValueError is not converted to 404. Other sections were not reread."
+  details: "Narrowed the missing-revision error mapping after PR feedback."

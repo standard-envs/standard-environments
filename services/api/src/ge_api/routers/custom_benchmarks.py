@@ -36,7 +36,10 @@ from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
 )
-from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
+from ge_api.services.custom_benchmark_leaderboard import (
+    BenchmarkRevisionNotFound,
+    benchmark_leaderboard,
+)
 from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
@@ -524,5 +527,5 @@ async def read_benchmark_leaderboard(
             limit=min(limit, settings.max_page_size),
             offset=offset,
         )
-    except ValueError as exc:
+    except BenchmarkRevisionNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc

@@ -8,6 +8,9 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+
+# Harbor is commit-pinned; the adapter test imports and exercises these helpers.
+# A broken upgrade fails that test before deployment; no local estimator fallback.
 from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +37,10 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     custom_benchmark_membership_digest,
 )
+
+
+class BenchmarkRevisionNotFound(LookupError):
+    """The requested revision has no proven full benchmark membership."""
 
 
 def snapshot_digest(members: dict[str, str]) -> str:
@@ -205,12 +212,15 @@ async def benchmark_leaderboard(
     )
     chosen = revision or current
     if chosen not in snapshots:
-        raise ValueError("unknown benchmark revision")
+        raise BenchmarkRevisionNotFound("unknown benchmark revision")
     members = snapshots[chosen]
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
     )
     selected_pools = [pool for pool, identity in pools.items() if identity == chosen]
+    # Rank against all configurations, but read trials only for this revision and
+    # return evidence only for the ranked page plus incomplete configurations.
+    # Cache invalidation or SQL metric rewrites need measured cost to justify them.
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
         statement = (
