@@ -150,7 +150,7 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
             <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
           ) : null}
           <span className="font-mono text-[11px] text-faint">
-            Runs with {plugin.clis.join(", ")}; other CLIs cannot run plugins yet.
+            Supported harnesses: {plugin.clis.join(", ")}.
           </span>
         </fieldset>
         <div className="flex items-center gap-3 sm:col-span-2">

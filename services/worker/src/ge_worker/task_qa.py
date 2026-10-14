@@ -18,7 +18,10 @@ from temporalio.common import WorkflowIDConflictPolicy
 
 from ge_api.db.tables import UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
-from ge_api.services.credentials import refresh_subscription_credential_if_due
+from ge_api.services.credentials import (
+    REFRESHABLE,
+    refresh_subscription_credential_if_due,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import ACTIVE_TURNS, append_event, runtime_allowed
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -114,7 +117,7 @@ class TaskQaActivities:
                 raise ValueError("Conversation owner is inactive")
             await runtime_allowed(db, row, principal)
             credential = await db.get_one(UserCredential, row.credential_id)
-            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            if (credential.provider, credential.kind) in REFRESHABLE:
                 await refresh_subscription_credential_if_due(
                     db,
                     deps.store,

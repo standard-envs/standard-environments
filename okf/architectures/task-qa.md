@@ -13,6 +13,9 @@ covers:
   - "images/plugin-run/Dockerfile"
   - "infra/main-vm/env.example"
   - "packages/ge-core/src/ge_core/conversation.py"
+  - "packages/ge-core/src/ge_core/conversation_harness.py"
+  - "packages/ge-core/src/ge_core/claude_conversation.py"
+  - "packages/ge-core/src/ge_core/claude_usage.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
@@ -77,10 +80,15 @@ covers:
 Task QA appears in My Tasks and private benchmark pages for admins. Private
 benchmarks show it as a tab after Prompts, with the chat inline and retained when
 switching tabs. My Tasks keeps its floating panel. Settings →
-Plugins selects the Codex model, effort and credential; Off disables new turns
+Plugins selects Codex or Claude Code, its model, effort and credential; Off disables new turns
 and stops active runtimes. The settings form normalizes a saved Everyone launch
 value to Admins only for conversational plugins, matching the choice it submits.
-Public entry points and additional harnesses are deferred.
+Public entry points and other harnesses are deferred. Settings offer only harnesses
+with an installed conversation adapter, native trace patterns and a Harbor converter.
+The same capability check rejects unsupported settings and session creation.
+Changing the harness or credential applies to new conversations; existing sessions
+keep their frozen credential while it remains healthy and its owner active.
+Off, clearing the configured credential, and credential revocation still stop them.
 The conversation itself is not an evaluation task or a run-analysis report.
 Repository-backed benchmarks use prompt workspaces; ordinary private collections
 use their tasks' drafts and do not require a GitHub connection.
@@ -138,15 +146,46 @@ then retrieves evidence through the broker rather than receiving all stored run 
 `TaskQaWorkflow` owns one deployment-scoped session generation. The dispatcher
 claims queued sessions, creates a generation capability and launches the existing
 Cloud Run plugin job. The API stores only the capability hash. The trusted parent
-holds the broker capability; the sandboxed Codex process receives only its provider
+holds the broker capability; the sandboxed harness process receives only its provider
 credential and registered evidence/proposal tools. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
-The image installs pinned Codex 0.159.2 and its separately checksummed code-mode
-host into `/opt/ge/conversation-clis`. One-shot plugins keep their existing runtime.
-The native App Server communicates over stdio, stays warm for ten idle minutes,
-and checkpoints each turn. A later generation resumes the same native thread.
+The image installs pinned Codex 0.159.2, its separately checksummed code-mode
+host, and Claude Code 2.1.296 into `/opt/ge/conversation-clis`. One-shot Codex keeps
+its existing runtime; Claude one-shot plugins use the pinned fallback binary.
+`ConversationHarness` defines open/resume, turns, interrupt and close. Codex uses
+App Server; Claude uses its streaming control protocol with an SDK MCP server over
+stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
+Stop cancels pending tool handlers before another turn may use the process.
+Both adapters stay warm for ten idle minutes and checkpoint each turn. A later
+generation resumes the native thread; Claude restores its transcript under the new
+HOME's project path on a worker thread. Cancellation waits for that copy to finish
+before HOME cleanup. Model and effort remain frozen for the session. Empty checkpoints do not publish
+a preallocated native ID, so failure before the first transcript remains recoverable.
+An accepted turn ending completed or interrupted requires changed native content
+before acknowledgement. Each turn
+fingerprints masked native content after restore/open using temporary files inside
+the owned session HOME; retained digests must include
+new content. Path moves, auth rotation and ATIF changes cannot make stale history
+fresh. Both terminal outcomes allow a bounded two-second grace period for new native
+content before conversion/upload; unchanged traces then fail the turn. Fingerprint
+workers drain on cancellation before HOME cleanup. Fingerprinting, native resume
+and checkpoint staging share `thread_work.shielded_thread` for this lifecycle. Failed-turn recovery still
+retains partial evidence. An accepted turn stopped before any native write fails
+closed after the grace period; Stop consumed before dispatch remains interrupted
+without a checkpoint because no native turn ran. This gate does not prove every terminal line has flushed
+or establish a stronger native protocol durability guarantee.
+A missing transcript for an established thread still refuses resume. Claude result
+errors retain their explanation as text through the same result-text projection as
+one-shot plugins, joining native error lists with newlines. Native tool results
+complete activity by their tool-use ID and original name; successive text blocks
+retain paragraph breaks.
+API keys and raw Claude subscription tokens enter only the sandbox child's
+environment through a private credential file. Codex retains its auth.json flow.
+Claude subscription refresh is not implemented because the credential vault stores
+an access token, not a refresh bundle. Workers refresh only provider/kind pairs in
+`credentials.REFRESHABLE`, so raw Claude tokens are launched without a Codex refresh.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
 on completion. Lost launch responses recover the saved execution handle. Each turn
@@ -161,18 +200,27 @@ evidence, and the session loop owns final resource cleanup. Detached tool replie
 retrieve their exceptions and report only the exception type as a transport error;
 expected cancellation stays quiet. A native stdout
 disconnect raises through failure cleanup, which retains available traces and
-records the failed turn before the generation exits. Failed events retain scrubbed
+records the failed turn before the generation exits. A failed recovery checkpoint
+logs its exception type without suppressing the failed-turn and idle events.
+The failed-turn message reports evidence recovery failure when saving raises;
+it does not promise retained evidence when optional recovery returns without artifacts.
+Failed events retain scrubbed
 error details; history, exports and the transcript project the reason alongside
 any partial answer without changing usage or evidence records.
 
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
 copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
-conversion failure preserves the native checkpoint. Checkpoint masking, conversion,
+conversion failure preserves the native checkpoint and records `atif_status` on
+the native artifact. The chat labels failed conversions and exports retain that status.
+Each matching main or subagent trace is converted separately through Harbor;
+GE does not copy Harbor converters or use Harbor to execute chat turns. Checkpoint masking, conversion,
 hashing and cleanup run off the event loop; cancellation drains the staging worker
 before deleting its files. Exports contain conversation,
 evidence, feedback, usage and artifact links; nothing automatically enters training.
-Chat token usage is recorded separately from evaluation spend.
+Chat token usage is recorded separately from evaluation spend. Claude prompt totals
+include cache reads and writes; both conversation and one-shot modes use shared
+`cached_input_tokens` and `cache_write_input_tokens` fields for those portions.
 
 The schema retains whole selection snapshots, native usage/artifact records,
 events and proposal/comparison receipts as JSON documents. SQL never queries

@@ -79,6 +79,15 @@ from ge_core.run_plugins import (
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
 PLUGIN_CLIS = tuple(row.name for row in PINNED_CLIS if row.run is not None)
+
+
+def plugin_clis(*, conversational: bool) -> tuple[str, ...]:
+    """Match settings choices and admission to the plugin's runtime requirements."""
+    from ge_core.conversation import conversation_clis
+
+    return conversation_clis() if conversational else PLUGIN_CLIS
+
+
 #: A plugin run uses the admin's own sign-in or API key; no gateway or OpenRouter route.
 PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY)
 
@@ -209,13 +218,19 @@ class PluginPick:
     picked_model: str | None = None
 
 
-def _check_route(agent: str | None, credential: UserCredential | None) -> None:
+def _check_route(
+    agent: str | None,
+    credential: UserCredential | None,
+    *,
+    conversational: bool = False,
+) -> None:
     """Refuse a CLI with no run instructions, or a credential it cannot run with."""
     if agent is None:
         return
-    if agent not in PLUGIN_CLIS:
+    allowed = plugin_clis(conversational=conversational)
+    if agent not in allowed:
         raise PluginRunRefused(
-            f"{agent} cannot run plugins yet; choose {', '.join(PLUGIN_CLIS)}",
+            f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
             code="cli_cannot_run",
         )
     provider = provider_for_harness(agent)
@@ -251,7 +266,7 @@ async def save_settings(
         credential = await read_credential(
             session, credential_id=pick.credential_id, user_id=principal.user_id
         )
-    _check_route(pick.agent, credential)
+    _check_route(pick.agent, credential, conversational=found.manifest.conversational)
     row = await session.get(PluginSettings, name, with_for_update=True)
     if row is None:
         row = PluginSettings(plugin=name)

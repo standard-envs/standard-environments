@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T03:28:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA architecture against Claude terminal-error normalization and recovery checkpoint isolation; verified focused red/green tests for both findings."
+  details: "Recovery storage failure no longer skips failed and idle events; Claude error lists become newline-separated text."

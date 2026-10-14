@@ -207,6 +207,36 @@ def _order(skill: str, credential: CredentialKind) -> PluginOrder:
     )
 
 
+def test_main_uses_pinned_claude_when_base_binary_is_absent(tmp_path, monkeypatch):
+    """The image entrypoint passes its installed Claude fallback to the run path."""
+    from ge_core import pinned_clis, plugin_exec, plugin_session
+    from ge_core.adapters import gcs_storage
+    from ge_core.gcp_batch import client, objects
+
+    pinned = tmp_path / "claude-code"
+    pinned.write_text("installed CLI")
+    monkeypatch.setattr(pinned_clis, "CONVERSATION_CLI_DIR", tmp_path)
+    monkeypatch.setattr(pinned_clis.shutil, "which", lambda _: None)
+    monkeypatch.delenv(plugin_session.SESSION_ORDER_ENV, raising=False)
+    order = _order("cas:fixture/run-analysis", CredentialKind.API_KEY).model_copy(
+        update={"cli": "claude-code", "model": "claude-fixture", "effort": None}
+    )
+    monkeypatch.setenv(plugin_exec.ORDER_ENV, order.model_dump_json())
+    monkeypatch.setattr(gcs_storage, "GcsStorage", lambda *args, **kwargs: None)
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", lambda *args, **kwargs: None)
+    monkeypatch.setattr(client, "read_secret_version", lambda _: "fixture-secret")
+    launches = []
+
+    async def run(selected_order, **kwargs):
+        """Capture the real entrypoint's launch boundary without cloud/provider I/O."""
+        launches.append((selected_order.cli, kwargs["binary"]))
+        return PluginResult(exit_code=0)
+
+    monkeypatch.setattr(plugin_exec, "run_plugin", run)
+    assert plugin_exec.main(["--work", str(tmp_path)]) == 0
+    assert launches == [("claude-code", pinned)]
+
+
 async def _run(
     tmp_path: Path,
     credential: CredentialKind,
@@ -700,7 +730,9 @@ async def test_every_run_keeps_each_agents_trace_masked_in_the_bucket(
         "cli/stderr.txt",
         "cli/stdout.jsonl",
         f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl.atif-status.json",
         f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl.atif-status.json",
     ]
     child = kept[f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl"]
     assert MAIN_ID in child.splitlines()[0]  # the subagent still names its parent
@@ -745,7 +777,12 @@ async def test_two_names_masked_alike_are_both_kept(tmp_path: Path) -> None:
     )
 
     kept = _kept(tmp_path / "bucket")
-    masked = [n for n in kept if "rollout-[redacted].jsonl" in n]
+    masked = [
+        n
+        for n in kept
+        if "rollout-[redacted].jsonl" in n and not n.endswith(".atif-status.json")
+    ]
+    assert all(n + ".atif-status.json" in kept for n in masked)
     assert len(masked) == 2 and sorted(kept[n] for n in masked) == ["[]\n", "{}\n"]
 
 
@@ -998,7 +1035,7 @@ async def test_the_result_is_written_before_any_trace_is_kept(tmp_path: Path) ->
     )
 
     assert order[0] == "result" and order.count("result") == 1
-    assert order.count("trace") == 4
+    assert order.count("trace") == 6
 
 
 async def test_a_report_the_check_refuses_still_keeps_the_traces_and_the_check(
@@ -1044,7 +1081,7 @@ async def test_traces_are_masked_straight_into_the_upload(tmp_path: Path) -> Non
 
     await _run(tmp_path, CredentialKind.SIGNIN, then=WRITE_SESSIONS, traces=store)
 
-    assert store.streamed == len(_kept(tmp_path / "bucket")) == 4
+    assert store.streamed == len(_kept(tmp_path / "bucket")) == 6
 
 
 def test_a_forced_cut_never_splits_one_of_the_runs_own_values() -> None:

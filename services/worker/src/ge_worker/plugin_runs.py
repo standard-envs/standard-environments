@@ -28,6 +28,7 @@ from ge_api.plugin_inputs import (
     staging_target,
 )
 from ge_api.services.credentials import (
+    REFRESHABLE,
     CredentialUnusable,
     credential_health,
     publish_rotated_sign_in,
@@ -344,7 +345,7 @@ class PluginRunActivities:
                 session, analysis.submitted_by, credential.user_id
             ):
                 raise PluginRunUnavailable("the run's launcher or payer is suspended")
-            if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            if (credential.provider, credential.kind) in REFRESHABLE:
                 await refresh_subscription_credential_if_due(
                     session,
                     deps.store,

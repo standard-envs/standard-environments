@@ -1,4 +1,4 @@
-"""Trusted conversation broker around an isolated, warm Codex App Server."""
+"""Trusted conversation lifecycle shared by isolated native CLI adapters."""
 
 from __future__ import annotations
 
@@ -19,9 +19,16 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.cli_listing import listing_row, rotated_signin
-from ge_core.conversation import CONVERSATION_HARNESSES, ConversationHarness
+from ge_core.conversation import CONVERSATION_HARNESSES
+from ge_core.conversation_harness import ConversationHarness
 from ge_core.conversation_tools import TOOL_SPEC, TOOLS
-from ge_core.pinned_clis import PinnedCli, child_env, make_home, pinned_cli, plain_file
+from ge_core.pinned_clis import (
+    PinnedCli,
+    child_env,
+    pinned_cli,
+    plain_file,
+    plugin_binary,
+)
 from ge_core.plugin_exec import (
     SANDBOX,
     SANDBOX_PATH,
@@ -31,11 +38,14 @@ from ge_core.plugin_exec import (
     _converter,
     _mask_stream,
     _masked,
+    credential_command,
     credential_material,
+    plugin_home,
     sandboxed,
 )
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import plugin, plugins_root
+from ge_core.thread_work import shielded_thread
 
 SESSION_ORDER_ENV = "GE_PLUGIN_SESSION_ORDER"
 
@@ -127,6 +137,50 @@ def file_digest(path: Path) -> str:
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _native_digests(home: Path, cli: str, material: tuple[str, ...]) -> set[str]:
+    """Fingerprint masked native contents independently of auth, paths and ATIF."""
+    row = pinned_cli(cli)
+    assert row is not None and row.run is not None
+    digests = set()
+    for pattern in row.run.traces:
+        for source in home.glob(pattern):
+            if not plain_file(home, source):
+                continue
+            with (
+                source.open(encoding="utf-8", errors="replace") as stream,
+                tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=home) as masked,
+            ):
+                _mask_stream(stream, masked, material)
+                masked.flush()
+                masked.seek(0)
+                digest = hashlib.sha256()
+                while chunk := masked.read(65536):
+                    digest.update(chunk.encode("utf-8"))
+                digests.add("sha256:" + digest.hexdigest())
+    return digests
+
+
+async def _read_native_digests(
+    home: Path, cli: str, material: tuple[str, ...]
+) -> set[str]:
+    """Drain fingerprint work on cancellation before the session removes HOME."""
+    return await shielded_thread(_native_digests, home, cli, material)
+
+
+async def _wait_native_change(
+    home: Path, cli: str, material: tuple[str, ...], previous: set[str]
+) -> None:
+    """Allow two seconds for native persistence without repeating conversion/upload."""
+    deadline = time.monotonic() + 2
+    while not (await _read_native_digests(home, cli, material)) - previous:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(
+                "Acknowledged turn has no fresh native transcript checkpoint"
+            )
+        await asyncio.sleep(min(0.1, remaining))
+
+
 def _stage_checkpoint(
     kept: Path,
     home: Path,
@@ -158,9 +212,11 @@ def _stage_checkpoint(
                     "path": str(relative),
                     "digest": file_digest(target),
                     "format": "native",
+                    "atif_status": "failed" if convert else "unavailable",
                     "size_bytes": target.stat().st_size,
                 }
             )
+            native = artifacts[-1]
             if convert:
                 info = target.stat()
                 try:
@@ -174,6 +230,7 @@ def _stage_checkpoint(
                     try:
                         retained_atif = kept / (str(relative) + ".atif.json")
                         shutil.copyfile(atif, retained_atif)
+                        native["atif_status"] = "converted"
                         artifacts.append(
                             {
                                 "path": str(relative) + ".atif.json",
@@ -197,11 +254,10 @@ async def checkpoint(
 ) -> tuple[str, list[dict[str, Any]]]:
     """Retain masked rollouts without blocking interrupt or lease callbacks."""
     kept = scratch / f"checkpoint-{uuid4()}"
-    staging = asyncio.create_task(
-        asyncio.to_thread(_stage_checkpoint, kept, home, scratch, cli, model, material)
-    )
     try:
-        artifacts = await asyncio.shield(staging)
+        artifacts = await shielded_thread(
+            _stage_checkpoint, kept, home, scratch, cli, model, material
+        )
         for artifact in artifacts:
             stored = await storage.put_file(
                 kept / artifact["path"], expected_digest=artifact["digest"]
@@ -210,17 +266,6 @@ async def checkpoint(
         saved = await storage.put_dir_layered(kept)
         return saved.digest, artifacts
     finally:
-        # A cancelled thread keeps running; finish it before removing home or files.
-        while not staging.done():
-            try:
-                await asyncio.shield(staging)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        # Retrieve failures even when cancellation interrupted the initial shield.
-        if not staging.cancelled():
-            staging.exception()
         await asyncio.to_thread(shutil.rmtree, kept)
 
 
@@ -286,22 +331,11 @@ def _session_command(
     """Build the isolated command, exposing API keys only through its private home."""
     assert row.run is not None
     env = {**child_env(row, home), "PATH": SANDBOX_PATH}
-    # session_argv disables shell, unified_exec, browser and web search tools.
-    # Read-only is defense in depth; no model-directed shell can read this key.
+    # Each session command disables built-in tools; only broker tools are registered.
     command = [str(binary), *row.run.session_argv]
-    if order.credential is CredentialKind.API_KEY:
-        if not row.run.api_key_env:
-            raise ValueError("This harness does not accept API keys")
-        key = home / ".plugin-api-key"
-        key.write_text(credential)
-        key.chmod(0o600)
-        command = [
-            "/bin/sh",
-            "-c",
-            'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"',
-            row.run.api_key_env,
-            *command,
-        ]
+    command = credential_command(
+        command, home=home, run=row.run, credential=order.credential, secret=credential
+    )
     return sandboxed(command, home=home, env=env, launcher=launcher)
 
 
@@ -388,12 +422,25 @@ async def _publish_checkpoint(
     material: tuple[str, ...],
     *,
     thread_id: str | None,
+    required: bool = False,
+    previous: set[str] | None = None,
 ) -> None:
     """Retain artifacts before publishing the native thread and cumulative usage."""
+    if required and thread_id:
+        await _wait_native_change(home, order.cli, material, previous or set())
     saved, artifacts = await checkpoint(
         storage, home, scratch, order.cli, order.model, material
     )
-    if thread_id:
+    resumable = thread_id and any(item["format"] == "native" for item in artifacts)
+    fresh = any(
+        item["format"] == "native" and item["digest"] not in (previous or set())
+        for item in artifacts
+    )
+    if required and (not resumable or not fresh):
+        raise RuntimeError(
+            "Acknowledged turn has no fresh native transcript checkpoint"
+        )
+    if resumable:
         await broker.event(
             "checkpoint",
             {
@@ -415,7 +462,7 @@ async def _run_turn(
     material: Callable[[], tuple[str, ...]],
     refresh_material: Callable[[], tuple[str, ...]],
     publish_rotation: Callable[[], Awaitable[None]],
-    save_checkpoint: Callable[[], Awaitable[None]],
+    save_checkpoint: Callable[[bool], Awaitable[None]],
 ) -> None:
     """Retain each turn before publishing its terminal event, then stop its watcher."""
     watcher = asyncio.create_task(_watch_interrupt(harness, broker))
@@ -431,7 +478,7 @@ async def _run_turn(
             refresh_material=refresh_material,
         )
         await publish_rotation()
-        await save_checkpoint()
+        await save_checkpoint(terminal["kind"] in ("completed", "interrupted"))
         await broker.event(
             terminal["kind"],
             json.loads(_masked(json.dumps(terminal["payload"]), material())),
@@ -452,12 +499,19 @@ async def _recover_session(
     """Retain partial evidence and mark the turn failed without hiding its exception."""
     await harness.close()
     await publish_rotation()
+    error = "Runtime stopped before this turn finished."
     try:
         await save_checkpoint(harness.thread_id)
+    except Exception as exc:
+        error += " Evidence recovery failed."
+        logging.getLogger(__name__).warning(
+            "Recovery checkpoint could not be retained (%s)", type(exc).__name__
+        )
+    try:
         if current:
             await broker.event(
                 "failed",
-                {"error": "Runtime stopped; retained evidence is available."},
+                {"error": error},
                 current,
             )
         await broker.event("idle", {})
@@ -491,9 +545,7 @@ async def run_session(
     found = plugin("task-qa", root)
     if not order.skill_text and found.version != order.plugin_version:
         raise ValueError("Task QA plugin changed; start a new conversation")
-    home = make_home(
-        work, row, credential if order.credential is CredentialKind.SIGNIN else None
-    )
+    home = plugin_home(work, row, order.credential, credential)
     scratch = Path(tempfile.mkdtemp(prefix="qa-", dir=work.resolve()))
     broker = Broker(order, envelope["capability"])
     current: str | None = None
@@ -545,7 +597,9 @@ async def run_session(
         cwd=str(home),
     )
 
-    async def save_checkpoint(thread_id: str | None) -> None:
+    previous: set[str] = set()
+
+    async def save_checkpoint(thread_id: str | None, *, required: bool = False) -> None:
         """Checkpoint this session with the credential material retained so far."""
         await _publish_checkpoint(
             storage,
@@ -556,6 +610,8 @@ async def run_session(
             broker,
             material,
             thread_id=thread_id,
+            required=required,
+            previous=previous,
         )
 
     try:
@@ -567,6 +623,7 @@ async def run_session(
             model=order.model,
             instructions=order.skill_text or found.skill_entry.read_text(),
             tools=TOOL_SPEC,
+            effort=order.effort,
         )
         harness.usage = dict(order.token_totals)
         idle_since, started = time.monotonic(), time.monotonic()
@@ -586,6 +643,7 @@ async def run_session(
                 current = None
                 continue
 
+            previous = await _read_native_digests(home, order.cli, refresh_material())
             await _run_turn(
                 harness,
                 broker,
@@ -598,7 +656,9 @@ async def run_session(
                 material=lambda: material,
                 refresh_material=refresh_material,
                 publish_rotation=publish_rotation,
-                save_checkpoint=lambda: save_checkpoint(thread),
+                save_checkpoint=lambda required: save_checkpoint(
+                    thread, required=required
+                ),
             )
             current = None
             idle_since = time.monotonic()
@@ -623,8 +683,8 @@ def main() -> int:
     from ge_core.gcp_batch.client import read_secret_version
 
     order = SessionOrder.model_validate_json(os.environ.pop(SESSION_ORDER_ENV))
-    binary = Path("/opt/ge/conversation-clis") / order.cli
-    if not binary.is_file():
+    binary = plugin_binary(order.cli, conversational=True)
+    if binary is None:
         raise ValueError("The conversation CLI is missing")
     envelope = json.loads(read_secret_version(order.secret_version))
 
