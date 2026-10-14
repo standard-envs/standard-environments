@@ -2691,10 +2691,12 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
             # Collisions are named in arrival order: an emitted key cannot be renamed,
             # so the first colliding key keeps its marker where the parsed path renames
             # all. Both mask every key; matching would take a second read of the file.
-            while safe_key in frame.safe_keys:
-                safe_key = credential_key_name(frame.next_rank)
-                frame.next_rank += 1
-            frame.safe_keys.add(safe_key)
+            # Only a key holding a redaction marker can collide, so only those are kept.
+            if "[redacted:" in safe_key:
+                while safe_key in frame.safe_keys:
+                    safe_key = credential_key_name(frame.next_rank)
+                    frame.next_rank += 1
+                frame.safe_keys.add(safe_key)
             frame.key = value
             yield json.dumps(safe_key, ensure_ascii=False)
         else:

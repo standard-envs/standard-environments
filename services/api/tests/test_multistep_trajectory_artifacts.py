@@ -984,6 +984,24 @@ def test_a_long_literal_across_chunks_is_not_recopied_per_chunk():
     assert Counted.carried < 100_000
 
 
+def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
+    """Only keys that can collide (redaction markers) are remembered while streaming."""
+    import tracemalloc
+
+    from ge_api.services import trial_artifacts
+
+    document = json.dumps({f"key{index}": index for index in range(200_000)})
+    tokens = trial_artifacts._JsonTokens([document])
+    tracemalloc.start()
+    try:
+        for _ in trial_artifacts._scrubbed_json_tokens(tokens):
+            pass
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * 1024 * 1024
+
+
 def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
     """Each colliding key takes the next free name; earlier names are not rescanned."""
     from ge_api.services import trial_artifacts
