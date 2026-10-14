@@ -606,6 +606,8 @@ class UniversalProjector:
     def _add_usage(self, usage: dict[str, Any]) -> None:
         self.pending_usage = usage
         total = self.total_usage or {}
+        # Every numeric field is summed as the agent CLI reported it, for the cost
+        # estimator; a usage object is the CLI's own output, so no key budget is kept.
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue

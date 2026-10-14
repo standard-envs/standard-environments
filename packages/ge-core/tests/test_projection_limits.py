@@ -339,6 +339,37 @@ def test_universal_whole_blocks_append_without_rejoining_the_turn() -> None:
     assert peak < 100_000
 
 
+def test_codex_mcp_results_find_their_call_without_scanning_the_turn() -> None:
+    """A result finds its pending call by id, so a call-heavy turn stays linear."""
+
+    class CountingList(list):
+        """A list that counts how often it is walked."""
+
+        walks = 0
+
+        def __iter__(self):
+            """Count the walk, then walk."""
+            CountingList.walks += 1
+            return super().__iter__()
+
+    projector = codex_projection.IncrementalCodexProjector()
+    projector.pending_tool_calls = CountingList()
+    for i in range(3):
+        projector._consume_tool_call(
+            {"call_id": f"c{i}", "name": "search", "arguments": "{}"}
+        )
+    payload = {
+        "call_id": "c2",
+        "invocation": {"server": "s", "tool": "search", "arguments": {}},
+        "duration": {"secs": 0, "nanos": 1},
+        "result": {
+            "Ok": {"isError": False, "content": [{"type": "text", "text": "hit"}]}
+        },
+    }
+    assert projector._matched_mcp_result(payload) == ("c2", ["hit"])
+    assert CountingList.walks == 0
+
+
 def test_a_progress_line_keeps_its_last_state_without_listing_every_update() -> None:
     """Only the text after the last carriage return is kept, and only it is built."""
     import tracemalloc

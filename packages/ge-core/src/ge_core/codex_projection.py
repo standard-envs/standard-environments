@@ -87,6 +87,7 @@ class IncrementalCodexProjector:
         self.pending_parts: list[str] = []
         self.pending_timestamp: str | None = None
         self.pending_tool_calls: list[dict[str, Any]] = []
+        self.pending_call_by_id: dict[str, dict[str, Any]] = {}  # first call per id
         self.pending_tool_results: dict[str, str] = {}
         self.saw_model_output = False
 
@@ -257,13 +258,9 @@ class IncrementalCodexProjector:
                 arguments = parsed if isinstance(parsed, dict) else {}
         else:
             arguments = raw_arguments if isinstance(raw_arguments, dict) else {}
-        self.pending_tool_calls.append(
-            {
-                "tool_call_id": call_id,
-                "function_name": name,
-                "arguments": arguments,
-            }
-        )
+        call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
+        self.pending_tool_calls.append(call)
+        self.pending_call_by_id.setdefault(call_id, call)
 
     def _consume_tool_result(self, payload: dict[str, Any]) -> None:
         call_id = payload.get("call_id")
@@ -297,14 +294,7 @@ class IncrementalCodexProjector:
             or not self._is_captured_mcp_result(result)
         ):
             return None
-        pending_call = next(
-            (
-                call
-                for call in self.pending_tool_calls
-                if call["tool_call_id"] == call_id
-            ),
-            None,
-        )
+        pending_call = self.pending_call_by_id.get(call_id)
         if pending_call is None or pending_call["function_name"] != invocation["tool"]:
             return None
         assert isinstance(result, dict)
@@ -357,6 +347,7 @@ class IncrementalCodexProjector:
             )
         self.pending_parts.clear()
         self.pending_tool_calls.clear()
+        self.pending_call_by_id.clear()
         self.pending_tool_results.clear()
         self.pending_timestamp = None
         self.saw_model_output = False
