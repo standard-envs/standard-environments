@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -98,6 +99,7 @@ class AnalysisTargetSpec:
     job_ids: tuple[UUID, ...] = ()
     analysis_ids: tuple[UUID, ...] = ()
     baseline_analysis_id: UUID | None = None
+    refinement_id: UUID | None = None
 
 
 def recommendation_followup_error(
@@ -170,6 +172,11 @@ async def resolve_target(
 ) -> CompletedRound | RunGroup | list[JobSubmission] | list[Analysis]:
     """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
     upload passes *finished_only*, so its jobs must be finished runs."""
+    if spec.kind is AnalysisTarget.REFINEMENT:
+        from ge_api.services.skill_refinement import authorized_refinement
+
+        await authorized_refinement(session, principal, spec.refinement_id)
+        return []
     if spec.kind is AnalysisTarget.COMPARISON:
         sources = list(
             await session.scalars(
@@ -423,12 +430,35 @@ async def analysis_facts(
     else:
         source_facts = None
 
+    refinement_access: set[UUID] = set()
+    for row in rows:
+        if (
+            row.target_kind != AnalysisTarget.REFINEMENT
+            or row.submitted_by != principal.user_id
+        ):
+            continue
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+        from ge_api.services.skill_refinement import authorized_refinement
+
+        refinement_id = await session.scalar(
+            sa.select(SkillRefinement.refinement_id).where(
+                SkillRefinement.analysis_id == row.analysis_id
+            )
+        )
+        try:
+            await authorized_refinement(session, principal, refinement_id)
+        except HTTPException:
+            continue
+        refinement_access.add(row.analysis_id)
+
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
         if not row.public_inputs and not (
             principal.is_admin or row.submitted_by == principal.user_id
         ):
             return False
+        if row.target_kind == AnalysisTarget.REFINEMENT:
+            return row.analysis_id in refinement_access
         if row.target_kind == AnalysisTarget.COMPARISON:
             sources = comparisons.get(row.analysis_id, [])
             return (

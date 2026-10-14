@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Task QA conversations"
-description: "Private, selected-evidence chat and approved prompt comparisons."
+description: "Private evidence chat, prompt comparisons and evaluated skill revisions."
 resource: "services/api/src/ge_api/routers/task_qa.py"
 status: draft
 tags: [architecture, task-qa, plugins]
@@ -12,6 +12,18 @@ depends_on: []
 covers:
   - "images/plugin-run/Dockerfile"
   - "infra/main-vm/env.example"
+  - "packages/ge-core/src/ge_core/skill_refinement.py"
+  - "packages/plugins/trace-to-skill/plugin.toml"
+  - "packages/plugins/trace-to-skill/README.md"
+  - "packages/plugins/trace-to-skill/src/plugin/skills/trace-to-skill/SKILL.md"
+  - "packages/plugins/trace-to-skill/src/scripts/check.py"
+  - "packages/plugins/trace-to-skill/src/app/instruction.md"
+  - "packages/plugins/trace-to-skill/src/config/fetch-rules.toml"
+  - "services/api/src/ge_api/services/skill_refinement.py"
+  - "services/api/src/ge_api/refinement_schemas.py"
+  - "services/api/src/ge_api/db/tables/skill_refinements.py"
+  - "services/api/migrations/versions/20261014_skill_refinement.py"
+  - "web/src/components/task-qa/refinement.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
   - "packages/ge-core/src/ge_core/claude_conversation.py"
@@ -249,6 +261,56 @@ repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains
 the comparison and run-group links. An approved edit is not evidence of improvement;
 inspect the completed evaluations before using the existing manual PR flow.
+
+## Skill refinement
+
+The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
+plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
+there is no separate standalone service or database. The initial scope is private
+Task QA for admins. Registered plugins opt in through `skill.editable` prose paths.
+Run-analysis declares its skill and briefing templates. Uploaded skill overlays
+can be refined for a private benchmark; code review uses this same path.
+
+Preparation freezes the complete skill overlay, selected editable files, objective
+and evidence scope. A request UUID deduplicates preparation. Staging retains one
+packet and input manifest: editable baseline bytes, source identities and digests,
+16,000-byte excerpts, omitted byte counts, full source artifacts and prior feedback.
+At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB.
+Analyst trace files are capped at 32 MiB each. Oversized packets and analyst runs
+without retained execution traces refuse staging instead of inventing coverage.
+Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
+source kinds. An immutable packet is reused on staging retries.
+
+A completed candidate must name this refinement, existing editable paths, exact
+baseline digests and known evidence IDs. The API checks these independently of the
+plugin's final check, scans replacement text for secrets, and creates a complete
+candidate overlay with unchanged files and modes preserved. Candidate output cannot
+replace trusted checker code. The panel shows diffs, claims, counterexamples and
+retained source excerpts. Rejection records feedback; another attempt links to the
+rejected revision and carries that feedback forward.
+
+Evaluation uses the existing comparison launcher with two frozen skill overlays.
+Its private benchmark may differ from the conversation's benchmark, so analyst
+skills can run on separately authored analysis eval tasks. The evaluator is not
+rewritten by refinement. Model, judge, effort, repetition and lane settings must
+match between arms. A skill proposal has `evaluation_ready` status and can lack a
+chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
+approval rules remain unchanged.
+
+Activation requires both comparison arms to finish with every planned trial scored,
+plus an explicit human decision and reason. Completion alone does not claim improved
+quality. The decision retains the evaluation summary and atomically replaces the
+user's active pointer only if its expected predecessor still matches. Plugin
+activation affects that user's newly admitted executions of the same plugin version;
+a version change refuses launch until rebased. Benchmark activation supplies the
+overlay on that user's new single or comparison launches only when no explicit
+overlay was supplied. Request replay retains the original run. Rollback restores
+the previous pointer or the shipped default. Neither action changes queued work.
+
+Refinement records and report reads reauthorize the originating conversation and
+frozen evidence. The QA broker can list and read revisions; it cannot launch,
+activate or reject them. Whole target, context, candidate, feedback and activation
+history documents are retained in JSONB; SQL queries use relational identities.
 
 ## Deployment and validation
 

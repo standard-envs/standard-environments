@@ -1,0 +1,26 @@
+name = "trace-to-skill"
+title = "Skill refinement"
+version = "0.1.0"
+description = "Refine existing skills from Task QA evidence and human feedback; review and evaluate candidates before adoption."
+targets = ["refinement"]
+agent_timeout_sec = 1800
+
+[skill]
+name = "trace-to-skill"
+entry = "src/plugin/skills/trace-to-skill/SKILL.md"
+include = ["src/scripts"]
+
+[inputs]
+folder = "inputs"
+omit_suffixes_from = "src/config/fetch-rules.toml"
+
+[report]
+folder = "refinement"
+files = ["SUMMARY.md", "candidate.json"]
+check = ["python3", "-E", "-s", "{skill_dir}/scripts/check.py", "--out", "{out}"]
+
+[instruction]
+template = "src/app/instruction.md"
+
+[instruction.target]
+refinement = "{id}"

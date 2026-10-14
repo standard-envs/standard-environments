@@ -296,7 +296,11 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
 
     assert contributor.status_code == 403
     assert borrowed.status_code == 422
-    assert [p["plugin"] for p in listed.json()] == ["run-analysis", "task-qa"]
+    assert [p["plugin"] for p in listed.json()] == [
+        "run-analysis",
+        "task-qa",
+        "trace-to-skill",
+    ]
     assert listed.json()[1]["conversational"] is True
     assert listed.json()[1]["launch"] == "admins"
     assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (

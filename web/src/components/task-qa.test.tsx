@@ -17,6 +17,9 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
 vi.mock("@/app/(app)/tasks/selection-run", () => ({
   SelectionRun: () => null,
 }));
+vi.mock("@/data/plugin-settings-client", () => ({
+  fetchPluginSettings: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@/data/task-qa-client", () => ({
   qaRequest: vi.fn(),
   qaStream: vi.fn(),

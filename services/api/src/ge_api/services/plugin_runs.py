@@ -462,7 +462,13 @@ async def launch_plugin_run(
     await session.refresh(credential)
     if credential_health(credential) not in RUNNABLE_HEALTH:
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+    from ge_api.services.skill_refinement import active_plugin_overlay
+
+    overlay_id = await active_plugin_overlay(
+        session, principal, found.name, found.version
+    )
     analysis = Analysis(
+        skill_overlay_id=overlay_id,
         analysis_id=uuid4(),
         target_kind=spec.kind,
         group_id=spec.group_id,
@@ -482,7 +488,7 @@ async def launch_plugin_run(
         if previous
         else True,
     )
-    if spec.kind == AnalysisTarget.COMPARISON:
+    if spec.kind in (AnalysisTarget.COMPARISON, AnalysisTarget.REFINEMENT):
         analysis.public_inputs = False
     if isinstance(target, CompletedRound):
         place_round(analysis, target, None)
@@ -512,7 +518,8 @@ async def _active_launch(
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.
     named = (
-        spec.round_id
+        spec.refinement_id
+        or spec.round_id
         or spec.group_id
         or ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
     )
@@ -520,6 +527,15 @@ async def _active_launch(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
     )
+    if spec.kind == AnalysisTarget.REFINEMENT:
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+
+        refinement = await session.get(SkillRefinement, spec.refinement_id)
+        return (
+            await session.get(Analysis, refinement.analysis_id)
+            if refinement and refinement.analysis_id
+            else None
+        )
     candidates = await session.scalars(
         sa.select(Analysis)
         .where(

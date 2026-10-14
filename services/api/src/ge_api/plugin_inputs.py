@@ -189,6 +189,10 @@ async def record_inputs(
 ) -> list[LayerEntry]:
     """Record *spec*'s responses as *principal* (copied into *seen* when given) and
     stage each served run file; returns the inputs folder's entries, all in the CAS."""
+    if spec.kind == AnalysisTarget.REFINEMENT:
+        from ge_api.services.skill_refinement import refinement_inputs
+
+        return await refinement_inputs(session, reads, principal, spec.refinement_id)
     if spec.kind == AnalysisTarget.COMPARISON:
         return await comparison_inputs(session, reads, principal, spec)
     recorder = _Recorder(session, reads, principal)
@@ -426,6 +430,7 @@ class StagingTarget:
     spec: AnalysisTargetSpec
     principal: Principal
     previous_analysis_id: UUID | None = None
+    skill_overlay_id: UUID | None = None
 
 
 async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTarget:
@@ -442,7 +447,19 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
             .order_by(AnalysisSource.source_analysis_id)
         )
     )
+    refinement_id = None
+    if analysis.target_kind == AnalysisTarget.REFINEMENT:
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+
+        refinement_id = await session.scalar(
+            sa.select(SkillRefinement.refinement_id).where(
+                SkillRefinement.analysis_id == analysis.analysis_id
+            )
+        )
+        if refinement_id is None:
+            raise ValueError("refinement execution has no frozen inputs")
     spec = AnalysisTargetSpec(
+        refinement_id=refinement_id,
         kind=AnalysisTarget(analysis.target_kind),
         round_id=analysis.round_id,
         group_id=analysis.group_id,
@@ -456,7 +473,9 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
     role = await session.scalar(sa.select(User.role).where(User.user_id == launcher))
     # Every target reads as its launcher: an admin may analyze any run, owned or not.
     principal = Principal(user_id=launcher, role=role or Role.CONTRIBUTOR)
-    return StagingTarget(spec, principal, analysis.previous_analysis_id)
+    return StagingTarget(
+        spec, principal, analysis.previous_analysis_id, analysis.skill_overlay_id
+    )
 
 
 async def stage_plugin_run(
@@ -497,6 +516,18 @@ async def stage_plugin_run(
         entries.append(
             LayerEntry("previous-recommendations.json", stored.digest, len(body))
         )
+    if target.skill_overlay_id is not None:
+        from ge_api.services.skill_refinement import publish_override
+
+        async with sessionmaker() as reading:
+            return await publish_override(
+                reading,
+                reads.services.storage,
+                target.principal,
+                found,
+                target.skill_overlay_id,
+                entries,
+            ), recorded
     return await publish_skill(found, reads.services.storage, entries), recorded
 
 

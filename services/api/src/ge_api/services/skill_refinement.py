@@ -1,0 +1,825 @@
+"""GE-owned snapshots and candidate adoption for the trace-to-skill plugin."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime
+from difflib import unified_diff
+from pathlib import PurePosixPath
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Analysis, SkillOverlay
+from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
+from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.refinement_schemas import RefinementCreate
+from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.task_qa import authorize_context, session_for
+from ge_api.services.task_tree import read_manifest, read_manifest_file
+from ge_api.services.upload_secrets import check_written_files
+from ge_core.bundle import skill_reference_parts
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import (
+    PluginManifestError,
+    load_plugins,
+    plugin,
+    plugins_root,
+    publish_skill,
+)
+from ge_core.skill_refinement import (
+    Candidate,
+    Packet,
+    SkillFile,
+    Source,
+    content_digest,
+    validate_candidate,
+)
+
+PLUGIN = "trace-to-skill"
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
+
+
+async def authorized_refinement(
+    db: AsyncSession,
+    principal: Principal,
+    refinement_id: UUID | None,
+    *,
+    lock: bool = False,
+) -> SkillRefinement:
+    """A refinement never grants broader access than its originating conversation."""
+    row = (
+        await db.get(SkillRefinement, refinement_id, with_for_update=lock)
+        if refinement_id
+        else None
+    )
+    if row is None:
+        raise HTTPException(404, "Skill refinement not found")
+    conversation = await session_for(db, principal, row.session_id)
+    await authorize_context(db, principal, conversation.benchmark_id, row.context)
+    return row
+
+
+async def overlay_from_entries(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    owner: str,
+    entries: list[LayerEntry],
+    label: str,
+) -> SkillOverlay:
+    """Retain a complete immutable skill tree, including unchanged executable assets."""
+    stored = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda e: e.path))
+    )
+    row = SkillOverlay(
+        owner_id=owner,
+        manifest_digest=stored.digest,
+        folders=sorted(e.path for e in entries if e.directory and "/" not in e.path),
+        file_count=sum(not e.directory for e in entries),
+        unpacked_bytes=sum(e.size or 0 for e in entries),
+        label=label[:200],
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+def editable_overlay_path(path: str) -> bool:
+    """Only prose outside verifier/solution trees is eligible for overlay refinement."""
+    parts = path.lower().split("/")
+    return path.endswith((".md", ".txt", ".md.tmpl")) and not set(parts).intersection(
+        {"tests", "solution", "grader", "rubric", "verifier"}
+    )
+
+
+async def target_options(
+    db: AsyncSession, storage: ObjectStorage, principal: Principal
+) -> list[dict[str, Any]]:
+    """Offer registered editable plugin bundles and the caller's existing overlays."""
+    root = plugins_root()
+    options = (
+        [
+            {
+                "key": "plugin:" + found.name,
+                "plugin": found.name,
+                "label": found.manifest.title,
+                "paths": [
+                    f"{found.skill.name}/{path}" for path in found.skill.editable
+                ],
+            }
+            for found in load_plugins(root)
+            if found.skill.editable
+        ]
+        if root
+        else []
+    )
+    overlays = await db.scalars(
+        sa.select(SkillOverlay)
+        .where(SkillOverlay.owner_id == principal.user_id)
+        .order_by(SkillOverlay.created_at.desc())
+        .limit(100)
+    )
+    for overlay in overlays:
+        entries = await read_manifest(storage, overlay.manifest_digest)
+        paths = [
+            e.path for e in entries if not e.directory and editable_overlay_path(e.path)
+        ]
+        if paths:
+            options.append(
+                {
+                    "key": "overlay:" + str(overlay.overlay_id),
+                    "overlay_id": str(overlay.overlay_id),
+                    "label": overlay.label or ", ".join(overlay.folders),
+                    "paths": paths,
+                }
+            )
+    return options
+
+
+async def create_refinement(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    conversation: TaskQaSession,
+    request: RefinementCreate,
+) -> SkillRefinement:
+    """Freeze a complete baseline and source scope before queuing induction."""
+    prior = await db.scalar(
+        sa.select(SkillRefinement).where(
+            SkillRefinement.session_id == conversation.session_id,
+            SkillRefinement.request_id == request.request_id,
+        )
+    )
+    if prior:
+        if prior.target.get("request") != request.model_dump(mode="json"):
+            raise HTTPException(409, "Request ID already identifies another refinement")
+        return prior
+    if conversation.context_revision != request.expected_context_revision:
+        raise HTTPException(
+            409, "Evidence changed; refresh before preparing refinement"
+        )
+    context = await authorize_context(
+        db, principal, conversation.benchmark_id, conversation.context
+    )
+    if (
+        not context.get("job_ids")
+        and not context.get("jobs_by_group")
+        and not context.get("analysis_ids")
+    ):
+        raise HTTPException(
+            422, "Attach a completed run or analysis for skill refinement"
+        )
+    source_analyses = list(
+        await db.scalars(
+            sa.select(Analysis).where(
+                Analysis.analysis_id.in_(
+                    [UUID(value) for value in context.get("analysis_ids", [])]
+                )
+            )
+        )
+    )
+    if any(analysis.target_kind == "refinement" for analysis in source_analyses):
+        raise HTTPException(
+            422, "Use the original execution evidence, not another refinement report"
+        )
+    if request.plugin:
+        root = plugins_root()
+        if root is None:
+            raise HTTPException(503, "Plugin packages are unavailable")
+        try:
+            found = plugin(request.plugin, root)
+        except PluginManifestError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        allowed = {f"{found.skill.name}/{path}" for path in found.skill.editable}
+        if not allowed:
+            raise HTTPException(
+                422, "This plugin does not declare editable skill files"
+            )
+        reference = skill_reference_parts(await publish_skill(found, storage))
+        assert reference
+        baseline = await overlay_from_entries(
+            db,
+            storage,
+            principal.user_id,
+            list(await read_manifest(storage, reference[0])),
+            f"{found.name} {found.version}",
+        )
+        target = {
+            "key": "plugin:" + found.name,
+            "plugin": found.name,
+            "plugin_version": found.version,
+            "skill_name": found.skill.name,
+        }
+    else:
+        assert request.overlay_id
+        if conversation.benchmark_id is None:
+            raise HTTPException(
+                422, "Open Task QA in a private benchmark to refine its skill overlay"
+            )
+        try:
+            baseline = await load_skill_overlay(db, principal, request.overlay_id)
+        except SkillOverlayNotFound as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if baseline.owner_id != principal.user_id:
+            raise HTTPException(404, "Select your own skill overlay")
+        entries = await read_manifest(storage, baseline.manifest_digest)
+        allowed = {
+            e.path for e in entries if not e.directory and editable_overlay_path(e.path)
+        }
+        target = {
+            "key": "benchmark:" + str(conversation.benchmark_id),
+            "benchmark_id": str(conversation.benchmark_id),
+        }
+    if not set(request.editable_paths).issubset(allowed):
+        raise HTTPException(422, "A selected file is not an editable instruction")
+    activation = await db.get(SkillActivation, (principal.user_id, target["key"]))
+    if activation and activation.refinement_id:
+        active = await authorized_refinement(db, principal, activation.refinement_id)
+        if active.target.get("plugin_version") != target.get("plugin_version"):
+            raise HTTPException(
+                409, "Active skill needs rebasing onto the installed plugin version"
+            )
+        if active.candidate_overlay_id:
+            baseline = await load_skill_overlay(
+                db, principal, active.candidate_overlay_id
+            )
+    feedback = []
+    if request.parent_id:
+        parent = await authorized_refinement(db, principal, request.parent_id)
+        if (
+            parent.session_id != conversation.session_id
+            or parent.target["key"] != target["key"]
+        ):
+            raise HTTPException(
+                422, "Revision parent belongs to another target or conversation"
+            )
+        feedback = parent.feedback
+    row = SkillRefinement(
+        refinement_id=uuid4(),
+        session_id=conversation.session_id,
+        request_id=request.request_id,
+        parent_id=request.parent_id,
+        target={
+            **target,
+            "paths": request.editable_paths,
+            "request": request.model_dump(mode="json"),
+            "expected_active_id": str(activation.refinement_id)
+            if activation and activation.refinement_id
+            else None,
+        },
+        context=context,
+        objective=request.objective,
+        base_overlay_id=baseline.overlay_id,
+        feedback=feedback,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def refinement_inputs(
+    db: AsyncSession, reads: Any, principal: Principal, refinement_id: UUID | None
+) -> list[LayerEntry]:
+    """Stage full authorized artifacts plus bounded excerpts for the induction job."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.plugin_inputs import record_inputs
+    from ge_api.services.analyses import AnalysisTargetSpec, may_read_analysis_file
+
+    storage = reads.services.storage
+    row = await authorized_refinement(db, principal, refinement_id)
+    if row.inputs_digest:
+        return list(await read_manifest(storage, row.inputs_digest))
+    root = plugins_root()
+    assert root
+    context = row.context
+    await db.commit()
+    jobs = sorted(
+        {UUID(j) for j in context.get("job_ids", [])}
+        | {
+            UUID(j)
+            for group in context.get("jobs_by_group", {}).values()
+            for j in group
+        }
+    )
+    entries = await record_inputs(
+        db,
+        reads,
+        principal,
+        AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(jobs)),
+        plugin(PLUGIN, root),
+    )
+    for analysis_id in context.get("analysis_ids", []):
+        analysis = await db.get(Analysis, UUID(analysis_id))
+        assert analysis and analysis.manifest_digest
+        entries.extend(
+            replace(e, path=f"reports/{analysis_id}/{e.path}")
+            for e in await read_manifest(storage, analysis.manifest_digest)
+            if not e.directory and may_read_analysis_file(analysis, principal, e.path)
+        )
+        entries.extend(await analysis_trace_entries(reads, analysis))
+    baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
+    baseline_entries = await read_manifest(storage, baseline.manifest_digest)
+    files = []
+    for path in row.target["paths"]:
+        value = await read_manifest_file(storage, baseline_entries, path)
+        files.append(SkillFile(path=path, digest=value.digest, content=value.content))
+    sources = []
+    for entry in entries:
+        if entry.directory or not entry.digest:
+            continue
+        body = await storage.get_prefix(entry.digest, min(entry.size or 0, 16000))
+        text = body.decode("utf-8", errors="replace")
+        sources.append(
+            Source(
+                id=content_digest(entry.path.encode()) + ":" + entry.digest,
+                kind="analyst_execution"
+                if entry.path.startswith("analyst-traces/")
+                else "analysis_report"
+                if entry.path.startswith("reports/")
+                else "benchmark_execution",
+                digest=entry.digest,
+                path=entry.path,
+                locator="file prefix; full file staged at this path",
+                text=text,
+                omitted_bytes=max(0, (entry.size or 0) - len(body)),
+            )
+        )
+    if len(sources) >= 500:
+        raise ValueError(
+            "Refinement has more than 499 evidence files; select fewer runs"
+        )
+    objective_bytes = row.objective.encode()
+    sources.append(
+        Source(
+            id="human-objective",
+            kind="human_requirement",
+            digest=content_digest(objective_bytes),
+            path="objective",
+            locator="authenticated refinement request",
+            text=row.objective,
+        )
+    )
+    packet = Packet(
+        refinement_id=str(row.refinement_id),
+        objective=row.objective,
+        base_digest=baseline.manifest_digest,
+        files=files,
+        sources=sources,
+        feedback=[item["reason"] for item in row.feedback],
+    )
+    data = packet.model_dump_json().encode()
+    if len(data) > 16 * 1024 * 1024:
+        raise ValueError("Refinement packet exceeds 16 MiB; select fewer files or runs")
+    stored = await storage.put_bytes(data)
+    packet_digest = stored.digest
+    entries.append(LayerEntry("packet.json", stored.digest, len(data)))
+    # Full source artifacts remain staged; a packet excerpt never replaces evidence.
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda e: e.path))
+    )
+    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    if row.inputs_digest:
+        return list(await read_manifest(storage, row.inputs_digest))
+    row.packet_digest = packet_digest
+    row.inputs_digest = manifest.digest
+    await db.commit()
+    return entries
+
+
+async def collect_candidate(
+    db: AsyncSession, storage: ObjectStorage, principal: Principal, row: SkillRefinement
+) -> SkillRefinement:
+    """Validate a proposal against retained inputs before exposing its revision."""
+    from ge_api.services.analyses import read_analysis_file
+
+    if (
+        row.candidate_overlay_id
+        or not row.analysis_id
+        or row.status in {"rejected", "invalid"}
+    ):
+        return row
+    analysis = await db.get(Analysis, row.analysis_id)
+    if analysis is None or analysis.status != "ready":
+        return row
+    if not row.packet_digest:
+        raise HTTPException(409, "Refinement has no retained input packet")
+    packet = Packet.model_validate_json(
+        await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
+    )
+    document = await read_analysis_file(storage, analysis, "candidate.json")
+    candidate = Candidate.model_validate_json(document.content)
+    validate_candidate(packet, candidate)
+    baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
+    entries = list(await read_manifest(storage, baseline.manifest_digest))
+    replacements = {}
+    for change in candidate.changes:
+        body = change.content.encode()
+        blob = await storage.put_bytes(body)
+        old = next(e for e in entries if e.path == change.path)
+        replacements[change.path] = replace(old, digest=blob.digest, size=len(body))
+    await check_written_files(storage, list(replacements.values()))
+    overlay = await overlay_from_entries(
+        db,
+        storage,
+        principal.user_id,
+        [replacements.get(e.path, e) for e in entries],
+        f"Skill candidate {row.refinement_id}",
+    )
+    row.candidate_overlay_id = overlay.overlay_id
+    row.candidate = candidate.model_dump(mode="json")
+    row.status = "proposed"
+    return row
+
+
+def refinement_record(
+    row: SkillRefinement, analysis: Analysis | None = None
+) -> dict[str, Any]:
+    """Expose candidate state separately from execution and adoption."""
+    return {
+        "refinement_id": str(row.refinement_id),
+        "target": row.target,
+        "objective": row.objective,
+        "status": row.status,
+        "candidate": row.candidate,
+        "analysis_id": str(row.analysis_id) if row.analysis_id else None,
+        "execution_status": analysis.status if analysis else None,
+        "error": analysis.error if analysis else None,
+        "proposal_id": str(row.proposal_id) if row.proposal_id else None,
+        "base_overlay_id": str(row.base_overlay_id),
+        "candidate_overlay_id": str(row.candidate_overlay_id)
+        if row.candidate_overlay_id
+        else None,
+        "feedback": row.feedback,
+    }
+
+
+async def prepare_comparison(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    row: SkillRefinement,
+    task_ids: list[UUID],
+    benchmark_id: UUID,
+) -> TaskQaProposal:
+    """Prepare inactive overlay arms for the existing fixed-configuration launcher."""
+    from ge_api.db.tables import Task
+    from ge_api.services.custom_benchmarks import (
+        CustomBenchmarkConflict,
+        CustomBenchmarkNotFound,
+        load_owned,
+        require_live,
+    )
+    from ge_api.services.visibility import visible_to
+
+    try:
+        benchmark = await load_owned(db, principal, benchmark_id)
+        require_live(benchmark)
+    except CustomBenchmarkNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except CustomBenchmarkConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if benchmark.visibility != "private":
+        raise HTTPException(422, "Evaluate skill revisions in a private benchmark")
+
+    if row.status != "proposed" or not row.candidate_overlay_id:
+        raise HTTPException(
+            409, "Wait for a valid candidate before configuring evaluation"
+        )
+    ids = sorted(set(task_ids))
+    visible = set(
+        await db.scalars(
+            sa.select(Task.task_id).where(Task.task_id.in_(ids), visible_to(principal))
+        )
+    )
+    if visible != set(ids):
+        raise HTTPException(404, "An evaluation task is unavailable")
+    if row.proposal_id:
+        proposal = await db.get(TaskQaProposal, row.proposal_id)
+        assert proposal
+        if set(proposal.experiment["task_ids"]) != set(
+            map(str, ids)
+        ) or proposal.experiment["benchmark_id"] != str(benchmark_id):
+            raise HTTPException(
+                409, "This candidate already has a different evaluation task set"
+            )
+        return proposal
+    turn = await db.scalar(
+        sa.select(TaskQaTurn)
+        .where(TaskQaTurn.session_id == row.session_id)
+        .order_by(TaskQaTurn.created_at.desc())
+        .limit(1)
+    )
+    baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
+    entries = await read_manifest(storage, baseline.manifest_digest)
+    diffs = []
+    for change in row.candidate["changes"]:
+        value = await read_manifest_file(storage, entries, change["path"])
+        diffs.append(
+            {
+                "path": change["path"],
+                "diff": "".join(
+                    unified_diff(
+                        value.content.splitlines(True),
+                        change["content"].splitlines(True),
+                        fromfile="baseline/" + change["path"],
+                        tofile="candidate/" + change["path"],
+                    )
+                ),
+            }
+        )
+    proposal = TaskQaProposal(
+        session_id=row.session_id,
+        turn_id=turn.turn_id if turn else None,
+        request_id=uuid4(),
+        rationale=row.candidate["rationale"],
+        changes=[],
+        status="evaluation_ready",
+        result={"refinement_id": str(row.refinement_id)},
+        experiment={
+            "benchmark_id": str(benchmark_id),
+            "kind": "skill_refinement",
+            "prompt_diffs": diffs,
+            "task_ids": list(map(str, ids)),
+            "affected_task_ids": list(map(str, ids)),
+            "task_drafts": {},
+            "committed_overlay_id": str(row.base_overlay_id),
+            "edited_overlay_id": str(row.candidate_overlay_id),
+            "commit": "immutable skill revisions",
+        },
+    )
+    db.add(proposal)
+    await db.flush()
+    row.proposal_id = proposal.proposal_id
+    return proposal
+
+
+async def decide(
+    db: AsyncSession, principal: Principal, row: SkillRefinement, decision: Any
+) -> None:
+    """Record human rejection or compare-and-swap a privately active skill revision."""
+    record: dict[str, Any] = {
+        "decision": decision.decision,
+        "reason": decision.reason,
+        "actor": principal.user_id,
+        "at": datetime.now(UTC).isoformat(),
+    }
+    if decision.decision == "reject":
+        if row.status != "proposed":
+            raise HTTPException(409, "Only an inactive proposal can be rejected")
+        row.status = "rejected"
+        row.feedback = [*row.feedback, record]
+        return
+    await db.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"skill-activation:{principal.user_id}:{row.target['key']}"},
+    )
+    activation = await db.get(
+        SkillActivation, (principal.user_id, row.target["key"]), with_for_update=True
+    )
+    current = activation.refinement_id if activation else None
+    if current != decision.expected_active_id:
+        raise HTTPException(409, "Active skill changed; refresh before deciding")
+    if decision.decision == "rollback":
+        if current != row.refinement_id or activation is None:
+            raise HTTPException(409, "This revision is not active")
+        predecessor = next(
+            (
+                item.get("previous_id")
+                for item in reversed(activation.history)
+                if item.get("decision") == "activate"
+                and item.get("refinement_id") == str(row.refinement_id)
+            ),
+            None,
+        )
+        previous = (
+            await authorized_refinement(db, principal, UUID(predecessor))
+            if predecessor
+            else None
+        )
+        if previous:
+            previous.status = "active"
+        activation.refinement_id = UUID(predecessor) if predecessor else None
+        activation.history = [
+            *activation.history,
+            {
+                **record,
+                "refinement_id": str(row.refinement_id),
+                "restored_id": predecessor,
+            },
+        ]
+        row.status = "rolled_back"
+        row.feedback = [*row.feedback, record]
+        return
+    if row.status != "proposed" or not row.candidate_overlay_id or not row.proposal_id:
+        raise HTTPException(409, "Evaluate an inactive candidate before adoption")
+    if (str(current) if current else None) != row.target.get("expected_active_id"):
+        raise HTTPException(409, "Candidate baseline is no longer the active revision")
+    proposal = await db.get(TaskQaProposal, row.proposal_id)
+    groups = (proposal.result if proposal else {}).get("group_ids", [])
+    if len(groups) != 2:
+        raise HTTPException(
+            409, "Launch the reviewed baseline/candidate comparison first"
+        )
+    from ge_api.services.run_groups import read_run_group
+
+    results = [await read_run_group(db, UUID(group), principal) for group in groups]
+    # Adoption is a human judgment; completed runs alone never assert improvement.
+    if any(
+        result.progress.running_count
+        or result.progress.queued_count
+        or result.progress.failed_count
+        or result.progress.cancelled_count
+        or result.planned_trial_count < 1
+        or result.attempts.scored_count != result.planned_trial_count
+        for result in results
+    ):
+        raise HTTPException(
+            409, "Wait for both evaluation arms to complete before adoption"
+        )
+    record["evaluation"] = [
+        result.model_dump(
+            mode="json",
+            include={"group_id", "planned_trial_count", "attempts", "retained_metrics"},
+        )
+        for result in results
+    ]
+    if activation is None:
+        activation = SkillActivation(
+            owner_id=principal.user_id, target_key=row.target["key"], history=[]
+        )
+        db.add(activation)
+    activation.history = [
+        *activation.history,
+        {
+            **record,
+            "refinement_id": str(row.refinement_id),
+            "previous_id": str(current) if current else None,
+        },
+    ]
+    if current:
+        previous = await authorized_refinement(db, principal, current)
+        previous.status = "superseded"
+    activation.refinement_id = row.refinement_id
+    row.status = "active"
+    row.feedback = [*row.feedback, record]
+
+
+async def active_plugin_overlay(
+    db: AsyncSession, principal: Principal, name: str, version: str
+) -> UUID | None:
+    """Freeze this user's private plugin override when a new execution is admitted."""
+    activation = await db.get(SkillActivation, (principal.user_id, "plugin:" + name))
+    if activation is None or activation.refinement_id is None:
+        return None
+    row = await authorized_refinement(db, principal, activation.refinement_id)
+    if row.target.get("plugin_version") != version or not row.candidate_overlay_id:
+        raise HTTPException(
+            409, "Private skill revision needs rebasing onto this plugin version"
+        )
+    return row.candidate_overlay_id
+
+
+async def publish_override(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    found: Any,
+    overlay_id: UUID,
+    inputs: list[LayerEntry],
+) -> str:
+    """Stage a previously authorized exact bundle with this run's recorded inputs."""
+    from ge_core.bundle import skill_reference
+
+    overlay = await load_skill_overlay(db, principal, overlay_id)
+    entries = list(await read_manifest(storage, overlay.manifest_digest))
+    prefix = f"{found.skill.name}/{found.inputs.folder}"
+    if any(e.path == prefix or e.path.startswith(prefix + "/") for e in entries):
+        raise ValueError("a skill revision cannot contain execution inputs")
+    entries.append(LayerEntry(prefix, directory=True))
+    entries.extend(replace(e, path=f"{prefix}/{e.path}") for e in inputs)
+    folders = {str(parent) for e in entries for parent in PurePosixPath(e.path).parents}
+    existing = {e.path for e in entries}
+    entries.extend(
+        LayerEntry(path, directory=True)
+        for path in sorted(folders)
+        if path not in existing and path != "."
+    )
+    blob = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda e: e.path))
+    )
+    return skill_reference(blob.digest, found.skill.name)
+
+
+async def analysis_trace_entries(reads: Any, analysis: Analysis) -> list[LayerEntry]:
+    """Retain the analyst's own native and ATIF evidence separately from its report."""
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+    from ge_core.plugin_exec import run_files
+
+    config = reads.services.settings.storage
+    if not config.bucket or not config.project:
+        raise ValueError("Analyst trace storage is unavailable for this refinement")
+    store = GcsNamedObjectStore(config.bucket, project=config.project)
+    prefix = run_files(analysis.analysis_id) + "traces/"
+    entries = []
+    try:
+        async for name in store.names(prefix):
+            relative = name.removeprefix(prefix)
+            if not relative or ".." in PurePosixPath(relative).parts:
+                raise ValueError("Invalid analyst trace path")
+
+            def read(object_name: str = name) -> bytes:
+                """Read one bounded evidence file without silently truncating it."""
+                with store.open_read(object_name) as stream:
+                    return stream.read(MAX_SOURCE_BYTES + 1)
+
+            body = await asyncio.to_thread(read)
+            if len(body) > MAX_SOURCE_BYTES:
+                raise ValueError(
+                    "Analyst trace exceeds the 32 MiB refinement file limit"
+                )
+            blob = await reads.services.storage.put_bytes(body)
+            entries.append(
+                LayerEntry(
+                    f"analyst-traces/{analysis.analysis_id}/{relative}",
+                    blob.digest,
+                    len(body),
+                )
+            )
+    finally:
+        await store.close()
+    if not entries:
+        raise ValueError(
+            "Selected analysis has no retained execution traces; "
+            "rerun it before refining its skill"
+        )
+    return entries
+
+
+async def detailed_record(
+    db: AsyncSession, storage: ObjectStorage, principal: Principal, row: SkillRefinement
+) -> dict[str, Any]:
+    """Return review diffs, evaluation lineage and the current adoption pointer."""
+    analysis = await db.get(Analysis, row.analysis_id) if row.analysis_id else None
+    result = refinement_record(row, analysis)
+    activation = await db.get(SkillActivation, (principal.user_id, row.target["key"]))
+    result["active_refinement_id"] = (
+        str(activation.refinement_id)
+        if activation and activation.refinement_id
+        else None
+    )
+    result["experiment"] = None
+    result["evaluation"] = {}
+    if row.proposal_id:
+        proposal = await db.get(TaskQaProposal, row.proposal_id)
+        if proposal:
+            result["experiment"] = proposal.experiment
+            result["evaluation"] = proposal.result
+    if row.candidate:
+        overlay = await load_skill_overlay(db, principal, row.base_overlay_id)
+        entries = await read_manifest(storage, overlay.manifest_digest)
+        diffs = []
+        for change in row.candidate["changes"]:
+            before = await read_manifest_file(storage, entries, change["path"])
+            diffs.append(
+                {
+                    "path": change["path"],
+                    "diff": "".join(
+                        unified_diff(
+                            before.content.splitlines(True),
+                            change["content"].splitlines(True),
+                            fromfile="baseline/" + change["path"],
+                            tofile="candidate/" + change["path"],
+                        )
+                    ),
+                }
+            )
+        result["diffs"] = diffs
+    return result
+
+
+async def benchmark_skill_default(
+    db: AsyncSession, principal: Principal, body: Any
+) -> Any:
+    """Resolve private defaults only for new launches without an explicit overlay."""
+    if body.run.skill_overlay_id is not None or body.custom_benchmark_id is None:
+        return body
+    activation = await db.get(
+        SkillActivation,
+        (principal.user_id, "benchmark:" + str(body.custom_benchmark_id)),
+    )
+    if activation is None or activation.refinement_id is None:
+        return body
+    row = await authorized_refinement(db, principal, activation.refinement_id)
+    return body.model_copy(
+        update={
+            "run": body.run.model_copy(
+                update={"skill_overlay_id": row.candidate_overlay_id}
+            )
+        }
+    )

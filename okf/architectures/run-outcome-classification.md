@@ -1040,7 +1040,10 @@ target: a round analysis is open to every signed-in member while every run it re
 launcher's own (`analyses.public_inputs`, set at staging by `plugin_inputs.public_inputs`, since
 a job's row and files go only to its owner and admins). An admin's launch reads every member,
 and a report that read another member's run is read and listed only by admins and its launcher
-(`analysis_facts`, and `list_analyses` before its limit). A run-group or jobs
+(`analysis_facts`, and `list_analyses` before its limit). A refinement report is
+private to its originating Task QA conversation owner. Report reads reauthorize
+that conversation and its frozen source scope; other admins do not gain access.
+A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET

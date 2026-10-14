@@ -1,0 +1,579 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import {
+  fetchCustomBenchmarks,
+  fetchCustomBenchmarkMembers,
+} from "@/data/custom-benchmarks-client";
+import {
+  qaRequest,
+  type QaExperiment,
+  type QaSession,
+} from "@/data/task-qa-client";
+import { fetchPluginSettings } from "@/data/plugin-settings-client";
+import { Experiment } from "./experiment";
+
+type Target = {
+  key: string;
+  label: string;
+  plugin?: string;
+  overlay_id?: string;
+  paths: string[];
+};
+type Revision = {
+  refinement_id: string;
+  objective: string;
+  target: {
+    key: string;
+    paths: string[];
+    request: { plugin?: string; overlay_id?: string };
+  };
+  status: string;
+  execution_status: string | null;
+  error: string | null;
+  active_refinement_id: string | null;
+  candidate: {
+    rationale?: string;
+    evaluation_notes?: string;
+    counterexamples?: string[];
+    changes?: {
+      path: string;
+      claims: {
+        rationale: string;
+        basis: string;
+        source_ids: string[];
+        expected_effect: string;
+        limitations: string[];
+      }[];
+    }[];
+  };
+  diffs?: { path: string; diff: string }[];
+  feedback: { reason: string }[];
+  proposal_id: string | null;
+  experiment: (QaExperiment & { benchmark_id: string }) | null;
+  evaluation: { group_ids?: string[]; benchmark_id?: string };
+};
+
+/** Skill revisions stay in the conversation, separate from prompt workspace edits. */
+export function Refinement({
+  row,
+  benchmarkId,
+}: {
+  row: QaSession;
+  benchmarkId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [targetKey, setTargetKey] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
+  const [objective, setObjective] = useState("");
+  const [parentId, setParentId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const base = `/sessions/${row.session_id}`;
+  const targets = useQuery({
+    queryKey: ["refinement-targets", row.session_id],
+    enabled: open,
+    queryFn: ({ signal }) =>
+      qaRequest<Target[]>(
+        `${base}/refinement-targets`,
+        "GET",
+        undefined,
+        signal,
+      ),
+  });
+  const revisions = useQuery({
+    queryKey: ["refinements", row.session_id],
+    enabled: open,
+    queryFn: ({ signal }) =>
+      qaRequest<Revision[]>(`${base}/refinements`, "GET", undefined, signal),
+    refetchInterval: (query) =>
+      open &&
+      query.state.data?.some((item) =>
+        ["queued", "running"].includes(item.execution_status ?? ""),
+      )
+        ? 5000
+        : false,
+  });
+  const settings = useQuery({
+    queryKey: ["refinement-settings", row.session_id],
+    enabled: open,
+    queryFn: ({ signal }) => fetchPluginSettings(signal),
+  });
+  const configured = settings.data?.find(
+    (item) => item.plugin === "trace-to-skill",
+  );
+  const target = targets.data?.find((value) => value.key === targetKey);
+
+  /** Freeze the request first; launching it is a separate, explicit action. */
+  async function prepare() {
+    if (!target) return;
+    setBusy(true);
+    setError("");
+    try {
+      await qaRequest(`${base}/refinements`, "POST", {
+        request_id: crypto.randomUUID(),
+        objective,
+        plugin: target.plugin ?? null,
+        overlay_id: target.overlay_id ?? null,
+        editable_paths: paths,
+        parent_id: parentId,
+        expected_context_revision: row.context_revision,
+      });
+      setParentId(null);
+      await revisions.refetch();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details
+      className="border-b border-border-soft p-3 text-sm"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer font-semibold">Refine a skill</summary>
+      {open ? (
+        <div className="mt-3 max-h-[65vh] space-y-3 overflow-y-auto">
+          <p>
+            Use the attached runs and reports to propose a focused skill
+            revision. Review its evidence and diff, compare both revisions on
+            evaluation tasks, then choose whether to activate it privately.
+          </p>
+          <label className="block">
+            Skill
+            <select
+              className="block w-full rounded border border-border-soft bg-panel p-2"
+              value={targetKey}
+              onChange={(event) => {
+                setTargetKey(event.target.value);
+                setPaths(
+                  targets.data?.find((item) => item.key === event.target.value)
+                    ?.paths ?? [],
+                );
+                setParentId(null);
+              }}
+            >
+              <option value="">
+                Select a plugin or uploaded skill overlay
+              </option>
+              {targets.data?.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-xs text-muted">
+            For benchmark skills, upload the complete skill folder through the
+            run launcher first. The latest 100 uploaded overlays are listed
+            here.
+          </p>
+          {target?.paths.map((path) => (
+            <label key={path} className="flex gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={paths.includes(path)}
+                onChange={() =>
+                  setPaths((current) =>
+                    current.includes(path)
+                      ? current.filter((value) => value !== path)
+                      : [...current, path],
+                  )
+                }
+              />
+              {path}
+            </label>
+          ))}
+          <label className="block">
+            What should improve?
+            <textarea
+              className="block w-full rounded border border-border-soft bg-panel p-2"
+              rows={3}
+              value={objective}
+              onChange={(event) => setObjective(event.target.value)}
+              placeholder="Describe the behavior and any corrections you want the skill to learn."
+            />
+          </label>
+          {parentId ? (
+            <p>Revising {parentId.slice(0, 8)} with its recorded feedback.</p>
+          ) : null}
+          <button
+            className="button-secondary"
+            disabled={busy || !target || !paths.length || !objective.trim()}
+            onClick={() => void prepare()}
+          >
+            Prepare refinement
+          </button>
+          <p>
+            {configured?.model
+              ? `Refinement runs with ${configured.agent} · ${configured.model}`
+              : "Configure Skill refinement before launching."}
+          </p>
+          <p className="text-xs">
+            <a href="/settings" className="underline">
+              Settings → Plugins → Skill refinement
+            </a>{" "}
+            controls the harness, model and credential used when you launch.
+          </p>
+          {error || targets.error || revisions.error ? (
+            <p role="alert" className="text-err">
+              {error || targets.error?.message || revisions.error?.message}
+            </p>
+          ) : null}
+          {revisions.data?.map((revision) => (
+            <RevisionCard
+              key={revision.refinement_id}
+              revision={revision}
+              base={base}
+              benchmarkId={benchmarkId}
+              onRefresh={async () => {
+                await revisions.refetch();
+              }}
+              onRevise={() => {
+                const selected = targets.data?.find((item) =>
+                  item.plugin
+                    ? item.plugin === revision.target.request.plugin
+                    : item.overlay_id === revision.target.request.overlay_id,
+                );
+                if (selected) {
+                  setTargetKey(selected.key);
+                  setPaths(revision.target.paths);
+                  setObjective(revision.objective);
+                  setParentId(revision.refinement_id);
+                }
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
+    </details>
+  );
+}
+
+/** Display one immutable candidate and the human decisions made about it. */
+function RevisionCard({
+  revision,
+  base,
+  benchmarkId,
+  onRefresh,
+  onRevise,
+}: {
+  revision: Revision;
+  base: string;
+  benchmarkId?: string;
+  onRefresh: () => Promise<void>;
+  onRevise: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [evaluationBenchmark, setEvaluationBenchmark] = useState(
+    benchmarkId ?? "",
+  );
+  const [tasks, setTasks] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [sourceId, setSourceId] = useState("");
+  const source = useQuery({
+    queryKey: ["refinement-source", base, revision.refinement_id, sourceId],
+    enabled: !!sourceId,
+    queryFn: ({ signal }) =>
+      qaRequest<{
+        text: string;
+        path: string;
+        digest: string;
+        kind: string;
+        omitted_bytes: number;
+      }>(
+        `${base}/refinements/${revision.refinement_id}/evidence?source_id=${encodeURIComponent(sourceId)}`,
+        "GET",
+        undefined,
+        signal,
+      ),
+  });
+  const ready = revision.status === "proposed";
+  const benchmarks = useQuery({
+    queryKey: ["refinement-benchmarks", base],
+    enabled: ready && !revision.experiment,
+    queryFn: ({ signal }) => fetchCustomBenchmarks(signal),
+  });
+  const members = useQuery({
+    queryKey: ["refinement-eval-tasks", base, evaluationBenchmark],
+    enabled: ready && !!evaluationBenchmark && !revision.experiment,
+    queryFn: async ({ signal }) => {
+      const result = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = await fetchCustomBenchmarkMembers(
+          evaluationBenchmark,
+          { offset, limit: 500 },
+          signal,
+        );
+        result.push(...page.items);
+        if (result.length >= page.total || !page.items.length) return result;
+      }
+    },
+  });
+
+  /** Preserve the candidate and display any refusal beside the requested action. */
+  async function action(suffix: string, body?: unknown) {
+    setBusy(true);
+    setError("");
+    try {
+      await qaRequest(
+        `${base}/refinements/${revision.refinement_id}/${suffix}`,
+        "POST",
+        body,
+      );
+      await onRefresh();
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="space-y-3 rounded border border-border-soft p-3">
+      <h3 className="font-semibold">{revision.objective}</h3>
+      <p>
+        {revision.status}{" "}
+        {revision.execution_status
+          ? `· execution ${revision.execution_status}`
+          : ""}{" "}
+        · {revision.refinement_id.slice(0, 8)}
+      </p>
+      {revision.error || error ? (
+        <p role="alert" className="text-err">
+          {error || revision.error}
+        </p>
+      ) : null}
+      {revision.status === "prepared" ? (
+        <button
+          className="button-primary"
+          disabled={busy}
+          onClick={() => void action("launch")}
+        >
+          Launch refinement
+        </button>
+      ) : null}
+      {revision.candidate.rationale ? (
+        <p>{revision.candidate.rationale}</p>
+      ) : null}
+      {revision.diffs?.map((file) => (
+        <details key={file.path}>
+          <summary>{file.path}</summary>
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">
+            {file.diff}
+          </pre>
+        </details>
+      ))}
+      {revision.candidate.changes?.map((change) => (
+        <details key={change.path}>
+          <summary>Evidence for {change.path}</summary>
+          {change.claims.map((claim, index) => (
+            <div className="space-y-1 py-2" key={index}>
+              <p>
+                {claim.basis}: {claim.rationale}
+              </p>
+              <p>Expected effect: {claim.expected_effect}</p>
+              <p>{claim.limitations.join(" · ")}</p>
+              <div className="flex flex-wrap gap-2">
+                {claim.source_ids.map((id, sourceIndex) => (
+                  <button
+                    key={id}
+                    className="button-secondary"
+                    onClick={() => setSourceId(id)}
+                  >
+                    Read source {sourceIndex + 1}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </details>
+      ))}
+      {sourceId ? (
+        <aside className="rounded border border-border-soft p-2">
+          <button className="button-secondary" onClick={() => setSourceId("")}>
+            Close evidence
+          </button>
+          {source.data ? (
+            <>
+              <p>
+                {source.data.kind} · {source.data.path}
+              </p>
+              <p className="break-all text-xs">{source.data.digest}</p>
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">
+                {source.data.text}
+              </pre>
+              {source.data.omitted_bytes ? (
+                <p>
+                  {source.data.omitted_bytes} more bytes remain in the retained
+                  source file.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p>{source.error?.message ?? "Loading evidence…"}</p>
+          )}
+        </aside>
+      ) : null}
+      {revision.candidate.counterexamples?.map((value, index) => (
+        <p key={index} className="text-xs">
+          {value}
+        </p>
+      ))}
+      {revision.candidate.evaluation_notes ? (
+        <p>{revision.candidate.evaluation_notes}</p>
+      ) : null}
+      {ready && !revision.experiment ? (
+        <>
+          <label className="block">
+            Evaluation benchmark
+            <select
+              className="block w-full border border-border-soft bg-panel p-2"
+              value={evaluationBenchmark}
+              onChange={(event) => {
+                setEvaluationBenchmark(event.target.value);
+                setTasks([]);
+              }}
+            >
+              <option value="">Choose evaluation tasks</option>
+              {benchmarks.data?.map((item) => (
+                <option key={item.benchmarkId} value={item.benchmarkId}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-xs">
+            Choose independent cases with a fixed evaluator. For an analyst
+            skill, select your analysis evaluation benchmark.
+          </p>
+          {members.data?.map(({ task }) => (
+            <label key={task.id} className="flex gap-2">
+              <input
+                type="checkbox"
+                checked={tasks.includes(task.id)}
+                onChange={() =>
+                  setTasks((current) =>
+                    current.includes(task.id)
+                      ? current.filter((id) => id !== task.id)
+                      : [...current, task.id],
+                  )
+                }
+              />
+              {task.name}
+            </label>
+          ))}
+          {members.error || benchmarks.error ? (
+            <p role="alert">
+              {members.error?.message || benchmarks.error?.message}
+            </p>
+          ) : null}
+          <button
+            className="button-secondary"
+            disabled={busy || !tasks.length}
+            onClick={() =>
+              void action("experiment", {
+                benchmark_id: evaluationBenchmark,
+                task_ids: tasks,
+              })
+            }
+          >
+            Configure baseline / candidate comparison
+          </button>
+        </>
+      ) : null}
+      {ready &&
+      revision.experiment &&
+      revision.proposal_id &&
+      !revision.evaluation.group_ids?.length ? (
+        <Experiment
+          benchmarkId={revision.experiment.benchmark_id}
+          experiment={{
+            proposalId: revision.proposal_id,
+            spec: revision.experiment,
+          }}
+          onLaunched={() => void onRefresh()}
+        />
+      ) : null}
+      {revision.evaluation.group_ids?.map((id, index) => (
+        <a
+          key={id}
+          className="block underline"
+          href={`/benchmarks/custom/${revision.evaluation.benchmark_id}?view=runs&group=${id}`}
+        >
+          Review {index === 0 ? "baseline" : "candidate"} evaluation
+        </a>
+      ))}
+      {ready || revision.status === "active" ? (
+        <>
+          <label className="block">
+            Review feedback
+            <textarea
+              className="block w-full border border-border-soft bg-panel p-2"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Explain your decision, including quality and regressions."
+            />
+          </label>
+          {ready ? (
+            <>
+              <button
+                className="button-secondary"
+                disabled={busy || !reason.trim()}
+                onClick={() =>
+                  void action("decision", { decision: "reject", reason })
+                }
+              >
+                Reject with feedback
+              </button>
+              {revision.evaluation.group_ids?.length ? (
+                <button
+                  className="button-primary"
+                  disabled={busy || !reason.trim()}
+                  onClick={() =>
+                    void action("decision", {
+                      decision: "activate",
+                      reason,
+                      expected_active_id: revision.active_refinement_id,
+                    })
+                  }
+                >
+                  Activate privately after review
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <button
+              className="button-secondary"
+              disabled={busy || !reason.trim()}
+              onClick={() =>
+                void action("decision", {
+                  decision: "rollback",
+                  reason,
+                  expected_active_id: revision.active_refinement_id,
+                })
+              }
+            >
+              Roll back
+            </button>
+          )}
+        </>
+      ) : null}
+      {revision.feedback.map((item, index) => (
+        <p key={index} className="text-xs">
+          {item.reason}
+        </p>
+      ))}
+      {["rejected", "invalid", "rolled_back"].includes(revision.status) ||
+      revision.execution_status === "failed" ? (
+        <button className="button-secondary" onClick={onRevise}>
+          Revise with feedback
+        </button>
+      ) : null}
+    </section>
+  );
+}

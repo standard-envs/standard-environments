@@ -51,9 +51,16 @@ export function Experiment({
   };
   return (
     <section className="space-y-3 rounded border border-border-soft p-3 text-sm">
-      <h3 className="font-semibold">Review prompt comparison</h3>
+      <h3 className="font-semibold">
+        {spec.kind === "skill_refinement"
+          ? "Review skill comparison"
+          : "Review prompt comparison"}
+      </h3>
       <p>
-        Committed versus edited prompts · fixed judge · exact revisions from{" "}
+        {spec.kind === "skill_refinement"
+          ? "Baseline versus candidate skill"
+          : "Committed versus edited prompts"}{" "}
+        · fixed judge · exact revisions from{" "}
         {spec.commit === "immutable tasks"
           ? spec.commit
           : spec.commit.slice(0, 8)}
@@ -64,7 +71,9 @@ export function Experiment({
           Review all prompt changes in these arms
         </summary>
         <p className="text-xs text-fg-muted">
-          Includes existing workspace edits as well as this proposal.
+          {spec.kind === "skill_refinement"
+            ? "Both arms use the frozen complete skill bundles."
+            : "Includes existing workspace edits as well as this proposal."}
         </p>
         {spec.prompt_diffs?.map((file) => (
           <div key={file.path} className="my-2">

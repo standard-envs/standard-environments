@@ -535,13 +535,25 @@ async def validate_experiment(
     row = await session_for(db, principal, proposal.session_id)
     if (
         not principal.is_admin
-        or proposal.status != "approved"
+        or proposal.status not in {"approved", "evaluation_ready"}
         or not proposal.experiment
     ):
         raise HTTPException(409, "Prepare the approved proposal's experiment first")
     spec = proposal.experiment
+    benchmark_id = row.benchmark_id
+    if proposal.status == "evaluation_ready":
+        from ge_api.services.skill_refinement import authorized_refinement
+
+        refinement = await authorized_refinement(
+            db, principal, UUID(proposal.result["refinement_id"])
+        )
+        if refinement.proposal_id != proposal_id or refinement.status != "proposed":
+            raise HTTPException(
+                409, "This candidate is no longer available for evaluation"
+            )
+        benchmark_id = UUID(spec["benchmark_id"])
     if (
-        (row.benchmark_id is not None and body.custom_benchmark_id != row.benchmark_id)
+        (benchmark_id is not None and body.custom_benchmark_id != benchmark_id)
         or body.custom_benchmark_id is None
         or len(body.runs) != 2
     ):

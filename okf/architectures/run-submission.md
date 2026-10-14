@@ -1951,6 +1951,14 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Skill refinement retains complete baseline/candidate overlays and its immutable
+input packet in shared CAS, rooted by `skill_overlays.manifest_digest` and
+`skill_refinements.packet_digest`/`inputs_digest`. Selected analyst native/ATIF
+objects are copied into that authorized input manifest without deleting their
+original `plugin-runs/<analysis_id>/traces/` objects. Refinement reports and the
+refiner's own traces follow the existing plugin-run storage path. Evaluations
+follow the existing run-group lane paths.
+
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
 Its layered checkpoint includes both and is rooted by the digest-constrained
 `task_qa_sessions.checkpoint_digest`; only native files are restored into a new
@@ -2466,6 +2474,14 @@ The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
 
 ## In-app plugin runs (2026-10-11)
+
+Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
+by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
+and human decision. `analyses.skill_overlay_id` freezes a user's adopted private
+plugin bundle at admission; staging adds recorded inputs to that exact bundle.
+The final checker still comes from the installed plugin package. New benchmark
+runs resolve adopted private overlays after idempotency replay checks and only
+when the request did not supply an overlay. See [Task QA](task-qa.md).
 
 A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
 loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,

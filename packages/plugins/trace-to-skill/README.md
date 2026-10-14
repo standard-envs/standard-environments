@@ -1,0 +1,49 @@
+# Skill refinement for Task QA
+
+This GE-native plugin proposes changes to existing skills from retained execution
+evidence. Task QA owns the conversation, immutable baseline, candidate revisions,
+evaluation links, feedback and private activation. The plugin generates a proposal;
+it cannot approve or activate one.
+
+The design draws on the standalone `trace-to-skill` application's trajectory-to-rule
+workflow. This package is a new implementation using GE's plugin runner, shared
+Postgres database and CAS. It does not run the standalone server, copy its database,
+or replace an imported skill with a fixed document template.
+
+## Use
+
+1. Configure **Skill refinement** in Settings → Plugins with a supported harness,
+   model and credential.
+2. In Task QA, attach completed runs or analysis reports, then open **Refine a skill**.
+3. Select a registered plugin's declared instruction files or a complete skill
+   overlay previously uploaded through the run launcher. State the desired change.
+4. Prepare the snapshot, then launch refinement. Inspect the candidate's diff,
+   evidence excerpts, counterexamples and evaluation notes.
+5. Choose a private evaluation benchmark and review the baseline/candidate launch.
+   Both arms use exact skill overlays with the same model, judge, effort and lane.
+6. Inspect the evaluation results, record feedback and activate privately or reject.
+   Rollback restores the previous active revision, or the shipped default.
+
+Analysis skills use the separately authored analysis evaluation tasks. Benchmark
+agent skills, including code review, use the corresponding benchmark evaluations.
+The plugin does not author or alter either evaluator.
+
+## Contract
+
+`inputs/packet.json` contains exact editable baseline text and digests, source IDs,
+excerpts, omitted byte counts and human feedback. Full source artifacts are staged
+beside it. Benchmark executions, analyst executions and analysis reports have
+separate source kinds. Analyst evidence includes the retained native/ATIF files;
+an analysis without retained execution evidence refuses staging.
+
+The output is `candidate.json` plus `SUMMARY.md`. Each changed file names its base
+digest and cites packet sources for its rationale and expected effect. The API
+validates these against the retained packet and preserves every unchanged file,
+including executable assets. Prose changes cannot replace the trusted final check.
+
+Refinement is private and admin-only in this release. Plugin adoption applies to
+new executions by that user, pinned to the installed plugin version. Benchmark
+adoption applies to that user's new benchmark runs without an explicit overlay.
+Already queued work retains its original revision. Plugin updates require rebasing
+an override before it can run. Public entry points and automatic promotion are
+outside this release.

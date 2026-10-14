@@ -13,7 +13,7 @@ import {
 } from "./dataset-client";
 
 /** What an analysis reads: a round, a run group, chosen jobs or saved reports. */
-export const analysisTargetKindSchema = z.enum(["round", "run_group", "jobs", "comparison"]);
+export const analysisTargetKindSchema = z.enum(["round", "run_group", "jobs", "comparison", "refinement"]);
 export type AnalysisTargetKind = z.infer<typeof analysisTargetKindSchema>;
 /** `queued` while its run goes, `ready` once the report is filed, `failed` without one,
  *  `cancelled` when its run was stopped. */

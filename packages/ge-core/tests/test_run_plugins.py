@@ -273,3 +273,23 @@ def test_preparation_requires_check_and_defaults_absent() -> None:
     assert ReportSpec(folder="out", files=()).prepare_check == ()
     with pytest.raises(ValidationError):
         ReportSpec(folder="out", files=(), prepare_check=("true",))
+
+
+def test_refinement_plugin_is_discovered_and_declares_no_execution_targets():
+    """The derived plugin uses the shared runner and a dedicated frozen input target."""
+    found = plugin("trace-to-skill", REPO_PLUGINS)
+    assert found.targets == ("refinement",)
+    assert found.report.files == ("SUMMARY.md", "candidate.json")
+    assert found.report.check
+
+
+@pytest.mark.parametrize("path", ["../SKILL.md", "scripts/check.py", "missing.md"])
+def test_editable_declarations_cannot_name_code_or_unshipped_files(tmp_path, path):
+    """An invalid edit declaration fails before it can appear in the target picker."""
+    folder = _write_plugin(tmp_path, "editable")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace("[skill]\n", f'[skill]\neditable = ["{path}"]\n')
+    )
+    with pytest.raises(PluginManifestError):
+        load_plugins(tmp_path)

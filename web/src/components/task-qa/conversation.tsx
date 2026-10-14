@@ -18,6 +18,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
+import { Refinement } from "./refinement";
 import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
 import type { TaskOption } from "./types";
@@ -213,6 +214,7 @@ export function Conversation({
             }}
           />
         ) : null}
+        {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
         <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">

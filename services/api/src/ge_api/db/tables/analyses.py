@@ -107,6 +107,9 @@ class Analysis(Base):
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
     )
+    skill_overlay_id: Mapped[UUID | None] = mapped_column(
+        sa.ForeignKey("skill_overlays.overlay_id")
+    )
     error: Mapped[str | None] = mapped_column(sa.Text)
     #: False once a launch read a run no visitor may see: the report then goes only to
     #: admins and its launcher (`analysis_facts`).

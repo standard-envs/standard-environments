@@ -28,10 +28,16 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    ModelCatalogs,
     OptionalGithub,
     Storage,
 )
 from ge_api.plugin_inputs import run_reads
+from ge_api.refinement_schemas import (
+    RefinementCreate,
+    RefinementDecision,
+    RefinementExperiment,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -237,7 +243,11 @@ async def read_session(
     return {
         **_session(row),
         "turns": [_turn(turn, errors.get(turn.turn_id)) for turn in turns],
-        "proposals": [_proposal(proposal) for proposal in proposals],
+        "proposals": [
+            _proposal(proposal)
+            for proposal in proposals
+            if not proposal.result.get("refinement_id")
+        ],
         "cursor": row.next_sequence - 1,
         "artifacts": row.artifacts,
     }
@@ -709,3 +719,175 @@ async def read_cited_source(
             409, "The cited source no longer matches its retained identity"
         )
     return result
+
+
+@router.get("/sessions/{session_id}/refinement-targets")
+async def refinement_targets(
+    session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
+) -> list[dict[str, Any]]:
+    """List existing skill bundles without changing the conversation's evidence."""
+    from ge_api.services.skill_refinement import target_options
+
+    await session_for(db, principal, session_id)
+    return await target_options(db, storage, principal)
+
+
+@router.get("/sessions/{session_id}/refinements")
+async def refinements(
+    session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
+) -> list[dict[str, Any]]:
+    """Restore refinement jobs and validate newly completed candidates."""
+    from ge_api.db.tables.skill_refinements import SkillRefinement
+    from ge_api.services.skill_refinement import (
+        authorized_refinement,
+        collect_candidate,
+        detailed_record,
+    )
+
+    await session_for(db, principal, session_id)
+    ids = list(
+        await db.scalars(
+            sa.select(SkillRefinement.refinement_id)
+            .where(SkillRefinement.session_id == session_id)
+            .order_by(SkillRefinement.created_at)
+        )
+    )
+    records = []
+    for refinement_id in ids:
+        row = await authorized_refinement(db, principal, refinement_id, lock=True)
+        try:
+            await collect_candidate(db, storage, principal, row)
+        except ValueError as exc:
+            row.status = "invalid"
+            row.feedback = [
+                *row.feedback,
+                {"reason": str(exc), "decision": "validation_failed"},
+            ]
+        records.append(await detailed_record(db, storage, principal, row))
+    return records
+
+
+@router.post("/sessions/{session_id}/refinements")
+async def prepare_refinement(
+    session_id: UUID,
+    body: RefinementCreate,
+    principal: Admin,
+    db: DbSession,
+    storage: Storage,
+) -> dict[str, Any]:
+    """Freeze a reviewable refinement request without launching paid work."""
+    from ge_api.services.skill_refinement import create_refinement, refinement_record
+
+    conversation = await session_for(db, principal, session_id, lock=True)
+    row = await create_refinement(db, storage, principal, conversation, body)
+    return refinement_record(row)
+
+
+@router.post("/sessions/{session_id}/refinements/{refinement_id}/launch")
+async def launch_refinement(
+    session_id: UUID,
+    refinement_id: UUID,
+    principal: Admin,
+    db: DbSession,
+    services: CoreServices,
+    config: ApiConfig,
+    catalogs: ModelCatalogs,
+) -> dict[str, Any]:
+    """Authorize the prepared induction job through the ordinary plugin launcher."""
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.services.analyses import AnalysisTargetSpec
+    from ge_api.services.plugin_runs import PluginRunRefused, launch_plugin_run
+    from ge_api.services.skill_refinement import (
+        PLUGIN,
+        authorized_refinement,
+        refinement_record,
+    )
+
+    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    if row.session_id != session_id:
+        raise HTTPException(404, "Refinement is not in this conversation")
+    if row.status not in {"prepared", "queued"}:
+        raise HTTPException(409, "Create a revision to run refinement again")
+    try:
+        analysis = await launch_plugin_run(
+            db,
+            services,
+            config,
+            AnalysisTargetSpec(
+                kind=AnalysisTarget.REFINEMENT, refinement_id=refinement_id
+            ),
+            principal,
+            PLUGIN,
+            catalogs=catalogs,
+        )
+    except PluginRunRefused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    row.analysis_id, row.status = analysis.analysis_id, "queued"
+    return refinement_record(row, analysis)
+
+
+@router.post("/sessions/{session_id}/refinements/{refinement_id}/experiment")
+async def refinement_experiment(
+    session_id: UUID,
+    refinement_id: UUID,
+    body: RefinementExperiment,
+    principal: Admin,
+    db: DbSession,
+    storage: Storage,
+) -> dict[str, Any]:
+    """Create frozen overlay arms; the existing launcher authorizes execution."""
+    from ge_api.services.skill_refinement import (
+        authorized_refinement,
+        prepare_comparison,
+    )
+
+    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    if row.session_id != session_id:
+        raise HTTPException(404, "Refinement is not in this conversation")
+    proposal = await prepare_comparison(
+        db, storage, principal, row, body.task_ids, body.benchmark_id
+    )
+    return {"proposal_id": str(proposal.proposal_id), "spec": proposal.experiment}
+
+
+@router.post("/sessions/{session_id}/refinements/{refinement_id}/decision")
+async def refinement_decision(
+    session_id: UUID,
+    refinement_id: UUID,
+    body: RefinementDecision,
+    principal: Admin,
+    db: DbSession,
+) -> dict[str, bool]:
+    """Only authenticated user actions may reject, activate or roll back candidates."""
+    from ge_api.services.skill_refinement import authorized_refinement, decide
+
+    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    if row.session_id != session_id:
+        raise HTTPException(404, "Refinement is not in this conversation")
+    await decide(db, principal, row, body)
+    return {"saved": True}
+
+
+@router.get("/sessions/{session_id}/refinements/{refinement_id}/evidence")
+async def refinement_evidence(
+    session_id: UUID,
+    refinement_id: UUID,
+    source_id: str,
+    principal: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+) -> dict[str, Any]:
+    """Read an exact retained excerpt cited by a candidate's change rationale."""
+    from ge_api.services.skill_refinement import authorized_refinement
+    from ge_core.skill_refinement import Packet
+
+    row = await authorized_refinement(db, principal, refinement_id)
+    if row.session_id != session_id or not row.packet_digest:
+        raise HTTPException(404, "Refinement evidence not found")
+    packet = Packet.model_validate_json(
+        await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
+    )
+    source = next((item for item in packet.sources if item.id == source_id), None)
+    if source is None:
+        raise HTTPException(404, "Source is outside the retained refinement packet")
+    return source.model_dump()

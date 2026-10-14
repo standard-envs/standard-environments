@@ -1,0 +1,35 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:13:41Z"
+  kind: reread
+  status: pass
+  method: "Read task-qa.md and the plugin-run and storage sections of run-submission.md against the refinement service, schemas, launcher and UI. Other run-submission sections were not re-read."
+  details: "Added private skill refinement, immutable inputs and candidate overlays, independent evaluation scope, explicit activation and rollback, and shared plugin execution/storage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:13:41Z"
+  kind: reread
+  status: pass
+  method: "Read task-qa.md and the plugin-run and storage sections of run-submission.md against the refinement service, schemas, launcher and UI. Other run-submission sections were not re-read."
+  details: "Added private skill refinement, immutable inputs and candidate overlays, independent evaluation scope, explicit activation and rollback, and shared plugin execution/storage."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:14:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement, target_kind, analysis_facts, plugin_runs and category-B/JSONB references. The migration test adds retained refinement documents; Skill2Env behavior is unchanged. The body was not re-read."
+  details: "Dependency-only coverage for the shared migration contract test."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:14:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin runs section of worker-loop and the analysis-read permissions passage of run-outcome-classification against _target_ids and analysis_facts. Other sections were not re-read."
+  details: "Documented shared refinement execution and owner-only report access with source reauthorization."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:14:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin runs section of worker-loop and the analysis-read permissions passage of run-outcome-classification against _target_ids and analysis_facts. Other sections were not re-read."
+  details: "Documented shared refinement execution and owner-only report access with source reauthorization."

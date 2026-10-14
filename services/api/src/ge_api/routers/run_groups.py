@@ -462,6 +462,9 @@ async def submit_group(
     prepared = await prepare_run_group(session, principal, body)
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
+    from ge_api.services.skill_refinement import benchmark_skill_default
+
+    body = await benchmark_skill_default(session, principal, body)
     # One launch freezes one release per harness, so every child runs the same.
     frozen_versions = await freeze_launch_versions(
         session,
@@ -630,6 +633,12 @@ async def submit_comparison(
         return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
     if any(entry.replayed for entry in prepared):
         raise RunGroupRefused("idempotency key belongs to another run intent")
+    from ge_api.services.skill_refinement import benchmark_skill_default
+
+    siblings = [
+        await benchmark_skill_default(session, principal, sibling)
+        for sibling in siblings
+    ]
     # One sandbox for all, so it is resolved once and a publish starts at most once.
     if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
         raise RunGroupRefused("compared versions must run on one lane and sandbox")

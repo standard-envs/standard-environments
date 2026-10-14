@@ -118,6 +118,50 @@ class QaTools:
             ),
         }
 
+    async def refinements(self, args: dict[str, Any]) -> Any:
+        """List this conversation's private skill refinement attempts."""
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+
+        rows = await self.db.scalars(
+            sa.select(SkillRefinement)
+            .where(SkillRefinement.session_id == self.conversation.session_id)
+            .order_by(SkillRefinement.created_at)
+            .offset(max(0, int(args.get("offset", 0))))
+            .limit(PAGE_SIZE)
+        )
+        return [
+            {
+                "refinement_id": str(row.refinement_id),
+                "objective": row.objective,
+                "status": row.status,
+            }
+            for row in rows
+        ]
+
+    async def refinement(self, args: dict[str, Any]) -> Any:
+        """Read a retained revision; tools cannot launch, accept or activate it."""
+        from ge_api.services.skill_refinement import (
+            authorized_refinement,
+            detailed_record,
+        )
+
+        row = await authorized_refinement(
+            self.db, self.principal, UUID(args["refinement_id"])
+        )
+        if row.session_id != self.conversation.session_id:
+            raise HTTPException(404, "Refinement is outside this conversation")
+        result = await detailed_record(
+            self.db, self.reads.services.storage, self.principal, row
+        )
+        await self.cite(
+            {
+                "kind": "skill_refinement",
+                "refinement_id": str(row.refinement_id),
+                "digest": digest(json.dumps(result, sort_keys=True).encode()),
+            }
+        )
+        return result
+
     async def run(self, args: dict[str, Any]) -> Any:
         """Return the existing run projection, including recorded configuration."""
         group = str(UUID(args["group_id"]))
