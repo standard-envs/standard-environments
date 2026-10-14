@@ -82,3 +82,20 @@ it("offers external source browsing without GitHub-only controls or requests", a
   expect(screen.getByRole("button", { name: "Harbor adapter" })).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("shows a recoverable error for malformed source metadata", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ paths: null })));
+  render(
+    <QueryClientProvider client={new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })}>
+      <HarnessSource name="test" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Harness response was invalid. Reload and try again.",
+  );
+  expect(
+    screen.queryByRole("link", { name: "Download harness source" }),
+  ).not.toBeInTheDocument();
+});

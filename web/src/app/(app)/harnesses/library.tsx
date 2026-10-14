@@ -5,7 +5,12 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
-import { harnessRequest, privateHarnessUrl, type HarnessVersion } from "@/data/harness-client";
+import {
+  harnessRequest,
+  privateHarnessUrl,
+  harnessVersionSchema,
+  harnessVersionsSchema,
+} from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
 import { fetchRepoSources } from "@/data/repo-sources-client";
 
@@ -30,7 +35,7 @@ export function HarnessLibrary() {
     setUploading(true);
     setError(null);
     try {
-      await harnessRequest("/imports", {
+      await harnessRequest("/imports", harnessVersionSchema, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_id: sourceId, ref: ref || null }),
@@ -46,7 +51,7 @@ export function HarnessLibrary() {
   }
   const versions = useQuery({
     queryKey: ["harness-versions", identity.userId],
-    queryFn: () => harnessRequest<HarnessVersion[]>("/versions"),
+    queryFn: () => harnessRequest("/versions", harnessVersionsSchema),
     enabled: mine,
   });
   const items = (catalog.data?.items ?? []).filter((item) =>
@@ -59,7 +64,7 @@ export function HarnessLibrary() {
     setUploading(true);
     setError(null);
     try {
-      await harnessRequest("/versions", {
+      await harnessRequest("/versions", harnessVersionSchema, {
         method: "POST",
         body: file,
         headers: { "Content-Type": "application/gzip" },

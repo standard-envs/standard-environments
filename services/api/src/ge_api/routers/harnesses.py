@@ -313,6 +313,8 @@ async def import_repository(
     body: RepositoryImport,
 ) -> HarnessVersion:
     """Import a repository commit through the same packaging path as CLI push."""
+    # Repository import has one HTTP caller; authorization, packaging and ingestion
+    # already have shared helpers. Keep orchestration here until another caller exists.
     from ge_api.services.repo_sources import authorize_source, load_repo_source
 
     try:

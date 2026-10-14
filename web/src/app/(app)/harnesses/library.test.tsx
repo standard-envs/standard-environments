@@ -34,10 +34,12 @@ vi.mock("@/data/repo-sources-client", () => ({
 }));
 
 const savedVersion = {
-  version_id: "version-one",
+  version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc",
   name: "my-codex",
   digest: "sha256:abc",
   parent: null,
+  upstream_url: null,
+  upstream_revision: null,
   entrypoint: null,
   created_at: "2026-10-14T12:00:00Z",
 };
@@ -79,11 +81,11 @@ it("makes uploaded private versions browsable and downloadable", async () => {
   await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
   expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute(
     "href",
-    "/harnesses/versions/version-one",
+    "/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc",
   );
   expect(
     screen.getByRole("link", { name: "Download version" }),
-  ).toHaveAttribute("href", "/api/ge/harnesses/versions/version-one/archive");
+  ).toHaveAttribute("href", "/api/ge/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc/archive");
   expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
 });
 
@@ -121,7 +123,7 @@ it("imports the selected connected repository revision and refreshes saved versi
   expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
   expect(screen.getByLabelText("Uploading…")).toBeDisabled();
   await act(async () => request.complete(Response.json(savedVersion)));
-  expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute("href", "/harnesses/versions/version-one");
+  expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute("href", "/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc");
   expect(screen.getByRole("button", { name: "Import version" })).toBeEnabled();
   expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
 });
@@ -141,7 +143,7 @@ it("uploads archive bytes and refreshes the private version list", async () => {
   expect(screen.getByLabelText("Uploading…")).toBeDisabled();
   await act(async () => request.complete(Response.json(savedVersion)));
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Download version" })).toHaveAttribute("href", "/api/ge/harnesses/versions/version-one/archive");
+  expect(screen.getByRole("link", { name: "Download version" })).toHaveAttribute("href", "/api/ge/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc/archive");
   expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
 });
 
@@ -165,4 +167,16 @@ it.each(["import", "upload"])("recovers from a refused %s and allows retry", asy
   else await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("shows an actionable error for malformed private-version metadata", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () =>
+    Response.json([{ ...savedVersion, name: null }]),
+  ));
+  renderLibrary();
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Harness response was invalid. Reload and try again.",
+  );
+  expect(screen.queryByRole("link", { name: "my-codex" })).not.toBeInTheDocument();
 });

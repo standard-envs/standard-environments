@@ -160,3 +160,9 @@
   kind: reread
   status: pass
   method: "Read canonical adapter source closure, stale-revision checks and all tree/file/archive worker boundaries against the note. Five regressions failed before fixes and 118 source/registry-integrity tests passed afterward. API imported-source test proves detail/tree/file/archive refusal after GitHub permission revocation. Read image-keyed registry refresh and existing proof matching policy; source digest changes rebuild the image registry without changing qualification policy."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:37:43Z"
+  kind: reread
+  status: pass
+  method: "Read browser runtime tree/version schemas and every harnessRequest call against the API response models and the note. Five malformed-response regressions failed before validation; 25 client/source/library tests pass afterward. Source tests pass 25 cases, now comparing actual adapter archive paths, bytes and sizes with the displayed canonical closure."

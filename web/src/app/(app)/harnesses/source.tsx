@@ -10,8 +10,8 @@ import {
   privateHarnessUrl,
   harnessFileUrl,
   harnessArchiveUrl,
-  type HarnessTree,
-  type HarnessVersion,
+  harnessTreeSchema,
+  harnessVersionSchema,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
 import { SourceCode } from "@/components/source-code";
@@ -58,7 +58,9 @@ export function HarnessSource({
   const version = useQuery({
     queryKey: ["harness-version", identity.userId, name],
     queryFn: () =>
-      harnessRequest<HarnessVersion>(`/versions/${encodeURIComponent(name)}`),
+      harnessRequest(
+        `/versions/${encodeURIComponent(name)}`, harnessVersionSchema,
+      ),
     enabled: privateVersion,
   });
   const [baseline, setBaseline] = useState<string | null>(null);
@@ -79,8 +81,9 @@ export function HarnessSource({
       initialRevision,
     ],
     queryFn: () =>
-      harnessRequest<HarnessTree>(
+      harnessRequest(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === initialView ? { revision: initialRevision } : {}) })}`,
+        harnessTreeSchema,
       ),
     enabled: (privateVersion || !catalog.isPending) && !external,
     retry: false,

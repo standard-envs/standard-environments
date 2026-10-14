@@ -311,11 +311,20 @@ async def test_packaged_adapter_tree_rejects_stale_revision():
 async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
     """Hashing and package reads use workers in every public source operation."""
     import threading
+    from importlib.resources import files
     from pathlib import Path
 
     from ge_api.routers.harnesses import source_archive
     from ge_api.services.harness_sources import source_tree
+    from ge_core.harbor.custom_agents import custom_agent_binding
+    from ge_core.harbor.source_identity import custom_agent_source_paths
+    from ge_core.harness_package import unpack
 
+    binding = custom_agent_binding("archipelago-singleshot")
+    expected = {
+        path: files("ge_core").joinpath(path).read_bytes()
+        for path in custom_agent_source_paths(binding)
+    }
     revision = source_location("archipelago-singleshot", "adapter")[1]
     loop_thread = threading.get_ident()
     reads = []
@@ -339,7 +348,17 @@ async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
                 "benchmark_agents/model.py",
             )
         else:
-            await source_archive(None, "archipelago-singleshot", revision, "adapter")
+            tree = await source_tree(client, "archipelago-singleshot", "adapter")
+            response = await source_archive(
+                None, "archipelago-singleshot", tree.revision, "adapter"
+            )
+            contents = unpack(bytes(response.body))
+            assert set(contents) == set(tree.paths) == set(expected)
+            assert contents == expected
+            assert tree.sizes == {
+                path: len(content) for path, content in contents.items()
+            }
+            assert response.media_type == "application/gzip"
     assert reads
     assert all(thread != loop_thread for thread in reads)
 

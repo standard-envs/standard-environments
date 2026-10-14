@@ -1,26 +1,34 @@
+import { z } from "zod";
+
 import { API_BASE_URL } from "@/lib/api-base";
 
-export interface HarnessTree {
-  kind: "github" | "harbor" | "ge" | "private";
-  repository: string;
-  revision: string;
-  paths: string[];
-  sizes: Record<string, number>;
-  entrypoints: string[];
-  view: string;
-}
-export interface HarnessVersion {
-  version_id: string;
-  name: string;
-  digest: string;
-  parent: string | null;
-  entrypoint: string | null;
-  created_at: string;
-}
+export const harnessTreeSchema = z.object({
+  kind: z.enum(["github", "harbor", "ge", "private"]),
+  repository: z.string(),
+  revision: z.string(),
+  paths: z.array(z.string()),
+  sizes: z.record(z.string(), z.number().int()),
+  entrypoints: z.array(z.string()),
+  view: z.string(),
+});
+export const harnessVersionSchema = z.object({
+  version_id: z.uuid(),
+  name: z.string(),
+  digest: z.string(),
+  parent: z.string().nullable(),
+  entrypoint: z.string().nullable(),
+  upstream_url: z.string().nullable(),
+  upstream_revision: z.string().nullable(),
+  created_at: z.iso.datetime({ offset: true }),
+});
+export const harnessVersionsSchema = z.array(harnessVersionSchema);
+export type HarnessTree = z.infer<typeof harnessTreeSchema>;
+export type HarnessVersion = z.infer<typeof harnessVersionSchema>;
 
 /** Read a harness endpoint and retain the server's actionable refusal. */
 export async function harnessRequest<T>(
   path: string,
+  schema: z.ZodType<T>,
   init?: RequestInit,
 ): Promise<T> {
   const response = await fetch(`${API_BASE_URL}/harnesses${path}`, init);
@@ -32,7 +40,12 @@ export async function harnessRequest<T>(
         : `Request failed (${response.status})`,
     );
   }
-  return response.json() as Promise<T>;
+  const payload: unknown = await response.json().catch(() => null);
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new Error("Harness response was invalid. Reload and try again.");
+  }
+  return parsed.data;
 }
 
 /** One encoded file URL is shared by preview and raw downloads. */
