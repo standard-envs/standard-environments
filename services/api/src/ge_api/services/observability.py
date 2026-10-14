@@ -22,6 +22,7 @@ from ge_api.db.tables.authoring import DraftRevisionRun
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.schemas import (
+    JudgeSelectorsRead,
     RunGroupAttemptExecutionRead,
     TrialCriterionResultRead,
     TrialDetail,
@@ -38,10 +39,10 @@ from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
 
 
-async def indexed_snapshot(
+async def _resolve_target(
     session: AsyncSession, principal: Principal, kind: str, target_id: UUID
-) -> dict[str, Any]:
-    """Batch an authorized selection without eligibility or artifact I/O."""
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[Trial]]:
+    """Resolve visible run members and reject partially visible rounds."""
     group = None
     lineage: list[dict[str, Any]] = []
     member_ids: set[UUID] = set()
@@ -79,6 +80,128 @@ async def indexed_snapshot(
     )
     if kind == "round" and len(trials) != len(member_ids):
         raise HTTPException(404, "Round unavailable")
+    return group.model_dump(mode="json") if group else None, lineage, trials
+
+
+def _project_trial(
+    trial: Trial,
+    principal: Principal,
+    job: JobSubmission | None,
+    rewards: list[TrialRewardRead],
+    criteria: list[TrialCriterionResultRead],
+    judge: JudgeSelectorsRead | None,
+) -> dict[str, Any]:
+    """Project chart fields with the same reward and payload visibility rules."""
+    detail = TrialDetail.model_validate(trial_read(trial, principal))
+    detail.rewards = rewards
+    detail.criterion_results = criteria
+    detail.reward_dimension, detail.reward = pick_reward(
+        (r.dimension, r.value) for r in detail.rewards
+    )
+    detail.judge = judge
+    # Unlike trial detail, this snapshot keeps only chart timing and step fields.
+    if not detail.redacted and (job is None or job.purged_at is None):
+        payload = trial.harbor_payload or {}
+        detail.harbor_payload = {
+            key: payload[key]
+            for key in (
+                "agent_execution",
+                "agent_setup",
+                "environment_setup",
+                "verifier",
+                "_ge_gateway_usage",
+            )
+            if key in payload
+        }
+        detail.harbor_payload["step_results"] = [
+            {
+                key: step[key]
+                for key in (
+                    "step_name",
+                    "agent_execution",
+                    "verifier",
+                    "agent_result",
+                    "verifier_result",
+                    "exception_info",
+                )
+                if key in step
+            }
+            for step in payload.get("step_results", [])
+            if isinstance(step, dict)
+        ]
+    return detail.model_dump(mode="json")
+
+
+def _project_jobs(
+    jobs: dict[UUID, JobSubmission],
+    trials: list[Trial],
+    drafts: dict[UUID, UUID],
+    routes: dict[UUID, JobGatewayRoute],
+    principal: Principal,
+) -> dict[str, Any]:
+    """Project job timing and owner-visible frozen configuration."""
+    job_reads = {}
+    for job_id, job in jobs.items():
+        route = routes.get(job_id)
+        own = viewer_owns(job, principal)
+        job_reads[str(job_id)] = {
+            "status": str(job.status),
+            "environment": job.environment,
+            "trial_ids": [str(t.trial_id) for t in trials if t.job_id == job_id],
+            "draft_revision_id": str(drafts[job_id]) if job_id in drafts else None,
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+            **{
+                field: getattr(route, field, None) if own else None
+                for field in (
+                    "model_quantization",
+                    "judge_model_quantization",
+                    "model_sampling",
+                    "judge_model_sampling",
+                    "model_parallel_slots",
+                )
+            },
+            "model_load_settings": route.model_load_settings if own and route else {},
+        }
+    return job_reads
+
+
+async def _cached_projections(
+    session: AsyncSession,
+    principal: Principal,
+    trials: list[Trial],
+    jobs: dict[UUID, JobSubmission],
+) -> dict[str, Any]:
+    """Return current compact metrics only for visible, unpurged traces."""
+    trial_ids = [trial.trial_id for trial in trials]
+    readable = set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(trial_ids), trial_traces_visible_to(principal)
+            )
+        )
+    )
+    by_id = {t.trial_id: t for t in trials}
+    projections = {}
+    for cached in await session.scalars(
+        sa.select(TrialMetricProjection).where(
+            TrialMetricProjection.trial_id.in_(readable)
+        )
+    ):
+        trial = by_id[cached.trial_id]
+        job = jobs.get(trial.job_id) if trial.job_id else None
+        if job and job.purged_at is None:
+            projection = current_projection(cached, source_revision(trial, job))
+            if projection is not None:
+                projections[str(trial.trial_id)] = projection
+    return projections
+
+
+async def indexed_snapshot(
+    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+) -> dict[str, Any]:
+    """Batch an authorized selection without eligibility or artifact I/O."""
+    group, lineage, trials = await _resolve_target(session, principal, kind, target_id)
     job_ids = {t.job_id for t in trials if t.job_id} | {
         UUID(row["job_id"]) for row in lineage
     }
@@ -89,8 +212,8 @@ async def indexed_snapshot(
         )
     }
     trial_ids = [t.trial_id for t in trials]
-    rewards: dict[UUID, list[Any]] = defaultdict(list)
-    criteria: dict[UUID, list[Any]] = defaultdict(list)
+    rewards: dict[UUID, list[TrialRewardRead]] = defaultdict(list)
+    criteria: dict[UUID, list[TrialCriterionResultRead]] = defaultdict(list)
     for row in await session.scalars(
         sa.select(TrialReward)
         .where(TrialReward.trial_id.in_(trial_ids))
@@ -129,93 +252,22 @@ async def indexed_snapshot(
             sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
         )
     }
-    details = {}
-    for trial in trials:
-        detail = TrialDetail.model_validate(trial_read(trial, principal))
-        detail.rewards = rewards[trial.trial_id]
-        detail.criterion_results = criteria[trial.trial_id]
-        detail.reward_dimension, detail.reward = pick_reward(
-            (r.dimension, r.value) for r in detail.rewards
+    details = {
+        str(trial.trial_id): _project_trial(
+            trial,
+            principal,
+            jobs.get(trial.job_id) if trial.job_id else None,
+            rewards[trial.trial_id],
+            criteria[trial.trial_id],
+            judges.get(trial.job_id) if trial.job_id else None,
         )
-        detail.judge = judges.get(trial.job_id) if trial.job_id else None
-        job = jobs.get(trial.job_id) if trial.job_id else None
-        # Unlike trial detail, this snapshot keeps only chart timing and step fields.
-        if not detail.redacted and (job is None or job.purged_at is None):
-            payload = trial.harbor_payload or {}
-            detail.harbor_payload = {
-                key: payload[key]
-                for key in (
-                    "agent_execution",
-                    "agent_setup",
-                    "environment_setup",
-                    "verifier",
-                    "_ge_gateway_usage",
-                )
-                if key in payload
-            }
-            detail.harbor_payload["step_results"] = [
-                {
-                    key: step[key]
-                    for key in (
-                        "step_name",
-                        "agent_execution",
-                        "verifier",
-                        "agent_result",
-                        "verifier_result",
-                        "exception_info",
-                    )
-                    if key in step
-                }
-                for step in payload.get("step_results", [])
-                if isinstance(step, dict)
-            ]
-        details[str(trial.trial_id)] = detail.model_dump(mode="json")
-    job_reads = {}
-    for job_id, job in jobs.items():
-        route = routes.get(job_id)
-        own = viewer_owns(job, principal)
-        job_reads[str(job_id)] = {
-            "status": str(job.status),
-            "environment": job.environment,
-            "trial_ids": [str(t.trial_id) for t in trials if t.job_id == job_id],
-            "draft_revision_id": str(drafts[job_id]) if job_id in drafts else None,
-            "started_at": job.started_at,
-            "finished_at": job.finished_at,
-            **{
-                field: getattr(route, field, None) if own else None
-                for field in (
-                    "model_quantization",
-                    "judge_model_quantization",
-                    "model_sampling",
-                    "judge_model_sampling",
-                    "model_parallel_slots",
-                )
-            },
-            "model_load_settings": route.model_load_settings if own and route else {},
-        }
-    readable = set(
-        await session.scalars(
-            sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(trial_ids), trial_traces_visible_to(principal)
-            )
-        )
-    )
-    by_id = {t.trial_id: t for t in trials}
-    projections = {}
-    for cached in await session.scalars(
-        sa.select(TrialMetricProjection).where(
-            TrialMetricProjection.trial_id.in_(readable)
-        )
-    ):
-        trial = by_id[cached.trial_id]
-        job = jobs.get(trial.job_id) if trial.job_id else None
-        if job and job.purged_at is None:
-            projection = current_projection(cached, source_revision(trial, job))
-            if projection is not None:
-                projections[str(trial.trial_id)] = projection
+        for trial in trials
+    }
+    job_reads = _project_jobs(jobs, trials, drafts, routes, principal)
+    projections = await _cached_projections(session, principal, trials, jobs)
     return {
         "projections": projections,
-        "group": group.model_dump(mode="json") if group else None,
+        "group": group,
         "lineage": lineage,
         "jobs": job_reads,
         "trials": details,

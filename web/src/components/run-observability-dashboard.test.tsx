@@ -64,10 +64,10 @@ it("aggregates criteria by dimension and id, leaving identityless legacy scores 
       { dimension: "precision", criterion_id: "one", name: "Bug", score: 0.5 },
       { name: "Legacy bug", score: 1 },
     ]);
-    expect(screen.getByRole("button", { name: "Bug · recall / one 1" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bug · recall / two 0" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Legacy bug/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bug · recall / one 1" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bug · recall / two 0" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /Legacy bug/ })).not.toBeInTheDocument();
     expect(screen.getByText(/1 criterion scores lack dimension or criterion ID/)).toBeInTheDocument();
   } finally {
     if (groupBy) Object.defineProperty(Map, "groupBy", groupBy);
@@ -78,8 +78,8 @@ it("aggregates criteria by dimension and id, leaving identityless legacy scores 
 
 it("includes rewards outside the unit interval in the distribution", () => {
   mount([], [-2, 0, 0.5, 1, 3, 100]);
-  expect(screen.getByRole("button", { name: "Below 0 1" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Above 1 2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Below 0 1" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Above 1 2" })).toBeInTheDocument();
   expect(screen.getByText(/6 scored executions · raw reward/, { selector: "p" })).toBeInTheDocument();
 });
 
@@ -121,7 +121,7 @@ it.each([
   expect(parseFloat(firstTaskBar.style.width)).toBeCloseTo(rewards[0] === 0 ? 0 : 100 * 2 / 3, 12);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const rewardBars = screen.getByRole("heading", { name: /^Mean reward by run/ }).closest("section")!;
-  const bars = [...rewardBars.querySelectorAll('button[title] span[style*="background"]')] as HTMLElement[];
+  const bars = [...rewardBars.querySelectorAll('[role="group"][title] span[style*="background"]')] as HTMLElement[];
   const measuredRewards = rewards.filter((r) => r != null);
   expect(bars).toHaveLength(measuredRewards.length);
   bars.forEach((bar, i) => {
@@ -203,12 +203,12 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
   expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "code-review-team/vo-t01 0.25" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "git 6" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "git 6" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
 it("sums programs named like object properties across trials", () => {
@@ -218,8 +218,8 @@ it("sums programs named like object properties across trials", () => {
   const commands = () => Object.fromEntries([["toString", 2], ["__proto__", 1]]);
   run.report.executions = run.report.executions.map((e) => (e.trial_id ? { ...e, commands: commands() } : e));
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="teamrun1" /></QueryClientProvider>);
-  expect(screen.getByRole("button", { name: "toString 4" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "__proto__ 2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "toString 4" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "__proto__ 2" })).toBeInTheDocument();
 });
 
 it("gives configurations that differ only in judge distinct Compare labels", async () => {
@@ -232,7 +232,7 @@ it("gives configurations that differ only in judge distinct Compare labels", asy
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="judgesrun" /></QueryClientProvider>);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
-  const labels = cost.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("m · codex@"));
+  const labels = cost.getAllByRole("group").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("m · codex@"));
   expect(labels).toHaveLength(2);
   expect(new Set(labels).size).toBe(2);
   expect(labels.join(" ")).toContain("judge: claude-haiku-5-5");
@@ -332,15 +332,15 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Cached input 800")).toBeInTheDocument();
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Input (not cached) 200")).toBeInTheDocument();
   await user.click(within(tokens).getByRole("tab", { name: "Cache hit rate" }));
-  expect(within(tokens).getByRole("button", { name: "code-review-team/vo-t01 80% · 2/3 measured" })).toBeInTheDocument();
+  expect(within(tokens).getByRole("group", { name: "code-review-team/vo-t01 80% · 2/3 measured" })).toBeInTheDocument();
   await user.click(within(tokens).getByRole("tab", { name: "Input vs. output" }));
   expect(within(tokens).getByRole("img", { name: "Output tokens versus Input tokens" }).querySelectorAll("circle")).toHaveLength(2);
   const cost = screen.getByRole("tablist", { name: "Cost per task" }).closest("section")!;
   await user.click(within(cost).getByRole("tab", { name: "Total cost" }));
-  expect(within(cost).getByRole("button", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
+  expect(within(cost).getByRole("group", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Compare runs" }));
   const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
-  expect(within(time).getByRole("button", { name: /^m · codex@.*10:00 · 2\/3 measured$/ })).toBeInTheDocument();
+  expect(within(time).getByRole("group", { name: /^m · codex@.*10:00 · 2\/3 measured$/ })).toBeInTheDocument();
 });
 
 it("disambiguates matching model and harness labels in paired selectors", async () => {

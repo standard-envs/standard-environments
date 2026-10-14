@@ -25,17 +25,19 @@ export function Panel({ title, detail, method, children }: { title: string; deta
 
 export interface BarRow { id?: string; label: string; value: number; color?: string; detail?: string; display?: string }
 
-/** Selectable horizontal bars retain labels, numbers and keyboard access. */
+/** Horizontal bars expose actions only when selectable and keep full labels keyboard-accessible. */
 export function Bars({ rows, maximum, onSelect, money = false, signed = false }: { money?: boolean; signed?: boolean; rows: BarRow[]; maximum?: number; onSelect?: (label: string) => void }) {
   const max = signed ? Math.max(maximum ?? 0, ...rows.map((r) => r.value)) : maximum ?? Math.max(.000001, ...rows.map((r) => r.value));
   const min = signed ? Math.min(0, ...rows.map((r) => r.value)) : 0;
   const span = max - min || 1;
   const zero = -min / span * 100;
   if (!rows.length) return <p className="flex min-h-40 items-center justify-center text-sm text-muted">No recorded observations for this chart.</p>;
-  return <div className="space-y-3">{rows.map((r) => <button key={r.id ?? r.label} type="button" aria-label={`${r.label} ${r.display ?? format(r.value, money)}`} aria-disabled={!onSelect} onClick={() => onSelect?.(r.label)} className="block w-full text-left aria-disabled:cursor-default" title={r.detail ?? `${r.label}: ${r.value}`}>
-    <span className="mb-1 flex justify-between gap-3 text-xs"><ObservabilityLabel label={r.label} /><span className="shrink-0 font-mono tabular-nums">{r.display ?? format(r.value, money)}</span></span>
+  return <div className="space-y-3">{rows.map((r) => {
+    const Row = onSelect ? "button" : "div";
+    return <Row key={r.id ?? r.label} type={onSelect ? "button" : undefined} role={onSelect ? undefined : "group"} aria-label={`${r.label} ${r.display ?? format(r.value, money)}`} onClick={onSelect ? () => onSelect(r.label) : undefined} className="group block w-full text-left" title={r.detail ?? `${r.label}: ${r.value}`}>
+    <span className="mb-1 flex justify-between gap-3 text-xs"><ObservabilityLabel label={r.label} focusable={!onSelect} /><span className="shrink-0 font-mono tabular-nums">{r.display ?? format(r.value, money)}</span></span>
     <span className="relative block h-2.5 overflow-hidden rounded-sm bg-background">{signed ? <span aria-hidden="true" className="absolute inset-y-0 w-px bg-border" style={{ left: `${zero}%` }} /> : null}<span className="block h-full rounded-sm transition-all" style={{ ...(signed ? { position: "absolute", left: `${Math.min(zero, (r.value - min) / span * 100)}%`, width: `${Math.abs(r.value) / span * 100}%` } : { width: `${max ? Math.max(0, r.value / max * 100) : 0}%` }), background: r.color ?? COLORS[0] }} /></span>
-  </button>)}</div>;
+  </Row>; })}</div>;
 }
 
 /** Plot each scored trial against a measured resource, with direct evidence links. */
