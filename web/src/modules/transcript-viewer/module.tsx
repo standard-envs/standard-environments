@@ -147,6 +147,9 @@ function countLines(text: string): number {
 const FINGERPRINT_EDGE = 64;
 
 /** *hash* mixed with *text*'s length and its first and last FINGERPRINT_EDGE characters. */
+// A redelivery that changes only the middle at the same length keeps this key, which
+// is accepted: a live step is redelivered when a result or field arrives, which changes
+// its length, and a same-length rewrite keeps the row's height, so the tail is unmoved.
 function mix(hash: number, text: string): number {
   let next = ((hash * 33) ^ text.length) >>> 0;
   const head = Math.min(text.length, FINGERPRINT_EDGE);
