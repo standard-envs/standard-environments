@@ -445,7 +445,7 @@ from a `config.agent` entry naming the trial's CLI; it is compared only when it 
 version: a mismatch flags the trial and does not regroup it. A batch two-phase trial
 reads the report from its agent-phase trajectory, not the grader's; a trajectory that
 is not valid UTF-8 counts as no report. In the web, a
-terminal streamed transcript keeps the recorded version fields it would otherwise drop, whether or not the trial was pinned; a trial watched by its live reference looks its recorded row up under the ingested id its terminal event names, without putting the page back into loading.
+terminal streamed transcript keeps the recorded version fields it would otherwise drop, whether or not the trial was pinned; a trial watched by its live reference looks its recorded row up under the ingested id its terminal event names, without putting the page back into loading. The stream bounds its terminal document to 1,000,000 characters and states the cut as `extra._ge_elided_steps` (`bound_trajectory`); a multi-step run then keeps about its first step, so the page shows the whole recorded document it already loaded in place of the cut copy, unless that document is itself only its last 4 MiB.
 A `numeric-grading-v1` projection of a real agent's trial keeps only its admitted pin from `config.agent` (a nameless entry read as the trial's own CLI, as ingest reads it), so a CLI-imported pinned trial still gets its verdict.
 
 Historical judge selectors pass through the same closed value registry used by

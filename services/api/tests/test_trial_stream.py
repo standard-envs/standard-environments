@@ -1503,3 +1503,25 @@ async def test_stream_notices_a_seal_the_file_watcher_never_reported(
     assert response.status_code == 200, response.text
     assert "event: complete" in response.text
     assert '"message":"authoritative answer"' in response.text
+
+
+def test_a_bounded_terminal_document_says_how_many_steps_it_left_out(
+    monkeypatch,
+) -> None:
+    """The client upgrades to the whole recorded document only when steps were cut,
+    so the cut is stated in the document, not only in a step's prose."""
+    import ge_api.services.trial_artifacts as trial_artifacts_module
+
+    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 20_000)
+    steps = [
+        {"step_id": n, "source": "agent", "message": f"STEP-{n} " + "x" * 200}
+        for n in range(1, 2001)
+    ]
+    whole = {"schema_version": "ATIF-v1.7", "extra": {"kept": 1}, "steps": steps[:3]}
+
+    cut = trial_artifacts_module.bound_trajectory({**whole, "steps": steps})
+    kept = trial_artifacts_module.bound_trajectory(whole)
+
+    shown = len(cut["steps"]) - 1
+    assert cut["extra"] == {"kept": 1, "_ge_elided_steps": 2000 - shown}
+    assert kept["extra"] == {"kept": 1}

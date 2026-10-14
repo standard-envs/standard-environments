@@ -1567,9 +1567,22 @@ def bound_trajectory(trajectory: dict[str, Any]) -> dict[str, Any]:
         > MAX_FALLBACK_TOTAL_CHARS
     ):
         if keep == 0:
-            return {**bounded, "steps": _elide(steps, 0)[:1]}
+            return _with_elided(bounded, _elide(steps, 0)[:1], len(steps))
         keep = keep // 2
-    return {**bounded, "steps": _elide(steps, keep)}
+    return _with_elided(bounded, _elide(steps, keep), len(steps))
+
+
+def _with_elided(
+    bounded: dict[str, Any], shown: list[Any], total: int
+) -> dict[str, Any]:
+    """The bounded document; when steps were cut, `extra._ge_elided_steps` says how
+    many, so a client can load the whole recorded trajectory instead."""
+    if len(shown) >= total:
+        return {**bounded, "steps": shown}
+    extra = bounded.get("extra")
+    extra = extra if isinstance(extra, dict) else {}
+    hidden = total - (len(shown) - 1)
+    return {**bounded, "steps": shown, "extra": {**extra, "_ge_elided_steps": hidden}}
 
 
 def _elide(steps: list[Any], keep: int) -> list[Any]:

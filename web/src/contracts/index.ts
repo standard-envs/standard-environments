@@ -1071,6 +1071,8 @@ export interface Transcript {
     readonly output: number | null;
   };
   readonly steps: readonly TranscriptStep[];
+  /** Steps the stream's bounded copy left out; the recorded document holds them. */
+  readonly elidedSteps?: number;
   /** The execution lane the job ran on (docker, gcpbatch), when known. */
   readonly lane?: string | null;
   /** The Batch phase the live stream comes from, when known. */

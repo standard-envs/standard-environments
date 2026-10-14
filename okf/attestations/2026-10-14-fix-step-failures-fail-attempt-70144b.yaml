@@ -72,3 +72,10 @@
   status: unknown
   method: "Dependency-only: Named only because dataset-loading-pipeline.md changed (one sentence on CLI import of multi-step runs). Searched this note for classify_step_failures, step_results, agent_record and CLI import; none describes them. The note was not otherwise read."
   details: "Dependency-only: upstream sentence on step failures in CLI import."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T15:08:18Z"
+  kind: reread
+  status: pass
+  method: "Viewer (2026-10-14): read the new sentence against trial_artifacts.bound_trajectory/_with_elided, transcriptFromAtifView (elidedSteps) and withRecordedVersion in web/src/data/hooks.ts; seen on servers started from the worktree (:8011/:3011): trial ceaf5588 shows 9 turns and 9936ea3f 13, against 2 each on main. Nothing else re-read."
+  details: "A cut stream copy yields to the whole recorded trajectory."

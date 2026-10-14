@@ -2143,6 +2143,77 @@ describe("useWorkspace with a live trial", () => {
     );
   });
 
+  it.each([
+    ["cut short", { _ge_elided_steps: 6 }, true],
+    ["whole", undefined, false],
+  ])(
+    "shows the whole recorded trajectory when the stream's copy was %s",
+    async (_label, extra, whole) => {
+      const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+      const step = (step_id: number, message: string) => ({
+        step_id,
+        source: "agent" as const,
+        message,
+      });
+      // The trials API promotes no ATIF steps; the page reads the sealed document.
+      vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+        ...fixtures.transcript,
+        trialId,
+        steps: [],
+      });
+      vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
+        kind: "trajectory",
+        trajectory: {
+          schema_version: "ATIF-v1.7",
+          agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+          steps: [step(1, "architecture step"), step(2, "validator step")],
+          final_metrics: null,
+        },
+      });
+      vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+        await onEvent({
+          type: "complete",
+          data: {
+            state: "complete",
+            trial_id: trialId,
+            trajectory: {
+              schema_version: "ATIF-v1.7",
+              agent: { name: "claude-code", model_name: "claude-sonnet-5" },
+              steps: [step(1, "architecture step")],
+              ...(extra ? { extra } : {}),
+            },
+          },
+        });
+      });
+      const { Wrapper } = wrapper();
+      const mounted = renderHook(
+        () => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+
+      await waitFor(() =>
+        expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain(
+          "architecture step",
+        ),
+      );
+      await waitFor(() =>
+        expect(streamApi.fetchRecordedTrajectory).toHaveBeenCalledWith(trialId),
+      );
+      if (whole) {
+        await waitFor(() =>
+          expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain(
+            "validator step",
+          ),
+        );
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(JSON.stringify(mounted.result.current.resources.transcript)).not.toContain(
+          "validator step",
+        );
+      }
+    },
+  );
+
   it("shows the recorded version once a live reference's trial is ingested (code review 64bb60d71)", async () => {
     const reference = "0f5d7f5e-2d2b-4a8e-9d7c-6c1f4b3a2e10:or_clarify_032__Ab3dE";
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -3729,6 +3800,7 @@ describe("useWorkspace with a live trial", () => {
     );
     mounted.unmount();
   });
+
 });
 
 describe("errors", () => {
