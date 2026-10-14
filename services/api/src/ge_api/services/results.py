@@ -89,6 +89,7 @@ from ge_api.services.evaluation_config_lineage import (
     ModelParameters,
     route_frozen_compaction,
     route_model_parameters,
+    self_hosted_route_facts,
     source_agent_quantization,
 )
 from ge_api.services.retained_agent_metadata import (
@@ -193,6 +194,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_record,
     classify_grader_attestation,
     classify_score_reason,
+    classify_step_failures,
     classify_verifier_phase,
     collect_agent_final_message,
     collect_agent_model_call_evidence,
@@ -272,6 +274,7 @@ _JUDGE_CREDENTIAL_SOURCE_UNSET = object()
 _JUDGE_CREDENTIAL_PROVIDER_UNSET = object()
 _JUDGE_CREDENTIAL_EXPOSURE_UNSET = object()
 _USES_GATEWAY_ROUTE_UNSET = object()
+_AGENT_ROUTE_UNSET = object()
 _JUDGE_MODEL_EXPOSURE_UNSET = object()
 
 
@@ -1070,6 +1073,22 @@ async def _backfill_replayed_usage(
         job.harbor_payload = {**job.harbor_payload, RETAINED_METRICS_KEY: summary}
 
 
+async def _agent_route_of(
+    session: AsyncSession,
+    job_id: UUID | None,
+    source_agent_job_id: UUID | None,
+    *,
+    routed: bool,
+) -> tuple[str | None, bool]:
+    """The backfill's reader for the job the agent ran in: its self-hosted model, and
+    whether it was routed, which a regrade job without a route of its own differs on."""
+    if job_id is None or not (routed or source_agent_job_id is not None):
+        return None, routed
+    agent_job_id = source_agent_job_id or job_id
+    facts = await self_hosted_route_facts(session, [agent_job_id])
+    return facts.get(agent_job_id, (None, None))[0], agent_job_id in facts
+
+
 async def ingest_job_result(
     session: AsyncSession,
     job_id: UUID,
@@ -1278,6 +1297,9 @@ async def ingest_job_result(
         )
     ).one_or_none()
     uses_gateway_route = gateway_quantizations_row is not None
+    agent_route = await _agent_route_of(
+        session, job_id, locked_job.source_agent_job_id, routed=uses_gateway_route
+    )
     gateway_quantizations = (
         (
             gateway_quantizations_row.model_quantization,
@@ -1416,6 +1438,7 @@ async def ingest_job_result(
                     _judge_credential_source=judge_credential_source,
                     _judge_credential_provider=judge_credential_provider,
                     _uses_gateway_route=uses_gateway_route,
+                    _agent_route=agent_route,
                     _judge_credential_exposed=judge_credential_exposed,
                     _judge_model_exposed=judge_model_exposed,
                 )
@@ -1530,6 +1553,7 @@ async def ingest_trial_result(
         _JUDGE_CREDENTIAL_PROVIDER_UNSET
     ),
     _uses_gateway_route: bool | object = _USES_GATEWAY_ROUTE_UNSET,
+    _agent_route: tuple[str | None, bool] | object = _AGENT_ROUTE_UNSET,
     _judge_credential_exposed: bool | object = _JUDGE_CREDENTIAL_EXPOSURE_UNSET,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
 ) -> tuple[int, bool]:
@@ -1657,6 +1681,7 @@ async def ingest_trial_result(
     )
     attempt_failure = (
         (None if scored_timeout else classify_agent_record(evidence.agent_record))
+        or classify_step_failures(scrubbed_trial, agent_record=evidence.agent_record)
         or classify_agent_phase(
             evidence.agent_record
             if evidence.agent_record is not None
@@ -1913,6 +1938,13 @@ async def ingest_trial_result(
             model_parameters = await route_model_parameters(session, job_id)
             if "compact_at" in (model_parameters or {}):
                 compaction_settings = await route_frozen_compaction(session, job_id)
+    self_hosted_model, agent_routed = (
+        cast(tuple[str | None, bool], _agent_route)
+        if _agent_route is not _AGENT_ROUTE_UNSET
+        else await _agent_route_of(
+            session, job_id, source_agent_job_id, routed=uses_gateway_route
+        )
+    )
     if (
         not agent_credential_provider_loaded
         or not judge_credential_source_loaded
@@ -2148,12 +2180,14 @@ async def ingest_trial_result(
             judge_model_quantization=judge_model_quantization,
             model_parameters=model_parameters,
             compaction_settings=compaction_settings,
+            self_hosted_model=self_hosted_model,
             judge_credential_source=judge_credential_source,
             judge_credential_provider=judge_credential_provider,
             agent_credential_provider=agent_credential_provider,
             uses_gateway_route=uses_gateway_route,
             judge_credential_exposed=judge_credential_exposed,
             judge_model_exposed=judge_model_exposed,
+            agent_uses_gateway_route=agent_routed,
         )
         if source_quantization_proven
         else None
@@ -2351,12 +2385,14 @@ async def ingest_trial_result(
                 judge_model_quantization=judge_model_quantization,
                 model_parameters=model_parameters,
                 compaction_settings=compaction_settings,
+                self_hosted_model=self_hosted_model,
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=judge_credential_provider,
                 agent_credential_provider=agent_credential_provider,
                 uses_gateway_route=uses_gateway_route,
                 judge_credential_exposed=judge_credential_exposed,
                 judge_model_exposed=judge_model_exposed,
+                agent_uses_gateway_route=agent_routed,
             )
             if source_quantization_proven
             else None

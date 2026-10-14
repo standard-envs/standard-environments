@@ -119,20 +119,24 @@ async def leaderboard_snapshots(
     return current_id, snapshots, pools, unresolved
 
 
+def binary_pass_at_k(samples: list[list[bool]]) -> dict[str, float]:
+    """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation."""
+    rounds = min(map(len, samples), default=0)
+    return {
+        str(k): fsum(
+            _pass_at_k_for_task(rounds, sum(task[:rounds]), k) for task in samples
+        )
+        / len(samples)
+        for k in _eligible_k_values(rounds)
+    }
+
+
 def aggregate_configuration(
     rows: list[dict[str, Any]], members: dict[str, str]
 ) -> BenchmarkLeaderboardRow:
     """Select balanced complete rounds and delegate binary pass@k to Harbor."""
     samples: dict[str, list[dict[str, Any]]] = {task: [] for task in members}
-    ordered = sorted(
-        rows,
-        key=lambda r: (
-            r["sample_order"],
-            str(r["source_job_id"]),
-            r["root_finished_at"],
-            str(r["root_trial_id"]),
-        ),
-    )
+    ordered = sorted(rows, key=lambda row: row["sample_rank"])
     seen: set[UUID] = set()
     for row in ordered:
         if row["root_trial_id"] not in seen:
@@ -177,16 +181,12 @@ def aggregate_configuration(
         covered_tasks=sum(bool(task) for task in samples.values()),
         task_count=len(members),
         next_round_covered_tasks=sum(len(task) > rounds for task in samples.values()),
-        pass_at_k={
-            str(k): fsum(
-                _pass_at_k_for_task(
-                    rounds, sum(float(r["reward"]) >= 1 for r in task[:rounds]), k
-                )
+        pass_at_k=binary_pass_at_k(
+            [
+                [float(r["reward"]) >= 1 for r in task[:rounds]]
                 for task in samples.values()
-            )
-            / len(samples)
-            for k in _eligible_k_values(rounds)
-        },
+            ]
+        ),
         evidence=evidence,
     )
 
@@ -225,17 +225,18 @@ async def benchmark_leaderboard(
     ranked = sorted(
         (row for row in rows if row.mean_score is not None),
         key=lambda row: (
-            -(row.mean_score if row.mean_score is not None else 0.0),
+            -round(row.mean_score if row.mean_score is not None else 0.0, 12),
             row.configuration_id,
         ),
     )
     previous = None
     rank = 0
     for index, row in enumerate(ranked, 1):
-        if row.mean_score != previous:
+        mean_key = round(row.mean_score, 12) if row.mean_score is not None else None
+        if mean_key != previous:
             rank = index
         row.rank = rank
-        previous = row.mean_score
+        previous = mean_key
     progress = sorted(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),

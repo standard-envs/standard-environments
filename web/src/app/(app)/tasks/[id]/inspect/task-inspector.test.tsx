@@ -619,6 +619,42 @@ describe("TaskInspector", () => {
     );
   });
 
+  it("names a self-hosted run's bare model in the Analyze tooltip", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            agent: "codex",
+            model: "self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF",
+            reward: 1,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: 14_000,
+            costUsd: 0.14,
+            exceptionType: null,
+            startedAt: "2026-08-22T12:00:00Z",
+            finishedAt: "2026-08-22T12:00:14Z",
+            source: "api",
+            canAnalyze: true,
+            href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+          },
+        ],
+      }),
+    );
+    vi.spyOn(trialStream, "fetchTrialAnalysis").mockResolvedValue(null);
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Runs/ }));
+
+    expect(await screen.findByRole("button", { name: "Analyze" })).toHaveAttribute(
+      "title",
+      "Requires a configured credential compatible with codex and NVIDIA-Nemotron-3.5-GGUF",
+    );
+  });
+
   it("keeps Harbor analysis available for inline model repair", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);

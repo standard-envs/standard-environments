@@ -13073,6 +13073,11 @@
             ],
             "title": "Display Name"
           },
+          "profile_complete": {
+            "default": true,
+            "title": "Profile Complete",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -13210,6 +13215,12 @@
             ],
             "title": "Linkedin Url"
           },
+          "profile_complete": {
+            "description": "Whether the account can enter the authenticated application.",
+            "readOnly": true,
+            "title": "Profile Complete",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -13233,24 +13244,18 @@
           "website_url",
           "display_name",
           "email",
-          "role"
+          "role",
+          "profile_complete"
         ],
         "title": "ProfileRead",
         "type": "object"
       },
       "ProfileWrite": {
-        "description": "The fields an account types into its own profile; an empty field clears it.",
+        "description": "Required identity fields and optional links an account saves in its profile.",
         "properties": {
           "first_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Name"
+            "title": "First Name",
+            "type": "string"
           },
           "github_username": {
             "anyOf": [
@@ -13264,26 +13269,12 @@
             "title": "Github Username"
           },
           "last_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Name"
+            "title": "Last Name",
+            "type": "string"
           },
           "linkedin_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Linkedin Url"
+            "title": "Linkedin Url",
+            "type": "string"
           },
           "website_url": {
             "anyOf": [
@@ -13297,6 +13288,11 @@
             "title": "Website Url"
           }
         },
+        "required": [
+          "first_name",
+          "last_name",
+          "linkedin_url"
+        ],
         "title": "ProfileWrite",
         "type": "object"
       },

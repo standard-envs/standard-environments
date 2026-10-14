@@ -287,3 +287,56 @@ async def test_changed_task_content_is_a_distinct_revision(client, session, user
     row = (await _read(client, benchmark, revision=other)).json()["items"][0]
     assert row["mean_score"] == 0.8
     assert row["completed_rounds"] == 1
+
+
+async def test_legacy_draft_override_retains_full_revision(client, session, users):
+    """Legacy draft bytes replace only their slot in the proven full membership."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks, tasks)
+    group.benchmark_snapshot = None
+    digest = await _slot_revision(session, group, tasks[0])
+    await _trial(session, group, tasks[0], reward=0.8, digest=digest)
+    await _trial(session, group, tasks[1], reward=0.4)
+    await session.flush()
+    current = (await _read(client, benchmark)).json()
+    assert current["items"] == []
+    revision = snapshot_digest(
+        {str(tasks[0].task_id): digest, str(tasks[1].task_id): tasks[1].digest}
+    )
+    row = (await _read(client, benchmark, revision=revision)).json()["items"][0]
+    assert row["completed_rounds"] == 1
+    assert row["mean_score"] == pytest.approx(0.6)
+
+
+async def test_equal_means_tie_despite_float_representation(client, session, users):
+    """Equivalent decimal means keep one rank even across different round counts."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model, scores in [("a", [0.1]), ("b", [0.1, 0.1, 0.1])]:
+        for i, score in enumerate(scores):
+            await _trial(
+                session,
+                group,
+                tasks[0],
+                model=model,
+                reward=score,
+                finished_at=FINISHED + timedelta(days=i),
+            )
+    rows = (await _read(client, benchmark)).json()["items"]
+    assert [row["rank"] for row in rows] == [1, 1]
+
+
+def test_harbor_binary_adapter_matches_combinatorial_estimator():
+    """Pin the Harbor helper contract across available k values and success counts."""
+    from math import comb
+
+    from ge_api.services.custom_benchmark_leaderboard import binary_pass_at_k
+
+    assert binary_pass_at_k([]) == {}
+    assert binary_pass_at_k([[True]]) == {}
+    for n in (2, 4, 5, 8, 10):
+        for c in range(n + 1):
+            result = binary_pass_at_k([[True] * c + [False] * (n - c)])
+            assert set(result) == {str(k) for k in (2, 4, 5, 8, 10) if k <= n}
+            for k, score in result.items():
+                assert score == pytest.approx(1 - comb(n - c, int(k)) / comb(n, int(k)))

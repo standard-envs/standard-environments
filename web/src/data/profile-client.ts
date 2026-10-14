@@ -5,16 +5,17 @@ import { API_BASE_URL } from "@/lib/api-base";
 
 /** The fields a user types, one row each: the form, the wire body and field errors read this. */
 export const PROFILE_FIELDS = [
-  { key: "firstName", wire: "first_name", label: "First name", placeholder: "" },
-  { key: "lastName", wire: "last_name", label: "Last name", placeholder: "" },
-  { key: "githubUsername", wire: "github_username", label: "GitHub", placeholder: "username" },
+  { key: "firstName", wire: "first_name", label: "First name", placeholder: "", required: true },
+  { key: "lastName", wire: "last_name", label: "Last name", placeholder: "", required: true },
+  { key: "githubUsername", wire: "github_username", label: "GitHub", placeholder: "username", required: false },
   {
     key: "linkedinUrl",
     wire: "linkedin_url",
     label: "LinkedIn",
+    required: true,
     placeholder: "https://www.linkedin.com/in/…",
   },
-  { key: "websiteUrl", wire: "website_url", label: "Website", placeholder: "https://…" },
+  { key: "websiteUrl", wire: "website_url", label: "Website", placeholder: "https://…", required: false },
 ] as const;
 
 export type ProfileFieldKey = (typeof PROFILE_FIELDS)[number]["key"];
@@ -33,6 +34,7 @@ const profileWireSchema = z.object({
   display_name: z.string().nullable(),
   email: z.string().nullable(),
   role: z.enum(ROLES),
+  profile_complete: z.boolean(),
 });
 
 export interface Profile extends Readonly<Record<ProfileFieldKey, string | null>> {
@@ -41,6 +43,7 @@ export interface Profile extends Readonly<Record<ProfileFieldKey, string | null>
   /** The sign-in email from WorkOS; null in local fixture sign-in. */
   readonly email: string | null;
   readonly role: Role;
+  readonly profileComplete: boolean;
 }
 
 const errorWireSchema = z.object({ detail: z.unknown() });
@@ -92,6 +95,7 @@ async function profileJson(path: string, init: RequestInit): Promise<Profile> {
     displayName: wire.display_name,
     email: wire.email,
     role: wire.role,
+    profileComplete: wire.profile_complete,
   };
 }
 

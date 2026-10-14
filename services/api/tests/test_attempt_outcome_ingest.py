@@ -106,6 +106,67 @@ async def test_zero_usage_ingests_as_a_failed_attempt_with_errored_rewards(
     ]
 
 
+def _multi_step_result(trial_id: UUID, failed_step: dict | None) -> dict:
+    """Trial 3c1d5ae3's shape: a scored first step, then the step under test."""
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    step = {
+        "agent_execution": FINISHED,
+        "agent_result": {"n_input_tokens": 412, "n_output_tokens": 30},
+        "verifier": {"started_at": "2026-09-03T17:34:00Z"},
+    }
+    result["step_results"] = [
+        {
+            **step,
+            "step_name": "security",
+            "exception_info": None,
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        {
+            **step,
+            "step_name": "tests",
+            "exception_info": failed_step,
+            "verifier_result": {"rewards": {"reward": 0.0}},
+        },
+    ]
+    return result
+
+
+async def test_a_step_that_crashed_in_agent_setup_ingests_as_a_failed_attempt(
+    session, users
+) -> None:
+    """Principal, 2026-10-14: an infrastructure failure in any step is not a 0."""
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _multi_step_result(
+            trial_id,
+            {
+                "exception_type": "NonZeroAgentExitCodeError",
+                "exception_message": "rm: cannot remove hooks.json: Permission denied",
+            },
+        ),
+        submitted_by="dev-admin",
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "agent"
+    assert failure["message"].startswith("step tests:")
+    assert {status for _, _, status, _ in await _rows(session, trial_id)} == {"errored"}
+
+
+async def test_clean_steps_with_a_real_zero_stay_scored(session, users) -> None:
+    """An 8-step run whose steps all ran keeps its 0 as a score."""
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session, _multi_step_result(trial_id, None), submitted_by="dev-admin"
+    )
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+
+
 async def test_a_real_zero_from_an_agent_that_called_the_model_stays_scored(
     session, users
 ) -> None:
@@ -1787,3 +1848,30 @@ async def test_failed_attempt_retains_existing_conflicting_score_rewrite(
         ("judge/quality", None, "errored", "agent_failed"),
         ("reward", None, "errored", "agent_failed"),
     ]
+
+
+async def test_a_split_runs_failed_agent_step_ingests_as_a_failed_attempt(
+    session, users
+) -> None:
+    """A split Batch run's grader result has no agent steps; ingest reads them from
+    the agent-phase record and still fails the attempt."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    crashed = {"exception_type": "NonZeroAgentExitCodeError", "exception_message": "x"}
+    agent_record = _multi_step_result(trial_id, crashed)
+    grader = {**agent_record}
+    grader.pop("step_results")
+    await ingest_trial_result(
+        session,
+        grader,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].startswith(
+        "step tests:"
+    )

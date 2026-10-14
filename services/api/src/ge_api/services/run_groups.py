@@ -626,9 +626,9 @@ async def _select_custom_tasks(
     principal: Principal,
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
-) -> tuple[str, tuple[SelectedTask, ...], int]:
+) -> tuple[str, tuple[SelectedTask, ...], int, tuple[tuple[str, str], ...] | None]:
     """The live benchmark's whole-membership digest, the selected members, and the
-    member count; a selection naming a non-member is refused."""
+    member count and full snapshot; a selection naming a non-member is refused."""
     try:
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
@@ -658,15 +658,20 @@ async def _select_custom_tasks(
     digest = custom_benchmark_digest(
         benchmark_id, [(row.ordinal, row.task) for row in members]
     )
-    return digest, rows, len(members)
+    return (
+        digest,
+        rows,
+        len(members),
+        tuple((str(row.task.task_id), row.task.digest) for row in members),
+    )
 
 
 async def select_tasks(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
-) -> tuple[str, tuple[SelectedTask, ...], int]:
-    """The frozen source digest, the selected tasks in order, and the source total."""
+) -> tuple[str, tuple[SelectedTask, ...], int, tuple[tuple[str, str], ...] | None]:
+    """The source digest, selected tasks, total and private membership snapshot."""
     selected_ids = (
         set(body.selection.task_ids)
         if isinstance(body.selection, RunGroupSubsetSelection)
@@ -708,7 +713,7 @@ async def select_tasks(
     expected = len(selected_ids) if selected_ids is not None else dataset.task_count
     if not rows or len(rows) != expected:
         raise RunGroupRefused("the exact task selection is not runnable")
-    return publication.manifest_digest, rows, dataset.task_count
+    return publication.manifest_digest, rows, dataset.task_count, None
 
 
 _INSTRUCTION = re.compile(r"(steps/[^/]+/)?instruction\.md")
@@ -848,24 +853,9 @@ async def prepare_run_group(
             existing.group_id, (), None, existing.request_digest, True, 0
         )
 
-    source_digest, tasks, total_task_count = await select_tasks(
+    source_digest, tasks, total_task_count, membership = await select_tasks(
         session, principal, body
     )
-    membership = None
-    if body.custom_benchmark_id is not None:
-        members = list(
-            await session.execute(
-                member_rows_query(body.custom_benchmark_id, principal)
-            )
-        )
-        if (
-            custom_benchmark_digest(
-                body.custom_benchmark_id, [(m.ordinal, t) for m, t in members]
-            )
-            != source_digest
-        ):
-            raise RunGroupRefused("benchmark membership changed; reload before running")
-        membership = tuple((str(t.task_id), t.digest) for _, t in members)
     return PreparedRunGroup(
         uuid4(), tasks, source_digest, digest, False, total_task_count, membership
     )

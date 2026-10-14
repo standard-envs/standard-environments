@@ -71,6 +71,20 @@ def test_comparison_fetch_and_final_check(tmp_path):
     assert json.loads((out / "run.json").read_text())["sources"][0]["manifest_digest"] == "sha256:" + "a" * 64
 
 
+def test_the_comparison_brief_keeps_the_graders_answers_out_of_prompt_changes(tmp_path):
+    """The comparison brief proposes prompt changes too, so it carries the one shared rule."""
+    inputs, out = tmp_path / "inputs", tmp_path / "out"
+    inputs.mkdir()
+    snapshot = {
+        "baseline_analysis_id": "a",
+        "sources": [source("a", [entry("one", 0)]), source("b", [entry("one", 1)])],
+    }
+    (inputs / "comparison.json").write_text(json.dumps(snapshot))
+    assert ra_fetch.main(["--comparison", "id", "--recorded", str(inputs), "--out", str(out), "--json"]) == 0
+    brief = " ".join((out / "briefs" / "comparison.md").read_text().split())
+    assert " ".join(ra_common.suggestion_rules().split()) in brief
+
+
 def test_draft_lineage_pairs_preserve_the_changed_revisions():
     """Edited-versus-committed experiments pair recorded lineage with explicit draft provenance."""
     before = {**entry("one", 0), "draft_revision_id": "old"}

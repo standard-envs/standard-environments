@@ -149,6 +149,18 @@ it.each([
   expect([...rates.querySelectorAll('text[x="35"]')].map((tick) => tick.textContent)).toEqual(["0%", "50%", "100%"]);
 });
 
+it("preselects the only requested configuration when a failed launch slot sits beside scored trials", async () => {
+  const requested = { harness: "codex", harness_version: "0.162.1", model: "alias", provider: "openai", execution_lane: "gcpbatch" };
+  const reported = { agent_name: "codex", reported_agent_version: "0.162.2", resolved_model_name: "alias-2026-10" };
+  const baseRows = [{ ...row("failed-slot", null, "failed"), task_id: "other-task", trial_id: null, requested }, { ...row("a", 0), requested, configuration: reported }];
+  const candidateRows = [{ ...row("c", 0.5), requested, configuration: { ...reported, resolved_model_name: "alias-2026-11" } }];
+  const runs: ObservedRun[] = [baseRows, candidateRows].map((executions, i) => ({ id: i ? "candidate" : "baseline", label: "One target", date: `2026-10-${11 + i}T12:00:00Z`, report: { schema: 1, extractor_version: 1, scope: "test", executions } }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  expect(screen.getByText(/1 shared scored tasks · 1 improved · 0 regressed · mean paired change 0.5/, { selector: "p" })).toBeInTheDocument();
+  expect(screen.queryByText("Choose a configuration from each run to calculate paired changes.", { selector: "p" })).not.toBeInTheDocument();
+});
+
 it("requires configuration choices before calculating mixed-model paired improvements", async () => {
   const baseRows = [{ ...row("a", 0), model: "model-a" }, { ...row("b", 1), model: "model-b" }];
   const candidateRows = [{ ...row("c", 0.75), model: "model-a" }, { ...row("d", 0.25), model: "model-b" }];
@@ -199,6 +211,17 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
+it("sums programs named like object properties across trials", () => {
+  const run = teamRun();
+  // Built from entries: a literal `__proto__` key would set the prototype instead of a count.
+  /** One trial's program counts, named like object properties. */
+  const commands = () => Object.fromEntries([["toString", 2], ["__proto__", 1]]);
+  run.report.executions = run.report.executions.map((e) => (e.trial_id ? { ...e, commands: commands() } : e));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="teamrun1" /></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "toString 4" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "__proto__ 2" })).toBeInTheDocument();
+});
+
 it("gives configurations that differ only in judge distinct Compare labels", async () => {
   const original = vi.mocked(loadRunTraces).getMockImplementation()!;
   vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
@@ -232,6 +255,18 @@ it("sums the review headline over trials with complete answer-key evidence only"
     metrics: { ...run.report.executions[1].metrics, known_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 }, matched_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 } } };
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ ...run, report: { ...run.report, executions: [...run.report.executions, noEvidence] } }]} baselineId="teamrun1" /></QueryClientProvider>);
   expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
+});
+
+it("shows a self-hosted trace model by its bare name in the Harbor metadata", () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  // self_hosted_canonical_model writes self-hosted/<server model id>.
+  const run: ObservedRun = { id: "selfhosted", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("traced", 1), trace_metadata: { schema_version: "ATIF-v1.7", agent: "claude-code", version: "2", model: "self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF" } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="selfhosted" /></QueryClientProvider>);
+  expect(screen.getByText("ATIF-v1.7 · claude-code@2 · NVIDIA-Nemotron-3.5-GGUF")).toBeInTheDocument();
 });
 
 it("does not count a partial cost subtotal as measured in the total-cost coverage", async () => {

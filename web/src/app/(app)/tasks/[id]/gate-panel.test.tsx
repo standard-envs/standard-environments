@@ -153,6 +153,22 @@ describe("GatePanel", () => {
     expect(report).toHaveTextContent("No explanation retained.");
   });
 
+  it("shows a self-hosted quality-check model by its bare name", async () => {
+    const user = userEvent.setup();
+    // self_hosted_canonical_model writes self-hosted/<server model id> as the report's model.
+    const checks: GateCheck[] = PASSED.map((check) =>
+      check.id === "check"
+        ? { ...check, trialId: "11111111-1111-4111-8111-111111111111",
+            report: { agent: "claude-code", model: "self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF", criteria: [] } }
+        : check,
+    );
+    render(<GatePanel checks={checks} outcome="passing" canRun={false} runError={null} />);
+    const open = screen.getByRole("button", { name: "View task quality report" });
+    expect(open).toHaveAttribute("title", "0 criteria · claude-code · NVIDIA-Nemotron-3.5-GGUF");
+    await user.click(open);
+    expect(screen.getByRole("dialog", { name: "Task quality report" })).toHaveTextContent("claude-code · NVIDIA-Nemotron-3.5-GGUF");
+  });
+
   it("keeps a refusal next to the control that caused it", async () => {
     const user = userEvent.setup();
     render(

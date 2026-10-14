@@ -55,6 +55,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     queryKey: ["custom-benchmark-leaderboard", devUserId, benchmarkId, revision, offset],
     queryFn: ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, revision, offset, signal),
     refetchInterval: working ? 10_000 : false,
+    placeholderData: (previous) => previous,
   });
   if (query.isPending) return <p className="p-4 text-muted">Loading leaderboard…</p>;
   if (query.isError) {
@@ -62,6 +63,9 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       <div className="p-4">
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
         <button onClick={() => void query.refetch()}>Try again</button>
+        {revision !== null || offset > 0 ? (
+          <button className="ml-4" onClick={() => { setRevision(null); setOffset(0); }}>Show current revision</button>
+        ) : null}
       </div>
     );
   }
@@ -71,7 +75,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", ...ks.map((k) => `pass@${k}`), "Details"];
 
   return (
-    <section aria-label="Overall leaderboard" className="space-y-4 p-4">
+    <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
       <label>
         Benchmark revision{" "}
         <select

@@ -462,3 +462,13 @@ describe("runQueryString", () => {
     expect(query.has("grouped")).toBe(false);
   });
 });
+
+describe("displayRunModels", () => {
+  it("shortens each model of a joined list, so no member is dropped", async () => {
+    const { displayRunModels } = await import("./runs-client");
+    // wire.models is joined with " + " (runRow); a self-hosted member is self-hosted/<server model id>.
+    expect(displayRunModels("self-hosted/org/a + openai/b")).toBe("a + openai/b");
+    expect(displayRunModels("openai/b")).toBe("openai/b");
+    expect(displayRunModels(null)).toBeNull();
+  });
+});

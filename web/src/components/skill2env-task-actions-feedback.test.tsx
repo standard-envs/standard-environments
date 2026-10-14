@@ -23,7 +23,7 @@ function id(index: number) {
 /** Supplies list endpoint rows, including unfinished trials. */
 function trial(index: number, completed = true) {
   return { trial_id: id(index), task_id: taskId, agent_name: `agent-${index}`,
-    model_name: null, exception_type: null, started_at: null,
+    model_name: null as string | null, exception_type: null, started_at: null,
     finished_at: completed ? "2026-10-01T12:00:00Z" : null, cost_usd: null };
 }
 
@@ -106,6 +106,14 @@ it("loads older trials and submits deduplicated selections across pages", async 
   expect(api.offsets).toEqual([0, 50]);
   await user.click(screen.getByRole("button", { name: "Submit sharing request" }));
   await waitFor(() => expect(api.posted).toEqual([[id(0), id(50)]]));
+});
+
+it("labels a self-hosted trial by its bare model name, as every run list does", async () => {
+  // self_hosted_canonical_model writes self-hosted/<server model id> as the trial's model_name.
+  apiPages(async () => page([{ ...trial(0), model_name: "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF" }], 0, 1));
+  renderActions();
+  await openSelection();
+  expect(await screen.findByRole("checkbox", { name: /^agent-0 · NVIDIA-Nemotron-3\.5-Lightning-30B-A3B-GGUF ·/ })).toBeInTheDocument();
 });
 
 it("uses server limit even when the first page has no eligible trials", async () => {

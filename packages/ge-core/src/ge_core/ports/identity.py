@@ -68,6 +68,7 @@ class Principal(BaseModel):
     role: Role
     capabilities: frozenset[Capability] = Field(default_factory=frozenset)
     display_name: str | None = None
+    profile_complete: bool = True
 
     @property
     def is_admin(self) -> bool:

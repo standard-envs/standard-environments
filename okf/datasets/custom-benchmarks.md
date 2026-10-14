@@ -649,7 +649,7 @@ configurations appear unranked, and extra samples in an unfinished round are sho
 in evidence but excluded from both metrics. This applies to every execution lane.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;
-equal means share a rank. Pass@k is secondary: full marks (score >= 1) supplies a
+means equal to twelve decimal places share a rank. Pass@k is secondary: full marks (score >= 1) supplies a
 separate binary indicator to Harbor's pass@k estimator and supported k selection.
 No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task

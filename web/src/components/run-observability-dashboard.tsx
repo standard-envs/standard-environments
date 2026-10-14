@@ -1,13 +1,14 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { loadRunTraces } from "@/data/run-observability";
+import { runTracesQuery } from "@/data/run-traces-query";
 import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
+import { displayModelName } from "@/lib/self-hosted";
 import { useState } from "react";
 import Link from "next/link";
-import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { cacheHitRate, completeValue, configurationKey, configurationName, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
 import { ResourcePanels } from "./observability-resources";
 
@@ -84,8 +85,7 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
 
 /** Name configurations while retaining their full measured fields in the selector disclosure. */
 function pairedConfigurationLabel(key: string): string {
-  const configuration = JSON.parse(key) as Record<string, unknown>;
-  return `${configuration.model ?? "Unresolved model"} · ${configuration.harness ?? "Unknown harness"}@${configuration.reported_agent_version ?? configuration.agent_version ?? "unknown version"} · ${configuration.reasoning_effort ?? "unknown effort"}`;
+  return configurationName(JSON.parse(key) as Record<string, unknown>);
 }
 
 /** Pair immutable tasks only within explicitly identified run configurations. */
@@ -192,10 +192,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const [trendMetric, setTrendMetric] = useState("reward");
   const { identity } = useIdentity();
   // Selected traces load automatically by request; cancellation stops further reads after the bounded in-flight batch.
-  const traceQueries = useQueries({ queries: sourceRuns.map((run) => ({
-    queryKey: ["observability-traces", identity.userId, run.id, run.revision ?? run.report],
-    queryFn: ({ signal }: { signal: AbortSignal }) => loadRunTraces(run.report, signal), staleTime: 300_000,
-  })) });
+  const traceQueries = useQueries({ queries: sourceRuns.map((run) => runTracesQuery(identity.userId, run.id, run.revision, run.report)) });
   const runs = sourceRuns.map((run, index) => ({ ...run, report: traceQueries[index].data ?? run.report }));
   const active = runs.find((r) => r.id === activeId) ?? runs.find((r) => r.id === baselineId) ?? runs[0];
   if (!active) return null;
@@ -203,8 +200,8 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const own = active.report.executions;
   const scored = own.filter((e) => e.outcome === "scored" && e.reward != null);
   const cost = metricMean(own, "cost_usd"), agentTime = metricMean(own, "agent_execution_seconds"), mix = tokenMix(own);
-  /** Sum recorded counts across executions into one tally. */
-  const tally = (pick: (e: ExecutionMetrics) => Record<string, number> | undefined) => Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(pick(e) ?? {}).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, {})).sort((a, b) => b[1] - a[1]);
+  /** Sum recorded counts across executions into one tally; no prototype, so a tool named `toString` sums like any other. */
+  const tally = (pick: (e: ExecutionMetrics) => Record<string, number> | undefined) => Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(pick(e) ?? {}).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, Object.create(null))).sort((a, b) => b[1] - a[1]);
   const tools = tally((e) => e.inner_tools ?? e.tools), commands = tally((e) => e.commands);
   const outcomes = [...new Set(own.map((e) => e.outcome))].map((label) => ({ label, value: own.filter((e) => e.outcome === label).length, color: label === "scored" ? COLORS[0] : label === "failed" ? "var(--err)" : COLORS[1] }));
   const errors = [...new Set(own.flatMap((e) => e.findings.error_type ? [e.findings.error_type] : []))].map((label) => ({ label, value: own.filter((e) => e.findings.error_type === label).length, color: "var(--err)" }));
@@ -272,7 +269,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
       {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} />)}
     </> : null}
     {view === "trials" ? <Panel title="Trial explorer" detail="Inspect the score, resource use and failure evidence behind every point."><input aria-label="Filter trials" placeholder="Filter task, outcome or failure…" className="mb-4 w-full rounded-lg border border-border-soft bg-background p-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} /><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-border-soft text-xs text-muted"><th className="py-3">Task / evidence</th><th>Outcome</th><th>Reward</th><th>Cost</th><th>Input</th><th>Output</th><th>Agent time</th></tr></thead><tbody>{own.filter((e) => `${e.task_name} ${e.outcome} ${e.findings.error_type}`.toLowerCase().includes(filter.toLowerCase())).map((e) => <tr key={e.execution_id} className="border-b border-border-soft"><td className="max-w-md py-3">{e.trial_id ? <Link className="text-accent" href={`/trials/${e.trial_id}`}>{e.task_name ?? e.task_id}</Link> : e.task_name ?? e.task_id}<p className="text-xs text-muted">{e.findings.error_type}</p></td><td>{e.outcome}</td><td>{format(e.reward)}</td><td>{format(e.metrics.cost_usd?.value ?? null, true)}</td><td>{format(e.metrics.input_tokens?.value ?? null)}</td><td>{format(e.metrics.output_tokens?.value ?? null)}</td><td>{agentTimeCell(e)}</td></tr>)}</tbody></table></div></Panel> : null}
-    <details className="rounded-lg border border-border-soft p-4 text-sm"><summary className="cursor-pointer">Cost sources & Harbor metadata</summary><p className="my-3 text-xs text-muted">Indexed cost is the dashboard total. Primary trace cost is shown separately for reconciliation; it is never added again. Missing trace cost does not mean free execution.</p><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th>Trial</th><th>Indexed cost / source</th><th>Primary trace cost</th><th>Trace metadata</th></tr></thead><tbody>{own.map((e) => <tr key={e.execution_id} className="border-t border-border-soft"><td className="py-2">{e.trial_id ? <Link href={`/trials/${e.trial_id}`} className="text-accent">{e.trial_id.slice(0, 8)}</Link> : "No trial"}</td><td title={String(e.metrics.cost_usd?.value)}>{(e.metrics.cost_usd?.value != null ? `$${e.metrics.cost_usd.value}` : "—")} · {e.metrics.cost_usd?.source ?? "unknown"}</td><td title={String(e.metrics.trace_cost_usd?.value)}>{format(e.metrics.trace_cost_usd?.value ?? null, true)}</td><td>{e.trace_metadata ? `${e.trace_metadata.schema_version} · ${e.trace_metadata.agent}@${e.trace_metadata.version ?? "unknown"} · ${e.trace_metadata.model ?? "unknown model"}` : "Trace unavailable"}</td></tr>)}</tbody></table></div></details>
+    <details className="rounded-lg border border-border-soft p-4 text-sm"><summary className="cursor-pointer">Cost sources & Harbor metadata</summary><p className="my-3 text-xs text-muted">Indexed cost is the dashboard total. Primary trace cost is shown separately for reconciliation; it is never added again. Missing trace cost does not mean free execution.</p><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th>Trial</th><th>Indexed cost / source</th><th>Primary trace cost</th><th>Trace metadata</th></tr></thead><tbody>{own.map((e) => <tr key={e.execution_id} className="border-t border-border-soft"><td className="py-2">{e.trial_id ? <Link href={`/trials/${e.trial_id}`} className="text-accent">{e.trial_id.slice(0, 8)}</Link> : "No trial"}</td><td title={String(e.metrics.cost_usd?.value)}>{(e.metrics.cost_usd?.value != null ? `$${e.metrics.cost_usd.value}` : "—")} · {e.metrics.cost_usd?.source ?? "unknown"}</td><td title={String(e.metrics.trace_cost_usd?.value)}>{format(e.metrics.trace_cost_usd?.value ?? null, true)}</td><td>{e.trace_metadata ? `${e.trace_metadata.schema_version} · ${e.trace_metadata.agent}@${e.trace_metadata.version ?? "unknown"} · ${displayModelName(e.trace_metadata.model) ?? "unknown model"}` : "Trace unavailable"}</td></tr>)}</tbody></table></div></details>
     <p className="text-xs text-muted">{active.report.scope}. Missing measurements stay unknown. Reported cost may be a harness estimate; it excludes analyst usage and does not establish infrastructure spend.</p>
   </section>;
 }

@@ -41,3 +41,24 @@ async def test_subset_launch_retains_full_executed_snapshot(
     ]
     replay = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert replay.json()["group_id"] == str(group.group_id)
+
+
+async def test_selection_returns_full_membership_with_subset(
+    session, users, bundle_storage
+):
+    """Selection freezes unselected members with the source digest in one result."""
+    from ge_api.schemas import RunGroupSubmitRequest
+    from ge_api.services.run_groups import select_tasks
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark_id, tasks = await _benchmark(session, bundle_storage)
+    body = _request(benchmark_id, "selection-snapshot")
+    body["selection"] = {"mode": "subset", "task_ids": [str(tasks[0].task_id)]}
+    _, selected, total, membership = await select_tasks(
+        session,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        RunGroupSubmitRequest.model_validate(body),
+    )
+    assert [row.task.task_id for row in selected] == [tasks[0].task_id]
+    assert total == 2
+    assert membership == tuple((str(task.task_id), task.digest) for task in tasks)

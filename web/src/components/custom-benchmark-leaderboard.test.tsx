@@ -27,8 +27,8 @@ function page(overrides: Record<string, unknown> = {}) {
 }
 
 /** Mount a live query against the supplied response handler. */
-function mount(handler: (url: string) => object = () => page()) {
-  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(handler(String(url)))));
+function mount(handler: (url: string) => object | Promise<object> = () => page()) {
+  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(await handler(String(url)))));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
@@ -75,4 +75,31 @@ it("reports fetch errors with a retry action", async () => {
   mount(() => { throw new Error("offline"); });
   expect(await screen.findByRole("alert")).toHaveTextContent("offline");
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+});
+
+it("recovers to the current revision after a historical fetch fails", async () => {
+  mount((url) => {
+    if (url.includes(encodeURIComponent(OLD))) throw new Error("revision unavailable");
+    return page();
+  });
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Show current revision" }));
+  expect(await screen.findByLabelText("Benchmark revision")).toHaveValue(CURRENT);
+});
+
+it("keeps navigation and evidence mounted while a new page loads", async () => {
+  let finish!: (value: object) => void;
+  mount((url) => url.includes("offset=50") ? new Promise<object>((resolve) => { finish = resolve; }) : page({ total: 51 }));
+  const next = await screen.findByRole("button", { name: "Next" });
+  const details = screen.getByText("Details", { selector: "summary" }).closest("details")!;
+  details.open = true;
+  next.focus();
+  fireEvent.click(next);
+  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "true"));
+  expect(next).toHaveFocus();
+  expect(details).toBeInTheDocument();
+  expect(details.open).toBe(true);
+  finish(page({ total: 51, offset: 50 }));
+  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
 });
