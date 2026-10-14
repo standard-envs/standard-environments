@@ -363,7 +363,9 @@ cache hit rate; input vs output). Overview groups them per task, Compare per run
 configuration. Values are means over executions that recorded the measurement, with
 n/N coverage. Agent time is Harbor's `agent_execution` phase, summed over
 `step_results` for multi-step tasks in both projections; it excludes setup and
-grading. Turns count model steps in readable primary traces.
+grading. Turns count model steps in readable primary traces. Durations read as milliseconds
+under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour (`formatDuration` in
+`web/src/lib/utils.ts`); a bar's tooltip keeps the exact seconds beside the clock value.
 
 ## Indexed and saved measurement parity
 

@@ -130,11 +130,7 @@ function elapsedLabel(start: string | null, finish: string | null): string | nul
   if (!start || !finish) return null;
   const ms = Date.parse(finish) - Date.parse(start);
   if (!Number.isFinite(ms) || ms < 0) return null;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 3600) return formatDuration(ms);
-  const hours = Math.floor(seconds / 3600);
-  const days = Math.floor(hours / 24);
-  return `${days ? `${days}d ` : ""}${hours % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
+  return formatDuration(ms);
 }
 
 /** A count is complete only when every expected trajectory supplied that category.

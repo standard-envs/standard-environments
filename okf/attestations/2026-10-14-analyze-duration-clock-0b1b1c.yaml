@@ -1,0 +1,18 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-duration-clock"
+  at: "2026-10-14T01:35:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for elapsed, duration and minute formats (none found); only run-groups-table.tsx's elapsed label changed, from 2m 5s to 2:05. The rest of the note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-duration-clock"
+  at: "2026-10-14T01:47:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for runtime, seconds and display wording; run-outcome-classification says runtime is summed with coverage counts (still true) and names no display format, dataset-taxonomy-publication does not mention runtime. Only benchmarks-index.tsx's runtime text changed, 3600s to 1:00:00. The rest of both notes was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/analyze-duration-clock"
+  at: "2026-10-14T01:47:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for runtime, seconds and display wording; run-outcome-classification says runtime is summed with coverage counts (still true) and names no display format, dataset-taxonomy-publication does not mention runtime. Only benchmarks-index.tsx's runtime text changed, 3600s to 1:00:00. The rest of both notes was not re-read."

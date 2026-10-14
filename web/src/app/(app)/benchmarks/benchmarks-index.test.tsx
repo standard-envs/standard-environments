@@ -317,7 +317,7 @@ describe("BenchmarksPage", () => {
     expect(screen.getByRole("button", { name: "Previous incomplete round" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Next incomplete round" })).toBeEnabled();
     expect(screen.getByText("$18.50 · 470/480")).toBeInTheDocument();
-    expect(screen.getByText("3600s · 480/480")).toBeInTheDocument();
+    expect(screen.getByText("1:00:00 · 480/480")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "479/480 tasks complete · 1 remaining · 3 counted from an older task version",
     );

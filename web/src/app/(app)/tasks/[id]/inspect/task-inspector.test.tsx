@@ -729,7 +729,7 @@ describe("TaskInspector runs", () => {
 
     expect(await screen.findByText("claude-code")).toBeInTheDocument();
     expect(
-      screen.getByText("claude-sonnet-5 · 16 steps · 21 tool calls · 2m 8s"),
+      screen.getByText("claude-sonnet-5 · 16 steps · 21 tool calls · 2:08"),
     ).toBeInTheDocument();
     expect(screen.getByText("$1.28")).toBeInTheDocument();
     expect(

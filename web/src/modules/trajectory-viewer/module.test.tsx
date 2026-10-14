@@ -290,7 +290,7 @@ describe("the stall label reports the pause it measured", () => {
       ],
     });
     // 90s of silence preceded step 4; 1s followed it. The label read "1s".
-    expect(screen.getByText(/stalled 1m 30s before this/)).toBeInTheDocument();
+    expect(screen.getByText(/stalled 1:30 before this/)).toBeInTheDocument();
     expect(screen.queryByText(/stalled 1.0s/)).not.toBeInTheDocument();
   });
 
@@ -304,7 +304,7 @@ describe("the stall label reports the pause it measured", () => {
         { step_id: 4, source: "agent", timestamp: at(92), message: "last" },
       ],
     });
-    expect(screen.getByText(/stalled 1m 30s before this/)).toBeInTheDocument();
+    expect(screen.getByText(/stalled 1:30 before this/)).toBeInTheDocument();
   });
 });
 

@@ -1181,7 +1181,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("codex 1.2.3")).toBeInTheDocument();
     expect(within(table).getByText("xhigh")).toBeInTheDocument();
     const rows = within(table).getAllByRole("row");
-    expect(within(rows[1]).getByText("2m 37s")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("2:37")).toBeInTheDocument();
     expect(within(rows[2]).getAllByRole("cell")[1]).toHaveTextContent("—");
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();

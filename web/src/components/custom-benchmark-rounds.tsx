@@ -11,7 +11,7 @@ import {
 } from "@/app/(app)/benchmarks/leaderboard-cells";
 import type { CustomBenchmarkRound } from "@/data/custom-benchmark-rounds-client";
 import { useCustomBenchmarkRounds } from "@/data/custom-benchmarks-hooks";
-import { cn, formatViewerDate } from "@/lib/utils";
+import { cn, formatSeconds, formatViewerDate } from "@/lib/utils";
 
 const HEADINGS = [
   "Mean score",
@@ -203,7 +203,7 @@ function RoundRow({
         {round.rewardPerDollar === null ? "—" : round.rewardPerDollar.toFixed(2)}
       </td>
       <td className="px-2 py-2" title={`${coverage(round.runtimeCoveredTasks, round.coveredTasks)} tasks reported runtime`}>
-        {round.runtimeSeconds === null ? "—" : `${Math.round(round.runtimeSeconds)}s`}
+        {formatSeconds(round.runtimeSeconds)}
       </td>
       <td className="px-2 py-2">{percent(round.retryRate)}</td>
       <td className="px-2 py-2">{percent(round.timeoutRate)}</td>
