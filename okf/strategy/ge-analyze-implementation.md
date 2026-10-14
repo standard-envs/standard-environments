@@ -468,6 +468,8 @@ saved `metrics.json`, which is blind to multi-step trials. Columns are data rows
 reward keys found. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
+- A text cell starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading
+  single quote so spreadsheets do not run it as a formula; numbers are written as is.
 - A launch slot with no trial is an `executions.csv` row with status `failed` and
   its `failure_reason`; it has no `steps.csv` rows.
 - `cost_usd` is only a recorded cost. A catalog-rate estimate is `estimated_cost_usd`

@@ -147,6 +147,12 @@ it("manifest.json lists the runs, filters, column version and per-file columns a
   expect(manifest.files["steps.csv"]).toMatchObject({ rows: 2 });
 });
 
+it("text cells a spreadsheet would run as formulas get a leading quote, numbers stay unchanged", () => {
+  expect(csvCell('=HYPERLINK("http://x","go")')).toBe(`"'=HYPERLINK(""http://x"",""go"")"`);
+  expect([csvCell("-cmd"), csvCell("+1"), csvCell("@SUM(A1)"), csvCell("\tx"), csvCell("\rx")]).toEqual(["'-cmd", "'+1", "'@SUM(A1)", "'\tx", "\"'\rx\""]);
+  expect([csvCell(-0.09), csvCell("a-b"), csvCell("a,b")]).toEqual(["-0.09", "a-b", '"a,b"']);
+});
+
 it("csv escaping keeps commas, quotes and newlines inside one cell", () => {
   expect(csvCell("a,b")).toBe('"a,b"');
   expect(csvCell('say "hi"')).toBe('"say ""hi"""');

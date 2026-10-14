@@ -124,10 +124,10 @@ export const CRITERION_COLUMNS: Column<CriterionContext>[] = [
 /** The answer-key text of a criterion; private ground truth, so it joins the file only when asked for. */
 const CRITERION_TEXT: Column<CriterionContext> = { name: "criterion_text", read: ({ c }) => c.description };
 
-/** One CSV cell: unknown is empty, never 0, "null" or "undefined"; RFC 4180 quoting. */
+/** One CSV cell: unknown is empty, never 0, "null" or "undefined"; RFC 4180 quoting; text a spreadsheet would run as a formula gets a leading quote. */
 export function csvCell(value: Cell): string {
   if (value == null || (typeof value === "number" && !Number.isFinite(value))) return "";
-  const text = String(value);
+  const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
