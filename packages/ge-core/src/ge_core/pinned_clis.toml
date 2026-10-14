@@ -72,7 +72,7 @@ digest = "sha512:fa6d35bab81e96723e549c4f68a3c42b4c22c60ab8dae67c3de09a524e6d5ff
 member = "package/claude"
 
 # Claude one-shot inherits Codex's credential/egress exposure, accepted for later CLIs by TM-30
-# (okf/architectures/security-threat-model.md) until a proxy exists; Task QA disables tools.
+# (okf/architectures/security-threat-model.md) until a proxy exists; Task QA disables built-in tools.
 [cli.run]
 skills_dir = ".claude/skills"
 argv = ["--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "bypassPermissions", "--model", "{model}", "{effort_args}", "--", "{prompt}"]
