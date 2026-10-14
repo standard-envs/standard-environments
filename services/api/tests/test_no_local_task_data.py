@@ -168,6 +168,7 @@ async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
 async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
     tmp_path, monkeypatch, mirrored
 ) -> None:
+    """Freeze grouped source images with optional mirrors without reading world data."""
     from ge_api.services.sandbox import resolve_run_group_sandboxes
 
     settings = _source_settings()
@@ -207,6 +208,7 @@ async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
 async def test_gcpbatch_single_submit_reads_only_admission_files(
     tmp_path, monkeypatch, mirrored
 ) -> None:
+    """Freeze single source images with optional mirrors without reading world data."""
     from ge_api.services.sandbox import resolve_sandbox
 
     settings = _source_settings()
