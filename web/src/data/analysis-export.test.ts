@@ -215,6 +215,15 @@ it("a step with a recorded grading error is errored, even beside a scored dimens
   expect(steps.find((s) => s.step_name === "validator")).toMatchObject({ status: "errored" });
 });
 
+it("verifier_seconds takes Harbor's whole-run interval first, and is empty when only some steps recorded one", async () => {
+  // The fixture's validator step recorded no verifier interval, so the step sum is incomplete.
+  const partial = await exported(false);
+  expect(partial.executions.find((r) => r.trial_id)!.verifier_seconds).toBe("");
+  const whole = await exported(false, { harbor_payload: { ...trial.harbor_payload,
+    verifier: { started_at: "2026-10-13T00:54:53Z", finished_at: "2026-10-13T00:55:03Z" } } });
+  expect(whole.executions.find((r) => r.trial_id)!.verifier_seconds).toBe("10");
+});
+
 it("a failed single-step trial's step row is errored and keeps its recorded exception", async () => {
   const { steps } = await exported(false, { harbor_payload: null, exception_type: "AgentTimeoutError" });
   expect(steps).toHaveLength(1);
