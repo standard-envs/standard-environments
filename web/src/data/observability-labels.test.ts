@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { configurationLabels, runColor, runLabel } from "./observability-labels";
+import { configurationLabels, runColors, runLabel } from "./observability-labels";
 import { metricsReportSchema } from "./observability";
 
 /** Two recorded configurations share their model, harness and effort but differ in judge. */
@@ -18,5 +18,7 @@ it("uses readable configuration and date, while color depends only on run identi
   const run = { id: "run-uuid", date: "2026-10-12T12:00:00Z", label: "legacy", report: report() };
   expect(runLabel(run)).toContain("codex@0.162.1 · high");
   expect(runLabel(run)).not.toContain("run-uuid");
-  expect([run, { ...run, id: "other" }].reverse().map((r) => runColor(r.id)).reverse()).toEqual([runColor(run.id), runColor("other")]);
+  expect(runColors([run.id, "other"])).toEqual(runColors(["other", run.id]));
+  runColors(Array.from({ length: 20 }, (_, i) => `previous-${i}`));
+  expect(new Set(runColors(["first", "ninth"]).values()).size).toBe(2);
 });

@@ -11370,6 +11370,259 @@
         "title": "NotMeasured",
         "type": "object"
       },
+      "ObservabilitySnapshotRead": {
+        "description": "Authorized indexed records and current numeric trace projections.",
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ObservedJobRead"
+            },
+            "title": "Jobs",
+            "type": "object"
+          },
+          "lineage": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupAttemptExecutionRead"
+            },
+            "title": "Lineage",
+            "type": "array"
+          },
+          "projections": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Projections",
+            "type": "object"
+          },
+          "tasks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ObservedTaskRead"
+            },
+            "title": "Tasks",
+            "type": "object"
+          },
+          "trials": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrialDetail"
+            },
+            "title": "Trials",
+            "type": "object"
+          }
+        },
+        "required": [
+          "group",
+          "lineage",
+          "jobs",
+          "trials",
+          "tasks",
+          "projections"
+        ],
+        "title": "ObservabilitySnapshotRead",
+        "type": "object"
+      },
+      "ObservedJobRead": {
+        "description": "Indexed job fields needed for metrics and frozen configuration identity.",
+        "properties": {
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "judge_model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Quantization"
+          },
+          "judge_model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Sampling"
+          },
+          "model_load_settings": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "title": "Model Load Settings",
+            "type": "object"
+          },
+          "model_parallel_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parallel Slots"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Sampling"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "environment",
+          "trial_ids"
+        ],
+        "title": "ObservedJobRead",
+        "type": "object"
+      },
+      "ObservedTaskRead": {
+        "description": "Visible task identity for executions that have no trial label.",
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "name"
+        ],
+        "title": "ObservedTaskRead",
+        "type": "object"
+      },
       "OpenRouterJudgeJobEnvSelectors": {
         "additionalProperties": false,
         "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL or effort; the route IS the model pick.",
@@ -20539,6 +20792,42 @@
         "title": "TaxonomyTermRead",
         "type": "object"
       },
+      "TraceMetricsRead": {
+        "description": "State and source revision of a compact trace projection.",
+        "properties": {
+          "projection": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "unavailable",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision"
+        ],
+        "title": "TraceMetricsRead",
+        "type": "object"
+      },
       "TrialAnalysisRead": {
         "description": "One retained analysis attempt, with timestamps and report availability.",
         "properties": {
@@ -29013,9 +29302,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Readtracemetrics",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TraceMetricsRead"
                 }
               }
             },
@@ -29072,9 +29359,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Readobservability",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ObservabilitySnapshotRead"
                 }
               }
             },

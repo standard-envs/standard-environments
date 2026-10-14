@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.services.run_outputs import (
     REMOTE_PHASE_LANES,
     LiveRelayStore,
@@ -468,6 +469,13 @@ async def _purge_one_job(
             job_id, job.environment, False, bucket_deleted, freed, "local", str(failed)
         )
 
+    await session.execute(
+        sa.delete(TrialMetricProjection).where(
+            TrialMetricProjection.trial_id.in_(
+                sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+            )
+        )
+    )
     job.purged_at = datetime.now(UTC)
     await session.flush()
     return PurgeJobOutcome(

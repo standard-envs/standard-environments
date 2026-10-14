@@ -68,7 +68,7 @@ async def test_warm_cache_authorization_revision_and_purge(
         raise AssertionError("warm cache read artifacts")
 
     monkeypatch.setattr(
-        "ge_api.routers.observability.resolve_trial_artifacts", no_artifacts
+        "ge_api.services.trace_metrics.resolve_trial_artifacts", no_artifacts
     )
     url = f"/observability/trials/{trial.trial_id}/trace-metrics"
     response = await client.get(url, headers=as_user(RUNNER))
@@ -125,7 +125,7 @@ async def test_stale_cache_reextracts_without_returning_stale_metrics(
         """An unavailable artifact is not cached as a permanent negative result."""
         return None
 
-    monkeypatch.setattr("ge_api.routers.observability.resolve_trial_artifacts", absent)
+    monkeypatch.setattr("ge_api.services.trace_metrics.resolve_trial_artifacts", absent)
     response = await client.get(
         f"/observability/trials/{trial.trial_id}/trace-metrics", headers=as_user(RUNNER)
     )
@@ -193,7 +193,7 @@ async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
         raise AssertionError("warm read touched artifacts")
 
     monkeypatch.setattr(
-        "ge_api.routers.observability.resolve_trial_artifacts", no_artifacts
+        "ge_api.services.trace_metrics.resolve_trial_artifacts", no_artifacts
     )
     second = await client.get(url, headers=as_user(RUNNER))
     assert second.status_code == 200, second.text
@@ -212,6 +212,30 @@ async def test_round_snapshot_filters_stale_and_purged_projections(
     task = await _task(session, name="round-cache", visibility=TaskVisibility.BENCHMARK)
     trial = await _run(session, tmp_path, task=task)
     job = await session.get(JobSubmission, trial.job_id)
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+
+    session.add(
+        JobGatewayRoute(
+            job_id=job.job_id,
+            gateway_id="https://gateway.test",
+            key_alias=f"metrics-{job.job_id}",
+            model="model",
+            secret_ref="secret:test",
+            model_quantization="q4",
+            model_load_cache_type_kv="q8",
+        )
+    )
+    trial.harbor_payload = {
+        "secret_extra": "never expose",
+        "agent_execution": {"started_at": "2026-10-12T00:00:00Z"},
+        "step_results": [
+            {
+                "step_name": "review",
+                "secret_extra": "never expose",
+                "agent_result": {"cost_usd": 1},
+            }
+        ],
+    }
     round_id = uuid4()
     session.add(
         CompletedRound(
@@ -238,6 +262,16 @@ async def test_round_snapshot_filters_stale_and_purged_projections(
     response = await client.get(url, headers=as_user(STRANGER))
     assert response.status_code == 200, response.text
     assert response.json()["projections"] == {str(trial.trial_id): projection}
+    public_job = response.json()["jobs"][str(job.job_id)]
+    assert public_job["model_quantization"] is None
+    assert public_job["model_load_settings"] == {}
+    payload = response.json()["trials"][str(trial.trial_id)]["harbor_payload"]
+    assert set(payload) == {"agent_execution", "step_results"}
+    assert set(payload["step_results"][0]) == {"step_name", "agent_result"}
+    owner = await client.get(url, headers=as_user(RUNNER))
+    assert owner.json()["jobs"][str(job.job_id)]["model_quantization"] == "q4"
+    assert owner.json()["jobs"][str(job.job_id)]["model_load_settings"]
+
     trial.harbor_payload = {"updated": True}
     await session.flush()
     assert (await client.get(url, headers=as_user(STRANGER))).json()[
@@ -249,3 +283,63 @@ async def test_round_snapshot_filters_stale_and_purged_projections(
     assert (await client.get(url, headers=as_user("dev-admin"))).json()[
         "projections"
     ] == {}
+    purged = (await client.get(url, headers=as_user("dev-admin"))).json()
+    assert purged["trials"][str(trial.trial_id)]["harbor_payload"] is None
+
+
+async def test_incomplete_and_unfinished_reads_are_not_cached(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Only complete projections from finished trials can become warm cache hits."""
+    from ge_api.services import trace_metrics
+
+    task = await _task(session, name="no-cache", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_id = trial.trial_id
+    url = f"/observability/trials/{trial_id}/trace-metrics"
+    for finished, status in [(None, "available"), (datetime.now(UTC), "unavailable")]:
+        trial.finished_at = finished
+        await session.flush()
+
+        async def extract(*args, status=status):
+            """Return the coverage state under test without retained I/O."""
+            return {"trace_status": status, "trace_steps": []}
+
+        monkeypatch.setattr(trace_metrics, "extract_async", extract)
+        response = await client.get(url, headers=as_user(RUNNER))
+        assert response.status_code == 200, response.text
+        assert response.json()["projection"]["trace_status"] == status
+        assert await session.get(TrialMetricProjection, trial_id) is None
+
+
+async def test_source_change_or_purge_during_extraction_is_not_cached(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Post-read authorization and revision guards reject obsolete metrics."""
+    from ge_api.services import trace_metrics
+
+    task = await _task(session, name="changed-cache", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial_id, job_id = trial.trial_id, trial.job_id
+    await session.flush()
+    for purge in [False, True]:
+
+        async def extract(*args, purge=purge):
+            """Change retained source identity while the request is reading it."""
+            if purge:
+                job = await session.get(JobSubmission, job_id)
+                job.purged_at = datetime.now(UTC)
+            else:
+                trial.harbor_payload = {"changed": True}
+            await session.flush()
+            return {"trace_status": "available", "trace_steps": []}
+
+        monkeypatch.setattr(trace_metrics, "extract_async", extract)
+        response = await client.get(
+            f"/observability/trials/{trial_id}/trace-metrics", headers=as_user(RUNNER)
+        )
+        assert response.status_code == (404 if purge else 200), response.text
+        if not purge:
+            assert response.json()["state"] == "pending"
+        assert await session.get(TrialMetricProjection, trial_id) is None

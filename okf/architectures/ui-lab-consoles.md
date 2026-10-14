@@ -364,7 +364,7 @@ Retry metrics refreshes the indexed and trace queries. Raw evidence links remain
 Chart labels lead with model, harness/version and reasoning effort, followed by
 submission time. Mixed configurations show their differing recorded fields rather
 than config ordinals. UUIDs remain technical identities, not chart labels. Run colors
-stay stable within the page session. Truncated configuration labels expose their
+stay distinct within a selection and stable when that selection is reordered. Truncated configuration labels expose their
 full text on hover and keyboard focus; distribution labels use responsive HTML rows.
 
 Metrics and GE Analyze are distinct subviews within Analyze. The former loads
@@ -386,3 +386,6 @@ have no entry point. History offers older conversation pages. Published task
 citations open the inspector; executed task-file citations open a read-only view
 of the exact turn source, revision and file digest. QA comparisons accept one
 target version to produce exactly the committed and edited arms. See [Task QA](task-qa.md) for scope and refusal rules.
+
+Progressive chart data uses a separate query cache entry. CSV export waits for the
+complete trace query, so an in-progress chart cannot silently shorten an export.

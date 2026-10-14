@@ -1,13 +1,11 @@
 import { configurationKey, configurationName, type MetricsReport } from "./observability";
 
 export interface RunIdentity { id: string; label: string; date: string; report: MetricsReport }
-const colors = new Map<string, string>();
 const PALETTE = ["#65c7f7", "#d6ad3c", "#b39aee", "#75c4a5", "#e38fb0", "#eea86d", "#a4bc67", "#86a6ed"];
 
-/** A run keeps its color across ordering, filtering and asynchronous loading. */
-export function runColor(id: string): string {
-  if (!colors.has(id)) colors.set(id, PALETTE[colors.size % PALETTE.length]);
-  return colors.get(id)!;
+/** Assign distinct colors within a selection, independent of its render order or previously viewed runs. */
+export function runColors(ids: readonly string[]): Map<string, string> {
+  return new Map([...new Set(ids)].sort().map((id, index) => [id, PALETTE[index] ?? `hsl(${index * 137.508 % 360} 60% 65%)`]));
 }
 
 /** Full configuration names retain meaningful differences instead of anonymous ordinals. */

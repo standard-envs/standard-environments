@@ -2666,3 +2666,6 @@ requires a suggestions list, as the staged plugin reader does.
 
 If a saved-report reference appears after benchmark run purging, final deletion keeps
 the benchmark and returns the completed run deletions with outcome `kept`.
+
+Owner deletion and admin run purge also remove `trial_metric_projections` rows;
+keeping a trial audit row does not retain its derived metrics.

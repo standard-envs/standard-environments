@@ -3977,3 +3977,47 @@ class AnalysisDetailRead(AnalysisRead):
     round_number: int | None = Field(default=None, ge=1)
     entry_file: str
     files: list[TaskTreeEntryRead]
+
+
+class ObservedJobRead(BaseModel):
+    """Indexed job fields needed for metrics and frozen configuration identity."""
+
+    status: str
+    environment: str
+    trial_ids: list[UUID]
+    draft_revision_id: UUID | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    model_quantization: str | None = None
+    judge_model_quantization: str | None = None
+    model_sampling: dict[str, float | int | str] | None = None
+    judge_model_sampling: dict[str, float | int | str] | None = None
+    model_parallel_slots: int | None = None
+    model_load_settings: dict[str, str | list[str]] = Field(default_factory=dict)
+
+
+class ObservedTaskRead(BaseModel):
+    """Visible task identity for executions that have no trial label."""
+
+    org: str
+    name: str
+    digest: str | None = None
+
+
+class ObservabilitySnapshotRead(BaseModel):
+    """Authorized indexed records and current numeric trace projections."""
+
+    group: RunGroupRead | None
+    lineage: list[RunGroupAttemptExecutionRead]
+    jobs: dict[str, ObservedJobRead]
+    trials: dict[str, TrialDetail]
+    tasks: dict[str, ObservedTaskRead]
+    projections: dict[str, dict[str, Any]]
+
+
+class TraceMetricsRead(BaseModel):
+    """State and source revision of a compact trace projection."""
+
+    state: Literal["available", "unavailable", "pending"]
+    revision: str
+    projection: dict[str, Any] | None = None

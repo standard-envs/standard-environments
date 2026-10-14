@@ -58,8 +58,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
 /** Select hosted run-analysis reports; uploads remain in the existing report history. */
 async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, metricsOnly = false) {
   if (metricsOnly && (target.kind === "run_group" || target.kind === "round")) {
-    const id = target.kind === "run_group" ? target.groupId : target.roundId;
-    const query = indexedObservability(userId, id, target.kind);
+    const query = indexedObservability(userId, target);
     let metrics: MetricsReport;
     try { metrics = await client.fetchQuery(query); }
     catch (error) { if (signal.aborted) throw error; return report(target, signal, client, userId); }
@@ -76,7 +75,7 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
     },
   }) : null;
   /** The run group's live projection (the cached query the export reads too); null for a dataset target. */
-  const live = () => (target.kind === "run_group" ? client.fetchQuery(indexedObservability(userId, target.groupId)) : target.kind === "round" ? client.fetchQuery(indexedObservability(userId, target.roundId, "round")) : Promise.resolve(null));
+  const live = () => (target.kind === "run_group" || target.kind === "round" ? client.fetchQuery(indexedObservability(userId, target)) : Promise.resolve(null));
   // A saved row records no steps; the live projection supplies them so multi-step traces load.
   // That is best-effort: a failed live read leaves the saved report as it was.
   const needsSteps = saved?.executions.some((e) => e.trial_id && !e.steps);
@@ -85,7 +84,7 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
   const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
   // The trace cache keys on the revision: the live read's time joins a saved report's id whenever
   // the live projection supplied its steps, so newer step records reload the traces.
-  const liveAt = client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : target.kind === "round" ? target.roundId : null, target.kind])?.dataUpdatedAt;
+  const liveAt = target.kind === "run_group" || target.kind === "round" ? client.getQueryState(indexedObservability(userId, target).queryKey)?.dataUpdatedAt : undefined;
   return { newest: analyses[0], ready, metrics, metricsRevision: saved ? (indexed ? `${ready!.analysisId}:${liveAt}` : ready!.analysisId) : liveAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
@@ -227,7 +226,8 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
 }
 
 /** The dashboard's query for a run group's live indexed metrics; the export reads the same cache entry. */
-function indexedObservability(userId: string | null, groupId: string, kind: "run_group" | "round" = "run_group") {
+function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>) {
+  const kind = target.kind, groupId = kind === "run_group" ? target.groupId : target.roundId;
   return { queryKey: ["indexed-observability", userId, groupId, kind], staleTime: 300_000,
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
@@ -240,9 +240,9 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
     mutationFn: async () => {
       const ids = chosen.flatMap((c) => c.target.kind === "run_group" ? [c.target.groupId] : []);
       const reports = await Promise.all(ids.map(async (id) => {
-        const report = await client.fetchQuery(indexedObservability(userId, id));
+        const report = await client.fetchQuery(indexedObservability(userId, { kind: "run_group", groupId: id }));
         // The revision the dashboard keys this live report by, so both read one trace load.
-        const revision = client.getQueryState(indexedObservability(userId, id).queryKey)?.dataUpdatedAt;
+        const revision = client.getQueryState(indexedObservability(userId, { kind: "run_group", groupId: id }).queryKey)?.dataUpdatedAt;
         return client.fetchQuery(runTracesQuery(userId, id, revision, report));
       }));
       const now = new Date();

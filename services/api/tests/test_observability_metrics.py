@@ -235,3 +235,33 @@ def test_migrated_shell_program_cases(line, program):
     from ge_api.services.trace_tool_metrics import shell_program
 
     assert shell_program(line) == program
+
+
+async def test_cancelled_extraction_keeps_worker_alive_until_it_finishes(monkeypatch):
+    """Cancellation retains artifact storage until its reader thread finishes."""
+    import asyncio
+    import threading
+
+    import pytest
+
+    from ge_api.services import trace_metrics
+
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def extract(*args):
+        """Hold the reader until the test releases the storage operation."""
+        entered.set()
+        release.wait(timeout=5)
+        finished.set()
+        return None
+
+    monkeypatch.setattr(trace_metrics, "extract_metrics", extract)
+    task = asyncio.create_task(trace_metrics.extract_async(None, []))
+    await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished.is_set()

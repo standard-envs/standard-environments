@@ -44,14 +44,14 @@ const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(),
 const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
 /** Name executions no trial named from their task read, once per task; a refused or deleted task stays unnamed. */
-async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal, read: (path: string, signal: AbortSignal) => Promise<unknown>): Promise<void> {
+async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal, read: (id: string) => Promise<unknown>): Promise<void> {
   // A failed slot has no trial, so its task digest comes from the same read as its name.
   const unnamed = [...new Set(executions.flatMap((e) => (!e.task_name || (!e.trial_id && !e.configuration?.task_digest)) && e.task_id ? [e.task_id] : []))];
   // A failed task read only costs a label: the row keeps its task UUID, which shows the name is
   // missing, while scores, costs and timings stay intact. Failing the whole Analyze load over
   // one label would hide every measurement, so any non-abort error falls back here.
   const names = new Map((await boundedMap(unnamed, async (id) => {
-    try { const task = taskSchema.parse(await read(`/tasks/${id}`, signal)); return [id, task] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
+    try { const task = taskSchema.parse(await read(id)); return [id, task] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
   })));
   for (const e of executions) {
     const task = e.task_id ? names.get(e.task_id) : null;
@@ -146,6 +146,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
   const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
   const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
     taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code }));
+  // Completed-round members without jobs need grouping slots for the shared projector.
+  // These slots supply no job configuration, timing or measurements and are never persisted.
   if (kind === "round") {
     const linked = new Set(Object.values(snapshot.jobs).flatMap((job) => jobSchema.parse(job).trial_ids));
     for (const id of Object.keys(snapshot.trials)) {
@@ -157,12 +159,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const trial = trialSchema.parse(snapshot.trials[job.trial_ids[0]]);
     rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null });
   }
-  /** Adapt batched records to the existing scoring projector; these lookups never fetch. */
-  const record = async (path: string) => {
-    const [, collection, id] = path.split("/");
-    return snapshot[collection as "jobs" | "trials" | "tasks"][id];
-  };
-  const report = await projectRunObservability(groupId, group, rows, record, signal, kind);
+  const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
+  const report = await projectRunObservability(groupId, group, rows, records, signal, kind);
   return { ...report, executions: report.executions.map((entry) => entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry) };
 }
 
@@ -175,7 +173,7 @@ function enrichTrace(entry: ExecutionMetrics, raw: unknown): ExecutionMetrics {
 }
 
 /** Project a batched snapshot using the established execution and configuration semantics. */
-export async function projectRunObservability(groupId: string, group: Pick<RunGroup, "targets">, rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode">[], record: (path: string) => Promise<unknown>, signal: AbortSignal, kind = "run_group"): Promise<MetricsReport> {
+export async function projectRunObservability(groupId: string, group: Pick<RunGroup, "targets">, rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode">[], records: { job: (id: string) => Promise<unknown>; trial: (id: string) => Promise<unknown>; task: (id: string) => Promise<unknown> }, signal: AbortSignal, kind = "run_group"): Promise<MetricsReport> {
   const jobs = new Map<string, Array<typeof rows[number]>>();
   for (const row of rows) {
     const slots = jobs.get(row.jobId);
@@ -184,7 +182,7 @@ export async function projectRunObservability(groupId: string, group: Pick<RunGr
   }
   const executions = (await boundedMap([...jobs.values()], async (slots): Promise<ExecutionMetrics[]> => {
     const row = slots[0];
-    const job = jobSchema.parse(await record(`/jobs/${row.jobId}`));
+    const job = jobSchema.parse(await records.job(row.jobId));
     // A job whose slots span several targets cannot say which trial ran which target, so it reads the trial's own fields.
     const single = new Set(slots.map((slot) => slot.targetOrdinal)).size === 1;
     /** A slot field every slot of this job shares; null when they differ, since no trial says which slot it ran. */
@@ -213,7 +211,7 @@ export async function projectRunObservability(groupId: string, group: Pick<RunGr
         metrics: { wall_seconds: measured(seconds != null && Number.isFinite(seconds) && seconds >= 0 ? seconds : null, "job timestamps") } }];
     }
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
-      const trial = trialSchema.parse(await record(`/trials/${id}`));
+      const trial = trialSchema.parse(await records.trial(id));
       const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
       const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || Boolean(trial.exception_type) || trial.rewards.some((r) => r.status === "errored") || (!scored && job.status === "failed");
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
@@ -260,7 +258,7 @@ export async function projectRunObservability(groupId: string, group: Pick<RunGr
       };
     });
   })).flat();
-  await nameFromTasks(executions, signal, record);
+  await nameFromTasks(executions, signal, records.task);
   return { schema: 1, extractor_version: 1, scope: "Current indexed trial observations", executions };
 }
 

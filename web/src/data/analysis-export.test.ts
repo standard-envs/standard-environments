@@ -1,19 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildExport, csvCell, EXECUTION_COLUMNS, EXPORT_COLUMN_VERSION } from "./analysis-export";
 import { configurationKey, type ExecutionMetrics } from "./observability";
-import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
-import { projectRunObservability } from "./run-observability";
-
-/** Feed the execution projection the same records a batched API snapshot contains. */
-async function fetchRunObservability(id: string, signal: AbortSignal) {
-  const group = await fetchRunGroup(id, signal);
-  const page = await fetchRunGroupLineage(id, {}, signal);
-  return projectRunObservability(id, group, page.items, async (path) => {
-    const response = await fetch(path, { signal });
-    if (!response.ok) throw new Error("Unavailable record");
-    return response.json();
-  }, signal);
-}
+import { fetchRunObservability } from "./test-support/run-observability";
 
 const GROUP = "99999999-9999-4999-8999-999999999999";
 const TASK = "11111111-1111-4111-8111-111111111111";

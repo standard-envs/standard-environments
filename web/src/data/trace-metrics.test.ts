@@ -75,3 +75,24 @@ it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (s
   expect(row.trace_error).toContain("retry");
   expect(row.metrics.cost_usd.value).toBe(.5);
 });
+
+it("keeps exports waiting for the complete report while chart progress is published", async () => {
+  const { QueryClient } = await import("@tanstack/react-query");
+  const { runTracesQuery } = await import("./run-traces-query");
+  const client = new QueryClient();
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("trial-0") ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(Response.json({ state: "available", projection }))));
+  const indexed = report(2);
+  const query = runTracesQuery("owner", "run", "revision", indexed, client);
+  const loading = client.fetchQuery(query);
+  await vi.waitFor(() => expect(client.getQueryData(query.progressKey)).toBeDefined());
+  let exported = false;
+  const exporting = client.fetchQuery(runTracesQuery("owner", "run", "revision", indexed)).then((value) => { exported = true; return value; });
+  await Promise.resolve();
+  expect(exported).toBe(false);
+  resolve(Response.json({ state: "available", projection }));
+  const result = await exporting;
+  expect(result.executions.every((row) => row.trace_status === "available")).toBe(true);
+  await loading;
+  client.clear();
+});

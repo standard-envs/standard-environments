@@ -30,7 +30,7 @@ from ge_api.schemas import (
 from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
-from ge_api.services.runs import pick_reward
+from ge_api.services.runs import pick_reward, viewer_owns
 from ge_api.services.trace_metrics import current_projection, source_revision
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
@@ -139,6 +139,7 @@ async def indexed_snapshot(
         )
         detail.judge = judges.get(trial.job_id) if trial.job_id else None
         job = jobs.get(trial.job_id) if trial.job_id else None
+        # Unlike trial detail, this snapshot keeps only chart timing and step fields.
         if not detail.redacted and (job is None or job.purged_at is None):
             payload = trial.harbor_payload or {}
             detail.harbor_payload = {
@@ -172,7 +173,7 @@ async def indexed_snapshot(
     job_reads = {}
     for job_id, job in jobs.items():
         route = routes.get(job_id)
-        own = principal.is_admin or job.submitted_by == principal.user_id
+        own = viewer_owns(job, principal)
         job_reads[str(job_id)] = {
             "status": str(job.status),
             "environment": job.environment,

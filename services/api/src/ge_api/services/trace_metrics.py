@@ -16,15 +16,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.db.tables.harbor import TrialMetricProjection
+from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_tool_metrics import tool_usage
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     project_oversized_transcript,
     projection_eligible,
     read_sealed_trajectory,
+    resolve_trial_artifacts,
     trial_traces_visible_to,
 )
 from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 EXTRACTOR_VERSION = 1
@@ -258,3 +262,58 @@ async def store_metrics(
             },
         )
     )
+
+
+async def read_metrics(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    artifact_storage: ObjectStorage,
+    original_artifact_storage: ObjectStorage,
+    lane_outputs: LaneOutputStorage,
+) -> dict[str, Any] | None:
+    """Cache complete metrics while source identity and visibility remain unchanged."""
+    authorized = await authorized_trial(session, principal, trial_id)
+    if authorized is None:
+        return None
+    trial, job = authorized
+    revision = source_revision(trial, job)
+    step_names = [
+        s["step_name"]
+        for s in (trial.harbor_payload or {}).get("step_results", [])
+        if isinstance(s, dict) and isinstance(s.get("step_name"), str)
+    ]
+    cached = await session.get(TrialMetricProjection, trial_id)
+    projection = current_projection(cached, revision)
+    if projection is not None:
+        return {"state": "available", "revision": revision, "projection": projection}
+    # Release DB connections during artifact I/O; reauthorize after extraction.
+    await session.close()
+    async with METRIC_SLOTS:
+        resolved = await resolve_trial_artifacts(
+            session,
+            principal,
+            trial_id,
+            storage=artifact_storage,
+            original_storage=original_artifact_storage,
+            lane_output_storage=lane_outputs,
+        )
+        if resolved is None:
+            return {"state": "unavailable", "revision": revision}
+        await session.close()
+        try:
+            document = await extract_async(resolved, step_names)
+        finally:
+            await resolved.aclose()
+    current = await authorized_trial(session, principal, trial_id)
+    if current is None:
+        return None
+    if revision != source_revision(*current):
+        return {"state": "pending", "revision": source_revision(*current)}
+    # Missing files and reader admission refusals can recover without a DB revision.
+    # Do not persist negative cache entries; the client exposes a retry for these reads.
+    if document is None:
+        return {"state": "unavailable", "revision": revision}
+    if current[0].finished_at is not None and document["trace_status"] == "available":
+        await store_metrics(session, trial_id, revision, document)
+    return {"state": "available", "revision": revision, "projection": document}

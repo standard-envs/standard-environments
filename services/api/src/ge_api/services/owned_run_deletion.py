@@ -26,6 +26,7 @@ from ge_api.db.tables import (
     TrialReward,
     TrialTranscriptProjection,
 )
+from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.db.tables.skill2env import Skill2EnvShareRequest
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.run_group_retries import _recoverable_result_clause
@@ -358,6 +359,11 @@ async def delete_owned_runs(
             local = await _purge_local(job, data_root)
             step = "database"
             trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+            await session.execute(
+                sa.delete(TrialMetricProjection).where(
+                    TrialMetricProjection.trial_id.in_(trial_ids)
+                )
+            )
             await session.execute(
                 sa.delete(TrialTranscriptProjection).where(
                     TrialTranscriptProjection.trial_id.in_(trial_ids)

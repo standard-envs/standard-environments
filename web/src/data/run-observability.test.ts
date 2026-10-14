@@ -2,18 +2,7 @@ import outcomeCases from "../../../packages/plugins/run-analysis/tests/fixtures/
 import { afterEach, expect, it, vi } from "vitest";
 import { configurationKey, metricsReportSchema } from "./observability";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
-import { projectRunObservability } from "./run-observability";
-
-/** Feed the execution projection the same records a batched API snapshot contains. */
-async function fetchRunObservability(id: string, signal: AbortSignal) {
-  const group = await fetchRunGroup(id, signal);
-  const page = await fetchRunGroupLineage(id, {}, signal);
-  return projectRunObservability(id, group, page.items, async (path) => {
-    const response = await fetch(path, { signal });
-    if (!response.ok) throw new Error("Unavailable record");
-    return response.json();
-  }, signal);
-}
+import { fetchRunObservability } from "./test-support/run-observability";
 
 const TASK = "11111111-1111-4111-8111-111111111111";
 const TRIAL = "22222222-2222-4222-8222-222222222222";

@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     TrialAnalysis,
     User,
 )
+from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.services import jobs as grading
 from ge_api.services import owned_run_deletion as deletion
 from ge_api.services import trial_analysis as analysis
@@ -385,8 +386,20 @@ async def test_terminal_analysis_does_not_block_deletion(evidence):
         queued = await admit(evidence, session, "analysis")
         (await session.get(JobSubmission, queued.job_id)).status = RunStatus.SUCCEEDED
         await session.commit()
+    async with evidence.factory() as session:
+        session.add(
+            TrialMetricProjection(
+                trial_id=evidence.trial_id,
+                source_revision="source",
+                extractor_version=1,
+                document={"tools": {"exec": 1}},
+            )
+        )
+        await session.commit()
     outcome = await purge(evidence, await preview(evidence))
     assert outcome["deleted_job_ids"] == [evidence.source_id]
+    async with evidence.factory() as session:
+        assert await session.get(TrialMetricProjection, evidence.trial_id) is None
     async with evidence.factory() as session:
         assert await session.get(TrialAnalysis, queued.job_id) is not None
 

@@ -562,3 +562,6 @@ Charts show model, harness/version, effort and submission time. Configuration ro
 name the recorded fields that differ rather than assigning config ordinals. Task
 names come from the batched task map when the trial has none. Full labels are
 available on hover or keyboard focus; raw identifiers remain in evidence controls.
+
+Owner deletion and admin run purge also remove `trial_metric_projections` rows;
+keeping a trial audit row does not retain its derived metrics.
