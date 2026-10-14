@@ -181,6 +181,10 @@ Inspect draft revisions for edited-versus-committed arms.
 Unknown model revisions and changed graders, prompts or environments qualify the comparison.
 Do not attribute causation to a prompt change merely because scores increased. Never treat absent usage as zero.
 Ground recommendation verdicts in the source reports. Use cant_tell when evidence does not support a verdict.
+
+## Keep the grader's answers out
+
+{ra_common.suggestion_rules()}
 """,
     )
     return {"out": str(out), "mode": "comparison", "brief": str(out / "briefs" / "comparison.md")}

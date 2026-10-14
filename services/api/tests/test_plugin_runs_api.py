@@ -151,7 +151,7 @@ async def test_a_launch_queues_an_analysis_and_no_job(
         "codex",
         "openai/gpt-6-luna",
     )
-    assert body["file_count"] is None and body["producer"] == "run-analysis@0.4.1"
+    assert body["file_count"] is None and body["producer"] == "run-analysis@0.4.2"
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER
