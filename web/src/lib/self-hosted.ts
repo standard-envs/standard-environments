@@ -19,8 +19,9 @@ export function isSelfHostedAlias(providerModelId: string): boolean {
   return SELF_HOSTED_ALIAS.test(providerModelId);
 }
 
-/** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes`. */
-const SELF_HOSTED_MODEL_PREFIX = "self-hosted/";
+/** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes` (the provider name). */
+const SELF_HOSTED_PROVIDER = "self-hosted";
+const SELF_HOSTED_MODEL_PREFIX = `${SELF_HOSTED_PROVIDER}/`;
 
 /** The last path segment of a self-hosted server's model id (`unsloth/<model>` → `<model>`). */
 function bareModel(id: string): string {
@@ -37,7 +38,7 @@ export function displayModelName<T>(name: T): T {
 /** `provider/name` for a frozen configuration; a self-hosted one shows the model alone. */
 export function configurationModelLabel(provider: string, name: string): string {
   if (name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return displayModelName(name);
-  return `${provider}/` === SELF_HOSTED_MODEL_PREFIX ? bareModel(name) : `${provider}/${name}`;
+  return provider === SELF_HOSTED_PROVIDER ? bareModel(name) : `${provider}/${name}`;
 }
 
 export const SERVER_KIND_LABEL: Record<KnownServerKind, string> = {

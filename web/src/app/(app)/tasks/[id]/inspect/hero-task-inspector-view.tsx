@@ -304,7 +304,7 @@ function QualityReport({ check }: { check: GateCheck | undefined }) {
         <ShieldCheck size={18} />
         <div>
           <small>HARBOR ANALYZE</small>
-          <strong>{check.report.agent} · {check.report.model}</strong>
+          <strong>{check.report.agent} · {displayModelName(check.report.model)}</strong>
         </div>
       </div>
       <div className={styles.reportCriteria}>
