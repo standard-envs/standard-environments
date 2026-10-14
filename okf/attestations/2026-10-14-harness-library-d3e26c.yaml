@@ -196,3 +196,9 @@
   kind: reread
   status: pass
   method: "Read public raw binary handling, browser query AbortSignal wiring and shared version-save lifecycle against the note. Public API 21 tests, source UI 14 tests and library UI 11 tests pass after reproduced raw/cancellation failures; touched Ruff/mypy/tsc/ESLint passed. Browser showed highlighted Aider Python and searchable 500-of-685 file page."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:26:24Z"
+  kind: reread
+  status: pass
+  method: "Read pack/unpack ancestor collision refusal and shared corrupt-stream normalization against the note. Seven regressions failed before fixes; 86 package/source/CLI tests and an API regression passed, proving both malformed streams and colliding paths return 422. Ruff and mypy passed."

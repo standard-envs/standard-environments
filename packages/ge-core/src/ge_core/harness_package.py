@@ -7,6 +7,7 @@ import io
 import re
 import tarfile
 import tomllib
+import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import PurePosixPath, PureWindowsPath
@@ -97,11 +98,14 @@ def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
     if len(data) > MAX_ARCHIVE:
         raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
-    with (
-        gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
-        tarfile.open(fileobj=_ArchiveReader(zipped), mode="r|") as archive,
-    ):
-        yield archive
+    try:
+        with (
+            gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
+            tarfile.open(fileobj=_ArchiveReader(zipped), mode="r|") as archive,
+        ):
+            yield archive
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
+        raise ValueError("Expected a complete .tar.gz harness archive") from None
 
 
 def unpack(data: bytes) -> SourceFiles:
@@ -110,38 +114,45 @@ def unpack(data: bytes) -> SourceFiles:
         raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     result = SourceFiles()
     size = 0
-    try:
-        with source_archive(data) as archive:
-            for count, member in enumerate(archive, start=1):
-                if count > MAX_FILES:
-                    raise SourceBudgetExceeded(
-                        "Harness archive exceeds member count limit"
-                    )
-                if member.isdir():
-                    continue
-                name = safe_path(member.name)
-                if not member.isfile() or name in result:
-                    raise ValueError(f"Duplicate or non-regular file: {name}")
-                size += member.size
-                if size > MAX_UNPACKED or len(result) >= MAX_FILES:
-                    raise SourceBudgetExceeded(
-                        "Harness archive exceeds expanded size or file count limit"
-                    )
-                handle = archive.extractfile(member)
-                if handle is None:
-                    raise ValueError(f"Missing archive file: {name}")
-                result[name] = handle.read()
-                if member.mode & 0o111:
-                    result.executables.add(name)
-    except (tarfile.TarError, EOFError, gzip.BadGzipFile) as exc:
-        raise ValueError("Expected a complete .tar.gz harness archive") from exc
+    with source_archive(data) as archive:
+        for count, member in enumerate(archive, start=1):
+            if count > MAX_FILES:
+                raise SourceBudgetExceeded("Harness archive exceeds member count limit")
+            if member.isdir():
+                continue
+            name = safe_path(member.name)
+            if not member.isfile() or name in result:
+                raise ValueError(f"Duplicate or non-regular file: {name}")
+            size += member.size
+            if size > MAX_UNPACKED or len(result) >= MAX_FILES:
+                raise SourceBudgetExceeded(
+                    "Harness archive exceeds expanded size or file count limit"
+                )
+            handle = archive.extractfile(member)
+            if handle is None:
+                raise ValueError(f"Missing archive file: {name}")
+            result[name] = handle.read()
+            if member.mode & 0o111:
+                result.executables.add(name)
+    _reject_file_collisions(result)
     return result
+
+
+def _reject_file_collisions(files: dict[str, bytes]) -> None:
+    """Check parent membership without comparing every pair of file paths."""
+    for path in files:
+        parent = path.rpartition("/")[0]
+        while parent:
+            if parent in files:
+                raise ValueError("Package file paths collide with parent directories")
+            parent = parent.rpartition("/")[0]
 
 
 def pack(files: dict[str, bytes]) -> bytes:
     """Build a deterministic archive from a bounded source tree."""
     if len(files) > MAX_FILES or sum(map(len, files.values())) > MAX_UNPACKED:
         raise ValueError("Harness tree exceeds expanded size or file count limit")
+    _reject_file_collisions(files)
     buffer = io.BytesIO()
     with (
         gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,

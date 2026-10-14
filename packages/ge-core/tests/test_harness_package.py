@@ -323,3 +323,36 @@ def test_requirement_continuations_keep_exact_hash_pins():
         ).requirements
         == "requirements.txt"
     )
+
+
+@pytest.mark.parametrize("operation", ["pack", "unpack"])
+@pytest.mark.parametrize("paths", [("a", "a/b.py"), ("a/b.py", "a")])
+def test_package_refuses_file_directory_collisions(paths, operation):
+    """Member order cannot admit a file that must also be a parent directory."""
+    files = {path: b"source" for path in paths}
+    if operation == "pack":
+        with pytest.raises(ValueError, match="collid"):
+            pack(files)
+        return
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, content in files.items():
+            member = tarfile.TarInfo(path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    with pytest.raises(ValueError, match="collid"):
+        unpack(data.getvalue())
+
+
+@pytest.mark.parametrize("operation", ["unpack", "unpack_repository", "source_archive"])
+def test_corrupt_deflate_is_a_package_validation_error(operation):
+    """A real gzip header with a reserved deflate block yields a bounded refusal."""
+    from ge_core import harness_package
+
+    corrupted = bytes.fromhex("1f8b0800000000000003") + b"\x07" + b"\0" * 8
+    with pytest.raises(ValueError, match="complete .tar.gz"):
+        if operation == "source_archive":
+            with harness_package.source_archive(corrupted) as archive:
+                list(archive)
+        else:
+            getattr(harness_package, operation)(corrupted)

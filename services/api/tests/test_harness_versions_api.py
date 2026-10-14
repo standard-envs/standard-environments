@@ -416,3 +416,26 @@ async def test_upload_and_import_scan_configured_platform_prefix(
     listed = await client.get("/harnesses/versions", headers=headers)
     assert listed.status_code == 200
     assert all(row["name"] != "unsafe-key" for row in listed.json())
+
+
+async def test_upload_refuses_corrupt_deflate_and_colliding_files(client, users):
+    """Malformed compression and unextractable trees produce client errors."""
+    import io
+    import tarfile
+
+    corrupted = bytes.fromhex("1f8b0800000000000003") + b"\x07" + b"\0" * 8
+    collision = io.BytesIO()
+    with tarfile.open(fileobj=collision, mode="w:gz") as archive:
+        for path in ("a/b.py", "a"):
+            member = tarfile.TarInfo(path)
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    for data, message in (
+        (corrupted, "complete .tar.gz"),
+        (collision.getvalue(), "collide"),
+    ):
+        response = await client.post(
+            "/harnesses/versions", headers=as_user("dev-contributor"), content=data
+        )
+        assert response.status_code == 422, response.text
+        assert message in response.json()["detail"]
