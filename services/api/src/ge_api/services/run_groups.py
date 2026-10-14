@@ -183,6 +183,16 @@ class SelectedTask:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskSelection:
+    """Frozen task-source identity, selected slots and complete private membership."""
+
+    source_digest: str
+    tasks: tuple[SelectedTask, ...]
+    total_task_count: int
+    benchmark_snapshot: tuple[tuple[str, str], ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PreparedRunGroup:
     group_id: UUID
     tasks: tuple[SelectedTask, ...]
@@ -627,7 +637,7 @@ async def _select_custom_tasks(
     principal: Principal,
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
-) -> tuple[str, tuple[SelectedTask, ...], int, tuple[tuple[str, str], ...] | None]:
+) -> TaskSelection:
     """The live benchmark's whole-membership digest, the selected members, and the
     member count and full snapshot; a selection naming a non-member is refused."""
     try:
@@ -659,11 +669,13 @@ async def _select_custom_tasks(
     digest = custom_benchmark_digest(
         benchmark_id, [(row.ordinal, row.task) for row in members]
     )
-    return (
-        digest,
-        rows,
-        len(members),
-        tuple((str(row.task.task_id), row.task.digest) for row in members),
+    return TaskSelection(
+        source_digest=digest,
+        tasks=rows,
+        total_task_count=len(members),
+        benchmark_snapshot=tuple(
+            (str(row.task.task_id), row.task.digest) for row in members
+        ),
     )
 
 
@@ -698,7 +710,7 @@ async def select_tasks(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
-) -> tuple[str, tuple[SelectedTask, ...], int, tuple[tuple[str, str], ...] | None]:
+) -> TaskSelection:
     """The source digest, selected tasks, total and private membership snapshot."""
     selected_ids = (
         set(body.selection.task_ids)
@@ -741,7 +753,11 @@ async def select_tasks(
     expected = len(selected_ids) if selected_ids is not None else dataset.task_count
     if not rows or len(rows) != expected:
         raise RunGroupRefused("the exact task selection is not runnable")
-    return publication.manifest_digest, rows, dataset.task_count, None
+    return TaskSelection(
+        source_digest=publication.manifest_digest,
+        tasks=rows,
+        total_task_count=dataset.task_count,
+    )
 
 
 _INSTRUCTION = re.compile(r"(steps/[^/]+/)?instruction\.md")
@@ -881,11 +897,15 @@ async def prepare_run_group(
             existing.group_id, (), None, existing.request_digest, True, 0
         )
 
-    source_digest, tasks, total_task_count, membership = await select_tasks(
-        session, principal, body
-    )
+    selection = await select_tasks(session, principal, body)
     return PreparedRunGroup(
-        uuid4(), tasks, source_digest, digest, False, total_task_count, membership
+        group_id=uuid4(),
+        tasks=selection.tasks,
+        source_digest=selection.source_digest,
+        request_digest=digest,
+        replayed=False,
+        total_task_count=selection.total_task_count,
+        benchmark_snapshot=selection.benchmark_snapshot,
     )
 
 

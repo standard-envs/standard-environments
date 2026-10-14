@@ -71,6 +71,13 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     );
   }
   const data = query.data;
+  const displayedRanks = new Map<string, Set<number | null>>();
+  for (const row of data.items) {
+    const label = row.mean_score?.toFixed(4) ?? "";
+    const ranks = displayedRanks.get(label) ?? new Set<number | null>();
+    ranks.add(row.rank);
+    displayedRanks.set(label, ranks);
+  }
   const ks = [...new Set(data.items.flatMap((row) => Object.keys(row.pass_at_k)))]
     .sort((a, b) => Number(a) - Number(b));
   const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", ...ks.map((k) => `pass@${k}`), "Details"];
@@ -116,7 +123,9 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
                   <td className="p-2">{modelLabel(row.configuration)}</td>
                   <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>
                   <td className="p-2">{row.configuration.reasoningEffort}</td>
-                  <td className="p-2">{row.mean_score?.toFixed(4)}</td>
+                  <td className="p-2" title={row.mean_score?.toFixed(12)}>
+                    {row.mean_score?.toFixed((displayedRanks.get(row.mean_score.toFixed(4))?.size ?? 0) > 1 ? 12 : 4)}
+                  </td>
                   <td className="p-2">
                     {row.completed_rounds}
                     {row.next_round_covered_tasks > 0 ? (

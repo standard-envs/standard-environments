@@ -638,7 +638,8 @@ only within an identical full membership snapshot and evaluation configuration.
 The snapshot ignores task display order but includes each task id and exact content
 digest. New launches store full membership once per benchmark and digest in
 `benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
-with executed revision overrides applied before hashing. Repeated launches and
+with executed revision overrides applied before hashing. `TaskSelection` names
+the frozen source digest, selected tasks, total membership and snapshot. Repeated launches and
 changes to display order reuse the same document. The writer and reader share
 `snapshot_digest` for this identity. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
@@ -669,7 +670,9 @@ configurations appear unranked, and extra samples in an unfinished round are sho
 in evidence but excluded from both metrics. This applies to every execution lane.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;
-means equal to twelve decimal places share a rank. Pass@k is secondary: full marks (score >= 1) supplies a
+means equal to twelve decimal places share a rank. The UI shows twelve decimals
+when four-decimal labels on a page would conceal distinct ranks; every mean also
+exposes twelve decimals in its title. Pass@k is secondary: full marks (score >= 1) supplies a
 separate binary indicator to Harbor's pass@k estimator and supported k selection.
 No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task

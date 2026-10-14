@@ -60,14 +60,16 @@ async def test_selection_returns_full_membership_with_subset(
     benchmark_id, tasks = await _benchmark(session, bundle_storage)
     body = _request(benchmark_id, "selection-snapshot")
     body["selection"] = {"mode": "subset", "task_ids": [str(tasks[0].task_id)]}
-    _, selected, total, membership = await select_tasks(
+    selection = await select_tasks(
         session,
         Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
         RunGroupSubmitRequest.model_validate(body),
     )
-    assert [row.task.task_id for row in selected] == [tasks[0].task_id]
-    assert total == 2
-    assert membership == tuple((str(task.task_id), task.digest) for task in tasks)
+    assert [row.task.task_id for row in selection.tasks] == [tasks[0].task_id]
+    assert selection.total_task_count == 2
+    assert selection.benchmark_snapshot == tuple(
+        (str(task.task_id), task.digest) for task in tasks
+    )
 
 
 async def test_subset_relaunches_share_one_full_snapshot(

@@ -166,3 +166,10 @@
   status: pass
   method: "Read empty-probe behavior against ReadBudget.read and the concurrent-insert regression, which failed before the early return. Other note sections were not reread."
   details: "An empty probe finishes the read without a second database snapshot."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:54:27Z"
+  kind: reread
+  status: pass
+  method: "Read TaskSelection and mean precision statements against run_groups and the leaderboard component. Historical cell regression detects removing the cumulative guard. Other note sections were not reread."
+  details: "Name task selection fields and explain distinct ranks when rounded labels collide."

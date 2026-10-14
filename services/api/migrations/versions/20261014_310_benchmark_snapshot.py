@@ -29,6 +29,8 @@ def upgrade() -> None:
     op.add_column(
         "run_groups", sa.Column("benchmark_snapshot_digest", sa.Text(), nullable=True)
     )
+    # ADD COLUMN already holds ACCESS EXCLUSIVE until this transaction commits.
+    # NOT VALID then VALIDATE here cannot release it; retain the atomic schema change.
     op.create_foreign_key(
         "fk_run_groups_benchmark_snapshot",
         "run_groups",

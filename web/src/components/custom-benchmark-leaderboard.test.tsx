@@ -133,3 +133,9 @@ it("can return from an out-of-range page after membership changes", async () => 
   fireEvent.click(await screen.findByRole("button", { name: "Previous" }));
   await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=0"));
 });
+
+it("shows extra mean precision when rounded scores have distinct ranks", async () => {
+  mount(() => page({ items: [row({ mean_score: 0.140002, rank: 1 }), row({ configuration_id: OLD, mean_score: 0.140001, rank: 2 })], total: 2 }));
+  expect(await screen.findByText("0.140002000000")).toBeInTheDocument();
+  expect(screen.getByText("0.140001000000")).toBeInTheDocument();
+});

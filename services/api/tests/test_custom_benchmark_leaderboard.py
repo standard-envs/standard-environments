@@ -433,3 +433,23 @@ async def test_capacity_limits_refuse_instead_of_truncating(
     assert response.status_code == 503
     assert "capacity" in response.json()["detail"]
     assert "retry-after" not in response.headers
+
+
+async def test_historical_snapshot_cells_are_cumulative(
+    client, session, users, monkeypatch
+):
+    """Small current membership cannot hide expensive repeated historical snapshots."""
+    from ge_api import leaderboard_budget
+
+    benchmark, tasks = await _benchmark(session, 2)
+    for task in tasks:
+        await _launch(session, benchmark, [task], tasks)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 3)
+    response = await _read(client, benchmark)
+    assert response.status_code == 503
+    assert "capacity" in response.json()["detail"]
