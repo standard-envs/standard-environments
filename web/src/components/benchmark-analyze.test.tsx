@@ -181,3 +181,11 @@ it("shows missing capability metadata as unavailable instead of an Unclassified 
   expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
 });
+
+it("shows a run's agent time subtotal as a clock duration", async () => {
+  const report = (id: string) => ({ content: JSON.stringify({ schema: 1, extractor_version: 1, scope: "agent time", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available", metrics: { agent_execution_seconds: { value: 965.9, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {} }] }) });
+  vi.mocked(fetchAnalysisFile).mockImplementation(async (id) => report(id) as never);
+  mount();
+  expect(await screen.findAllByText("Agent time: 16:06 (1/1 complete)")).not.toHaveLength(0);
+  expect(screen.queryByText(/Agent time: 965\.9/)).not.toBeInTheDocument();
+});
