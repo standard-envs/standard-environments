@@ -32,7 +32,7 @@ from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
 from ge_api.services.runs import pick_reward, viewer_owns
-from ge_api.services.trace_metrics import current_projection, source_revision
+from ge_api.services.trace_metrics import current_projection, objects, source_revision
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.visibility import trial_visible_to, visible_to
@@ -90,6 +90,7 @@ def _project_trial(
     rewards: list[TrialRewardRead],
     criteria: list[TrialCriterionResultRead],
     judge: JudgeSelectorsRead | None,
+    job_trial_count: int,
 ) -> dict[str, Any]:
     """Project chart fields with the same reward and payload visibility rules."""
     detail = TrialDetail.model_validate(trial_read(trial, principal))
@@ -113,6 +114,14 @@ def _project_trial(
             )
             if key in payload
         }
+        usage = detail.harbor_payload.get("_ge_gateway_usage")
+        # A round subset cannot attribute a multi-trial job's copied totals.
+        if (
+            isinstance(usage, dict)
+            and usage.get("scope") == "job"
+            and job_trial_count != 1
+        ):
+            detail.harbor_payload.pop("_ge_gateway_usage")
         detail.harbor_payload["step_results"] = [
             {
                 key: step[key]
@@ -126,8 +135,7 @@ def _project_trial(
                 )
                 if key in step
             }
-            for step in payload.get("step_results", [])
-            if isinstance(step, dict)
+            for step in objects(payload.get("step_results"))
         ]
     return detail.model_dump(mode="json")
 
@@ -215,6 +223,14 @@ async def indexed_snapshot(
             sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
         )
     }
+    job_trial_counts = {
+        job_id: count
+        for job_id, count in await session.execute(
+            sa.select(Trial.job_id, sa.func.count(Trial.trial_id))
+            .where(Trial.job_id.in_(job_ids))
+            .group_by(Trial.job_id)
+        )
+    }
     trial_ids = [t.trial_id for t in trials]
     rewards: dict[UUID, list[TrialRewardRead]] = defaultdict(list)
     criteria: dict[UUID, list[TrialCriterionResultRead]] = defaultdict(list)
@@ -264,6 +280,7 @@ async def indexed_snapshot(
             rewards[trial.trial_id],
             criteria[trial.trial_id],
             judges.get(trial.job_id) if trial.job_id else None,
+            job_trial_counts.get(trial.job_id, 0),
         )
         for trial in trials
     }

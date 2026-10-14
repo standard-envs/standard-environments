@@ -40,3 +40,10 @@
   status: pass
   method: "Read the batched comparison section against loadRunTraces and its burst, completion and cancellation regressions."
   details: "Document coalesced progress with immediate complete results."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read batched comparison semantics against full job counts and gateway scope filtering; verified null-step and round-subset regression outputs."
+  details: "Document both-lane omission of ambiguous copied job counters without exposing sibling identifiers."

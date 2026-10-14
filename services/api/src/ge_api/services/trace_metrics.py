@@ -295,8 +295,8 @@ async def read_metrics(
     revision = source_revision(trial, job)
     step_names = [
         s["step_name"]
-        for s in (trial.harbor_payload or {}).get("step_results", [])
-        if isinstance(s, dict) and isinstance(s.get("step_name"), str)
+        for s in objects((trial.harbor_payload or {}).get("step_results"))
+        if isinstance(s.get("step_name"), str)
     ]
     cached = await session.get(TrialMetricProjection, trial_id)
     projection = current_projection(cached, revision)

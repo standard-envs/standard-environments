@@ -575,6 +575,8 @@ Missing or temporarily unreadable traces remain retryable without a permanent ne
 cache, since files can become readable without a database revision change.
 The browser coalesces trace progress over 100 ms before rebuilding chart reports;
 completion publishes the full result immediately, and cancellation clears queued updates.
+Public rounds and private run groups omit copied job-wide gateway counters unless the
+full job has one trial; per-trial counters remain, and sibling trial IDs are not exposed.
 
 Charts show model, harness/version, effort and submission time. Configuration rows
 name the recorded fields that differ rather than assigning config ordinals. Task
