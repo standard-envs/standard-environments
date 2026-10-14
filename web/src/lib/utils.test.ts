@@ -62,8 +62,10 @@ describe("formatDuration", () => {
     expect(formatDuration(97_385_000)).toBe("27:03:05");
   });
 
-  it("rounds fractional milliseconds", () => {
+  it("rounds fractional milliseconds, carrying 999.5ms and up into seconds", () => {
     expect(formatDuration(412.3)).toBe("412ms");
+    expect(formatDuration(999.4)).toBe("999ms");
+    expect(formatDuration(999.6)).toBe("1.0s");
   });
 });
 

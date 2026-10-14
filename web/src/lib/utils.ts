@@ -7,7 +7,7 @@ export function cn(...inputs: ClassValue[]) {
 
 /** Milliseconds under a second, seconds under a minute, then m:ss and, past an hour, h:mm:ss. */
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
   const total = Math.round(ms / 1000);
   const two = (n: number) => String(n).padStart(2, "0");
