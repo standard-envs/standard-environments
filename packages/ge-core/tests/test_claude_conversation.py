@@ -314,6 +314,34 @@ async def test_failed_result_retains_claude_api_error(tmp_path, native, expected
     events = await collect(harness, "question")
     assert events[-1]["kind"] == "failed"
     assert events[-1]["payload"]["error"] == expected
+    from ge_core.plugin_exec import last_message
+
+    trace = tmp_path / "one-shot.jsonl"
+    trace.write_text(json.dumps({"type": "result", "is_error": True, **native}) + "\n")
+    assert last_message(trace) == expected
+
+
+async def test_native_tool_results_complete_matching_activities(tmp_path):
+    """Captured native tool results complete their tool IDs before the final answer."""
+    harness = ClaudeConversation([], None, cwd=str(tmp_path))
+
+    async def write(_):
+        """Replay native evidence without launching a provider process."""
+
+    harness._write = write
+    native = Path(__file__).parent / "data/claude_live/native.jsonl"
+    for line in native.read_text().splitlines():
+        event = json.loads(line)
+        if event.get("type") in ("assistant", "user"):
+            await harness.events.put(event)
+    await harness.events.put({"type": "result", "is_error": False, "usage": {}})
+    events = await collect(harness, "question")
+    assert [event["payload"] for event in events if event["kind"] == "activity"] == [
+        {"status": status, "type": "mcp__ge__ge", "id": tool_id}
+        for tool_id in ("tool_1", "tool_3")
+        for status in ("started", "completed")
+    ]
+    assert events[-1]["kind"] == "completed"
 
 
 async def test_separate_native_text_blocks_keep_paragraph_breaks(tmp_path):

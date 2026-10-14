@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.conversation_harness import ToolHandler
 
@@ -256,6 +257,7 @@ class ClaudeConversation:
             raise ValueError("Claude effort is frozen for this session")
         self.interrupted, self.active = False, True
         has_text, new_text_block = False, False
+        tool_names: dict[str, str] = {}
         await self._write(
             {
                 "type": "user",
@@ -284,6 +286,7 @@ class ClaudeConversation:
                 elif event.get("type") == "assistant":
                     for block in event.get("message", {}).get("content", []):
                         if block.get("type") == "tool_use":
+                            tool_names[block["id"]] = block["name"]
                             yield {
                                 "kind": "activity",
                                 "payload": {
@@ -292,6 +295,21 @@ class ClaudeConversation:
                                     "id": block.get("id"),
                                 },
                             }
+                elif event.get("type") == "user":
+                    content = event.get("message", {}).get("content", [])
+                    for block in content if isinstance(content, list) else []:
+                        if block.get("type") == "tool_result":
+                            tool_id = block.get("tool_use_id")
+                            name = tool_names.pop(tool_id, None)
+                            if name is not None:
+                                yield {
+                                    "kind": "activity",
+                                    "payload": {
+                                        "status": "completed",
+                                        "type": name,
+                                        "id": tool_id,
+                                    },
+                                }
                 elif event.get("type") == "result":
                     usage = claude_usage(event.get("usage", {}))
                     for key, value in usage.items():
@@ -303,9 +321,7 @@ class ClaudeConversation:
                         if event.get("is_error")
                         else "completed"
                     )
-                    error = event.get("errors") or event.get("result")
-                    if isinstance(error, list):
-                        error = "\n".join(map(str, error))
+                    error = claude_result_text(event)
                     yield {
                         "kind": kind,
                         "payload": {

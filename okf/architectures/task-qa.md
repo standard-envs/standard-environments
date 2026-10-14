@@ -172,8 +172,10 @@ workers drain on cancellation before HOME cleanup. Failed-turn recovery still
 retains partial evidence. This gate does not prove every terminal line has flushed
 or establish a stronger native protocol durability guarantee.
 A missing transcript for an established thread still refuses resume. Claude result
-errors retain their explanation as text, joining native error lists with newlines;
-successive text blocks retain paragraph breaks.
+errors retain their explanation as text through the same result-text projection as
+one-shot plugins, joining native error lists with newlines. Native tool results
+complete activity by their tool-use ID and original name; successive text blocks
+retain paragraph breaks.
 API keys and raw Claude subscription tokens enter only the sandbox child's
 environment through a private credential file. Codex retains its auth.json flow.
 Claude subscription refresh is not implemented because the credential vault stores

@@ -24,6 +24,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.bundle import skill_reference_parts
+from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
@@ -208,7 +209,7 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
         if isinstance(item, dict) and item.get("type") == "agent_message":
             text = item.get("text")
         elif event.get("type") == "result":
-            text = event.get("result")
+            text = claude_result_text(event)
         elif event.get("type") == "error":
             text = event.get("message")
         elif event.get("type") == "turn.failed":
