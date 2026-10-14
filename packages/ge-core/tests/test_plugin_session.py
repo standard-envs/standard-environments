@@ -101,8 +101,9 @@ async def test_stalled_turn_observes_stop_or_watcher_failure(watcher_fails):
 @pytest.mark.parametrize("failure", [False, True])
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("session", ["new", "restored", "warm"])
+@pytest.mark.parametrize("terminal", ["completed", "interrupted"])
 async def test_run_session_publishes_rotation_on_idle_and_failure(
-    tmp_path, monkeypatch, failure, native, session
+    tmp_path, monkeypatch, failure, native, session, terminal
 ):
     """Rotations outside successful turns remain recoverable by worker cleanup."""
     state = {"asked": 0, "rotated": False}
@@ -169,7 +170,7 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
                     trace.rename(trace.with_name("relocated.jsonl"))
                 (self.home / "auth-change.json").write_text("rotated credential")
                 state["rotated"] = True
-            yield {"kind": "completed", "payload": {}}
+            yield {"kind": terminal, "payload": {}}
 
         async def close(self):
             """The fake process owns no external resources."""
@@ -210,12 +211,12 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         with pytest.raises(RuntimeError, match=reason):
             await run
         assert any(event[0] == "failed" for event in events)
-        assert sum(event[0] == "completed" for event in events) == (
+        assert sum(event[0] == terminal for event in events) == (
             1 if session == "warm" else 0
         )
     else:
         await run
-        assert any(event[0] == "completed" for event in events)
+        assert any(event[0] == terminal for event in events)
     assert rotations == [refreshed]
     assert events[-1][0] == "idle"
 
@@ -311,8 +312,9 @@ async def test_startup_failure_does_not_publish_an_unresumable_thread(tmp_path):
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_completed_checkpoint_waits_for_native_write(
-    tmp_path, monkeypatch, cancel
+@pytest.mark.parametrize("terminal", ["completed", "interrupted"])
+async def test_terminal_checkpoint_waits_for_native_write(
+    tmp_path, monkeypatch, cancel, terminal
 ):
     """A delayed native write can complete retention; cancellation publishes nothing."""
     home = tmp_path / "home"
@@ -334,7 +336,7 @@ async def test_completed_checkpoint_waits_for_native_write(
         snapshots.append(True)
         return await original_checkpoint(*args)
 
-    async def event(kind, payload):
+    async def event(kind, payload, turn_id=None):
         """Capture the checkpoint published for the next runtime generation."""
         events.append((kind, payload))
 
@@ -342,18 +344,48 @@ async def test_completed_checkpoint_waits_for_native_write(
     monkeypatch.setattr(runtime, "checkpoint", checkpoint)
     monkeypatch.setattr(runtime, "_converter", lambda *args: None)
     storage = LocalFileStorage(tmp_path / "cas")
-    task = asyncio.create_task(
-        runtime._publish_checkpoint(
+
+    async def stream(*args, **kwargs):
+        """Return the native terminal event whose retention contract is under test."""
+        return {"kind": terminal, "payload": {}}
+
+    async def watch(*args):
+        """Keep the interrupt watcher alive until the turn owns its cleanup."""
+        await asyncio.Future()
+
+    async def rotation():
+        """No credential changes occur in this persistence fixture."""
+
+    harness, broker = SimpleNamespace(usage={}), SimpleNamespace(event=event)
+
+    async def save(required):
+        """Preserve the real turn dispatcher and checkpoint publication boundary."""
+        await runtime._publish_checkpoint(
             storage,
             home,
             tmp_path,
             order(cli="claude-code"),
-            SimpleNamespace(usage={}),
-            SimpleNamespace(event=event),
+            harness,
+            broker,
             (),
             thread_id="thread",
-            required=True,
+            required=required,
             previous=previous,
+        )
+
+    monkeypatch.setattr(runtime, "_stream_turn", stream)
+    monkeypatch.setattr(runtime, "_watch_interrupt", watch)
+    task = asyncio.create_task(
+        runtime._run_turn(
+            harness,
+            broker,
+            {"turn_id": "turn"},
+            effort=None,
+            timeout=1,
+            material=lambda: (),
+            refresh_material=lambda: (),
+            publish_rotation=rotation,
+            save_checkpoint=save,
         )
     )
     try:
@@ -369,7 +401,8 @@ async def test_completed_checkpoint_waits_for_native_write(
             trace.write_text("old transcript\nnew answer\n")
             release.set()
             await task
-            assert len(snapshots) == len(events) == 1
+            assert len(snapshots) == 1
+            assert [kind for kind, _ in events] == ["checkpoint", terminal]
             restored = tmp_path / "restored"
             await storage.materialise_dir(events[0][1]["digest"], restored)
             assert "new answer" in (restored / trace.relative_to(home)).read_text()

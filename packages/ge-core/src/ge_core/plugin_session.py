@@ -176,7 +176,7 @@ async def _wait_native_change(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise RuntimeError(
-                "Completed turn has no fresh native transcript checkpoint"
+                "Acknowledged turn has no fresh native transcript checkpoint"
             )
         await asyncio.sleep(min(0.1, remaining))
 
@@ -437,7 +437,9 @@ async def _publish_checkpoint(
         for item in artifacts
     )
     if required and (not resumable or not fresh):
-        raise RuntimeError("Completed turn has no fresh native transcript checkpoint")
+        raise RuntimeError(
+            "Acknowledged turn has no fresh native transcript checkpoint"
+        )
     if resumable:
         await broker.event(
             "checkpoint",
@@ -476,7 +478,7 @@ async def _run_turn(
             refresh_material=refresh_material,
         )
         await publish_rotation()
-        await save_checkpoint(terminal["kind"] == "completed")
+        await save_checkpoint(terminal["kind"] in ("completed", "interrupted"))
         await broker.event(
             terminal["kind"],
             json.loads(_masked(json.dumps(terminal["payload"]), material())),

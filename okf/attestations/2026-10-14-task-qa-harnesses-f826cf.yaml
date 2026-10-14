@@ -89,3 +89,10 @@
   status: pass
   method: "Compared all three filesystem worker lifecycle loops and retained their cancellation/exception behavior in one helper; verified existing adapter/session regressions"
   details: "Share shielded thread drain for native resume, fingerprinting and checkpoint staging without changing caller cleanup"
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T05:31:52Z"
+  kind: reread
+  status: pass
+  method: "Reassessed terminal acknowledgement classes, pre-dispatch Stop and failure recovery; red-green lifecycle and delayed-persistence tests cover completed/interrupted parity"
+  details: "Accepted interrupted turns require the same bounded fresh native checkpoint as completed turns; no-write accepted turns fail closed while pre-dispatch Stop and failed/startup recovery preserve existing behavior"

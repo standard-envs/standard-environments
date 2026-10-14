@@ -163,14 +163,17 @@ generation resumes the native thread; Claude restores its transcript under the n
 HOME's project path on a worker thread. Cancellation waits for that copy to finish
 before HOME cleanup. Model and effort remain frozen for the session. Empty checkpoints do not publish
 a preallocated native ID, so failure before the first transcript remains recoverable.
-A completed turn requires changed native content before acknowledgement. Each turn
+An accepted turn ending completed or interrupted requires changed native content
+before acknowledgement. Each turn
 fingerprints masked native content after restore/open; retained digests must include
 new content. Path moves, auth rotation and ATIF changes cannot make stale history
-fresh. Completed turns allow a bounded two-second grace period for new native
+fresh. Both terminal outcomes allow a bounded two-second grace period for new native
 content before conversion/upload; unchanged traces then fail the turn. Fingerprint
 workers drain on cancellation before HOME cleanup. Fingerprinting, native resume
 and checkpoint staging share `thread_work.shielded_thread` for this lifecycle. Failed-turn recovery still
-retains partial evidence. This gate does not prove every terminal line has flushed
+retains partial evidence. An accepted turn stopped before any native write fails
+closed after the grace period; Stop consumed before dispatch remains interrupted
+without a checkpoint because no native turn ran. This gate does not prove every terminal line has flushed
 or establish a stronger native protocol durability guarantee.
 A missing transcript for an established thread still refuses resume. Claude result
 errors retain their explanation as text through the same result-text projection as
