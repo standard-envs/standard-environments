@@ -15,6 +15,7 @@ from ge_api.services.trace_tool_metrics import (
 
 
 @pytest.mark.parametrize("inner", [False, True])
+# Python recognizes each test's first body string below as its docstring.
 def test_four_megabyte_tool_key_is_refused(inner):
     """Outer and code-mode tool names cannot become oversized JSONB keys."""
     name = "a" * (4 * 1024 * 1024)

@@ -68,3 +68,10 @@
   status: pass
   method: "Read cost-source semantics against the explicit reader-owned final-cost parameter, extractor version 3, and root/multistep regressions; 297 API/artifact checks passed."
   details: "Document that raw artifact extensions cannot override final cost and invalidate older cached projections."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T19:03:50Z"
+  kind: reread
+  status: pass
+  method: "Read indexed fallback against ObservabilitySizeError propagation and saved/absent-report regressions; verified Unicode extraction refusal regression and 61 Python/97 frontend passes."
+  details: "Explicit size refusals remain visible instead of falling back to stale saved measurements."

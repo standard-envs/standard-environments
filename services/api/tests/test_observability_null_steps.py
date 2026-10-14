@@ -13,6 +13,7 @@ from ge_core.models.task import TaskVisibility
 
 
 @pytest.mark.parametrize("snapshot_first", [False, True])
+# Python recognizes each test's first body string below as its docstring.
 async def test_null_step_results_support_cold_warm_and_snapshot_reads(
     client, session, users, tmp_path, snapshot_first
 ):

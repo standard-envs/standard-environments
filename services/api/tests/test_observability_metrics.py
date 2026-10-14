@@ -21,6 +21,7 @@ FIXTURES = (
     json.loads((FIXTURES / "tool_usage.json").read_text()),
     ids=lambda c: c["name"],
 )
+# Python recognizes each test's first body string below as its docstring.
 def test_shared_tool_usage_contract(case):
     """The server, plugin and web chart retain the same code-mode and shell counts."""
     tools, commands = tool_usage(case["calls"])

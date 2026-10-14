@@ -567,7 +567,8 @@ The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
 `run_group` or `round`. It returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Both observability routes use
 private, no-store responses with principal variation headers. Saved-analysis files are a
-fallback when the indexed request fails; Metrics does not load those files first.
+fallback for failed indexed requests, except explicit size refusals; Metrics does not
+load those files first or replace refused live data with stale saved measurements.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.

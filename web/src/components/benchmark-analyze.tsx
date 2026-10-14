@@ -8,7 +8,7 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability, withIndexedSteps } from "@/data/run-observability";
+import { fetchRunObservability, ObservabilitySizeError, withIndexedSteps } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
@@ -61,7 +61,7 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
     const query = indexedObservability(userId, target);
     let metrics: MetricsReport;
     try { metrics = await client.fetchQuery(query); }
-    catch (error) { if (signal.aborted) throw error; return report(target, signal, client, userId); }
+    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(target, signal, client, userId); }
     return { newest: undefined, ready: undefined, metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
   const analyses = (await fetchAnalyses(target, signal)).filter((a) => a.agent != null && a.producer.startsWith("run-analysis@"));

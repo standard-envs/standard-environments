@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { loadRunTraces, fetchRunObservability } from "./run-observability";
+import { loadRunTraces, fetchRunObservability, ObservabilitySizeError } from "./run-observability";
 import { metricsReportSchema } from "./observability";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -193,7 +193,9 @@ it("retains indexed metrics and explains a projection size refusal without sugge
 
 it("explains snapshot size refusals without hiding raw evidence access", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("bounded snapshot", { status: 413 })));
-  await expect(fetchRunObservability("round", new AbortController().signal, "round")).rejects.toThrow(
+  const loading = fetchRunObservability("round", new AbortController().signal, "round");
+  await expect(loading).rejects.toBeInstanceOf(ObservabilitySizeError);
+  await expect(loading).rejects.toThrow(
     "This run is too large for interactive charts. Raw trial evidence remains available.",
   );
 });

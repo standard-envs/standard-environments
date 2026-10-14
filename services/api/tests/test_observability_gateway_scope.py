@@ -16,6 +16,7 @@ from ge_core.models.task import TaskVisibility
     ("scope", "multiple_trials", "retained"),
     [("job", True, False), ("trial", True, True), ("job", False, True)],
 )
+# Python recognizes each test's first body string below as its docstring.
 async def test_round_subset_uses_full_job_gateway_cardinality(
     client, session, users, tmp_path, scope, multiple_trials, retained
 ):

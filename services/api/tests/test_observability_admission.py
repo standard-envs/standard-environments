@@ -18,6 +18,7 @@ from ge_core.models.task import TaskVisibility
 @pytest.mark.parametrize(
     "excess", ["related_rows", "payload_bytes", "projection_bytes"]
 )
+# Python recognizes each test's first body string below as its docstring.
 async def test_snapshot_admission_authorizes_before_rejecting_aggregate_size(
     client, session, users, tmp_path, monkeypatch, kind, excess
 ):

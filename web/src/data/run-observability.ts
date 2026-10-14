@@ -6,10 +6,19 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { metricsReportSchema, type ExecutionMetrics, type MetricsReport } from "./observability";
 import { frozenJobSchema, TARGET_FIELDS } from "./requested-target";
 
+/** An explicit chart admission refusal that must not fall back to stale reports. */
+export class ObservabilitySizeError extends Error {
+  /** Preserve the size refusal separately from transient read failures. */
+  constructor() {
+    super("This run is too large for interactive charts. Raw trial evidence remains available.");
+    this.name = "ObservabilitySizeError";
+  }
+}
+
 /** Read existing authorized APIs; observability never launches or changes an analysis. */
 async function read(path: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, { signal });
-  if (response.status === 413) throw new Error("This run is too large for interactive charts. Raw trial evidence remains available.");
+  if (response.status === 413) throw new ObservabilitySizeError();
   if (!response.ok) throw new Error(`Observability read failed (${response.status}): ${path}`);
   return response.json();
 }

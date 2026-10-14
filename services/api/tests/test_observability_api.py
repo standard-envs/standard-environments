@@ -21,6 +21,7 @@ def _assert_private_cache_boundary(response: Response) -> None:
     }
 
 
+# Python recognizes each test's first body string below as its docstring.
 async def test_indexed_snapshot_contains_lineage_and_task_names(client, session, users):
     """A run needs one metrics request instead of one request for every job and task."""
     dataset, tasks = await _benchmark(session, count=2)

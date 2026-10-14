@@ -13,11 +13,14 @@ class TraceProjectionLimitExceeded(ValueError):
 
 
 def bounded_key(value: str) -> str:
-    """Reject oversized UTF-8 keys before adding them to a chart map."""
-    if (
-        len(value) > MAX_TOOL_KEY_BYTES
-        or len(value.encode("utf-8")) > MAX_TOOL_KEY_BYTES
-    ):
+    """Reject oversized or invalid UTF-8 keys before adding them to a chart map."""
+    if len(value) > MAX_TOOL_KEY_BYTES:
+        raise TraceProjectionLimitExceeded("projection_limit")
+    try:
+        encoded_size = len(value.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise TraceProjectionLimitExceeded("projection_limit") from error
+    if encoded_size > MAX_TOOL_KEY_BYTES:
         raise TraceProjectionLimitExceeded("projection_limit")
     return value
 

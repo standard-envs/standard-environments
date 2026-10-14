@@ -69,6 +69,7 @@ def wire_app():
 
 
 @pytest.mark.parametrize("projection", [PROJECTION, {"trace_status": "available"}])
+# Python recognizes each test's first body string below as its docstring.
 def test_snapshot_and_cold_response_preserve_identical_projection(
     wire_app, monkeypatch, projection
 ):

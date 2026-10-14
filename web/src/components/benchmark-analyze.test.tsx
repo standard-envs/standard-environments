@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
+import { fetchRunObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -365,4 +365,22 @@ it("shows a run's agent time subtotal as a clock duration", async () => {
   mount();
   expect(await screen.findAllByText("Agent time: 16:06 (1/1 complete)")).not.toHaveLength(0);
   expect(screen.queryByText(/Agent time: 965\.9/)).not.toBeInTheDocument();
+});
+
+
+it.each([true, false])("shows a snapshot size refusal without saved-report fallback; saved report: %s", async (savedExists) => {
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  if (!savedExists) vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  const refusal = new ObservabilitySizeError();
+  vi.mocked(fetchRunObservability).mockRejectedValue(refusal);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+
+  mount();
+
+  expect((await screen.findAllByText(refusal.message)).length).toBeGreaterThan(0);
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+  expect(fetchAnalysis).not.toHaveBeenCalled();
+  expect(fetchAnalysisFile).not.toHaveBeenCalled();
+  expect(screen.queryByText(/1 matched tasks/)).not.toBeInTheDocument();
 });
