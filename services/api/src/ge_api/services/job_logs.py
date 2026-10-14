@@ -284,11 +284,14 @@ async def _phase_bucket(
             raise ValueError("phase storage does not match configured estate")
         if not estate.bucket or not estate.project:
             raise ValueError("GCP storage is not configured")
-        from google.cloud import storage as gcs
+        from ge_core.gcs_http import gcs_client
 
         credentials = await gcp_worker_credentials(settings)
         client = await asyncio.to_thread(
-            gcs.Client, project=estate.project, credentials=credentials
+            gcs_client,
+            project=estate.project,
+            credentials=credentials,
+            http_pool_size=settings.storage.http_pool_size,
         )
         return _PhaseBucket(estate.bucket, client, estate.project, credentials)
     raise ValueError("no remote phase storage for this lane")

@@ -1550,7 +1550,7 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
         return Closable("secrets")
 
     monkeypatch.setattr("ge_core.gcp_batch.credentials.worker_credentials", impersonate)
-    monkeypatch.setattr(factory_module.storage, "Client", lambda **_kwargs: object())
+    monkeypatch.setattr(factory_module, "gcs_client", lambda **_kwargs: object())
     monkeypatch.setattr(
         client_module, "GoogleBatchClient", lambda **_kwargs: Closable("batch")
     )

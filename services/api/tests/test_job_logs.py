@@ -1353,7 +1353,7 @@ async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
 
 def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
     """Settings shaped as `Settings` carries them: the batch estate and a GCS CAS."""
-    from ge_core.config import StorageBackend
+    from ge_core.config import StorageBackend, StorageSettings
 
     return SimpleNamespace(
         gcpbatch=SimpleNamespace(
@@ -1362,8 +1362,11 @@ def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
             worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
             legacy_trees_migrated=migrated,
         ),
-        storage=SimpleNamespace(
-            backend=StorageBackend.GCS, bucket="project-cas", project="project"
+        storage=StorageSettings(
+            backend=StorageBackend.GCS,
+            bucket="project-cas",
+            project="project",
+            signing_service_account="signer@project.iam.gserviceaccount.com",
         ),
     )
 

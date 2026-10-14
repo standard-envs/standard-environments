@@ -3,6 +3,8 @@ type: architecture
 title: "Content-Addressed Storage Architecture"
 description: "Repository-wide Content-Addressed Storage (CAS) design using SHA-256 digests across Git, GCS, Postgres, and OCI registries."
 resource: "packages/ge-core/src/ge_core/adapters/gcs_storage.py"
+covers:
+  - "packages/ge-core/src/ge_core/gcs_http.py"
 tags:
   - architecture
   - cas
@@ -103,6 +105,13 @@ exits 1 while any digest is corrupt or, with `--referenced-only`, referenced but
 held by no store; a remote lane's tree counts as held when its gcpbatch
 bucket has it. A target copy whose size differs from the source's is
 reported `mismatched` (a truncated object), also a nonzero exit. A clean run is what lets the laptop's legacy CAS go.
+
+GCS clients for CAS and named run objects retain up to 100 reusable HTTPS
+connections per host. `GE_STORAGE__HTTP_POOL_SIZE` changes that capacity for
+control-plane clients; it must be positive. Standalone plugin and phase
+processes use the same 100-connection default. This is an idle connection
+cache, not job admission: bursts above it can still run, but excess connections
+are closed on return. SDK retries and existing operation limits are unchanged.
 
 Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
 backoff. Provider 5xx and 429 answers, and transport failures (a requests

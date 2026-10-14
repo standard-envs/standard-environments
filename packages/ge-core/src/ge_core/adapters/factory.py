@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import google.auth
-import google.cloud.storage as storage
 from google.auth.transport.requests import AuthorizedSession
 
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
@@ -48,6 +47,7 @@ from ge_core.config import (
     get_settings,
 )
 from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.gcs_http import gcs_client
 from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import (
@@ -87,6 +87,7 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
                 settings.storage.bucket,
                 project=settings.storage.project,
                 signing_service_account=settings.storage.signing_service_account,
+                http_pool_size=settings.storage.http_pool_size,
                 upload_concurrency=settings.storage.upload_concurrency,
                 upload_chunk_bytes=settings.storage.upload_chunk_bytes,
             )
@@ -181,12 +182,20 @@ def build_gcp_batch_runner(
         named = GcsNamedObjectStore(
             bucket,
             project=project,
-            client=storage.Client(credentials=credentials, project=project),
+            client=gcs_client(
+                credentials=credentials,
+                project=project,
+                http_pool_size=settings.storage.http_pool_size,
+            ),
         )
         batch_cas = GcsStorage(
             bucket,
             project=project,
-            client=storage.Client(credentials=credentials, project=project),
+            client=gcs_client(
+                credentials=credentials,
+                project=project,
+                http_pool_size=settings.storage.http_pool_size,
+            ),
             credentials=credentials,
         )
         # U9: new jobs' trees and wheels go to the shared CAS the VM reads tasks from.
@@ -194,8 +203,10 @@ def build_gcp_batch_runner(
             GcsStorage(
                 task_cas.bucket,
                 project=task_cas.project,
-                client=storage.Client(
-                    credentials=credentials, project=task_cas.project
+                client=gcs_client(
+                    credentials=credentials,
+                    project=task_cas.project,
+                    http_pool_size=settings.storage.http_pool_size,
                 ),
                 credentials=credentials,
             )
@@ -276,7 +287,9 @@ def build_secret_store(settings: Settings) -> EnumerableSecretStore:
             return KmsSecretStore(
                 key=str(vault.kms_key),
                 objects=GcsNamedObjectStore(
-                    str(vault.vault_bucket), project=vault.kms_project
+                    str(vault.vault_bucket),
+                    project=vault.kms_project,
+                    http_pool_size=settings.storage.http_pool_size,
                 ),
                 session=AuthorizedSession(credentials),
             )

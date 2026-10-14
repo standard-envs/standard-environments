@@ -545,7 +545,9 @@ async def build_plugin_run_deps(
             credentials=credentials,
             worker_email=settings.gcpbatch.worker_service_account,
         ),
-        named=GcsNamedObjectStore(bucket, project=cas_project),
+        named=GcsNamedObjectStore(
+            bucket, project=cas_project, http_pool_size=settings.storage.http_pool_size
+        ),
         job_account=account,
         cas_bucket=bucket,
         cas_project=cas_project,

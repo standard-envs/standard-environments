@@ -410,14 +410,16 @@ async def configured_content_stores(
             yield "protected:" + scope, protected
     estate = settings.gcpbatch
     if "gcpbatch" in REMOTE_PHASE_LANES and estate.bucket and estate.project:
-        from google.cloud import storage as gcs
-
         from ge_core.adapters.factory import gcp_worker_credentials
         from ge_core.adapters.gcs_storage import GcsStorage
+        from ge_core.gcs_http import gcs_client
 
         credentials = await gcp_worker_credentials(settings)
         client = await asyncio.to_thread(
-            gcs.Client, project=estate.project, credentials=credentials
+            gcs_client,
+            project=estate.project,
+            credentials=credentials,
+            http_pool_size=settings.storage.http_pool_size,
         )
         yield (
             f"gcpbatch:{estate.bucket}",
