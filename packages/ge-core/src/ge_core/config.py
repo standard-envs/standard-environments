@@ -219,6 +219,8 @@ class IdentitySettings(BaseModel):
 
 
 class RunnerSettings(BaseModel):
+    #: Upstream registry host -> owned mirror repository prefix; digests stay fixed.
+    source_image_mirrors: dict[str, str] = Field(default_factory=dict)
     environment: RunnerEnvironment = RunnerEnvironment.DOCKER
     harbor_bin: str = "harbor"
     #: Where job configs, handle files, and Harbor's `jobs/` output live. The

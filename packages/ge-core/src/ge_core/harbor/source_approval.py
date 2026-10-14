@@ -124,6 +124,18 @@ def approved_mirrors(
     return result
 
 
+def mirror_source_images(
+    approved: dict[str, str], registries: dict[str, str]
+) -> dict[str, str]:
+    """Select operator-owned registry copies while preserving each approved digest."""
+    selected = {}
+    for alias, original in approved.items():
+        host, _, path = normalized_image(original).partition("/")
+        prefix = registries.get(host)
+        selected[alias] = f"{prefix.rstrip('/')}/{path}" if prefix else original
+    return approved_mirrors(approved, selected)
+
+
 def build_source_policy(images: dict[str, str], layouts: list[str]) -> dict:
     allowed = ["local://*", *layouts]
     conversions: dict[str, str] = {}

@@ -164,11 +164,19 @@ async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
         )
 
 
+@pytest.mark.parametrize("mirrored", [False, True])
 async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, mirrored
 ) -> None:
     from ge_api.services.sandbox import resolve_run_group_sandboxes
 
+    settings = _source_settings()
+    expected = APPROVED
+    if mirrored:
+        settings.runner.source_image_mirrors = {
+            "registry.example": "mirror.example/cache"
+        }
+        expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
     storage = LocalFileStorage(tmp_path / "cas")
     digest = await _stored(storage, _source_root(tmp_path / "source"))
     world = await _world_digest(storage, digest)
@@ -185,21 +193,29 @@ async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
 
     [held] = await resolve_run_group_sandboxes(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-        settings=_source_settings(),
+        settings=settings,
         tasks=[task],
         session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=guard,
     )
 
-    assert held.environment_kwargs["images"] == {"alpine:3.22": APPROVED}
+    assert held.environment_kwargs["images"] == {"alpine:3.22": expected}
     assert world not in guard.reads
 
 
+@pytest.mark.parametrize("mirrored", [False, True])
 async def test_gcpbatch_single_submit_reads_only_admission_files(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, mirrored
 ) -> None:
     from ge_api.services.sandbox import resolve_sandbox
 
+    settings = _source_settings()
+    expected = APPROVED
+    if mirrored:
+        settings.runner.source_image_mirrors = {
+            "registry.example": "mirror.example/cache"
+        }
+        expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
     storage = LocalFileStorage(tmp_path / "cas")
     digest = await _stored(storage, _source_root(tmp_path / "source"))
     world = await _world_digest(storage, digest)
@@ -211,13 +227,13 @@ async def test_gcpbatch_single_submit_reads_only_admission_files(
 
     _, kwargs = await resolve_sandbox(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-        settings=_source_settings(),
+        settings=settings,
         storage=guard,
         task=task,
         session=AsyncMock(scalars=AsyncMock(return_value=[])),
     )
 
-    assert kwargs["images"] == {"alpine:3.22": APPROVED}
+    assert kwargs["images"] == {"alpine:3.22": expected}
     assert world not in guard.reads
 
 

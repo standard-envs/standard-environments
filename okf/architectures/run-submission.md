@@ -1859,6 +1859,10 @@ Missing, foreign, mutable, or unavailable digests produce named admission
 refusals; source dependency failures never trigger per-task image publishing.
 See [source image approval](source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+At admission, configured `GE_RUNNER__SOURCE_IMAGE_MIRRORS` replace registry
+prefixes while preserving approved digests for Docker and GCP Batch source
+builds. Individual jobs and run groups freeze those mirror references for both
+environment and verifier images; existing jobs keep their recorded references.
 
 ## Isolated source-build networking (GE-265A)
 

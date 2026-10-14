@@ -414,3 +414,30 @@ def test_frontend_alias_requires_remote_approval_without_losing_local_order(
     else:
         with pytest.raises(ImageSourceError, match="missing=.*docker/dockerfile"):
             approved_source_images(root, sources)
+
+
+@pytest.mark.parametrize("host", ["docker.io", "index.docker.io"])
+def test_registry_mirror_preserves_approved_digest_and_alias(host):
+    """Docker Hub namespaces resolve to our registry without changing content."""
+    from ge_core.harbor.source_approval import mirror_source_images
+
+    prefix = "us-east1-docker.pkg.dev/project/mirror"
+    original = {
+        "base:1": host + "/library/node@sha256:" + "b" * 64,
+        "tool:1": "ghcr.io/org/tool@sha256:" + "c" * 64,
+    }
+    selected = mirror_source_images(original, {"docker.io": prefix})
+    assert selected == {
+        "base:1": prefix + "/library/node@sha256:" + "b" * 64,
+        "tool:1": original["tool:1"],
+    }
+    assert approved_mirrors(original, selected) == selected
+    assert mirror_source_images(original, {}) == original
+
+
+def test_registry_mirror_rejects_invalid_target():
+    """An operator typo refuses resolution rather than weakening approvals."""
+    from ge_core.harbor.source_approval import mirror_source_images
+
+    with pytest.raises(ImageSourceError):
+        mirror_source_images({"base": BASE}, {"docker.io": "https://bad/path"})

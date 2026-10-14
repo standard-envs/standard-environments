@@ -1,0 +1,104 @@
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for mirror, source_images, source image and source-build references. The change adds an optional admission registry mapping and the main VM example setting; broader lane, gateway, authoring, identity, networking and lifecycle behavior was not re-read. Source image approval documents the implemented mapping."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:54Z"
+  kind: reread
+  status: pass
+  method: "Read source-image-approval body and the source dependency admission passage in run-submission against source_approval.py, sandbox.py and the new tests. Other run-submission sections were not re-read. Core and API regressions failed before and passed after; 132 focused tests passed."
+  details: "Operator registry prefixes preserve approved digests across single and grouped Docker and GCP Batch admission. Existing frozen jobs are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T19:01:54Z"
+  kind: reread
+  status: pass
+  method: "Read source-image-approval body and the source dependency admission passage in run-submission against source_approval.py, sandbox.py and the new tests. Other run-submission sections were not re-read. Core and API regressions failed before and passed after; 132 focused tests passed."
+  details: "Operator registry prefixes preserve approved digests across single and grouped Docker and GCP Batch admission. Existing frozen jobs are unchanged."
