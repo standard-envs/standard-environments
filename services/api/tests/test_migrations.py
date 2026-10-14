@@ -493,7 +493,7 @@ def test_eval_sets_migration_names_only_imports_of_a_named_manifest(
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     user, named, default = f"eval-sets-{uuid4()}", uuid4(), uuid4()
     try:
-        command.downgrade(config, "e4a9c720b136")
+        command.downgrade(config, "b38ca917f052")
         with engine.begin() as connection:
             connection.execute(
                 sa.text(
@@ -537,7 +537,7 @@ def test_eval_sets_migration_names_only_imports_of_a_named_manifest(
                 ).all()
             )
         assert paths == {named: "config/ge.toml", default: None}
-        command.downgrade(config, "e4a9c720b136")
+        command.downgrade(config, "b38ca917f052")
         with engine.connect() as connection:
             columns = set(
                 connection.scalars(
