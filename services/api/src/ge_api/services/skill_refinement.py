@@ -389,10 +389,16 @@ async def refinement_inputs(
     for path in row.target["paths"]:
         value = await read_manifest_file(storage, baseline_entries, path)
         files.append(SkillFile(path=path, digest=value.digest, content=value.content))
+    evidence_files = [
+        entry for entry in entries if not entry.directory and entry.digest
+    ]
+    if len(evidence_files) > 499:
+        raise ValueError(
+            "Refinement has more than 499 evidence files; select fewer runs"
+        )
     sources = []
-    for entry in entries:
-        if entry.directory or not entry.digest:
-            continue
+    for entry in evidence_files:
+        assert entry.digest
         body = await storage.get_prefix(entry.digest, min(entry.size or 0, 16000))
         text = body.decode("utf-8", errors="replace")
         sources.append(
@@ -411,10 +417,6 @@ async def refinement_inputs(
                 text=text,
                 omitted_bytes=max(0, (entry.size or 0) - len(body)),
             )
-        )
-    if len(sources) >= 500:
-        raise ValueError(
-            "Refinement has more than 499 evidence files; select fewer runs"
         )
     objective_bytes = row.objective.encode()
     sources.append(
@@ -499,7 +501,9 @@ async def collect_candidate(
     for change in candidate.changes:
         body = change.content.encode()
         blob = await storage.put_bytes(body)
-        old = next(e for e in entries if e.path == change.path)
+        old = next((e for e in entries if e.path == change.path), None)
+        if old is None:
+            raise ValueError(f"Candidate path is missing from baseline: {change.path}")
         replacements[change.path] = replace(old, digest=blob.digest, size=len(body))
     await check_written_files(storage, list(replacements.values()))
     overlay = await overlay_from_entries(
@@ -672,6 +676,12 @@ async def decide(
         if previous and previous.target.get("plugin_version") != row.target.get(
             "plugin_version"
         ):
+            # Incompatible predecessors remain historical; they must not become active.
+            record["reason"] += (
+                " Restored the shipped skill because the previous revision uses"
+                " a different plugin version. Prepare a new refinement"
+                " for this baseline."
+            )
             previous = None
             predecessor = None
         if previous:

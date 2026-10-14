@@ -152,7 +152,7 @@ async def test_candidate_preserves_complete_bundle_and_cannot_activate_without_e
     """Only named prose changes; all other files keep their exact hashes."""
     base, record, _ = refinement
     entries = await install_candidate(session, bundle_storage, record["refinement_id"])
-    response = await client.get(base, headers=as_user(ADMIN))
+    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
     row = response.json()[0]
     assert row["status"] == "proposed"
@@ -184,7 +184,7 @@ async def test_candidate_preserves_complete_bundle_and_cannot_activate_without_e
         },
     )
     assert rejected.status_code == 200, rejected.text
-    restored = (await client.get(base, headers=as_user(ADMIN))).json()[0]
+    restored = (await client.post(base + "/refresh", headers=as_user(ADMIN))).json()[0]
     assert (
         restored["feedback"][-1]["reason"]
         == "Need a counterexample from the second trace"
@@ -281,7 +281,7 @@ async def test_skill_comparison_has_independent_eval_scope_and_fixed_arms(
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    row = (await client.get(base, headers=as_user(ADMIN))).json()[0]
+    row = (await client.post(base + "/refresh", headers=as_user(ADMIN))).json()[0]
     benchmark = await _create(client, user=ADMIN)
     stored = await session.get(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -342,7 +342,7 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    row = (await client.get(base, headers=as_user(ADMIN))).json()[0]
+    row = (await client.post(base + "/refresh", headers=as_user(ADMIN))).json()[0]
     stored = await session.get(
         SkillRefinement, UUID(row["refinement_id"]), populate_existing=True
     )
@@ -527,7 +527,7 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
         )
     ).digest
     await session.commit()
-    response = await client.get(base, headers=as_user(ADMIN))
+    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
     assert response.json()[0]["status"] == "no_candidate"
     assert response.json()[0]["feedback"][-1]["reason"] == text.decode()
@@ -618,7 +618,7 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
             assert response.status_code == 200, response.text
             record = response.json()
         await install_candidate(session, bundle_storage, record["refinement_id"])
-        response = await client.get(base, headers=as_user(ADMIN))
+        response = await client.post(base + "/refresh", headers=as_user(ADMIN))
         assert response.status_code == 200, response.text
         stored = await session.get(
             SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -924,7 +924,7 @@ async def test_revision_inputs_retain_prior_candidate_without_sql_file_text(
 
     base, record, body = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    response = await client.get(base, headers=as_user(ADMIN))
+    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200
     stored = await session.get(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -1035,3 +1035,123 @@ async def test_locked_refinement_refreshes_a_concurrent_snapshot(session, refine
         session, Principal(user_id=ADMIN, role=Role.ADMIN), row.refinement_id, lock=True
     )
     assert refreshed.inputs_digest == winner
+
+
+@pytest.mark.parametrize("corruption", ["packet", "baseline"])
+async def test_refresh_isolates_missing_packet_and_get_is_read_only(
+    client, session, bundle_storage, refinement, corruption
+):
+    """A corrupt completed job cannot hide siblings or mutate state through GET."""
+    base, record, body = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    broken = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    if corruption == "packet":
+        broken.packet_digest = None
+    else:
+        baseline = await session.get(SkillOverlay, broken.base_overlay_id)
+        entries = await read_manifest(bundle_storage, baseline.manifest_digest)
+        baseline.manifest_digest = (
+            await bundle_storage.put_bytes(
+                encode_layer_manifest(
+                    [
+                        entry
+                        for entry in entries
+                        if entry.path != "analyze-runs/SKILL.md"
+                    ]
+                )
+            )
+        ).digest
+    await session.commit()
+    sibling = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    sibling_id = sibling.json()["refinement_id"]
+    await install_candidate(session, bundle_storage, sibling_id)
+    before = await client.get(base, headers=as_user(ADMIN))
+    assert before.status_code == 200
+    assert all(item["status"] == "queued" for item in before.json())
+    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert refreshed.status_code == 200, refreshed.text
+    rows = {item["refinement_id"]: item for item in refreshed.json()}
+    assert rows[record["refinement_id"]]["status"] == "invalid"
+    assert rows[sibling_id]["status"] == "proposed"
+    again = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert again.json() == refreshed.json()
+
+
+async def test_oversized_evidence_rejected_before_prefix_reads(
+    session, api_app, bundle_storage, refinement, monkeypatch
+):
+    """Source limits stop excerpt downloads before any evidence body is read."""
+    from unittest.mock import AsyncMock
+
+    from test_plugin_inputs import _reads
+
+    from ge_api import plugin_inputs
+
+    _, record, _ = refinement
+    blob = await bundle_storage.put_bytes(b"trace")
+    entries = [LayerEntry(f"trace-{i}.json", blob.digest, 5) for i in range(500)]
+    monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=entries))
+    prefix = AsyncMock(wraps=bundle_storage.get_prefix)
+    monkeypatch.setattr(bundle_storage, "get_prefix", prefix)
+    with pytest.raises(ValueError, match="499 evidence files"):
+        await service.refinement_inputs(
+            session,
+            _reads(api_app, AsyncMock(return_value=None)),
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            UUID(record["refinement_id"]),
+        )
+    assert not any(call.args[0] == blob.digest for call in prefix.call_args_list)
+
+
+async def test_cross_version_rollback_explains_shipped_fallback(
+    client, session, refinement
+):
+    """Incompatible predecessors stay superseded with visible recovery guidance."""
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    base, record, body = refinement
+    prior = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    prior.target = {**prior.target, "plugin_version": "old-version"}
+    prior.status = "superseded"
+    await session.commit()
+    response = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    current_id = UUID(response.json()["refinement_id"])
+    current = await session.get(SkillRefinement, current_id)
+    current.status = "active"
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=current.target["key"],
+            refinement_id=current_id,
+            history=[
+                {
+                    "decision": "activate",
+                    "refinement_id": str(current_id),
+                    "previous_id": str(prior.refinement_id),
+                }
+            ],
+        )
+    )
+    await session.commit()
+    response = await client.post(
+        base + f"/{current_id}/decision",
+        headers=as_user(ADMIN),
+        json={
+            "decision": "rollback",
+            "reason": "Regression",
+            "expected_active_id": str(current_id),
+        },
+    )
+    assert response.status_code == 200, response.text
+    rows = (await client.get(base, headers=as_user(ADMIN))).json()
+    current_record = next(
+        item for item in rows if item["refinement_id"] == str(current_id)
+    )
+    assert any("shipped skill" in item["reason"] for item in current_record["feedback"])
+    assert (
+        await session.get(SkillRefinement, prior.refinement_id, populate_existing=True)
+    ).status == "superseded"

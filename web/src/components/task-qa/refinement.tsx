@@ -87,7 +87,7 @@ export function Refinement({
     queryKey: ["refinements", row.session_id],
     enabled: open,
     queryFn: ({ signal }) =>
-      qaRequest<Revision[]>(`${base}/refinements`, "GET", undefined, signal),
+      qaRequest<Revision[]>(`${base}/refinements/refresh`, "POST", undefined, signal),
     refetchInterval: (query) =>
       open &&
       query.state.data?.some((item) =>

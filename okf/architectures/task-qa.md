@@ -277,11 +277,16 @@ and evidence scope. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
 16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
 A linked revision also receives the prior candidate as a proposal, not evidence.
-At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB.
+At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
+the evidence count is checked before downloading file excerpts.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
 source kinds. An immutable packet is reused on staging retries.
+
+GET lists saved revisions without mutation. The panel automatically POSTs refresh
+while polling; collection commits each revision separately and marks malformed outputs
+invalid without hiding healthy siblings.
 
 A completed candidate must name this refinement, existing editable paths, exact
 baseline digests and known evidence IDs. The API checks these independently of the
@@ -310,7 +315,9 @@ Settings shows incompatible revisions and lets the owner reset any active pointe
 without reading its source evidence. Benchmark activation supplies the overlay only
 when the user opts into `use_active_skill` and supplies no explicit overlay. Frozen
 QA experiments refuse that opt-in so the approved arms cannot change. Request replay retains the original run. Rollback restores
-the previous pointer or the shipped default. Neither action changes queued work.
+the previous pointer or the shipped default. Cross-version fallback records a visible
+explanation; incompatible predecessors remain superseded and stale candidates must be
+prepared again against the current baseline. Neither action changes queued work.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
 owned activation does not require access to its old evidence. Benchmark deletion

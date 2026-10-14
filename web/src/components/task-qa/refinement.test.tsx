@@ -52,12 +52,16 @@ it("prepares selected files without implicitly launching a paid job", async () =
           ],
         },
       ];
+    if (path.endsWith("/refresh")) return [];
     if (method === "POST") return { refinement_id: "revision" };
     return [];
   });
   mount();
   await user.click(screen.getByText("Refine a skill"));
   await screen.findByRole("option", { name: "Analysis" });
+  expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements/refresh", "POST", undefined, expect.any(AbortSignal),
+  );
   await user.selectOptions(
     screen.getByLabelText("Skill"),
     "plugin:run-analysis",
@@ -134,6 +138,7 @@ it("reuses the prepare request after response loss", async () => {
           paths: ["analyze-runs/SKILL.md"],
         },
       ];
+    if (path.endsWith("/refresh")) return [];
     if (method === "POST") {
       requests.push(body as { request_id: string });
       if (requests.length === 1) throw new Error("Response lost");

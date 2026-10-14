@@ -35330,7 +35330,7 @@
     },
     "/task-qa/sessions/{session_id}/refinements": {
       "get": {
-        "description": "Restore refinement jobs and validate newly completed candidates.",
+        "description": "Read saved refinement state without collecting or changing candidates.",
         "operationId": "refinements",
         "parameters": [
           {
@@ -35426,6 +35426,55 @@
           }
         },
         "summary": "Prepare Refinement",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/sessions/{session_id}/refinements/refresh": {
+      "post": {
+        "description": "Collect completed candidates, committing each revision independently.",
+        "operationId": "refreshRefinements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Refreshrefinements",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Refinements",
         "tags": [
           "task-qa"
         ]

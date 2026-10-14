@@ -737,13 +737,9 @@ async def refinement_targets(
 async def refinements(
     session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
 ) -> list[dict[str, Any]]:
-    """Restore refinement jobs and validate newly completed candidates."""
+    """Read saved refinement state without collecting or changing candidates."""
     from ge_api.db.tables.skill_refinements import SkillRefinement
-    from ge_api.services.skill_refinement import (
-        authorized_refinement,
-        collect_candidate,
-        detailed_record,
-    )
+    from ge_api.services.skill_refinement import authorized_refinement, detailed_record
 
     await session_for(db, principal, session_id)
     ids = list(
@@ -753,19 +749,62 @@ async def refinements(
             .order_by(SkillRefinement.created_at)
         )
     )
-    records = []
+    return [
+        await detailed_record(
+            db,
+            storage,
+            principal,
+            await authorized_refinement(db, principal, refinement_id),
+        )
+        for refinement_id in ids
+    ]
+
+
+@router.post("/sessions/{session_id}/refinements/refresh")
+async def refresh_refinements(
+    session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
+) -> list[dict[str, Any]]:
+    """Collect completed candidates, committing each revision independently."""
+    from ge_api.db.tables.skill_refinements import SkillRefinement
+    from ge_api.services.skill_refinement import (
+        authorized_refinement,
+        collect_candidate,
+    )
+
+    await session_for(db, principal, session_id)
+    ids = list(
+        await db.scalars(
+            sa.select(SkillRefinement.refinement_id).where(
+                SkillRefinement.session_id == session_id,
+                SkillRefinement.candidate_overlay_id.is_(None),
+                SkillRefinement.analysis_id.is_not(None),
+                SkillRefinement.status.not_in(["rejected", "invalid", "no_candidate"]),
+            )
+        )
+    )
     for refinement_id in ids:
         row = await authorized_refinement(db, principal, refinement_id, lock=True)
         try:
             await collect_candidate(db, storage, principal, row)
-        except ValueError as exc:
+        except (ValueError, HTTPException) as exc:
+            if isinstance(exc, HTTPException) and exc.status_code not in {
+                404,
+                409,
+                422,
+            }:
+                raise
             row.status = "invalid"
             row.feedback = [
                 *row.feedback,
-                {"reason": str(exc), "decision": "validation_failed"},
+                {
+                    "reason": str(
+                        exc.detail if isinstance(exc, HTTPException) else exc
+                    ),
+                    "decision": "validation_failed",
+                },
             ]
-        records.append(await detailed_record(db, storage, principal, row))
-    return records
+        await db.commit()
+    return await refinements(session_id, principal, db, storage)
 
 
 @router.post("/sessions/{session_id}/refinements")
