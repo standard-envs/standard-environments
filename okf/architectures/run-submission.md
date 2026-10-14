@@ -2655,3 +2655,10 @@ requires a suggestions list, as the staged plugin reader does.
 
 If a saved-report reference appears after benchmark run purging, final deletion keeps
 the benchmark and returns the completed run deletions with outcome `kept`.
+
+Private benchmark launches also retain the full exact membership snapshot on the
+run group, including when the selection contains one task. Preparation verifies
+that this membership still matches the selected source digest; finalization applies
+the executed revision overrides to the snapshot. The overall private leaderboard
+uses this snapshot to pool comparable attempts across launches; see
+[custom benchmarks](../datasets/custom-benchmarks.md#overall-leaderboard).

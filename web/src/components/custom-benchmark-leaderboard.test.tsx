@@ -1,0 +1,78 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
+
+const ID = "11111111-0000-4000-8000-0000000000aa";
+const CURRENT = `sha256:${"a".repeat(64)}`;
+const OLD = `sha256:${"b".repeat(64)}`;
+
+/** A ranked configuration with two complete rounds and retained fractional evidence. */
+function row(overrides: Record<string, unknown> = {}) {
+  return {
+    configuration_id: CURRENT, configuration: roundWire().configuration, rank: 1,
+    mean_score: 0.14, completed_rounds: 2, covered_tasks: 10, task_count: 10,
+    next_round_covered_tasks: 1, pass_at_k: { "2": 0.1 },
+    evidence: [{ task_id: ID, task_name: "ge-d02", trial_id: ID, job_id: ID, group_id: ID, round_number: 1, score: 0.14, included: true }],
+    ...overrides,
+  };
+}
+
+/** The endpoint's default current-revision response. */
+function page(overrides: Record<string, unknown> = {}) {
+  return { items: [row()], total: 1, limit: 50, offset: 0, revision: CURRENT,
+    revisions: [{ digest: CURRENT, current: true, task_count: 10 }, { digest: OLD, current: false, task_count: 10 }],
+    incomplete: [], unresolved_group_ids: [], ...overrides };
+}
+
+/** Mount a live query against the supplied response handler. */
+function mount(handler: (url: string) => object = () => page()) {
+  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(handler(String(url)))));
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
+  return fetch;
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {
+  mount();
+  expect(await screen.findAllByText("0.1400")).toHaveLength(2);
+  expect(screen.getByText("pass@2")).toBeInTheDocument();
+  expect(screen.getByText("10.00%")).toBeInTheDocument();
+  expect(screen.getByText("Next: 1/10")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
+  expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
+});
+
+it("shows unranked coverage and excluded historical runs", async () => {
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: {} })], unresolved_group_ids: [ID] }));
+  expect(await screen.findByText("In progress · unranked")).toBeInTheDocument();
+  expect(screen.getByText(/9\/10 tasks/)).toBeInTheDocument();
+  expect(screen.getByText(/historical runs have no verifiable/)).toBeInTheDocument();
+  expect(screen.queryByText("pass@2")).not.toBeInTheDocument();
+});
+
+it("selects history and resets pagination to its first page", async () => {
+  const fetch = mount(() => page({ total: 51 }));
+  await screen.findAllByText("0.1400");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=0") && url.includes(encodeURIComponent(OLD)))).toBe(true));
+});
+
+it("keeps an unavailable pass@k distinct from a measured zero", async () => {
+  mount(() => page({ items: [row({ pass_at_k: { "2": 0 } }), row({ configuration_id: OLD, completed_rounds: 1, pass_at_k: {} })], total: 2 }));
+  expect(await screen.findByText("0.00%")).toBeInTheDocument();
+  expect(screen.getByText("—")).toBeInTheDocument();
+});
+
+it("reports fetch errors with a retry action", async () => {
+  mount(() => { throw new Error("offline"); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+});

@@ -13,6 +13,7 @@ import {
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
 import { isDeletable, TaskDeleteConfirm, useTaskDeletion } from "@/components/task-delete";
+import { CustomBenchmarkLeaderboard } from "@/components/custom-benchmark-leaderboard";
 import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
@@ -350,6 +351,7 @@ function CustomBenchmarkDetailView({
                 ["scores", "Run scores"],
                 ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
                 ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
+                ["leaderboard", "Leaderboard"],
               ] as const
             ).map(([id, text]) => (
               <button
@@ -398,6 +400,7 @@ function CustomBenchmarkDetailView({
               />
             </div>
           ) : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} working={working} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}

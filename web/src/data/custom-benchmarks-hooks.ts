@@ -100,6 +100,7 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     })),
   });
   const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["custom-benchmark-leaderboard", devUserId, benchmarkId] });
     for (const queryKey of [
       customBenchmarkKeys.members(devUserId, benchmarkId),
       customBenchmarkKeys.rounds(devUserId, benchmarkId),

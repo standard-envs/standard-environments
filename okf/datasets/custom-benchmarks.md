@@ -11,6 +11,8 @@ tags:
 timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
@@ -177,6 +179,10 @@ related:
   - "okf/datasets/dataset-taxonomy-publication.md"
   - "okf/architectures/ui-lab-consoles.md"
 covers:
+  - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
+  - "web/src/components/custom-benchmark-leaderboard.tsx"
+  - "web/src/data/custom-benchmark-leaderboard.ts"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -621,3 +627,32 @@ conversation; `?view=qa` opens it directly for admins and falls back to Tasks fo
 exact-diff approval; comparisons use the existing launcher with fixed model and
 judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
+
+## Overall leaderboard
+
+The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
+It pools the owner's eligible task attempts across launches, including subsets,
+only within an identical full membership snapshot and evaluation configuration.
+The snapshot ignores task display order but includes each task id and exact content
+digest. New launches retain the full membership in `run_groups.benchmark_snapshot`,
+with executed revision overrides applied. Historical membership is reconstructed
+only when the stored source digest matches current membership or a retained full
+launch; unresolved groups are disclosed and remain available in Run scores.
+
+The current revision opens by default; historical revisions remain selectable.
+Model, harness/version, reasoning, sampling, quantization, load settings and other
+retained evaluation identity fields stay distinct. Judges are disclosed separately,
+as in Run scores. Retry replacements and regrades retain their root sample identity.
+A configuration qualifies when each task has one eligible grade. Its nth eligible
+sample per task forms round n, in the shared eligible-trial ordering. Incomplete
+configurations appear unranked, and extra samples in an unfinished round are shown
+in evidence but excluded from both metrics. This applies to every execution lane.
+
+Rank is descending mean of unchanged fractional scores over all complete rounds;
+equal means share a rank. Pass@k is secondary: full marks (score >= 1) supplies a
+separate binary indicator to Harbor's pass@k estimator and supported k selection.
+No fractional reward is overwritten and no pass/fail task status is introduced.
+Unavailable k values remain absent. Rows expose configuration details and per-task
+round grades linked to their trials and groups. The API paginates ranked rows and
+returns incomplete coverage and unresolved group references separately. The view
+polls while runs are active and refreshes when they settle.

@@ -1,0 +1,56 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new overall leaderboard and snapshot paragraphs against the snapshot capture, eligible-trial pooling, Harbor metric calls, endpoint, and UI; ran the focused backend tests. Earlier unrelated sections were not reverified."
+  details: "Added private benchmark overall leaderboard and full membership capture for partial launches."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new overall leaderboard and snapshot paragraphs against the snapshot capture, eligible-trial pooling, Harbor metric calls, endpoint, and UI; ran the focused backend tests. Earlier unrelated sections were not reverified."
+  details: "Added private benchmark overall leaderboard and full membership capture for partial launches."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."

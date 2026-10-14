@@ -492,6 +492,11 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         sa.select(
             Trial.trial_id,
             roots.c.root_trial_id,
+            sa.func.coalesce(
+                agent_root_order.c.finished_at, root_trial.finished_at
+            ).label("sample_order"),
+            root_agent_job.job_id.label("source_job_id"),
+            root_trial.finished_at.label("root_finished_at"),
             Trial.evaluation_config_digest.label("config_digest"),
             # The model half is the same for every trial of a digest; the judge may
             # differ per task, so it travels beside it.
@@ -554,6 +559,10 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
     statement = (
         sa.select(
             numbered.c.trial_id,
+            numbered.c.root_trial_id,
+            numbered.c.sample_order,
+            numbered.c.source_job_id,
+            numbered.c.root_finished_at,
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.judge,

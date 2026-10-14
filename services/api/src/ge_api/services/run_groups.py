@@ -190,6 +190,7 @@ class PreparedRunGroup:
     request_digest: str
     replayed: bool
     total_task_count: int
+    benchmark_snapshot: tuple[tuple[str, str], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,12 +606,18 @@ def custom_benchmark_digest(
     benchmark_id: UUID, members: Sequence[tuple[int, Task]]
 ) -> str:
     """A custom benchmark's frozen identity: its id and exact ordered membership."""
+    return custom_benchmark_membership_digest(
+        benchmark_id,
+        [(ordinal, str(task.task_id), task.digest) for ordinal, task in members],
+    )
+
+
+def custom_benchmark_membership_digest(
+    benchmark_id: UUID, members: Sequence[tuple[int, str, str]]
+) -> str:
+    """Hash an ordered membership record using the launch source identity contract."""
     return canonical_run_group_digest(
-        [
-            "ge.custom-benchmark/v1",
-            str(benchmark_id),
-            [[ordinal, str(task.task_id), task.digest] for ordinal, task in members],
-        ]
+        ["ge.custom-benchmark/v1", str(benchmark_id), members]
     )
 
 
@@ -844,8 +851,23 @@ async def prepare_run_group(
     source_digest, tasks, total_task_count = await select_tasks(
         session, principal, body
     )
+    membership = None
+    if body.custom_benchmark_id is not None:
+        members = list(
+            await session.execute(
+                member_rows_query(body.custom_benchmark_id, principal)
+            )
+        )
+        if (
+            custom_benchmark_digest(
+                body.custom_benchmark_id, [(m.ordinal, t) for m, t in members]
+            )
+            != source_digest
+        ):
+            raise RunGroupRefused("benchmark membership changed; reload before running")
+        membership = tuple((str(t.task_id), t.digest) for _, t in members)
     return PreparedRunGroup(
-        uuid4(), tasks, source_digest, digest, False, total_task_count
+        uuid4(), tasks, source_digest, digest, False, total_task_count, membership
     )
 
 
@@ -956,10 +978,22 @@ async def finalize_run_group(
         task_images,
         dataset_images,
     )
+    executed_digests = {str(row.task.task_id): row.ran.digest for row in prepared.tasks}
     group = RunGroup(
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
         custom_benchmark_id=body.custom_benchmark_id,
+        benchmark_snapshot=(
+            [
+                {
+                    "task_id": task_id,
+                    "task_digest": executed_digests.get(task_id, digest),
+                }
+                for task_id, digest in prepared.benchmark_snapshot
+            ]
+            if prepared.benchmark_snapshot is not None
+            else None
+        ),
         dataset_manifest_digest=prepared.source_digest,
         submitted_by=principal.user_id,
         idempotency_key=body.idempotency_key,

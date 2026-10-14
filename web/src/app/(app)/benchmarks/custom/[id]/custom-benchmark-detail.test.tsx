@@ -3,6 +3,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
@@ -1699,4 +1700,31 @@ it("says the delete failed for runs whose cleanup failed", async () => {
 
   expect(await screen.findByText(/1 run failed to delete; Delete again to retry/)).toBeInTheDocument();
   expect(screen.queryByText(/held back/)).toBeNull();
+});
+
+
+it("loads Leaderboard lazily after Task QA and mirrors its tab in the URL", async () => {
+  serve([member(1)]);
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const fetchLeaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+  });
+  renderDetail();
+  const tab = await screen.findByRole("tab", { name: "Leaderboard" });
+  const tabs = screen.getAllByRole("tab").map((item) => item.textContent);
+  expect(tabs.indexOf("Leaderboard")).toBe(tabs.indexOf("Task QA") + 1);
+  expect(fetchLeaderboard).not.toHaveBeenCalled();
+  await userEvent.setup().click(tab);
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(routerReplace).toHaveBeenCalledWith("/?view=leaderboard", { scroll: false });
+});
+
+it("opens the Leaderboard deep link for a benchmark owner", async () => {
+  serve([member(1)]);
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+  });
+  renderDetail("leaderboard");
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
 });

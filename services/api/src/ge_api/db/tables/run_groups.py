@@ -88,6 +88,7 @@ class RunGroup(Base):
         sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="RESTRICT"),
         index=True,
     )
+    benchmark_snapshot: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB)
     dataset_manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     submitted_by: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False

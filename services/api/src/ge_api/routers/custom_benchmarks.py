@@ -21,6 +21,7 @@ from ge_api.deps import (
     LiveRelays,
 )
 from ge_api.schemas import (
+    BenchmarkLeaderboardPage,
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
     CustomBenchmarkRoundsPage,
@@ -35,6 +36,7 @@ from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
 )
+from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
@@ -493,3 +495,34 @@ async def append_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     return benchmark_read(row.benchmark, row.task_count)
+
+
+@router.get(
+    "/{benchmark_id}/leaderboard",
+    response_model=BenchmarkLeaderboardPage,
+    responses=_ERRORS,
+)
+async def read_benchmark_leaderboard(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    revision: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> BenchmarkLeaderboardPage:
+    """Compare complete rounds within one exact private benchmark revision."""
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    try:
+        return await benchmark_leaderboard(
+            session,
+            row.benchmark,
+            revision=revision,
+            limit=min(limit, settings.max_page_size),
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
