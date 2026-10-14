@@ -346,3 +346,34 @@ def test_root_harness_registration_exposes_authoring_commands(tmp_path):
     assert result.exit_code == 0, result.output
     assert 'name = "root-dispatch"' in (tmp_path / "ge.toml").read_text()
     assert "NotImplementedError" in (tmp_path / "ge_harness.py").read_text()
+
+
+@pytest.mark.parametrize("existing_adapter", [False, True])
+def test_root_native_init_preserves_project_without_adapter(tmp_path, existing_adapter):
+    """Native-only initialization preserves project metadata and adapter files."""
+    import tomllib
+
+    from ge_cli.main import app
+
+    project = 'schema = 1\n[project]\nname = "native-project"\n[other]\nkeep = [1, 2]\n'
+    (tmp_path / "ge.toml").write_text(project)
+    adapter = tmp_path / "ge_harness.py"
+    original = b"# existing native integration\nVALUE = 42\n"
+    if existing_adapter:
+        adapter.write_bytes(original)
+    result = CliRunner().invoke(
+        app, ["harness", "init", str(tmp_path), "--name", "native-only", "--no-adapter"]
+    )
+    assert result.exit_code == 0, result.output
+    written = (tmp_path / "ge.toml").read_text()
+    assert written.startswith(project)
+    assert tomllib.loads(written) == {
+        "schema": 1,
+        "project": {"name": "native-project"},
+        "other": {"keep": [1, 2]},
+        "harness": {"name": "native-only"},
+    }
+    if existing_adapter:
+        assert adapter.read_bytes() == original
+    else:
+        assert not adapter.exists()

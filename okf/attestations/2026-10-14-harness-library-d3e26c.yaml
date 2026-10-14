@@ -229,3 +229,10 @@
   status: pass
   method: "Read root app registration and new CLI invocation test; inspected 14 passing CLI tests and the isolated registration-removal regression failure."
   details: "Root ge harness commands and starter creation have entry-point coverage."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:00:28Z"
+  kind: reread
+  status: pass
+  method: "Read initialize and both root no-adapter cases; inspected 16 passing CLI tests and two failures when the write guard was removed in memory."
+  details: "Native init preservation and no-adapter-creation coverage."
