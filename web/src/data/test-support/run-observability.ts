@@ -5,7 +5,7 @@ import { projectRunObservability } from "../run-observability";
 export async function fetchRunObservability(id: string, signal: AbortSignal) {
   const group = await fetchRunGroup(id, signal);
   const page = await fetchRunGroupLineage(id, {}, signal);
-  /** Read a fixture by its API identity. */
+  /** Preserve HTTP failure behavior when adapting fixtures to the snapshot projector. */
   const read = async (collection: string, key: string) => {
     const response = await fetch(`/${collection}/${key}`, { signal });
     if (!response.ok) throw new Error("Unavailable record");

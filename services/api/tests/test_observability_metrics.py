@@ -183,6 +183,57 @@ def test_invalid_step_inventory_is_refused(tmp_path, names):
     )
 
 
+@pytest.mark.parametrize("steps", [None, 3, False, "x", {"source": "agent"}])
+def test_malformed_steps_do_not_break_native_projection_guard(
+    tmp_path, monkeypatch, steps
+):
+    """Malformed step fields reach the tolerant compactor without native projection."""
+    from unittest.mock import Mock
+
+    from ge_api.services import trace_metrics
+
+    monkeypatch.setattr(
+        trace_metrics, "read_sealed_trajectory", Mock(return_value=document(steps))
+    )
+    project = Mock()
+    monkeypatch.setattr(trace_metrics, "project_oversized_transcript", project)
+    result = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
+    )
+    project.assert_not_called()
+    assert result["trace_steps"] == []
+    assert result["metrics"]["steps"]["value"] == 0
+    assert result["metrics"]["trace_cost_usd"]["value"] == 0.4
+
+
+@pytest.mark.parametrize("sealed", [None, document([{"source": "agent"}])])
+def test_missing_or_single_step_trace_keeps_native_projection(
+    tmp_path, monkeypatch, sealed
+):
+    """Absent and single-step sealed traces still use the eligible native transcript."""
+    from unittest.mock import Mock
+
+    from ge_api.services import trace_metrics
+
+    monkeypatch.setattr(
+        trace_metrics, "read_sealed_trajectory", Mock(return_value=sealed)
+    )
+    projected = Mock()
+    projected.model_dump.return_value = document(
+        [
+            {"source": "agent", "metrics": {"prompt_tokens": 10}},
+            {"source": "agent", "metrics": {"prompt_tokens": 20}},
+        ]
+    )
+    project = Mock(return_value=projected)
+    monkeypatch.setattr(trace_metrics, "project_oversized_transcript", project)
+    result = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
+    )
+    project.assert_called_once_with(tmp_path, "goose", None)
+    assert [step["input_tokens"] for step in result["trace_steps"]] == [10, 20]
+
+
 def test_malformed_optional_trace_objects_do_not_break_extraction():
     """Agent output with malformed optional metadata remains countable."""
     result = compact_trajectory(

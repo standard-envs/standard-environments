@@ -561,7 +561,7 @@ whole run into one agent step (goose) is re-folded from its raw transcript only 
 trajectory through the shared native projector; a step trajectory is read as recorded.
 
 
-## Batched comparison reads (2026-10-14)
+## Batched comparison reads
 
 The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
 `run_group` or `round`. It returns authorized indexed trials, task names, job settings,

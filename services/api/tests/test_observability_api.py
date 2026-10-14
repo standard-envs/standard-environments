@@ -36,6 +36,40 @@ async def test_indexed_snapshot_contains_lineage_and_task_names(client, session,
     assert refused.status_code == 404
 
 
+async def test_indexed_snapshot_keeps_jobs_and_tasks_after_first_lineage_page(
+    client, session, users
+):
+    """All 208 persisted attempts survive the snapshot's 200-row lineage page."""
+    dataset, tasks = await _benchmark(session, count=26)
+    request = _request(dataset, tasks, key="metrics-paginated")
+    request["run"]["n_attempts"] = 8
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    group = response.json()
+
+    result = await client.get(
+        f"/observability/run_group/{group['group_id']}", headers=as_user(USER)
+    )
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert len(data["lineage"]) == 208
+    assert set(data["jobs"]) == {child["job_id"] for child in group["children"]}
+    assert set(data["tasks"]) == {str(task.task_id) for task in tasks}
+    last_task = tasks[-1]
+    last_child = group["children"][-1]
+    assert len(data["lineage"][200:]) == 8
+    assert all(
+        row["task_id"] == str(last_task.task_id)
+        and row["job_id"] == last_child["job_id"]
+        for row in data["lineage"][200:]
+    )
+    assert data["tasks"][str(last_task.task_id)] == {
+        "org": last_task.org,
+        "name": last_task.name,
+        "digest": last_task.digest,
+    }
+
+
 async def test_warm_cache_authorization_revision_and_purge(
     client, session, users, tmp_path, monkeypatch
 ):

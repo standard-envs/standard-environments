@@ -74,7 +74,7 @@ Total cost coverage counts only executions whose cost is complete. The review
 headline sums known, matched and submitted counts over one cohort: trials with all
 three complete.
 
-## Compact trace transport (2026-10-14)
+## Compact trace transport
 
 Chart transport now uses batched indexed records and server-side compact trace
 projections. The extraction retains the existing per-turn, copied-context, tool-call

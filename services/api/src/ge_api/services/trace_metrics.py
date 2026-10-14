@@ -187,7 +187,10 @@ def extract_metrics(
     if (
         not step_names
         and projection_eligible(resolved.agent_name)
-        and (document is None or len(document.get("steps", [])) == 1)
+        and (
+            document is None
+            or (isinstance(document.get("steps"), list) and len(document["steps"]) == 1)
+        )
     ):
         projected = project_oversized_transcript(
             resolved.trial_dir, resolved.agent_name, resolved.tree
