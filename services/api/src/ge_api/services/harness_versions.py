@@ -91,12 +91,15 @@ async def owned(
         config = github_app_config(settings)
         if config is None:
             raise HTTPException(503, "GitHub connection is unavailable")
+        # These read-only callers retain loaded attributes after commit.
+        await session.commit()
         async with httpx.AsyncClient(timeout=30) as client:
             github = GithubApp(config, client)
             try:
                 # Do not cache permission: revocation must block the next read.
                 # Local ownership alone does not establish current repository access.
                 await authorize_source(session, source, github)
+                await session.commit()
             except (ValueError, SourceUnavailable, httpx.HTTPError) as exc:
                 raise HTTPException(
                     403, "Source repository access could not be confirmed"

@@ -7,28 +7,24 @@ import { HarnessLibrary } from "./library";
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
-vi.mock("@/data/agent-catalog-hooks", () => ({
-  useAgentCatalog: () => ({
-    data: {
-      items: [
-        {
-          id: "codex",
-          name: "Codex",
-          family: "harbor",
-          origin: "harbor_native",
-          description: "Native coding harness",
-        },
-        {
-          id: "archipelago-loop",
-          name: "Archipelago Loop",
-          family: "archipelago",
-          origin: "benchmark_native",
-          description: "Loop implementation",
-        },
-      ],
-    },
-  }),
+const catalog = vi.hoisted(() => ({
+  initialData: true,
+  fetch: vi.fn(),
+  items: [
+    { id: "codex", name: "Codex", family: "harbor", origin: "harbor_native", description: "Native coding harness" },
+    { id: "archipelago-loop", name: "Archipelago Loop", family: "archipelago", origin: "benchmark_native", description: "Loop implementation" },
+  ],
 }));
+vi.mock("@/data/agent-catalog-hooks", async () => {
+  const { useQuery } = await import("@tanstack/react-query");
+  return {
+    useAgentCatalog: (userId: string) => useQuery({
+      queryKey: ["agent-catalog", userId],
+      queryFn: catalog.fetch,
+      initialData: catalog.initialData ? { items: catalog.items } : undefined,
+    }),
+  };
+});
 vi.mock("@/data/repo-sources-client", () => ({
   fetchRepoSources: async () => [{ source_id: "source-one", full_name: "owner/harness" }],
 }));
@@ -44,6 +40,8 @@ const savedVersion = {
   created_at: "2026-10-14T12:00:00Z",
 };
 beforeEach(() => {
+  catalog.initialData = true;
+  catalog.fetch.mockReset().mockResolvedValue({ items: catalog.items });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json([savedVersion])));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -251,4 +249,44 @@ it("cancels a superseded private-version search request", async () => {
   await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "m");
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   expect(firstSignal?.aborted).toBe(true);
+});
+
+
+it("shows catalog loading without a premature empty state", async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockImplementation(() => new Promise(() => {}));
+  renderLibrary();
+  expect(screen.getByText("Loading harnesses…")).toBeVisible();
+  expect(screen.queryByText("No harnesses match your search.")).not.toBeInTheDocument();
+});
+
+it("shows an empty catalog after loading succeeds", async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockResolvedValue({ items: [] });
+  renderLibrary();
+  expect(await screen.findByText("No harnesses match your search.")).toBeVisible();
+  expect(screen.queryByText("Loading harnesses…")).not.toBeInTheDocument();
+});
+
+it("retries a failed catalog query and renders its recovered results", async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockRejectedValueOnce(new Error("Catalog temporarily unavailable"))
+    .mockResolvedValueOnce({ items: catalog.items });
+  renderLibrary();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Catalog temporarily unavailable");
+  expect(screen.queryByText("No harnesses match your search.")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Retry library" }));
+  expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible();
+  expect(catalog.fetch).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps a catalog failure out of the private-version view", async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockRejectedValue(new Error("Catalog temporarily unavailable"));
+  renderLibrary();
+  await screen.findByRole("alert");
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

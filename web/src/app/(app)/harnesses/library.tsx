@@ -108,9 +108,18 @@ export function HarnessLibrary() {
           className="ml-auto rounded-lg border border-border bg-bg px-3 py-2 text-sm"
         />
       </div>
-      {(error || catalog.error || (mine && versions.error)) && (
+      {(error || (!mine && catalog.error) || (mine && versions.error)) && (
         <p role="alert" className="text-warn">
-          {error || catalog.error?.message || versions.error?.message}
+          {error || (mine ? versions.error?.message : catalog.error?.message)}
+          {!mine && catalog.error && (
+            <button
+              className="ml-3 text-accent disabled:opacity-50"
+              disabled={catalog.isFetching}
+              onClick={() => void catalog.refetch()}
+            >
+              Retry library
+            </button>
+          )}
         </p>
       )}
       {mine ? (

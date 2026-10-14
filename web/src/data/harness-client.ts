@@ -2,6 +2,9 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
+export const HARNESS_VIEWS = ["original", "adapter"] as const;
+export type HarnessView = (typeof HARNESS_VIEWS)[number];
+
 export const harnessTreeSchema = z.object({
   kind: z.enum(["github", "harbor", "ge", "private"]),
   repository: z.string(),
@@ -9,7 +12,7 @@ export const harnessTreeSchema = z.object({
   paths: z.array(z.string()),
   sizes: z.record(z.string(), z.number().int()),
   entrypoints: z.array(z.string()),
-  view: z.string(),
+  view: z.enum([...HARNESS_VIEWS, "private"]),
 });
 export const harnessVersionSchema = z.object({
   version_id: z.uuid(),
@@ -51,7 +54,7 @@ export async function harnessRequest<T>(
 /** One encoded file URL is shared by preview and raw downloads. */
 export function harnessFileUrl(
   name: string,
-  view: string,
+  view: HarnessView,
   revision: string,
   path: string,
   raw = false,
@@ -62,7 +65,7 @@ export function harnessFileUrl(
 /** Download the displayed upstream commit or the installed source archive. */
 export function harnessArchiveUrl(
   name: string,
-  view: string,
+  view: HarnessView,
   tree: HarnessTree,
 ): string {
   if (

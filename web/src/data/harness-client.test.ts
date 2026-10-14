@@ -1,10 +1,11 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
 import {
   harnessRequest,
   harnessTreeSchema,
   harnessVersionSchema,
   harnessVersionsSchema,
   harnessArchiveUrl,
+  harnessFileUrl,
   type HarnessTree,
 } from "./harness-client";
 
@@ -107,4 +108,28 @@ it("retains actionable API refusals instead of reporting schema errors", async (
   await expect(harnessRequest("/codex/tree", harnessTreeSchema)).rejects.toThrow(
     "Source access revoked",
   );
+});
+
+it("rejects unknown source views instead of accepting arbitrary strings", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...tree, view: "unknown" })));
+  await expect(harnessRequest("/codex/tree", harnessTreeSchema)).rejects.toThrow(
+    "Harness response was invalid. Reload and try again.",
+  );
+});
+
+it("accepts the private view returned by saved-version trees", async () => {
+  const privateTree = {
+    ...tree, kind: "private", repository: "Private upload",
+    revision: `sha256:${"b".repeat(64)}`, view: "private",
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(privateTree)));
+  await expect(harnessRequest("/versions/one/tree", harnessTreeSchema))
+    .resolves.toEqual(privateTree);
+});
+
+it("restricts public source URL views to original and adapter", () => {
+  expectTypeOf<Parameters<typeof harnessFileUrl>[1]>()
+    .toEqualTypeOf<"original" | "adapter">();
+  expectTypeOf<Parameters<typeof harnessArchiveUrl>[1]>()
+    .toEqualTypeOf<"original" | "adapter">();
 });

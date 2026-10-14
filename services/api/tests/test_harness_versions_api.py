@@ -439,3 +439,92 @@ async def test_upload_refuses_corrupt_deflate_and_colliding_files(client, users)
         )
         assert response.status_code == 422, response.text
         assert message in response.json()["detail"]
+
+
+async def test_source_permission_io_releases_read_transaction(
+    session, users, bundle_storage, monkeypatch
+):
+    """Permission I/O releases reads while retaining metadata refresh and revocation."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    import pytest
+    from fastapi import HTTPException
+
+    from ge_api.db.tables import RepoSource
+    from ge_api.services import harness_versions
+    from ge_api.settings import ApiSettings
+
+    source_id = uuid4()
+    source = RepoSource(
+        source_id=source_id,
+        owner_id="dev-contributor",
+        installation_id=123,
+        github_repo_id=456,
+        full_name="example/harness",
+        default_branch="main",
+        github_user_id=789,
+    )
+    session.add(source)
+    await session.flush()
+    row = await harness_versions.ingest(
+        session,
+        bundle_storage,
+        "dev-contributor",
+        {"ge.toml": b'[harness]\nname="permission-io"\n'},
+        source=source,
+        revision="a" * 40,
+    )
+    version_id, digest = row.version_id, row.digest
+    session.expunge_all()
+    calls = []
+    permitted = True
+
+    async def token(*args):
+        """Assert the initial token request does not retain the database transaction."""
+        assert not session.in_transaction()
+        calls.append("token")
+        return "fixture"
+
+    async def repository(*args):
+        """Assert repository metadata is fetched without the database transaction."""
+        assert not session.in_transaction()
+        calls.append("repository")
+        return SimpleNamespace(full_name="example/renamed", default_branch="develop")
+
+    async def can_read(*args):
+        """Verify permissions without a transaction and preserve live revocation."""
+        assert not session.in_transaction()
+        calls.append("can_read")
+        return permitted
+
+    github = SimpleNamespace(
+        installation_token=AsyncMock(side_effect=token),
+        repository=AsyncMock(side_effect=repository),
+        can_read=AsyncMock(side_effect=can_read),
+    )
+    monkeypatch.setattr(
+        harness_versions, "github_app_config", Mock(return_value=object())
+    )
+    monkeypatch.setattr(harness_versions, "GithubApp", Mock(return_value=github))
+    result = await harness_versions.owned(
+        session, "dev-contributor", version_id, ApiSettings()
+    )
+    assert result.digest == digest
+    assert not session.in_transaction()
+    await session.commit()
+    session.expunge_all()
+    refreshed = await session.get(RepoSource, source_id)
+    assert (refreshed.full_name, refreshed.default_branch) == (
+        "example/renamed",
+        "develop",
+    )
+    permitted = False
+    with pytest.raises(HTTPException) as denied:
+        await harness_versions.owned(
+            session, "dev-contributor", version_id, ApiSettings()
+        )
+    assert denied.value.status_code == 403
+    assert not session.in_transaction()
+    assert calls == ["token", "repository", "can_read"] * 2

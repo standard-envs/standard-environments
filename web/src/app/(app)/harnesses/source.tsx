@@ -12,12 +12,14 @@ import {
   harnessArchiveUrl,
   harnessTreeSchema,
   harnessVersionSchema,
+  HARNESS_VIEWS,
+  type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
 import { SourceBrowser } from "./source-browser";
 
 /** Describe each source view without implying that an adapter is the original. */
-function sourceDescription(privateVersion: boolean, view: string, installedSource: boolean) {
+function sourceDescription(privateVersion: boolean, view: HarnessView, installedSource: boolean) {
   if (privateVersion) return "Your saved source version.";
   if (view !== "original") return "Harbor integration source.";
   if (installedSource) return "Installed Harbor implementation.";
@@ -47,7 +49,7 @@ export function HarnessSource({
   name: string;
   privateVersion?: boolean;
   initialPath?: string | null;
-  initialView?: string;
+  initialView?: HarnessView;
   initialRevision?: string;
 }) {
   const { identity } = useIdentity();
@@ -62,7 +64,7 @@ export function HarnessSource({
     enabled: privateVersion,
   });
   const [baseline, setBaseline] = useState<string | null>(null);
-  const [view, setView] = useState(initialView);
+  const [view, setView] = useState<HarnessView>(initialView);
   const [refresh, setRefresh] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
@@ -202,7 +204,7 @@ export function HarnessSource({
       </div>
       {!privateVersion && (
         <div className="flex flex-wrap items-center gap-5 border-b border-border pb-3">
-          {["original", "adapter"].map((tab) => (
+          {HARNESS_VIEWS.map((tab) => (
             <button
               key={tab}
               aria-pressed={view === tab}
