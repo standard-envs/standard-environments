@@ -984,6 +984,24 @@ def test_a_long_literal_across_chunks_is_not_recopied_per_chunk():
     assert Counted.carried < 100_000
 
 
+@pytest.mark.parametrize("space", [" ", " ", " "])
+def test_whitespace_json_does_not_allow_is_refused_as_json_loads_did(tmp_path, space):
+    """Only space, tab, CR and LF separate tokens; other spaces are malformed."""
+    from ge_api.services import trial_artifacts
+
+    body = '{"steps":' + space + '[{"source": "agent"}]}'
+    with pytest.raises(ValueError):
+        json.loads(body)
+    with pytest.raises(ValueError):
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(trial_artifacts._JsonTokens([body]))
+        )
+    trial = tmp_path / "trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "trajectory.json").write_text(body)
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) is None
+
+
 def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
     """Only keys that can collide (redaction markers) are remembered while streaming."""
     import tracemalloc

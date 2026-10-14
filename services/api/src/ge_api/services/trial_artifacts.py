@@ -2529,8 +2529,9 @@ class _JsonTokens:
     """JSON tokens read from text chunks: punctuation, raw strings and raw literals."""
 
     _PLAIN = re.compile(r'[^"\\]*')
-    _LITERAL = re.compile(r'[^\s,:\[\]{}"]+')
-    _SPACE = re.compile(r"\s*")
+    # JSON's whitespace is exactly space, tab, CR and LF; any other space is malformed.
+    _LITERAL = re.compile(r'[^ \t\r\n,:\[\]{}"]+')
+    _SPACE = re.compile(r"[ \t\r\n]*")
 
     def __init__(self, chunks: Iterable[str]) -> None:
         """Read *chunks* lazily; only the current token stays buffered."""
