@@ -196,8 +196,8 @@ existing Prompts tab remains the prompt editor; the duplicate Edit prompts link 
 removed from Analyze.
 
 Both views list only run groups with something to analyze. A group whose every slot
-was cancelled and never retried (`hasAnalyzableSlots`; a retried slot keeps its earlier
-attempts in the lineage, so that group stays) is left out of the run list even when
+was cancelled, with no completed trial and no retried slot (`hasAnalyzableSlots`; a task's status folds several targets into one, so a completed trial or a retried slot, whose earlier
+attempts stay in the lineage, keeps the group) is left out of the run list even when
 the URL names it (a baseline it named falls back to the first remaining run), and the Runs view offers no GE analyze button on it while still linking earlier reports and a queued analysis's Cancel, so a cancelled group
 cannot produce an empty report with every task under "never ran". Partly cancelled
 groups stay and are analyzed over the slots that ran.

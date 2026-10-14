@@ -1934,6 +1934,7 @@ it("offers no Analyze on an opened group whose every slot was cancelled before i
   const cancelled = groupWire({
     children: base.children.map((child) => ({ ...child, status: "cancelled" })),
     progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 0, failed_count: 0, cancelled_count: 3 },
+    attempts: { complete_count: 0, scored_count: 0, void_count: 0, unscored_count: 0, total_count: 3 },
   });
   const json = (body: unknown) =>
     Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));

@@ -18,6 +18,9 @@ import {
   sourceHref,
   submitComparison,
   submitRunGroup,
+  type RunGroup,
+  type RunGroupChild,
+  type RunGroupProgress,
 } from "./run-groups-client";
 import { apiUrl } from "./test-support";
 
@@ -1104,15 +1107,25 @@ it("names a custom benchmark as the only task source", async () => {
   expect(sourceHref(datasetSource(DATASET_ID))).toBe(`/benchmarks/${DATASET_ID}`);
 });
 
-it("offers a group for analysis unless every slot was cancelled and none was ever retried", () => {
-  /** Current-slot counts as `progress` reports them; only the fields the predicate reads. */
-  const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled }) as never;
-  /** A child slot whose original and current job ids show whether it was retried. */
-  const child = (jobId: string, currentJobId: string | null) => ({ taskId: "t", jobId, currentJobId, status: "cancelled" }) as never;
-  expect(hasAnalyzableSlots({ progress: progress(0, 2), children: [child("a", "a"), child("b", "b")] })).toBe(false);
+it("offers a group for analysis unless every slot was cancelled and no attempt ever ran", () => {
+  /** `RunGroupProgress` as `RunGroupRead.progress` maps it: per-task child statuses, current executions only. */
+  const progress = (succeeded: number, cancelled: number): RunGroupProgress => ({
+    queuedCount: 0, runningCount: 0, placingCount: 0, acquiringCapacityCount: 0, bootingCount: 0, gradingCount: 0,
+    agentPlacingCount: 0, agentAcquiringCapacityCount: 0, agentBootingCount: 0, agentRunningCount: 0,
+    graderPlacingCount: 0, graderAcquiringCapacityCount: 0, graderBootingCount: 0, graderRunningCount: 0,
+    terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled,
+  });
+  /** `RunGroupRead.attempts`: outcomes of the group's retained trials. */
+  const attempts = (complete: number): RunGroup["attempts"] => ({ completeCount: complete, scoredCount: complete, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: 4 });
+  /** A child as the API writes it: `currentJobId` is null when a task has several current executions. */
+  const child = (jobId: string, currentJobId: string | null): RunGroupChild => ({ taskId: "t", jobId, currentJobId, status: "cancelled" });
+  const group = (p: RunGroupProgress, a: RunGroup["attempts"], children: RunGroupChild[]) => ({ progress: p, attempts: a, children });
+  expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", "a"), child("b", "b")]))).toBe(false);
+  // Several targets per task, all cancelled before they ran: the null current job is not a retry.
+  expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", null), child("b", null)]))).toBe(false);
+  // Several targets per task, one finished: the task reads cancelled, but a retained trial completed.
+  expect(hasAnalyzableSlots(group(progress(0, 2), attempts(2), [child("a", null), child("b", null)]))).toBe(true);
   // A failed slot was retried and the replacement cancelled: the earlier attempt is still in the lineage.
-  expect(hasAnalyzableSlots({ progress: progress(0, 2), children: [child("a", "a2"), child("b", "b")] })).toBe(true);
-  // Several current executions per task: nothing proves the slots never ran, so the group stays.
-  expect(hasAnalyzableSlots({ progress: progress(0, 2), children: [child("a", null)] })).toBe(true);
-  expect(hasAnalyzableSlots({ progress: progress(1, 1), children: [child("a", "a")] })).toBe(true);
+  expect(hasAnalyzableSlots(group(progress(0, 2), attempts(0), [child("a", "a2"), child("b", "b")]))).toBe(true);
+  expect(hasAnalyzableSlots(group(progress(1, 1), attempts(1), [child("a", "a")]))).toBe(true);
 });

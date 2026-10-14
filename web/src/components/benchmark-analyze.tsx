@@ -3,7 +3,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { fetchRunObservability } from "@/data/run-observability";
@@ -224,6 +224,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id ?? requestedBaseline;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const chosen = available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  useEffect(() => {
+    // Write a fallback baseline back as select() would, dropping the replaced run's configuration.
+    if (!list.data || !params.has("baseline") || params.get("baseline") === baseline) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("baseline", baseline);
+    url.searchParams.delete("baseline_configuration");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [list.data, params, baseline]);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId),

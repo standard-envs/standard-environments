@@ -367,7 +367,7 @@ group's own 404, so a private benchmark's reports stay private. Since 2026-10-12
 benchmark card launches no analysis: GE analyze runs from an opened run group on the benchmark's Runs
 view or selected groups in the shared Analyze tab, so an analysis reads a run someone
 picked (`okf/architectures/run-submission.md`). A run group whose every slot was
-cancelled and never retried (`hasAnalyzableSlots` in `web/src/data/run-groups-client.ts`)
+cancelled, with no completed trial and no retried slot (`hasAnalyzableSlots` in `web/src/data/run-groups-client.ts`)
 is not offered in either place: the Analyze tab leaves it out of its run list, even when
 the URL selects it (a baseline it named falls back to the first remaining run), and the Runs view shows no GE analyze button on it while still linking an earlier report and a queued analysis's Cancel. A partly cancelled group
 stays, analyzed over the slots that ran; this applies to every lane. Analyze keeps selection and baseline in

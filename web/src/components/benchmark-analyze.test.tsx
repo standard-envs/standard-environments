@@ -15,8 +15,9 @@ const CANCELLED = "44444444-4444-4444-8444-444444444444";
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
 vi.mock("@/data/run-groups-client", async (importOriginal) => ({
   hasAnalyzableSlots: (await importOriginal<typeof import("@/data/run-groups-client")>()).hasAnalyzableSlots,
-  fetchRunGroups: vi.fn(async () => ({ total: 3, items: [[FIRST, progress(6, 0)], [SECOND, progress(4, 2)], [CANCELLED, progress(0, 6)]].map(([id, counts]) => ({
-    groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts, children: [{ taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
+  fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(4, 2)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
+    groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
+    attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
   })) })),
 }));
 vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
@@ -73,10 +74,13 @@ it("leaves out a run group whose every slot was cancelled, even when the URL sel
 });
 
 it("moves the baseline to the first remaining run when the URL names a cancelled group as baseline", async () => {
-  window.history.replaceState(null, "", `/?view=analyze&compare=${CANCELLED}&compare=${FIRST}&compare=${SECOND}&baseline=${CANCELLED}`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${CANCELLED}&compare=${FIRST}&compare=${SECOND}&baseline=${CANCELLED}&baseline_configuration=stale`);
   mount();
   await screen.findByText(/1 matched tasks · 1 improved/);
   expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
+  // The fallback is written back like a manual baseline change: the old run's configuration no longer applies.
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("baseline")).toBe(FIRST));
+  expect(new URLSearchParams(window.location.search).has("baseline_configuration")).toBe(false);
 });
 
 it("carries the earlier recommendations into each follow-up analysis", async () => {
