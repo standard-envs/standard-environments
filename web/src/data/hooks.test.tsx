@@ -2445,6 +2445,49 @@ describe("useWorkspace with a live trial", () => {
     vi.useRealTimers();
   });
 
+  it("pairs calls sharing one id with their results in order, without shifting queues", () => {
+    const pairs = 1_000;
+    // A counting wrapper: a vi.spyOn on shift recurses through the spy's own arrays.
+    const original = Array.prototype.shift;
+    let shifts = 0;
+    Array.prototype.shift = function (this: unknown[]) {
+      shifts += 1;
+      return original.call(this);
+    };
+    try {
+      const transcript = transcriptFromAtif(
+        liveRef,
+        {
+          schema_version: "ATIF-v1.7",
+          agent: { name: "codex" },
+          steps: [
+            {
+              step_id: 1,
+              source: "agent",
+              tool_calls: Array.from({ length: pairs }, () => ({
+                tool_call_id: "same", function_name: "calc", arguments: {},
+              })),
+              observation: {
+                results: Array.from({ length: pairs }, (_, i) => ({
+                  source_call_id: "same", content: `result-${i}`,
+                })),
+              },
+            },
+          ],
+        },
+        "running",
+      );
+      Array.prototype.shift = original;
+      expect(shifts).toBeLessThan(10);
+      const tools = transcript.steps.filter((step) => step.kind === "tool");
+      expect(tools).toHaveLength(pairs);
+      expect(JSON.stringify(tools[0])).toContain("result-0");
+      expect(JSON.stringify(tools[pairs - 1])).toContain(`result-${pairs - 1}`);
+    } finally {
+      Array.prototype.shift = original;
+    }
+  });
+
   it("preserves keyed, encoded, and unkeyed tool observations", () => {
     const transcript = transcriptFromAtif(
       liveRef,

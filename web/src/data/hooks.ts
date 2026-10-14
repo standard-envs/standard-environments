@@ -1903,8 +1903,13 @@ function transcriptFromAtifView(
         keyed.set(result.source_call_id, queue);
       } else unkeyed.push(i);
     });
+    // A cursor per id, so calls sharing one id never reindex its queue.
+    const taken = new Map<string, number>();
     calls.forEach((call, callIndex) => {
-      let pick = keyed.get(call.tool_call_id)?.shift() ?? -1;
+      const queue = keyed.get(call.tool_call_id);
+      const next = taken.get(call.tool_call_id) ?? 0;
+      let pick = queue !== undefined && next < queue.length ? queue[next]! : -1;
+      if (pick >= 0) taken.set(call.tool_call_id, next + 1);
       // A lone call may claim an unkeyed result; one keyed to another call is
       // evidence of its own and stays a separate row.
       if (pick < 0 && calls.length === 1) pick = unkeyed.shift() ?? -1;

@@ -185,7 +185,7 @@ async def _analysis_read(
 
 def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
     """The sealed document, or its structured re-fold (181) when it is one
-    oversized agent step."""
+    agent step of any size."""
     # Both inputs are already scrubbed: `publish_terminal` writes the `.ge-live`
     # trajectory through `scrub_structure`, and `project_single_step_transcript` scrubs
     # every folded step and field before it is stored or returned.
