@@ -42,6 +42,7 @@ EXTRACTOR_VERSION = 3
 METRIC_SLOTS = asyncio.Semaphore(2)
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
+_PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
 
 
 def check_projection_limits(document: dict[str, Any]) -> None:
@@ -380,6 +381,14 @@ async def _read_metrics_locked(
             <= MAX_TRACE_PROJECTION_BYTES,
         )
     )
+    if (
+        cached
+        and cached.source_revision == revision
+        and cached.extractor_version == EXTRACTOR_VERSION
+        and cached.document == _PROJECTION_LIMIT_REFUSAL
+        and trial.finished_at is not None
+    ):
+        return {**_PROJECTION_LIMIT_REFUSAL, "revision": revision}
     projection = current_projection(cached, revision)
     if projection is not None:
         return {"state": "available", "revision": revision, "projection": projection}
@@ -412,9 +421,11 @@ async def _read_metrics_locked(
         return None
     if revision != source_revision(*current):
         return {"state": "pending", "revision": source_revision(*current)}
-    # Missing files and reader admission refusals can recover without a DB revision.
-    # Do not persist negative cache entries; the client exposes a retry for these reads.
+    # Missing and unfinished traces retry; completed size refusals are stable.
     if document is None:
+        if limit_refused and current[0].finished_at is not None:
+            await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
+            await session.commit()
         return {
             "state": "unavailable",
             "revision": revision,

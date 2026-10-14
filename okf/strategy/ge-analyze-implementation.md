@@ -578,6 +578,8 @@ fetch full trajectory bodies. Both responses share a typed compact projection co
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
 Cold reads of the same trial serialize through a fixed-size lock pool per API process
 and recheck the cache; successful cache writes commit before waiters proceed.
+Completed traces that exceed projection limits cache only a small refusal tied to the
+source revision and extractor version; changed evidence can be retried.
 Running or partial traces can repeat sequentially because they are not cached. Retained coverage
 counters are normalized to bounded nonnegative integers before projection.
 Missing or temporarily unreadable traces remain retryable without a permanent negative
@@ -599,8 +601,8 @@ keeping a trial audit row does not retain its derived metrics.
 
 Compact chart projections are limited to 1 MiB of encoded JSON, 256 UTF-8 bytes per
 map key, and 1,024 entries per tool, command, metric, or step map. Both public and
-private reads reject oversized projections without caching or publishing partial
-counts; the UI explains the limit and retained raw evidence remains available.
+private reads reject oversized projections without caching their oversized payload or
+publishing partial counts; the UI explains the limit and raw evidence remains available.
 
 Trace costs use explicit source `final_metrics.total_cost_usd`; multistep source
 costs pass directly from the retained reader, never through artifact-supplied extras.

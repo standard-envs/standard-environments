@@ -110,3 +110,17 @@
   status: pass
   method: "Read Metrics selection admission, public-safe job projection, coverage normalization and bounded cache-fill locking against the documented comparison behavior."
   details: "Cap Metrics selection at eight, retain safe public configuration, normalize retained coverage and reuse committed cold projections for waiting readers."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:35:22Z"
+  kind: reread
+  status: pass
+  method: "Read terminal refusal cache admission and reuse against source/extractor identity, completed state, authorization and purge behavior; transient traces remain uncached."
+  details: "Cache only small completed-trace projection-limit refusals so unchanged oversized evidence is not repeatedly read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:35:22Z"
+  kind: reread
+  status: pass
+  method: "Read terminal refusal cache admission and reuse against source/extractor identity, completed state, authorization and purge behavior; transient traces remain uncached."
+  details: "Cache only small completed-trace projection-limit refusals so unchanged oversized evidence is not repeatedly read."
