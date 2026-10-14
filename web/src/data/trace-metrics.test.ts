@@ -197,3 +197,44 @@ it("explains snapshot size refusals without hiding raw evidence access", async (
     "This run is too large for interactive charts. Raw trial evidence remains available.",
   );
 });
+
+it.each([
+  {
+    name: "matches reordered named metrics and leaves a missing step unchanged",
+    names: ["review", "edit", "verify"],
+    stepMetrics: { verify: { turns: 5, tool_calls: 6 }, review: { turns: 1, tool_calls: 2 }, root: { turns: 40, tool_calls: 50 } },
+    counts: [[1, 2], [7, 9], [5, 6]],
+  },
+  {
+    name: "uses root metrics for one declared step",
+    names: ["review"],
+    stepMetrics: { root: { turns: 3, tool_calls: 4 } },
+    counts: [[3, 4]],
+  },
+  {
+    name: "prefers named metrics over the single-step root fallback",
+    names: ["review"],
+    stepMetrics: { root: { turns: 40, tool_calls: 50 }, review: { turns: 0, tool_calls: 0 } },
+    counts: [[0, 0]],
+  },
+])("enriches indexed steps: $name", async ({ names, stepMetrics, counts }) => {
+  const indexed = report();
+  const steps = names.map((step_name) => ({
+    step_name, status: "succeeded", exception_type: null,
+    input_tokens: 100, output_tokens: 10, cached_tokens: 80, cost_usd: 0.2,
+    agent_seconds: 5, verifier_seconds: 2, rewards: { reward: 1 }, turns: 7, tool_calls: 9,
+  }));
+  indexed.executions[0].steps = steps;
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    state: "available", projection: { ...projection, step_metrics: stepMetrics },
+  })));
+
+  const enriched = await loadRunTraces(indexed);
+
+  expect(enriched.executions[0].steps).toEqual(steps.map((step, index) => ({
+    ...step, turns: counts[index][0], tool_calls: counts[index][1],
+  })));
+  expect(indexed.executions[0].steps).toEqual(steps);
+  expect(enriched.executions[0].trace_status).toBe("available");
+  expect(metricsReportSchema.safeParse(enriched).success).toBe(true);
+});
