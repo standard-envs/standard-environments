@@ -11,13 +11,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import PurePosixPath, PureWindowsPath
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
 MAX_PATH_BYTES = 1024
 MAX_COMPONENT_BYTES = 255
+MAX_MANIFEST_BYTES = 64 * 1024
+MAX_REQUIREMENTS_BYTES = 1024 * 1024
+MAX_REQUIREMENT_LINE_BYTES = 8 * 1024
+MAX_REQUIREMENT_LINES = 10_000
 
 
 class SourceBudgetExceeded(ValueError):
@@ -161,22 +165,35 @@ def pack(files: dict[str, bytes]) -> bytes:
 
 def manifest(files: dict[str, bytes]) -> HarnessManifest:
     """Validate files and exact dependency pins without executing setup code."""
-    document = tomllib.loads(files.get("ge.toml", b"").decode("utf-8"))
-    parsed = HarnessManifest.model_validate(document.get("harness", {}))
+    configuration = files.get("ge.toml", b"")
+    if len(configuration) > MAX_MANIFEST_BYTES:
+        raise ValueError("ge.toml exceeds the configuration size limit")
+    try:
+        document = tomllib.loads(configuration.decode("utf-8"))
+        parsed = HarnessManifest.model_validate(document.get("harness", {}))
+    except (UnicodeError, tomllib.TOMLDecodeError, ValidationError):
+        raise ValueError(
+            "Invalid ge.toml; check UTF-8 TOML and the [harness] fields"
+        ) from None
     if parsed.entrypoint and entrypoint_path(files, parsed.entrypoint) is None:
         raise ValueError("Harness entrypoint module is absent from the package")
     if parsed.requirements:
         path = safe_path(parsed.requirements)
         if path not in files:
             raise ValueError("Harness requirements file is absent")
-        from packaging.requirements import Requirement
+        from packaging.requirements import InvalidRequirement, Requirement
 
-        for line in files[path].decode("utf-8").replace("\\\n", " ").splitlines():
+        for line in requirement_lines(files[path]):
             line = re.sub(r"\s+#.*$", "", line).strip()
             line = re.sub(r"\s+--hash=\S+", "", line)
             if not line or line.startswith("#"):
                 continue
-            requirement = Requirement(line)
+            try:
+                requirement = Requirement(line)
+            except InvalidRequirement:
+                raise ValueError(
+                    "Invalid requirements entry; use package==version pins"
+                ) from None
             pins = list(requirement.specifier)
             if (
                 requirement.url
@@ -186,6 +203,22 @@ def manifest(files: dict[str, bytes]) -> HarnessManifest:
             ):
                 raise ValueError("Harness dependencies must use exact == versions")
     return parsed
+
+
+def requirement_lines(data: bytes) -> list[str]:
+    """Bound uploaded requirements before decoding and parsing logical lines."""
+    if len(data) > MAX_REQUIREMENTS_BYTES:
+        raise ValueError("requirements file exceeds the size limit")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError:
+        raise ValueError("Invalid requirements encoding; use UTF-8 text") from None
+    lines = text.replace("\\\r\n", " ").replace("\\\n", " ").splitlines()
+    if len(lines) > MAX_REQUIREMENT_LINES:
+        raise ValueError("requirements file exceeds the line count limit")
+    if any(len(line.encode("utf-8")) > MAX_REQUIREMENT_LINE_BYTES for line in lines):
+        raise ValueError("requirements entry exceeds the logical line size limit")
+    return lines
 
 
 def scan_source(

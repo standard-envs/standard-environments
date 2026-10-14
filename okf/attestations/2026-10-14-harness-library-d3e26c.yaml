@@ -184,3 +184,9 @@
   kind: reread
   status: pass
   method: "Read paginated source-browser construction and deep-link selection, server-filtered owner version pagination, binary raw authorization/attachment behavior and upload OpenAPI declaration against note. Validated 20 API tests plus five filename cases, 28 source/client tests, ten library tests and 56 transport tests; reproduced regressions before fixes, touched Ruff/mypy/tsc/ESLint passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:07:46Z"
+  kind: reread
+  status: pass
+  method: "Read configuration limits and sanitized parser errors against the note; nine regressions failed before fix and 56 package/ingest/CLI tests passed after, including valid pinned requirements, hashes and LF/CRLF continuations. Ruff and mypy passed."

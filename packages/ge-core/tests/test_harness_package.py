@@ -235,3 +235,91 @@ def test_valid_component_byte_boundary_remains_usable():
     """ASCII and Unicode filenames use byte limits without rejecting valid edges."""
     for path in ("a" * 255, "é" * 127 + "a"):
         assert safe_path(path) == path
+
+
+def test_manifest_byte_limit_precedes_toml_parsing(monkeypatch):
+    """Oversized configuration never reaches the TOML parser."""
+    from unittest.mock import Mock
+
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_MANIFEST_BYTES", 32, raising=False)
+    parse = Mock(side_effect=AssertionError("parser must not run"))
+    monkeypatch.setattr(harness_package.tomllib, "loads", parse)
+    with pytest.raises(ValueError, match="ge.toml.*limit"):
+        manifest({"ge.toml": b"x" * 33})
+    parse.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "limit,contents",
+    [
+        ("MAX_REQUIREMENTS_BYTES", b"a" * 33),
+        ("MAX_REQUIREMENT_LINE_BYTES", b"pkg==1 " + b"\\\n" * 20 + b"a" * 30),
+        ("MAX_REQUIREMENT_LINES", b"pkg==1\n" * 33),
+    ],
+)
+def test_requirement_limits_precede_requirement_parsing(monkeypatch, limit, contents):
+    """Bound bytes, joined lines and line count before parsing any requirement."""
+    from unittest.mock import Mock
+
+    import packaging.requirements
+
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, limit, 32, raising=False)
+    parse = Mock(side_effect=AssertionError("parser must not run"))
+    monkeypatch.setattr(packaging.requirements, "Requirement", parse)
+    with pytest.raises(ValueError, match="requirements.*limit"):
+        manifest(
+            {
+                "ge.toml": (
+                    b'[harness]\nname="bounds"\nrequirements="requirements.txt"\n'
+                ),
+                "requirements.txt": contents,
+            }
+        )
+    parse.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "config,requirements",
+    [
+        (b'[harness]\nname="okay"\nunexpected="DO_NOT_ECHO"\n', None),
+        (b'[harness]\nname="DO_NOT_ECHO', None),
+        (
+            b'[harness]\nname="okay"\nrequirements="requirements.txt"\n',
+            b"DO_NOT_ECHO !!!",
+        ),
+        (b"\xffDO_NOT_ECHO", None),
+        (
+            b'[harness]\nname="okay"\nrequirements="requirements.txt"\n',
+            b"\xffDO_NOT_ECHO",
+        ),
+    ],
+)
+def test_configuration_errors_do_not_echo_uploaded_input(config, requirements):
+    """Parser refusals expose bounded guidance instead of uploaded configuration."""
+    files = {"ge.toml": config}
+    if requirements is not None:
+        files["requirements.txt"] = requirements
+    with pytest.raises(ValueError) as refused:
+        manifest(files)
+    assert "DO_NOT_ECHO" not in str(refused.value)
+    assert len(str(refused.value)) < 200
+    assert refused.value.__suppress_context__
+
+
+def test_requirement_continuations_keep_exact_hash_pins():
+    """Bounded logical lines retain ordinary pip hash and continuation support."""
+    assert (
+        manifest(
+            {
+                "ge.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
+                "requirements.txt": (
+                    b"httpx==0.28.1 \\\r\n --hash=sha256:abc # pinned\n"
+                ),
+            }
+        ).requirements
+        == "requirements.txt"
+    )
