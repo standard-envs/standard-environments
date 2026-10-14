@@ -280,6 +280,20 @@ it("keeps a failed slot's task unnamed when its task read is refused", async () 
   expect(failed).toMatchObject({ outcome: "failed", task_id: TASK, task_name: null });
 });
 
+it("keeps job-scoped gateway counts only on a job's single trial", async () => {
+  const second = "44444444-4444-4444-8444-444444444444";
+  // Ingest writes the job's whole gateway usage into every trial, marked scope "job" (gateway_route.projection).
+  const payload = { ...teamTrial.harbor_payload, _ge_gateway_usage: { requests: 10, failed_requests: 1, scope: "job" } };
+  /** Executions of a job holding the given trials, each carrying the job-wide counts. */
+  async function executions(trialIds: string[]) {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+      ? { trial_ids: trialIds, status: "succeeded" } : { ...teamTrial, trial_id: path.split("/").pop(), harbor_payload: payload }), { status: 200 })));
+    return (await fetchRunObservability("group", new AbortController().signal)).executions;
+  }
+  expect((await executions([TRIAL])).map((e) => e.detail!.gateway_requests)).toEqual([10]);
+  expect((await executions([TRIAL, second])).map((e) => [e.detail!.gateway_requests, e.detail!.gateway_failed_requests])).toEqual([[null, null], [null, null]]);
+});
+
 it("calls a step whose verifier recorded no rewards ungraded", async () => {
   const [security, tests] = teamTrial.harbor_payload.step_results;
   // Harbor writes `rewards: {}` for a step its verifier never scored.

@@ -109,6 +109,15 @@ it("a requested target without a model leaves model empty; only a row with no ta
   expect([column("harness").read(row()), column("model").read(row())]).toEqual(["codex", "observed"]);
 });
 
+it("a slash reward name is a step's only when it starts with a recorded step name", async () => {
+  const rewards = [["reward", 0.2222], ["judge/quality", 0.7], ["security/reward", 1], ["validator/recall", 0.2222]]
+    .map(([dimension, value]) => ({ dimension, value, status: "scored", error: null }));
+  const { executions } = await exported(false, { rewards });
+  const row = executions.find((r) => r.trial_id)!;
+  expect(row["reward.judge/quality"]).toBe("0.7");
+  expect(row).not.toHaveProperty("reward.security/reward");
+});
+
 it("unknown measurements are empty cells, never 0, null or undefined", async () => {
   const { files, executions } = await exported(false, { n_cache_tokens: null, n_output_tokens: null, started_at: null, harbor_payload: null });
   expect(executions[1]).toMatchObject({ cost_usd: "", cached_tokens: "", output_tokens: "", started_at: "", agent_seconds: "", setup_seconds: "", gateway_requests: "", input_tokens: "12720379" });
@@ -133,11 +142,14 @@ it("steps.csv has one row per execution step with recorded tokens and no cost wh
 });
 
 it("a trial without recorded steps exports as one unnamed step of its own totals", async () => {
-  const { steps, executions } = await exported(false, { harbor_payload: null });
+  // A single-step trial's own dimensions, one with a slash that names no step.
+  const rewards = [["findings", 2], ["format", 1], ["recall", 0.2222], ["reward", 0.2222], ["judge/quality", 0.7]]
+    .map(([dimension, value]) => ({ dimension, value, status: "scored", error: null }));
+  const { steps, executions } = await exported(false, { harbor_payload: null, rewards });
   expect(steps).toHaveLength(1);
   // Its one step carries the trial's own reward dimensions, as a multi-step row carries its step's.
-  expect(steps[0]).toMatchObject({ step_name: "", status: "scored", reward: "0.2222", "reward.recall": "0.2222", "reward.findings": "2", "reward.format": "1", input_tokens: "12720379" });
-  expect(steps[0]).not.toHaveProperty("reward.security/reward");
+  expect(steps[0]).toMatchObject({ step_name: "", status: "scored", reward: "0.2222", "reward.recall": "0.2222", "reward.findings": "2", "reward.format": "1",
+    "reward.judge/quality": "0.7", input_tokens: "12720379" });
   expect(executions.find((r) => r.trial_id === steps[0].trial_id)!.step_count).toBe("1");
 });
 

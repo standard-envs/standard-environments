@@ -152,6 +152,12 @@ function position(e: ExecutionMetrics, runs: readonly string[]): number[] {
   return [runs.indexOf(l?.run_group_id ?? ""), l?.task_ordinal ?? 0, l?.target_ordinal ?? 0, l?.sample_ordinal ?? 0, l?.attempt_number ?? 0];
 }
 
+/** Whether reward `key` is the trial's own: a `<step>/<key>` name belongs to a step only when that step was recorded. */
+function isTrialReward(e: ExecutionMetrics, key: string): boolean {
+  const slash = key.indexOf("/");
+  return slash < 0 || !(e.steps ?? []).some((s) => s.step_name === key.slice(0, slash));
+}
+
 /** Build executions.csv, steps.csv, criteria.csv and manifest.json for the given live reports. */
 export function buildExport(reports: readonly MetricsReport[], options: ExportOptions): { name: string; content: string }[] {
   const executions = reports.flatMap((r) => r.executions).sort((a, b) => {
@@ -165,10 +171,10 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     verifier_seconds: e.detail?.verifier_seconds ?? null, turns: e.trace_steps?.length, tool_calls: completeValue(e, "tool_calls"),
     // The trial's own top-level reward dimensions; `<step>/<key>` ones belong to named steps.
     rewards: { ...(e.reward != null ? { reward: e.reward } : {}),
-      ...Object.fromEntries(Object.entries(e.rewards ?? {}).filter(([key, value]) => !key.includes("/") && value != null)) },
+      ...Object.fromEntries(Object.entries(e.rewards ?? {}).filter(([key, value]) => isTrialReward(e, key) && value != null)) },
   } }] : []);
   const criterionRows: CriterionContext[] = executions.flatMap((e) => (e.criterion_results ?? []).map((c) => ({ e, c })));
-  const executionColumns = [...EXECUTION_COLUMNS, ...rewardColumns(executions, (e) => Object.keys(e.rewards ?? {}).filter((k) => !k.includes("/")), (e, key) => e.rewards?.[key])];
+  const executionColumns = [...EXECUTION_COLUMNS, ...rewardColumns(executions, (e) => Object.keys(e.rewards ?? {}).filter((k) => isTrialReward(e, k)), (e, key) => e.rewards?.[key])];
   const stepColumns = [...STEP_COLUMNS, ...rewardColumns(stepRows, ({ step }) => Object.keys(step.rewards), ({ step }, key) => step.rewards[key])];
   const criterionColumns = options.includeCriterionText ? [...CRITERION_COLUMNS, CRITERION_TEXT] : CRITERION_COLUMNS;
   const files = [

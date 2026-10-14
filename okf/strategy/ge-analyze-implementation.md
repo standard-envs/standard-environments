@@ -470,8 +470,9 @@ saved `metrics.json`, which is blind to multi-step trials. Columns are data rows
 `harness` and `model` show the observed values only on a row with no requested target
 (a job spanning several targets); a target without a model leaves `model` empty.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
-leaves out the per-step `<step>/<key>` dimensions, which are on that step's `steps.csv`
-row. Rules that hide or relabel results (all lanes):
+leaves out a `<step>/<key>` dimension whose prefix is one of the trial's recorded steps,
+which is on that step's `steps.csv` row; any other name with a slash (`judge/quality`)
+is the trial's own. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
 - A text cell starting with `=`, `+`, `-` or `@` (after any leading whitespace), or with a
@@ -496,7 +497,8 @@ row. Rules that hide or relabel results (all lanes):
   its top-level reward dimensions; its `step_count` is 1.
 - `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
   column version 1; `gateway_requests` and `gateway_failed_requests` come from
-  `harbor_payload._ge_gateway_usage`.
+  `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
+  (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
 
 `configurationKey` keys an indexed execution on its requested target
 (`requestedTarget`, `run-observability.ts`): the launch target's harness, version,

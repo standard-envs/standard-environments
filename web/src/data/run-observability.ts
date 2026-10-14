@@ -84,7 +84,7 @@ const stepSchema = z.object({
 const payloadSchema = z.object({
   agent_execution: phaseSchema, agent_setup: phaseSchema, environment_setup: phaseSchema, verifier: phaseSchema,
   step_results: z.array(stepSchema).optional().catch(undefined),
-  _ge_gateway_usage: z.object({ requests: num, failed_requests: num }).nullish().catch(null),
+  _ge_gateway_usage: z.object({ requests: num, failed_requests: num, scope: z.string().nullish() }).nullish().catch(null),
 }).passthrough();
 
 /** Elapsed seconds of a recorded phase; malformed, unordered or absent timestamps stay unknown. */
@@ -126,7 +126,8 @@ function payloadDetail(payload: unknown) {
   return { steps, setup_seconds: phaseSeconds(data?.environment_setup), agent_setup_seconds: phaseSeconds(data?.agent_setup),
     // A sum over only some steps is not the trial's verifier time, so it stays unknown.
     verifier_seconds: verifier.covered === verifier.eligible ? verifier.value : null,
-    gateway_requests: data?._ge_gateway_usage?.requests ?? null, gateway_failed_requests: data?._ge_gateway_usage?.failed_requests ?? null };
+    gateway_requests: data?._ge_gateway_usage?.requests ?? null, gateway_failed_requests: data?._ge_gateway_usage?.failed_requests ?? null,
+    gateway_scope: data?._ge_gateway_usage?.scope ?? null };
 }
 
 /** The requested target of one slot: the launch target's harness, version, model, provider, effort and judge, plus the job's frozen settings (lane, quantization, sampling); what the agent reports back never enters. */
@@ -205,7 +206,11 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
           resolved_model: trial.resolved_model_name, estimated_cost_usd: retained?.estimated_cost_usd ?? null,
           estimate_coverage: retained?.estimated_cost_usd != null ? `${retained.estimated_trajectories}/${retained.total_trajectories}` : null,
           pricing_basis: retained?.pricing_basis ?? null, setup_seconds: payload.setup_seconds, agent_setup_seconds: payload.agent_setup_seconds,
-          verifier_seconds: payload.verifier_seconds, gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests,
+          verifier_seconds: payload.verifier_seconds,
+          // Ingest copies a job's whole gateway usage into each trial (scope "job"); it is a trial's own only when the job ran one.
+          ...(payload.gateway_scope === "job" && new Set(job.trial_ids).size > 1
+            ? { gateway_requests: null, gateway_failed_requests: null }
+            : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
           failure_reason: failed ? base.detail!.failure_reason : null },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
