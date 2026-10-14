@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from datetime import datetime
-
-# Source operations materialize at most 128 MiB; admission bounds aggregate memory.
 from threading import BoundedSemaphore
 from typing import Literal
 from uuid import UUID
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import RedirectResponse
 
 from ge_api.db.tables import HarnessVersion
-from ge_api.deps import ApiConfig, CurrentUser, DbSession, Github, Storage
+from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Github, Storage
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
@@ -39,17 +39,33 @@ from ge_core.harness_package import (
     unpack_repository,
 )
 
+# Each archive worker materializes at most 128 MiB; ingress holds at most 32 MiB.
 _SOURCE_SLOTS = BoundedSemaphore(2)
+_UPLOAD_SLOTS = BoundedSemaphore(2)
+_SOURCE_USERS: set[str] = set()
+_UPLOAD_USERS: set[str] = set()
+UPLOAD_BODY_SECONDS = 60
 
 
-async def source_slot():
-    """Bound concurrent archive work without queuing request bodies in memory."""
-    if not _SOURCE_SLOTS.acquire(blocking=False):
-        raise HTTPException(429, "Source service is busy; retry shortly")
+@contextmanager
+def _admit(slots: BoundedSemaphore, users: set[str], user_id: str) -> Iterator[None]:
+    """Admit one operation per principal without queuing or idle identity state."""
+    if user_id in users or not slots.acquire(blocking=False):
+        raise HTTPException(
+            429, "Source service is busy; retry shortly", headers={"Retry-After": "30"}
+        )
+    users.add(user_id)
     try:
         yield
     finally:
-        _SOURCE_SLOTS.release()
+        users.remove(user_id)
+        slots.release()
+
+
+async def source_slot(principal: CurrentUser) -> AsyncIterator[None]:
+    """Bound archive work independently of clients still sending their upload bodies."""
+    with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
+        yield
 
 
 router = APIRouter(prefix="/harnesses", tags=["harnesses"])
@@ -82,26 +98,39 @@ async def versions(principal: CurrentUser, session: DbSession) -> list[HarnessVe
     )
 
 
-@router.post(
-    "/versions",
-    response_model=VersionRead,
-    status_code=201,
-    dependencies=[Depends(source_slot)],
-)
+@router.post("/versions", response_model=VersionRead, status_code=201)
 async def upload(
-    principal: CurrentUser, session: DbSession, storage: Storage, request: Request
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    request: Request,
+    services: CoreServices,
 ) -> HarnessVersion:
-    """Ingest a bounded archive through the same path for browser and CLI uploads."""
-    content = bytearray()
-    async for chunk in request.stream():
-        if len(content) + len(chunk) > MAX_ARCHIVE:
-            raise HTTPException(413, "Harness archive exceeds 32 MiB")
-        content.extend(chunk)
-    try:
-        files = await asyncio.to_thread(unpack, bytes(content))
-        return await ingest(session, storage, principal.user_id, files)
-    except (ValueError, UnicodeError) as exc:
-        raise HTTPException(422, str(exc)) from exc
+    """Bound body ingress separately, then admit archive work without waiting."""
+    with _admit(_UPLOAD_SLOTS, _UPLOAD_USERS, principal.user_id):
+        content = bytearray()
+        try:
+            async with asyncio.timeout(UPLOAD_BODY_SECONDS):
+                async for chunk in request.stream():
+                    if len(content) + len(chunk) > MAX_ARCHIVE:
+                        raise HTTPException(413, "Harness archive exceeds 32 MiB")
+                    content.extend(chunk)
+        except TimeoutError as exc:
+            raise HTTPException(
+                408, "Harness upload exceeded the 60 second body deadline"
+            ) from exc
+        with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
+            try:
+                files = await asyncio.to_thread(unpack, bytes(content))
+                return await ingest(
+                    session,
+                    storage,
+                    principal.user_id,
+                    files,
+                    platform_key_prefix=services.settings.identity.api_key_prefix,
+                )
+            except (ValueError, UnicodeError) as exc:
+                raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
@@ -311,6 +340,7 @@ async def import_repository(
     storage: Storage,
     github: Github,
     body: RepositoryImport,
+    services: CoreServices,
 ) -> HarnessVersion:
     """Import a repository commit through the same packaging path as CLI push."""
     # Repository import has one HTTP caller; authorization, packaging and ingestion
@@ -356,7 +386,13 @@ async def import_repository(
             if (path in files.executables) != (entry.mode == "100755"):
                 raise ValueError("Repository archive mode differs from its commit tree")
         return await ingest(
-            session, storage, principal.user_id, files, source=source, revision=revision
+            session,
+            storage,
+            principal.user_id,
+            files,
+            source=source,
+            revision=revision,
+            platform_key_prefix=services.settings.identity.api_key_prefix,
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc

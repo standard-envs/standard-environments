@@ -32,3 +32,15 @@ it("renders shell scripts with shell syntax and preserves indentation", () => {
   expect(container.querySelector(".hljs-keyword")?.textContent).toBe("if");
   expect(container.querySelector(".hljs-variable")).not.toBeNull();
 });
+
+it.each(["main.py", "README.custom"])("bounds newline-heavy previews in %s", (path) => {
+  const content = "\n".repeat(2000) + "hidden tail";
+  const { container, getByRole } = render(<SourceCode content={content} path={path} />);
+  expect(container.querySelectorAll('a[href^="#L"]')).toHaveLength(2000);
+  expect(container.querySelector("#L2000")).not.toBeNull();
+  expect(container.querySelector("#L2001")).toBeNull();
+  expect(container.querySelector("code")?.textContent).not.toContain("hidden tail");
+  expect(getByRole("status")).toHaveTextContent(
+    "Preview limited to the first 2,000 lines. Use Raw / download for the full file.",
+  );
+});

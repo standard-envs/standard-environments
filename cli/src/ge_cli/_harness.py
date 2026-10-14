@@ -226,10 +226,12 @@ def pull_adapter(
         params={"view": "adapter"},
         headers=login.headers,
     )
-    if not response.is_success:
+    if response.status_code == 404:
         raise ValueError(
             "Source cloned; no adapter available. Use ge harness init for a starter"
         )
+    if not response.is_success:
+        raise ValueError(_push._detail(response))
     integration = response.json()
     download_archive(
         client,

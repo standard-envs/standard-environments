@@ -33,3 +33,22 @@ async def test_ingest_manifest_validation_runs_off_the_event_loop(monkeypatch):
     assert parsing_threads[0] != loop_thread
     storage.put_bytes.assert_not_awaited()
     session.execute.assert_not_awaited()
+
+
+async def test_ingest_refuses_configured_platform_credentials():
+    """Server ingestion scans configured keys before any persistence."""
+    session = AsyncMock()
+    storage = AsyncMock()
+    with pytest.raises(ValueError, match="credentials"):
+        await harness_versions.ingest(
+            session,
+            storage,
+            "owner",
+            {
+                "ge.toml": b'[harness]\nname="keys"\n',
+                "main.py": b'KEY="acme-key-012345abcdef.' + b"a" * 32 + b'"',
+            },
+            platform_key_prefix="acme-key-",
+        )
+    storage.put_bytes.assert_not_awaited()
+    session.execute.assert_not_awaited()

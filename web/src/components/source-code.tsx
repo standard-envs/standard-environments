@@ -38,7 +38,9 @@ const languages: Record<string, string> = {
   ini: "ini",
 };
 
-/** Highlight complete files so multiline strings retain their language context. */
+const MAX_PREVIEW_LINES = 2000;
+
+/** Highlight a bounded source preview while retaining multiline language context. */
 export function SourceCode({
   content,
   path,
@@ -46,41 +48,51 @@ export function SourceCode({
   content: string;
   path: string;
 }) {
+  const lines = useMemo(() => content.split("\n", MAX_PREVIEW_LINES + 1), [content]);
+  const truncated = lines.length > MAX_PREVIEW_LINES;
+  const preview = truncated ? lines.slice(0, MAX_PREVIEW_LINES).join("\n") : content;
   const language = languages[path.split(".").pop() ?? ""];
   const highlighted = useMemo(
     () =>
       language
-        ? hljs.highlight(content, { language, ignoreIllegals: true }).value
+        ? hljs.highlight(preview, { language, ignoreIllegals: true }).value
         : null,
-    [content, language],
+    [preview, language],
   );
   return (
-    <div className="flex max-h-[75vh] overflow-auto font-mono text-[13px] leading-6">
-      <div
-        aria-hidden="true"
-        className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-bg py-4 pr-3 pl-4 text-right text-faint"
-      >
-        {content.split("\n").map((_, index) => (
-          <a
-            id={`L${index + 1}`}
-            key={index}
-            href={`#L${index + 1}`}
-            className="block"
-          >
-            {index + 1}
-          </a>
-        ))}
-      </div>
-      <pre className="m-0 min-w-max p-4">
-        <code
-          className="harness-code"
-          {...(highlighted === null
-            ? {}
-            : { dangerouslySetInnerHTML: { __html: highlighted } })}
+    <>
+      {truncated && (
+        <p role="status" className="border-b border-border px-4 py-2 text-sm text-muted">
+          Preview limited to the first 2,000 lines. Use Raw / download for the full file.
+        </p>
+      )}
+      <div className="flex max-h-[75vh] overflow-auto font-mono text-[13px] leading-6">
+        <div
+          aria-hidden="true"
+          className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-bg py-4 pr-3 pl-4 text-right text-faint"
         >
-          {highlighted === null ? content : undefined}
-        </code>
-      </pre>
-    </div>
+          {lines.slice(0, MAX_PREVIEW_LINES).map((_, index) => (
+            <a
+              id={`L${index + 1}`}
+              key={index}
+              href={`#L${index + 1}`}
+              className="block"
+            >
+              {index + 1}
+            </a>
+          ))}
+        </div>
+        <pre className="m-0 min-w-max p-4">
+          <code
+            className="harness-code"
+            {...(highlighted === null
+              ? {}
+              : { dangerouslySetInnerHTML: { __html: highlighted } })}
+          >
+            {highlighted === null ? preview : undefined}
+          </code>
+        </pre>
+      </div>
+    </>
   );
 }

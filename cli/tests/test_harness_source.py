@@ -250,3 +250,36 @@ def test_nested_ignore_cannot_reinclude_an_excluded_directory(tmp_path):
     files = _harness.local_files(tmp_path)
     assert "secrets/token.txt" not in files
     assert files["visible/public.txt"] == b"public"
+
+
+def test_adapter_pull_distinguishes_missing_from_temporary_refusals(tmp_path):
+    """Only a missing adapter suggests a starter; transient errors retain API detail."""
+    import pytest
+
+    for status, detail in (
+        (404, "Not found"),
+        (429, "Source service is busy; retry shortly"),
+        (401, "Sign-in required"),
+        (502, "Source unavailable; retry or open upstream"),
+    ):
+
+        def answer(request, status=status, detail=detail):
+            """Return the selected upstream refusal without archive downloads."""
+            assert request.url.path.endswith("/tree")
+            return httpx.Response(status, json={"detail": detail})
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(answer)) as client,
+            pytest.raises(ValueError) as failure,
+        ):
+            _harness.pull_adapter(
+                client,
+                _push.Login("https://ge.test", "fixture"),
+                "native",
+                tmp_path,
+            )
+        if status == 404:
+            assert "no adapter available" in str(failure.value)
+        else:
+            assert str(failure.value) == detail
+            assert "ge harness init" not in str(failure.value)

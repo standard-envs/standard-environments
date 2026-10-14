@@ -317,3 +317,75 @@ async def test_archive_slots_do_not_block_metadata_or_public_files(
     finally:
         harnesses._SOURCE_SLOTS.release()
         harnesses._SOURCE_SLOTS.release()
+
+
+async def test_upload_and_import_scan_configured_platform_prefix(
+    client, users, session, api_app, monkeypatch
+):
+    """Both publication transports refuse installation-specific API credentials."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.db.tables import RepoSource
+    from ge_core.github_app import TreeEntry
+
+    monkeypatch.setattr(
+        api_app.state.services.settings.identity, "api_key_prefix", "acme-key-"
+    )
+    files = {
+        "ge.toml": b'[harness]\nname="unsafe-key"\n',
+        "main.py": b'KEY="acme-key-012345abcdef.' + b"a" * 32 + b'"',
+    }
+    headers = as_user("dev-contributor")
+    uploaded = await client.post(
+        "/harnesses/versions", headers=headers, content=pack(files)
+    )
+    assert uploaded.status_code == 422, uploaded.text
+    assert "credentials" in uploaded.json()["detail"]
+    source = RepoSource(
+        source_id=uuid4(),
+        owner_id="dev-contributor",
+        installation_id=123,
+        github_repo_id=456,
+        full_name="example/unsafe",
+        default_branch="main",
+        github_user_id=789,
+    )
+    session.add(source)
+    await session.commit()
+    api_app.state.github_app = SimpleNamespace(
+        installation_token=AsyncMock(return_value="fixture"),
+        repository=AsyncMock(
+            return_value=SimpleNamespace(
+                full_name=source.full_name, default_branch="main"
+            )
+        ),
+        can_read=AsyncMock(return_value=True),
+        head_commit=AsyncMock(return_value="a" * 40),
+        tree=AsyncMock(
+            return_value=[
+                TreeEntry(
+                    path=path,
+                    mode="100644",
+                    kind="blob",
+                    sha="a" * 40,
+                    size=len(content),
+                )
+                for path, content in files.items()
+            ]
+        ),
+        archive=AsyncMock(
+            return_value=pack(
+                {"root/" + path: content for path, content in files.items()}
+            )
+        ),
+    )
+    imported = await client.post(
+        "/harnesses/imports", headers=headers, json={"source_id": str(source.source_id)}
+    )
+    assert imported.status_code == 422, imported.text
+    assert "credentials" in imported.json()["detail"]
+    listed = await client.get("/harnesses/versions", headers=headers)
+    assert listed.status_code == 200
+    assert all(row["name"] != "unsafe-key" for row in listed.json())

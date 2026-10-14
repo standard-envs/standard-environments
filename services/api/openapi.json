@@ -28838,7 +28838,7 @@
         ]
       },
       "post": {
-        "description": "Ingest a bounded archive through the same path for browser and CLI uploads.",
+        "description": "Bound body ingress separately, then admit archive work without waiting.",
         "operationId": "upload",
         "responses": {
           "201": {

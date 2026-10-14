@@ -165,3 +165,73 @@ def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
             archive.addfile(entry, io.BytesIO(b""))
     with pytest.raises(ValueError, match="metadata"):
         unpack(data.getvalue())
+
+
+def test_source_scan_uses_configured_platform_prefix():
+    """Custom installation keys receive the same credential refusal as defaults."""
+    from ge_core.harness_package import scan_source
+
+    with pytest.raises(ValueError, match="credentials"):
+        scan_source(
+            {"main.py": b'KEY="acme-key-012345abcdef.' + b"a" * 32 + b'"'},
+            platform_key_prefix="acme-key-",
+        )
+
+
+def test_nested_source_archives_share_one_inspection_budget(monkeypatch):
+    """Separately admissible nested archives cannot each reset upload inspection."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 100_000)
+    archive = pack({"plain.txt": b"ordinary source"})
+    harness_package.scan_source({"one.tar.gz": archive})
+    harness_package.scan_source({"two.tar.gz": archive})
+    with pytest.raises(ValueError, match="inspection"):
+        harness_package.scan_source({"one.tar.gz": archive, "two.tar.gz": archive})
+
+
+@pytest.mark.parametrize(
+    "parent", ["a" * 81, "https://example.com/source", "line\\nbreak"]
+)
+def test_manifest_parent_is_a_bounded_catalog_or_version_identity(parent):
+    """Untrusted parent metadata cannot become arbitrarily large list output."""
+    with pytest.raises(ValueError):
+        manifest({"ge.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()})
+
+
+@pytest.mark.parametrize("path", ["a" * 256, "é" * 128, "/".join(["a" * 250] * 17)])
+def test_package_paths_fit_portable_filesystem_limits(path):
+    """Both byte-sized components and total paths must remain extractable."""
+    with pytest.raises(ValueError, match="path"):
+        safe_path(path)
+
+
+@pytest.mark.parametrize(
+    "field,value", [("entrypoint", "main:" + "A" * 1024), ("requirements", "a" * 1025)]
+)
+def test_manifest_file_metadata_is_bounded(field, value):
+    """All stored file references stay small, including an oversized class name."""
+    with pytest.raises(ValueError):
+        manifest(
+            {
+                "ge.toml": f'[harness]\nname="child"\n{field}="{value}"\n'.encode(),
+                "main.py": b"",
+            }
+        )
+
+
+def test_manifest_parent_accepts_catalog_and_version_identities():
+    """Parent references accept catalog slugs and immutable version UUIDs."""
+    for parent in ("terminus-2", "01234567-89ab-cdef-0123-456789abcdef"):
+        assert (
+            manifest(
+                {"ge.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()}
+            ).parent
+            == parent
+        )
+
+
+def test_valid_component_byte_boundary_remains_usable():
+    """ASCII and Unicode filenames use byte limits without rejecting valid edges."""
+    for path in ("a" * 255, "é" * 127 + "a"):
+        assert safe_path(path) == path

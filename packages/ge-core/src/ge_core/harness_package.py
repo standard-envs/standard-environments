@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
+MAX_PATH_BYTES = 1024
+MAX_COMPONENT_BYTES = 255
 
 
 class SourceBudgetExceeded(ValueError):
@@ -37,10 +39,14 @@ class HarnessManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
     entrypoint: str | None = Field(
-        default=None, pattern=r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$"
+        default=None,
+        max_length=MAX_PATH_BYTES,
+        pattern=r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$",
     )
-    requirements: str | None = None
-    parent: str | None = None
+    requirements: str | None = Field(default=None, max_length=MAX_PATH_BYTES)
+    parent: str | None = Field(
+        default=None, max_length=80, pattern=r"^[a-z0-9][a-z0-9-]{0,79}$"
+    )
 
 
 def safe_path(value: str) -> str:
@@ -55,8 +61,10 @@ def safe_path(value: str) -> str:
         or any(p.lower() in {"..", ".git"} for p in path.parts)
         or "\\" in value
         or "\x00" in value
+        or len(value.encode("utf-8")) > MAX_PATH_BYTES
+        or any(len(part.encode("utf-8")) > MAX_COMPONENT_BYTES for part in path.parts)
     ):
-        raise ValueError(f"Unsafe package path: {value!r}")
+        raise ValueError(f"Unsafe package path: {value[:160]!r}")
     return value
 
 
@@ -180,20 +188,33 @@ def manifest(files: dict[str, bytes]) -> HarnessManifest:
     return parsed
 
 
-def scan_source(files: dict[str, bytes]) -> None:
+def scan_source(
+    files: dict[str, bytes], *, platform_key_prefix: str | None = None
+) -> None:
     """Apply the existing credential scan before a source archive leaves its owner."""
     from ge_core.secret_scan import (
         DEFAULT_KEY_PREFIX,
         Findings,
+        InspectionBudget,
+        OverBudget,
         platform_key,
         refusal_summary,
         scan_file,
     )
 
     findings = Findings()
-    platform = platform_key(DEFAULT_KEY_PREFIX)
-    for name, content in files.items():
-        scan_file(io.BytesIO(content), name, len(content), 0, platform, findings)
+    platform = platform_key(platform_key_prefix or DEFAULT_KEY_PREFIX)
+    budget = InspectionBudget(bytes_left=MAX_UNPACKED, members_left=MAX_FILES)
+    try:
+        for name, content in files.items():
+            budget.spend(members=1)
+            scan_file(
+                io.BytesIO(content), name, len(content), 0, platform, findings, budget
+            )
+    except OverBudget as exc:
+        raise SourceBudgetExceeded(
+            f"Source credential inspection limit: {exc}"
+        ) from exc
     if findings:
         raise ValueError(
             "Remove credentials before uploading: " + refusal_summary(findings)

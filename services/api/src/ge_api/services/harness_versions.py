@@ -30,11 +30,12 @@ async def ingest(
     *,
     source: RepoSource | None = None,
     revision: str | None = None,
+    platform_key_prefix: str | None = None,
 ) -> HarnessVersion:
     """Store source once, then index the exact bytes under the caller's ownership."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
     metadata = await asyncio.to_thread(manifest, files)
-    await asyncio.to_thread(scan_source, files)
+    await asyncio.to_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
     archive = await asyncio.to_thread(pack, files)
     stored = await storage.put_bytes(archive, content_type="application/gzip")
     await session.execute(
