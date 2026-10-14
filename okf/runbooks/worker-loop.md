@@ -1028,4 +1028,11 @@ files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).
 
+When deleting named plugin-run files, API deletion and late worker finish retain a
+valid report root from any bounded result document they observe. Filing that loses
+to cancellation or deletion retains both the original and normalized report roots.
+This preserves known roots for manual cleanup, not atomic publication: an aborted
+upload or a result arriving between the read and prefix removal can still leave
+unknown CAS objects, which the sweep deliberately leaves alone.
+
 Comparison analyses wait in staging while a source is queued, checking again every 30 seconds without starting a container. A failed or cancelled source fails the comparison with a request to retry that source and create a new comparison. After 24 hours still waiting, it fails with a retry instruction. Once sources are ready, the comparison uses its own plugin execution. Round staging preserves a private previous report's visibility restriction.

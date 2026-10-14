@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -19,8 +20,10 @@ from ge_api.db.tables import (
     DeletedAnalysisRun,
     DeletedAnalysisTree,
 )
+from ge_api.plugin_run_files import read_plugin_result
 from ge_api.services.analyses import may_cancel, may_delete
 from ge_api.services.plugin_runs import PluginRunRefused
+from ge_core.models.common import DIGEST_PATTERN
 from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
 
@@ -197,15 +200,7 @@ async def delete_analysis(
             await session.execute(
                 sa.delete(Analysis).where(Analysis.analysis_id == row.analysis_id)
             )
-        if trees:
-            await session.execute(
-                pg_insert(DeletedAnalysisTree)
-                .values([{"manifest_digest": digest} for digest in sorted(trees)])
-                .on_conflict_do_update(
-                    index_elements=[DeletedAnalysisTree.manifest_digest],
-                    set_={"deleted_at": sa.func.clock_timestamp()},
-                )
-            )
+        await remember_deleted_analysis_trees(session, trees)
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
@@ -216,6 +211,25 @@ async def delete_analysis(
     # traces may already be gone, but the report tree waits for commit and the sweep.
     if run_files_store is not None:
         for analysis_id in deleted:
+            result = await read_plugin_result(run_files_store, analysis_id)
+            if result is not None and result.report:
+                await remember_deleted_analysis_trees(session, {result.report})
             await run_files_store.delete_prefix(run_files(analysis_id))
     await session.commit()
     return deleted
+
+
+async def remember_deleted_analysis_trees(
+    session: AsyncSession, digests: set[str]
+) -> None:
+    """Keep discarded report trees discoverable, renewing concurrent cleanup markers."""
+    digests = {digest for digest in digests if re.fullmatch(DIGEST_PATTERN, digest)}
+    if digests:
+        await session.execute(
+            pg_insert(DeletedAnalysisTree)
+            .values([{"manifest_digest": digest} for digest in sorted(digests)])
+            .on_conflict_do_update(
+                index_elements=[DeletedAnalysisTree.manifest_digest],
+                set_={"deleted_at": sa.func.clock_timestamp()},
+            )
+        )

@@ -3,7 +3,6 @@ Run execution with the admin's credential in a per-run secret, follow it, file i
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -27,6 +26,8 @@ from ge_api.plugin_inputs import (
     stage_plugin_run,
     staging_target,
 )
+from ge_api.plugin_run_files import read_plugin_result
+from ge_api.services.analysis_deletion import remember_deleted_analysis_trees
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -39,14 +40,12 @@ from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
-from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
+from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.plugin_exec import (
     ORDER_ENV,
     PluginOrder,
-    PluginResult,
     execution_timeout,
-    result_name,
     run_files,
 )
 from ge_core.plugin_exec import (
@@ -63,8 +62,6 @@ logger = logging.getLogger(__name__)
 SECRET_PREFIX = "ge-plugin-"
 #: How far ahead of expiry a sign-in is refreshed before a run starts.
 REFRESH_LEAD = timedelta(hours=1)
-#: A result document past this is not one the entrypoint wrote.
-MAX_RESULT_BYTES = 64 * 1024
 #: Queued plugin analyses the dispatcher starts per pass.
 _PASS_LIMIT = 200
 #: Why a run fails on a worker that names no plugin job.
@@ -514,11 +511,14 @@ class PluginRunActivities:
                         Analysis.analysis_id == UUID(analysis_id)
                     )
                 )
+            result = await read_plugin_result(deps.named, UUID(analysis_id))
             if kept is None:
                 # Deleted while it ran: drop anything the run uploaded after the delete.
+                if result is not None and result.report:
+                    async with deps.sessions() as session, session.begin():
+                        await remember_deleted_analysis_trees(session, {result.report})
                 await deps.named.delete_prefix(run_files(UUID(analysis_id)))
                 return
-            result = await _result(deps.named, UUID(analysis_id))
             if launched is not None and launched.secret_version:
                 await _publish_rotation(deps, analysis_id, launched)
             async with deps.sessions() as session, session.begin():
@@ -617,20 +617,6 @@ def _target_ids(analysis: Analysis, job_ids: list[UUID]) -> tuple[str, ...]:
     if analysis.group_id is not None:
         return (str(analysis.group_id),)
     return tuple(str(job_id) for job_id in job_ids)
-
-
-async def _result(named: NamedObjectStore, analysis_id: UUID) -> PluginResult | None:
-    """The entrypoint's result document, read within its cap; None when it never
-    wrote one (the execution died first)."""
-    try:
-        body = await named.read_prefix(result_name(analysis_id), MAX_RESULT_BYTES + 1)
-    except (NamedObjectMissing, FileNotFoundError):
-        return None
-    if len(body) > MAX_RESULT_BYTES:
-        return None
-    with contextlib.suppress(ValueError):
-        return PluginResult.model_validate_json(body)
-    return None
 
 
 async def _publish_rotation(

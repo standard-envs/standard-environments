@@ -1499,3 +1499,28 @@ async def test_deleted_run_preserves_foreign_deployment_guard(
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
     await activities.finish(str(analysis_id), Seen(state=ExecutionState.FAILED), None)
     assert jobs.cancelled == [] and secrets.deleted == []
+
+
+async def test_deleted_finish_keeps_late_report_tree_for_manual_cleanup(
+    sessions, store, tmp_path
+) -> None:
+    """Late result roots survive deletion of named run files even without a live row."""
+    from ge_api.db.tables import DeletedAnalysisTree
+
+    analysis_id = await _seed(sessions, store)
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+        )
+    digest = "sha256:" + "a" * 64
+    await deps.named.write(
+        result_name(analysis_id),
+        PluginResult(exit_code=0, report=digest).model_dump_json().encode(),
+    )
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED)
+    )
+    async with sessions() as session:
+        assert await session.get(DeletedAnalysisTree, digest) is not None
+    assert not await deps.named.exists(result_name(analysis_id))

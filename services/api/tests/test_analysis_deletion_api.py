@@ -357,6 +357,10 @@ async def test_a_failed_file_delete_keeps_the_rows(session, users) -> None:
     class FailingStore:
         """A bucket whose delete fails, as a GCS outage would."""
 
+        async def read_prefix(self, name: str, max_bytes: int) -> bytes:
+            """The result never arrived before this deletion attempt."""
+            raise FileNotFoundError(name)
+
         async def delete_prefix(self, prefix: str) -> int:
             """Fail every delete."""
             raise OSError("bucket unavailable")
@@ -497,3 +501,23 @@ async def test_deleted_run_only_accepts_one_late_execution_handle(
     with pytest.raises(sa.exc.DBAPIError, match="immutable"):
         async with session.begin_nested():
             await session.execute(sa.delete(DeletedAnalysisRun))
+
+
+async def test_delete_keeps_unfiled_result_tree_for_manual_cleanup(
+    client, session, users, run_files
+) -> None:
+    """Deleting a cancelled run retains the report root before removing result.json."""
+    from ge_core.plugin_exec import PluginResult, result_name
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id, status="cancelled")
+    await session.commit()
+    await run_files.write(
+        result_name(row.analysis_id),
+        PluginResult(exit_code=0, report=TREE).model_dump_json().encode(),
+    )
+    preview = await _preview(client, row.analysis_id)
+    response = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
+    assert response.status_code == 200, response.text
+    assert await session.get(DeletedAnalysisTree, TREE) is not None
+    assert not await run_files.exists(result_name(row.analysis_id))

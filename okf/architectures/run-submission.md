@@ -2645,6 +2645,14 @@ problem list (`plugin_exec.final_check`). The agent itself is stopped at the man
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts.
 
+When deleting named plugin-run files, API deletion and late worker finish retain a
+valid report root from any bounded result document they observe. Filing that loses
+to cancellation or deletion retains both the original and normalized report roots.
+This preserves known roots for manual cleanup, not atomic publication: an aborted
+upload or a result arriving between the read and prefix removal can still leave
+unknown CAS objects, which the sweep deliberately leaves alone.
+Markers renew on repeated filing; live references protect shared content.
+
 The job runs the `plugin-run` image, this release's control-plane image as root, since
 `--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
 creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under

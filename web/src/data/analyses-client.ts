@@ -303,7 +303,9 @@ async function analysisAction(path: string, body?: object): Promise<Analysis> {
   return analysisFromWire(analysisWireSchema.parse(await analysisPost(path, body)));
 }
 
-/** POST to an analyses route; a refusal throws `AnalysisLaunchError` with the API's code. */
+/** POST to an analyses route; a refusal throws `AnalysisLaunchError` with the API's code.
+ * The legacy exported name is kept for compatibility: callers read message/code,
+ * not the class name; delete failures use the generic errorText message formatter. */
 async function analysisPost(path: string, body?: object): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
