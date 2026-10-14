@@ -2833,6 +2833,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
         ("plugin_settings", "agent_options"),
+        # Immutable full-membership document, captured and hashed whole;
+        # selected slots remain relational and SQL never queries this JSON.
+        ("run_groups", "benchmark_snapshot"),
         ("run_groups", "launch_request"),
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
