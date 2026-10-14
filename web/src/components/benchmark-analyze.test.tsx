@@ -185,6 +185,14 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
 it("exports only the ticked runs of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // Hold the one-second revoke instead of racing a real timer; every other timer runs as usual.
+  const realSetTimeout = globalThis.setTimeout;
+  let revoke: (() => void) | undefined;
+  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === 1000 && String(handler).includes("revokeObjectURL")) { revoke = handler; return 0; }
+    return realSetTimeout(handler, delay, ...rest);
+  }) as unknown as typeof setTimeout);
+  onTestFinished(() => { timers.mockRestore(); });
   const user = userEvent.setup();
   mount();
   await screen.findByText(/1 matched tasks/);
@@ -194,8 +202,10 @@ it("exports only the ticked runs of a custom benchmark, adding criterion text on
   expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST, SECOND], includeCriterionText: false }));
   // The blob URL outlives click() so a browser that starts the download late still gets it.
+  expect(revoke).toBeDefined();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export"), { timeout: 2000 });
+  revoke!();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export");
   expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "manifest.json"]);
   await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
   await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
