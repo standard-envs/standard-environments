@@ -422,13 +422,21 @@ async def runtime_allowed(
         )
 
 
+async def owned_session(
+    db: AsyncSession, principal: Principal, session_id: UUID, *, lock: bool = False
+) -> TaskQaSession:
+    """Check ownership without authorizing any retained conversation content."""
+    row = await db.get(TaskQaSession, session_id, with_for_update=lock)
+    if row is None or row.owner_id != principal.user_id:
+        raise HTTPException(404, "Task QA conversation not found")
+    return row
+
+
 async def session_for(
     db: AsyncSession, principal: Principal, session_id: UUID, *, lock: bool = False
 ) -> TaskQaSession:
     """Check conversation ownership and all retained source scopes before reading."""
-    row = await db.get(TaskQaSession, session_id, with_for_update=lock)
-    if row is None or row.owner_id != principal.user_id:
-        raise HTTPException(404, "Task QA conversation not found")
+    row = await owned_session(db, principal, session_id, lock=lock)
     await authorize_context(db, principal, row.benchmark_id, row.context)
     checked = {json.dumps(row.context, sort_keys=True)}
     for context in await db.scalars(

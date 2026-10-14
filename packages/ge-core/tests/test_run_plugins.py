@@ -199,8 +199,11 @@ async def test_inputs_travel_inside_the_skill_folder_by_digest(tmp_path: Path) -
     stored = await store.put_bytes(b'{"/jobs/a": {}}')
     trace = await store.put_bytes(b"trajectory")
     inputs = [
+        LayerEntry("files", directory=True),
+        LayerEntry("files/t1", directory=True),
+        LayerEntry("empty", directory=True),
         LayerEntry("responses.json", stored.digest, 15),
-        LayerEntry("files/t1/agent/trajectory.json", trace.digest, 10),
+        LayerEntry("files/t1/agent/trajectory.json", trace.digest, 10, mode=0o755),
     ]
 
     reference = await publish_skill(found, store, inputs)
@@ -209,6 +212,8 @@ async def test_inputs_travel_inside_the_skill_folder_by_digest(tmp_path: Path) -
     root = await materialise_bundle(store, parts[0], tmp_path / "bundles")
     folder = root / parts[1] / "inputs"
 
+    assert (folder / "empty").is_dir()
+    assert (folder / "files/t1/agent/trajectory.json").stat().st_mode & 0o777 == 0o755
     assert (folder / "responses.json").read_bytes() == b'{"/jobs/a": {}}'
     assert (folder / "files" / "t1" / "agent" / "trajectory.json").read_text() == (
         "trajectory"

@@ -48,6 +48,7 @@ from ge_api.services.task_qa import (
     broker_session,
     create_session,
     failed_turn_errors,
+    owned_session,
     runtime_allowed,
     selected_context,
     session_for,
@@ -743,7 +744,7 @@ async def refinements(
     from ge_api.db.tables.skill_refinements import SkillRefinement
     from ge_api.services.skill_refinement import authorized_refinement, detailed_record
 
-    await session_for(db, principal, session_id)
+    await owned_session(db, principal, session_id)
     ids = list(
         await db.scalars(
             sa.select(SkillRefinement.refinement_id)
@@ -798,7 +799,7 @@ async def refresh_refinements(
         collect_candidate,
     )
 
-    await session_for(db, principal, session_id)
+    await owned_session(db, principal, session_id)
     ids = list(
         await db.scalars(
             sa.select(SkillRefinement.refinement_id).where(

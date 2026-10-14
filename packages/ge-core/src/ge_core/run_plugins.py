@@ -388,14 +388,18 @@ async def publish_skill(
         entries.append(entry)
     if inputs:
         under = f"{name}/{found.inputs.folder}"
-        folders = {under}
+        folders = {under: LayerEntry(under, directory=True)}
         for entry in inputs:
-            parents = PurePosixPath(entry.path).parents
-            folders.update(
-                f"{under}/{parent}" for parent in parents if str(parent) != "."
-            )
-            entries.append(replace(entry, path=f"{under}/{entry.path}"))
-        entries.extend(LayerEntry(path, directory=True) for path in sorted(folders))
+            for parent in PurePosixPath(entry.path).parents:
+                if str(parent) != ".":
+                    path = f"{under}/{parent}"
+                    folders.setdefault(path, LayerEntry(path, directory=True))
+            relocated = replace(entry, path=f"{under}/{entry.path}")
+            if entry.directory:
+                folders[relocated.path] = relocated
+            else:
+                entries.append(relocated)
+        entries.extend(folders[path] for path in sorted(folders))
     version = _version_file(found)
     stored = await storage.put_bytes(version)
     entries.append(

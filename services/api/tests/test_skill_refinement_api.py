@@ -508,24 +508,77 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     assert analysis.analysis_id not in stranger.readable
 
 
+@pytest.mark.parametrize("override", [False, True])
 async def test_staged_inputs_include_complete_baseline(
-    client, session, api_app, refinement
+    client, session, api_app, bundle_storage, refinement, override
 ):
-    """Supporting templates and scripts are readable without becoming editable."""
+    """Worker staging retains the published baseline through both input publishers."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
     from test_plugin_inputs import _reads
+
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.plugin_inputs import StagingTarget, stage_plugin_run
+    from ge_api.services.analyses import AnalysisTargetSpec
+    from ge_core.bundle import skill_reference_parts
+    from ge_core.run_plugins import plugin, plugins_root, publish_skill
 
     async def no_lane(job, phase):
         """No external artifacts are needed for this staging assertion."""
         return None
 
     _, record, _ = refinement
-    entries = await service.refinement_inputs(
-        session,
-        _reads(api_app, no_lane),
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    baseline = await session.get(SkillOverlay, row.base_overlay_id)
+    original = await read_manifest(bundle_storage, baseline.manifest_digest)
+    assert any(e.directory for e in original)
+    assert any(e.path.startswith("analyze-runs/scripts/") for e in original)
+    found = plugin("trace-to-skill", plugins_root())
+    overlay_id = None
+    if override:
+        reference = await publish_skill(found, bundle_storage)
+        entries = await read_manifest(
+            bundle_storage, skill_reference_parts(reference)[0]
+        )
+        overlay = await service.overlay_from_entries(
+            session, bundle_storage, ADMIN, entries, "Induction override"
+        )
+        overlay_id = overlay.overlay_id
+        await session.commit()
+    target = StagingTarget(
+        AnalysisTargetSpec(
+            kind=AnalysisTarget.REFINEMENT, refinement_id=row.refinement_id
+        ),
         Principal(user_id=ADMIN, role=Role.ADMIN),
-        UUID(record["refinement_id"]),
+        skill_overlay_id=overlay_id,
+        admitted_producer=f"{found.name}@{found.version}",
     )
-    assert any(e.path.startswith("baseline/analyze-runs/scripts/") for e in entries)
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    reference, _ = await stage_plugin_run(
+        target, found, sessionmaker=sessions, reads=_reads(api_app, no_lane)
+    )
+    repeated, _ = await stage_plugin_run(
+        target, found, sessionmaker=sessions, reads=_reads(api_app, no_lane)
+    )
+    assert repeated == reference
+    staged = await read_manifest(bundle_storage, skill_reference_parts(reference)[0])
+    by_path = {entry.path: entry for entry in staged}
+    assert len(by_path) == len(staged)
+    for entry in original:
+        retained = by_path[f"trace-to-skill/inputs/baseline/{entry.path}"]
+        assert (retained.digest, retained.size, retained.mode, retained.directory) == (
+            entry.digest,
+            entry.size,
+            entry.mode,
+            entry.directory,
+        )
+        if entry.digest:
+            assert await bundle_storage.get_bytes(
+                retained.digest
+            ) == await bundle_storage.get_bytes(entry.digest)
 
 
 async def test_active_revision_survives_evidence_revocation(
@@ -1361,6 +1414,68 @@ async def test_cross_version_rollback_explains_shipped_fallback(
     assert (
         await session.get(SkillRefinement, prior.refinement_id, populate_existing=True)
     ).status == "superseded"
+
+
+@pytest.mark.parametrize("current_scope", [False, True])
+async def test_refinement_recovery_survives_revoked_conversation_history(
+    client, session, refinement, current_scope
+):
+    """Revoked history hides content without hiding owned recovery rows."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+
+    base, record, body = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    session.add(
+        TaskQaTurn(
+            session_id=row.session_id,
+            request_id=uuid4(),
+            message="Inspect this job",
+            context=row.context,
+            context_revision=2,
+            status="completed",
+        )
+    )
+    healthy_job = await _job(session, ADMIN)
+    healthy_job.task_id = UUID(row.context["task_ids"][0])
+    await session.flush()
+    conversation.context = await service.authorize_context(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        None,
+        {
+            **{
+                key: value
+                for key, value in row.context.items()
+                if key != "task_sources"
+            },
+            "job_ids": [str(healthy_job.job_id)],
+        },
+    )
+    await session.commit()
+    sibling = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    assert sibling.status_code == 200, sibling.text
+    if current_scope:
+        conversation.context = row.context
+    job = await session.get(JobSubmission, UUID(row.context["job_ids"][0]))
+    job.task_id = None
+    await session.commit()
+    assert (
+        await client.get(base.removesuffix("/refinements"), headers=as_user(ADMIN))
+    ).status_code == 404
+    for method, path in [(client.get, base), (client.post, base + "/refresh")]:
+        response = await method(path, headers=as_user(ADMIN))
+        assert response.status_code == 200, response.text
+        records = {item["refinement_id"]: item for item in response.json()}
+        assert records[record["refinement_id"]]["evidence_unavailable"]
+        assert records[record["refinement_id"]]["target"] == {}
+        assert (
+            records[sibling.json()["refinement_id"]]["objective"] == body["objective"]
+        )
+        assert (await method(path, headers=as_user("dev-reviewer"))).status_code == 404
 
 
 async def test_revoked_revision_lists_only_recovery_metadata(

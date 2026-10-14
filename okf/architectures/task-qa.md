@@ -282,6 +282,8 @@ and evidence scope. Explicit benchmark overlay selections stay authoritative eve
 when the benchmark has an active revision. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
 16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
+The plugin publisher combines retained and synthesized input directories without
+duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
 At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
 the evidence count is checked before downloading file excerpts.
@@ -310,6 +312,9 @@ isolate unavailable artifacts, and the panel keeps polling with adoption disable
 until review artifacts recover. Analysis listings batch revision/conversation lookup
 and reauthorize each distinct frozen benchmark/context once per request, including
 failed authorization results. Distinct source scopes still receive separate checks.
+Refinement list/refresh checks session ownership before per-revision authorization;
+revoked current or historical conversation sources cannot hide recovery metadata.
+Conversation content still requires every retained source scope to be readable.
 Revoked evidence yields only owner recovery
 metadata, with no objective, paths, candidate, feedback or report content.
 
