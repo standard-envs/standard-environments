@@ -105,3 +105,10 @@
   status: pass
   method: "PR 945 round 3: re-read the discovery sentence against eval_sets' nameable_manifest_path filter and the legacy-naming paragraph against name_import's at_or_under; tests test_discovery_lists_only_set_paths_an_import_can_name and test_an_import_of_a_task_at_the_sets_own_folder_is_named each fail before and pass after"
   details: "Discovery lists only nameable paths; a task at a set's own folder names its import"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T19:03:33Z"
+  kind: reread
+  status: pass
+  method: "PR 945 round 4: re-read the re-add sentence against add_repo_source and _move_link; test test_a_moved_source_path_takes_its_benchmark_along fails before and passes after"
+  details: "A re-add with a new path moves its old path's benchmark"

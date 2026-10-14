@@ -189,6 +189,23 @@ async def test_a_truncated_tree_names_no_row_from_before_eval_sets(
     assert (named, await _link_set(session, benchmark_id)) == (None, None)
 
 
+async def test_a_moved_source_path_takes_its_benchmark_along(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): re-adding a one-set source with a new path moves the benchmark
+    its old path kept, so the benchmark can import the new set."""
+    two_sets(repo)
+    source_id = await _source(client)
+    assert (await _add(client, manifest_path=SET_A)).status_code == 201
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+
+    assert (await _add(client, manifest_path=SET_B)).status_code == 201
+
+    assert await _link_set(session, benchmark_id) == SET_B
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+
+
 async def test_an_import_from_before_a_path_change_keeps_no_set(
     client, session, users, repo
 ) -> None:

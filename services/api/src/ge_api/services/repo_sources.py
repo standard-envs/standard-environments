@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import GithubInstallationGrant, RepoSource
+from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
 from ge_api.settings import ApiSettings
 
 # Review note (PR 797): no port here, like credentials.py and workos_http.py; the
@@ -150,6 +150,12 @@ async def add_repo_source(
     refreshed = ["installation_id", "full_name", "default_branch", "github_user_id"]
     if manifest_path is not None:
         refreshed.append("manifest_path")
+    earlier = await session.scalar(
+        sa.select(RepoSource.manifest_path).where(
+            RepoSource.owner_id == principal.user_id,
+            RepoSource.github_repo_id == github_repo_id,
+        )
+    )
     statement = insert(RepoSource).values(values)
     source_id = await session.scalar(
         statement.on_conflict_do_update(
@@ -159,7 +165,30 @@ async def add_repo_source(
     )
     row = await session.get(RepoSource, source_id, populate_existing=True)
     assert row is not None
+    if earlier is not None and earlier != row.manifest_path:
+        await _move_link(session, row.source_id, earlier, row.manifest_path)
     return row
+
+
+async def _move_link(
+    session: AsyncSession, source_id: UUID, earlier: str, path: str
+) -> None:
+    """Move the benchmark the source's old path kept to its new path, unless a
+    benchmark already keeps the new one."""
+    taken = await session.scalar(
+        sa.select(RepoBenchmark.benchmark_id).where(
+            RepoBenchmark.source_id == source_id, RepoBenchmark.manifest_path == path
+        )
+    )
+    if taken is None:
+        await session.execute(
+            sa.update(RepoBenchmark)
+            .where(
+                RepoBenchmark.source_id == source_id,
+                RepoBenchmark.manifest_path == earlier,
+            )
+            .values(manifest_path=path)
+        )
 
 
 async def load_repo_source(
