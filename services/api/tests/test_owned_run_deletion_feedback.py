@@ -498,3 +498,73 @@ async def test_cleanup_releases_only_selected_artifact_roots(
             assert await evidence.storage.exists(roots[0]) == shared_root
             assert await evidence.storage.exists(roots[1])
             assert await evidence.storage.exists(task.archive_digest)
+
+
+async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
+    """A completed extractor waits for deletion and cannot recreate a purged cache."""
+    from types import SimpleNamespace
+
+    from ge_api.services import trace_metrics
+
+    token = await preview(evidence)
+    entered, release, extracted = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    holder = waiter = None
+
+    async def gated_cleanup(*args):
+        """Hold the purge's job lock while numeric extraction finishes."""
+        nonlocal holder
+        holder = await deleting.scalar(sa.text("SELECT pg_backend_pid()"))
+        entered.set()
+        await release.wait()
+        return 0
+
+    async def close():
+        """Close the fake artifact handle without changing the database transaction."""
+
+    async def resolve(*args, **kwargs):
+        """Supply an artifact handle after the initial authorized read."""
+        return SimpleNamespace(aclose=close)
+
+    async def extract(*args):
+        """Identify the connection that will perform the final cache-write check."""
+        nonlocal waiter
+        waiter = await accepting.scalar(sa.text("SELECT pg_backend_pid()"))
+        extracted.set()
+        return {"trace_status": "available", "trace_steps": []}
+
+    monkeypatch.setattr(deletion, "_purge_bucket", gated_cleanup)
+    monkeypatch.setattr(trace_metrics, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+    async with evidence.factory() as accepting, evidence.factory() as deleting:
+        removal = asyncio.create_task(
+            deletion.delete_owned_runs(
+                deleting, "owner", token, live_relay_store=None, data_root=evidence.root
+            )
+        )
+        tasks = [removal]
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            reading = asyncio.create_task(
+                trace_metrics.read_metrics(
+                    accepting,
+                    Principal(user_id="owner", role=Role.CONTRIBUTOR),
+                    evidence.trial_id,
+                    evidence.storage,
+                    evidence.storage,
+                    None,
+                )
+            )
+            tasks.append(reading)
+            await asyncio.wait_for(extracted.wait(), 5)
+            serialized = await blocked_by(evidence, waiter, holder)
+            release.set()
+            await asyncio.wait_for(removal, 5)
+            result = await asyncio.wait_for(reading, 5)
+            await accepting.commit()
+            assert serialized, "metrics cache write bypassed the purge lock"
+            assert result is None
+        finally:
+            release.set()
+            await stop_tasks(tasks)
+    async with evidence.factory() as session:
+        assert await session.get(TrialMetricProjection, evidence.trial_id) is None

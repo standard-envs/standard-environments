@@ -225,20 +225,22 @@ async def extract_async(
 
 
 async def authorized_trial(
-    session: AsyncSession, principal: Any, trial_id: UUID
+    session: AsyncSession, principal: Any, trial_id: UUID, *, lock: bool = False
 ) -> tuple[Trial, JobSubmission] | None:
-    """Authorize before cache lookup, including purge state."""
-    row = (
-        await session.execute(
-            sa.select(Trial, JobSubmission)
-            .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
-            .where(
-                Trial.trial_id == trial_id,
-                trial_traces_visible_to(principal),
-                JobSubmission.purged_at.is_(None),
-            )
+    """Authorize cache reads, locking the source against purge before a write."""
+    query = (
+        sa.select(Trial, JobSubmission)
+        .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+        .where(
+            Trial.trial_id == trial_id,
+            trial_traces_visible_to(principal),
+            JobSubmission.purged_at.is_(None),
         )
-    ).first()
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        query = query.with_for_update(of=JobSubmission)
+    row = (await session.execute(query)).first()
     return (row[0], row[1]) if row else None
 
 
@@ -305,7 +307,7 @@ async def read_metrics(
             document = await extract_async(resolved, step_names)
         finally:
             await resolved.aclose()
-    current = await authorized_trial(session, principal, trial_id)
+    current = await authorized_trial(session, principal, trial_id, lock=True)
     if current is None:
         return None
     if revision != source_revision(*current):

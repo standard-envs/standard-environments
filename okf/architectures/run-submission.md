@@ -1965,7 +1965,8 @@ exports consume compact numeric projections in `trial_metric_projections`, popul
 on a cold authorized read without adding artifact I/O to ingestion. Cache entries bind to the retained
 source revision and extractor version; changed, unreadable and purged sources do not
 reuse them. Private and public reads apply the existing trace-visibility predicate
-before every cache lookup. Missing sources are not permanently cached.
+before every cache lookup. The final write check locks the job against purge after
+artifact I/O finishes. Missing sources are not permanently cached.
 
 The metrics reader uses the shared bounded artifact reader, in recorded step order,
 and keeps missing steps uncovered. It excludes copied context and preserves measured

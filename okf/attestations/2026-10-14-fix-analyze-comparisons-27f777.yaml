@@ -26,3 +26,10 @@
   status: pass
   method: "Checked the new cache migration against schema_revision.py and migration-head regressions; read the updated readiness note."
   details: "Runtime readiness now expects the same single Alembic head as the metrics cache migration."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T17:26:18Z"
+  kind: reread
+  status: pass
+  method: "Read the final cache-write check and both job-locking purge paths against the updated cache lifecycle passage."
+  details: "Cache writers acquire the purge job lock only after artifact I/O; a PostgreSQL blocking-graph regression verifies deletion wins without recreating metrics."
