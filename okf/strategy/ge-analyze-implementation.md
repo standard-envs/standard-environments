@@ -473,9 +473,10 @@ dimension's prefix only when that step was recorded.
 `harness` and `model` show the observed values only on a row with no requested target
 (a job spanning several targets); a target without a model leaves `model` empty.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
-leaves out a `<step>/<key>` dimension whose prefix is one of the trial's recorded steps,
-which is on that step's `steps.csv` row; any other name with a slash (`judge/quality`)
-is the trial's own. Rules that hide or relabel results (all lanes):
+leaves out a `<step>/<key>` dimension only when that recorded step's own rewards hold
+`<key>`, since it is on that step's `steps.csv` row; any other name with a slash
+(`judge/quality`, or a root `security/quality` beside a step that recorded no `quality`)
+is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
 - `reward_dimension` beside `reward` names the dimension the trial read took the primary
@@ -487,7 +488,8 @@ is the trial's own. Rules that hide or relabel results (all lanes):
 - A failed job with no trial is one `executions.csv` row with status `failed` and its
   `failure_reason`, with no `steps.csv` rows; a queued, running or cancelled job with
   no trial has no row yet. Its `task_name` and `task_digest` come from the task read
-  (`GET /tasks/{id}`), since the job read carries neither.
+  (`GET /tasks/{id}`), since the job read carries neither; its `started_at`,
+  `finished_at` and `wall_seconds` come from the job read's own timestamps.
 - `turns` and `verifier_seconds` are empty unless every step recorded them; a sum over
   some steps is not the trial's. A multi-step trial with any step trace unread fills only
   the steps that read; its trace stays unavailable, so no dashboard total counts it.
@@ -501,7 +503,8 @@ is the trial's own. Rules that hide or relabel results (all lanes):
 - A step's status is `errored` when Harbor recorded an exception for it, else `scored`
   when its verifier recorded at least one reward, else `ungraded` (`rewards: {}` too).
 - A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying
-  its top-level reward dimensions; its `step_count` is 1.
+  its top-level reward dimensions; its `step_count` is 1. If the trial failed, that row is
+  `errored` with the trial's recorded error as its `exception_type`.
 - `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
   column version 1; `gateway_requests` and `gateway_failed_requests` come from
   `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial

@@ -39,7 +39,8 @@ function measured(value: number | null, source: string) {
 // Only fields exposed by the job API participate; this is not its full internal fingerprint.
 const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
 const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
-const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() })
+const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
+  started_at: z.string().nullish(), finished_at: z.string().nullish() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
@@ -172,7 +173,13 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
-    if (!job.trial_ids.length) return job.status === "failed" ? [base] : [];
+    if (!job.trial_ids.length) {
+      if (job.status !== "failed") return [];
+      // A job that started and failed before a trial keeps its own times (JobSubmissionRead).
+      const seconds = job.started_at && job.finished_at ? (Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000 : null;
+      return [{ ...base, started_at: job.started_at ?? null, finished_at: job.finished_at ?? null,
+        metrics: { wall_seconds: measured(seconds != null && Number.isFinite(seconds) && seconds >= 0 ? seconds : null, "job timestamps") } }];
+    }
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
       const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
       const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");

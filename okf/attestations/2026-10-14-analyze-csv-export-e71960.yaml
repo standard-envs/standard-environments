@@ -44,3 +44,10 @@
   status: pass
   method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head, after the last note edits (reward_dimension wording, failed-row task digest and auth route, saved-row steps and the trace cache key). Read against analysis-export.ts, requested-target.ts, run-observability.ts (nameFromTasks, the failed-slot base detail, withIndexedSteps, loadRunTraces), benchmark-analyze.tsx report(), trial-stream.ts (root-only refold, step download), and on the API side TaskRead.digest, trial_projection.pick_reward and run_groups' target credential_source. Not read: the run-analysis plugin."
   details: "Supersedes the earlier pass records for this section."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T07:29:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three edited rules (reward provenance by the step's own rewards map, failed-row job timestamps, failed single-step row status) against analysis-export.ts isTrialReward/recordedStep and the synthetic step row, run-observability.ts jobSchema and the failed-slot return, ge_core harbor/reward_dimensions.collect_reward_dimensions and JobSubmissionRead.started_at/finished_at. The rest of the section was re-read at the previous record and not changed since."
+  details: "Reward provenance by recorded step rewards; failed-row times; failed single-step row errored."

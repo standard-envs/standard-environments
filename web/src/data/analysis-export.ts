@@ -107,7 +107,7 @@ export const STEP_COLUMNS: Column<StepRow>[] = [
 interface CriterionContext { e: ExecutionMetrics; c: CriterionRow }
 export const CRITERION_COLUMNS: Column<CriterionContext>[] = [
   ...IDENTITY.map((c): Column<CriterionContext> => ({ name: c.name, read: ({ e }) => c.read(e) })),
-  { name: "step", read: ({ e, c }) => (isTrialReward(e, c.dimension) ? null : c.dimension.slice(0, c.dimension.indexOf("/"))) },
+  { name: "step", read: ({ e, c }) => recordedStep(e, c.dimension)?.step_name ?? null },
   { name: "dimension", read: ({ c }) => c.dimension },
   { name: "criterion_id", read: ({ c }) => c.criterion_id },
   { name: "weight", read: ({ c }) => c.weight },
@@ -154,10 +154,17 @@ function position(e: ExecutionMetrics, runs: readonly string[]): number[] {
   return [runs.indexOf(l?.run_group_id ?? ""), l?.task_ordinal ?? 0, l?.target_ordinal ?? 0, l?.sample_ordinal ?? 0, l?.attempt_number ?? 0];
 }
 
-/** Whether reward `key` is the trial's own: a `<step>/<key>` name belongs to a step only when that step was recorded. */
+/** Whether reward `key` is the trial's own: `<step>/<key>` is a step's only when that step recorded `<key>`
+ *  (Harbor keeps root dimensions verbatim, so a prefix alone proves nothing). */
 function isTrialReward(e: ExecutionMetrics, key: string): boolean {
+  const step = recordedStep(e, key);
+  return !(step && key.slice(key.indexOf("/") + 1) in step.rewards);
+}
+
+/** The recorded step a `<step>/<key>` name's prefix names, if the trial recorded one. */
+function recordedStep(e: ExecutionMetrics, key: string) {
   const slash = key.indexOf("/");
-  return slash < 0 || !(e.steps ?? []).some((s) => s.step_name === key.slice(0, slash));
+  return slash < 0 ? undefined : (e.steps ?? []).find((s) => s.step_name === key.slice(0, slash));
 }
 
 /** Build executions.csv, steps.csv, criteria.csv and manifest.json for the given live reports. */
@@ -168,7 +175,8 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     return differs < 0 ? 0 : x[differs] - y[differs];
   });
   const stepRows: StepRow[] = executions.flatMap((e) => e.steps?.length ? e.steps.map((step) => ({ e, step })) : e.trial_id ? [{ e, step: {
-    step_name: "", status: e.outcome, exception_type: null, input_tokens: completeValue(e, "input_tokens"), cached_tokens: completeValue(e, "cached_tokens"),
+    // A failed trial's one step is errored, with the error the trial recorded, as a multi-step one is.
+    step_name: "", status: e.outcome === "failed" ? "errored" : e.outcome, exception_type: e.outcome === "failed" ? e.findings.error_type ?? null : null, input_tokens: completeValue(e, "input_tokens"), cached_tokens: completeValue(e, "cached_tokens"),
     output_tokens: completeValue(e, "output_tokens"), cost_usd: completeValue(e, "cost_usd"), agent_seconds: completeValue(e, "agent_execution_seconds"),
     verifier_seconds: e.detail?.verifier_seconds ?? null, turns: e.trace_steps?.length, tool_calls: completeValue(e, "tool_calls"),
     // The trial's own top-level reward dimensions; `<step>/<key>` ones belong to named steps.

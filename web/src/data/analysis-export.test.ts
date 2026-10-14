@@ -57,7 +57,8 @@ const trial = {
 /** Serve the recorded job and trial shapes; the failed slot's job has no trial. */
 function serve(override: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(
-    path.includes(`/jobs/${FAILED_JOB}`) ? { trial_ids: [], status: "failed", environment: "gcpbatch" }
+    path.includes(`/jobs/${FAILED_JOB}`) ? { trial_ids: [], status: "failed", environment: "gcpbatch",
+      started_at: "2026-10-13T00:30:00Z", finished_at: "2026-10-13T00:31:30Z" }
       : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", environment: "gcpbatch" }
         : path.includes("/tasks/") ? { org: "code-review-team", name: "vo-t02", digest: FAILED_TASK_DIGEST } : { ...trial, ...override },
   ), { status: 200 })));
@@ -95,6 +96,8 @@ it("executions.csv has one row per execution, a failed launch slot included, wit
   const [failed, scored] = executions;
   // A failed slot has no trial, so its task digest comes from the task read, like its name.
   expect(failed.task_digest).toBe(FAILED_TASK_DIGEST);
+  // A job that started and failed before a trial keeps its own times (JobSubmissionRead).
+  expect(failed).toMatchObject({ started_at: "2026-10-13T00:30:00.000Z", finished_at: "2026-10-13T00:31:30.000Z", wall_seconds: "90" });
   // Its auth route is the launch target's (run_groups sets it from the job's credential source).
   expect([failed.auth_route, scored.auth_route]).toEqual(["platform", "platform"]);
   expect(failed).toMatchObject({ trial_id: "", task_name: "code-review-team/vo-t02", failure_reason: "placement_no_capacity", harness: "codex", harness_version: "0.162.1",
@@ -167,6 +170,23 @@ it("steps.csv has one row per execution step with recorded tokens and no cost wh
   expect(steps[0]).toMatchObject({ job_id: JOB, step_name: "security", status: "errored", exception_type: "ApiRateLimitError", reward: "1", "reward.findings": "2", input_tokens: "7912347",
     cached_tokens: "0", output_tokens: "226231", cost_usd: "", agent_seconds: "1309.589", verifier_seconds: "0.582", turns: "", tool_calls: "" });
   expect(steps[1]).toMatchObject({ step_name: "validator", status: "scored", reward: "0.2222", input_tokens: "", agent_seconds: "", "reward.format": "1" });
+});
+
+it("a failed single-step trial's step row is errored and keeps its recorded exception", async () => {
+  const { steps } = await exported(false, { harbor_payload: null, exception_type: "AgentTimeoutError" });
+  expect(steps).toHaveLength(1);
+  expect(steps[0]).toMatchObject({ step_name: "", status: "errored", exception_type: "AgentTimeoutError" });
+});
+
+it("a root reward whose prefix names a step stays the trial's unless that step recorded it", async () => {
+  // Harbor keeps root dimensions verbatim and prefixes only a step's own (reward_dimensions.collect_reward_dimensions).
+  const rewards = [["reward", 0.2222], ["security/quality", 0.7], ["security/reward", 1]]
+    .map(([dimension, value]) => ({ dimension, value, status: "scored", error: null }));
+  const { executions } = await exported(false, { rewards });
+  const row = executions.find((r) => r.trial_id)!;
+  // The fixture's security step recorded only reward and findings, so security/quality is a root dimension.
+  expect(row["reward.security/quality"]).toBe("0.7");
+  expect(row).not.toHaveProperty("reward.security/reward");
 });
 
 it("a trial without recorded steps exports as one unnamed step of its own totals", async () => {
