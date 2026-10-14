@@ -477,7 +477,10 @@ model and harness lists, it remains available when the full evaluation identity 
 unresolved for an unrelated judge or credential reason and exposes no arbitrary
 kwargs. The completed-runs view unions submitted model and harness targets with
 resolved configuration labels, keeping unresolved targets visible without
-repeating targets already represented by resolved configurations.
+repeating targets already represented by resolved configurations. Its Configuration
+column shows only when some listed run has a resolved configuration, a continuation
+or a skill overlay (`completed-runs-table.tsx`, every lane); when every run would read
+"Not comparable" or "Configuration unavailable", the column is left out.
 
 A self-hosted run resolves an evaluation configuration since 2026-10-06, on every
 lane: the Configuration column no longer reads "Not comparable" for it. Its identity is

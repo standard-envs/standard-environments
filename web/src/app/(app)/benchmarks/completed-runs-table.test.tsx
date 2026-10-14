@@ -228,6 +228,25 @@ it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
 });
 
+/** The Configuration column only shows when some run has something to say in it. */
+it("hides the Configuration column when no run has a recorded configuration or a note", () => {
+  const recorded = { digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  renderTable(<CompletedRunsTable ariaLabel="Unresolved runs" runs={[
+    run({ jobId: "unresolved", evaluationConfigurationUnresolvedCount: 1 }), run({ jobId: "unavailable" }),
+  ]} />);
+  const unresolved = screen.getByRole("table", { name: "Unresolved runs" });
+  expect(within(unresolved).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
+  expect(within(unresolved).queryByText("Not comparable")).not.toBeInTheDocument();
+  cleanup();
+
+  renderTable(<CompletedRunsTable ariaLabel="Mixed runs" runs={[
+    run({ jobId: "unresolved", evaluationConfigurationUnresolvedCount: 1 }), run({ jobId: "recorded", evaluationConfigurations: [recorded] }),
+  ]} />);
+  const mixed = screen.getByRole("table", { name: "Mixed runs" });
+  expect(within(mixed).getByRole("columnheader", { name: "Configuration" })).toBeInTheDocument();
+  expect(within(mixed).getByText("Not comparable")).toBeInTheDocument();
+});
+
 /** Unknown cost remains distinct from an explicitly measured free run. */
 it("renders missing cost separately from measured zero", () => {
   renderTable(<CompletedRunsTable ariaLabel="Completed costs" runs={[
