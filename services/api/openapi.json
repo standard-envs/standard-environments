@@ -29685,7 +29685,7 @@
     },
     "/repo-sources/{source_id}/imports": {
       "get": {
-        "description": "Newest first, each with its task folders.",
+        "description": "Newest first, of one eval set when *manifest_path* names it, each with its\ntask folders.",
         "operationId": "readImports",
         "parameters": [
           {
@@ -29708,6 +29708,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "manifest_path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Manifest Path"
             }
           }
         ],

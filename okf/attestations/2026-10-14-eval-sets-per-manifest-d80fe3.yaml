@@ -56,3 +56,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:17:32Z"
+  kind: reread
+  status: pass
+  method: "Review fixes: re-read the manifest-read status sentence against read_source_manifest's headline, the legacy-naming sentence against its ref guard, the stale-import sentence against _supersede_stale, and the import-list sentence against list_imports and read_imports; tests test_several_sets_none_usable_read_as_the_first_ones_status, test_a_read_at_another_ref_names_no_row, test_every_dead_import_of_a_repository_is_superseded and test_the_imports_list_takes_its_newest_window_per_eval_set each fail before and pass after"
+  details: "Several sets read found only when one is; only a default-branch read names legacy rows; every stale import of a repository is superseded; the imports list takes a manifest_path to window one set"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:17:32Z"
+  kind: reread
+  status: pass
+  method: "Review fixes: re-read the manifest-read status sentence against read_source_manifest's headline, the legacy-naming sentence against its ref guard, the stale-import sentence against _supersede_stale, and the import-list sentence against list_imports and read_imports; tests test_several_sets_none_usable_read_as_the_first_ones_status, test_a_read_at_another_ref_names_no_row, test_every_dead_import_of_a_repository_is_superseded and test_the_imports_list_takes_its_newest_window_per_eval_set each fail before and pass after"
+  details: "Several sets read found only when one is; only a default-branch read names legacy rows; every stale import of a repository is superseded; the imports list takes a manifest_path to window one set"

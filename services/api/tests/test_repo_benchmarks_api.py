@@ -100,6 +100,62 @@ async def test_each_eval_set_keeps_its_own_benchmark(
     assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 409
 
 
+async def _unname(session, source_id: str) -> None:
+    """What the eval-sets migration leaves for a source at the default path."""
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+
+async def _link_set(session, benchmark_id: str) -> str | None:
+    """The eval set a benchmark's link names now."""
+    return await session.scalar(
+        sa.select(RepoBenchmark.manifest_path)
+        .where(RepoBenchmark.benchmark_id == UUID(benchmark_id))
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_a_link_with_no_import_takes_the_repositorys_only_set(
+    client, session, users, repo
+) -> None:
+    """Review (eval sets): a link made before eval sets and never imported is named
+    after the one set its repository has."""
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id)
+    await _unname(session, source_id)
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert await _link_set(session, benchmark_id) == "ge.toml"
+
+
+async def test_a_read_at_another_ref_names_no_row(client, session, users, repo) -> None:
+    """Review (eval sets): only the default branch's sets name rows from before eval
+    sets, so a read of another ref cannot attach them to a set that ref holds."""
+    two_sets(repo)
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    await _unname(session, source_id)
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest",
+        params={"ref": "main"},
+        headers=as_user(OWNER),
+    )
+
+    assert read.status_code == 200, read.text
+    assert await _link_set(session, benchmark_id) is None
+
+
 async def test_rows_from_before_eval_sets_are_named_by_the_folders_they_read(
     client, session, users, repo
 ) -> None:

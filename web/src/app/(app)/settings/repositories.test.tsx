@@ -63,7 +63,8 @@ function routes(table: Record<string, () => Response>) {
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
-    const answer = planned[key];
+    // An import cell asks for its own set; the route answers whatever set is asked.
+    const answer = planned[key] ?? planned[key.replace(/\?manifest_path=[^&]*$/, "")];
     if (!answer) throw new Error(`unplanned ${key}`);
     return answer();
   });
@@ -165,6 +166,12 @@ describe("Repositories", () => {
 
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ manifest_path: plugins[1] });
+    // Each row reads its own set's newest imports, so a busy set never crowds out another.
+    const listed = fetchMock.mock.calls
+      .map(([url, init]) => (init?.method ?? "GET") === "GET" && String(url))
+      .filter((url) => typeof url === "string" && url.includes("/imports?"));
+    expect(new Set(listed.map((url) => new URL(url as string, "http://localhost").searchParams.get("manifest_path"))))
+      .toEqual(new Set(plugins));
   });
 
   it("names where a ge.toml found away from the root was read", async () => {

@@ -225,7 +225,7 @@ function IdentityTasksPage({
           const started = await startRepoImport(sourceId, setPath);
           // The benchmark page then sees it running and rereads its members on finish.
           queryClient.setQueryData(
-            repoImportKeys.imports(identity.userId, sourceId),
+            repoImportKeys.setImports(identity.userId, sourceId, setPath),
             (earlier: RepoImport[] | undefined) => [started, ...(earlier ?? [])],
           );
         } catch (error) {

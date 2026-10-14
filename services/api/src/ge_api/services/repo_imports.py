@@ -298,9 +298,9 @@ async def _standing(
 
 
 async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
-    """Fail a running import past `STALE_AFTER`, whose workflow never started or
-    died, so it stops holding the repository's one running slot."""
-    stale = await session.scalar(
+    """Fail every running import past `STALE_AFTER`, whose workflow never started or
+    died, so none holds its eval set's one running slot."""
+    stale_imports = await session.scalars(
         sa.select(RepoImport)
         .where(
             RepoImport.source_id == source_id,
@@ -309,7 +309,7 @@ async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
         )
         .with_for_update()
     )
-    if stale is not None:
+    for stale in list(stale_imports):
         stale.state = "failed"
         stale.reason = "superseded: it was still running an hour after it started"
         stale.finished_at = datetime.now(UTC)
@@ -651,17 +651,20 @@ async def link_benchmark(
 
 
 async def list_imports(
-    session: AsyncSession, principal: Principal, source_id: UUID, limit: int
+    session: AsyncSession,
+    principal: Principal,
+    source_id: UUID,
+    limit: int,
+    manifest_path: str | None = None,
 ) -> list[tuple[RepoImport, list[RepoImportTask]]]:
-    """The repository's newest imports, each with its folders by path."""
+    """The repository's newest imports, of the eval set *manifest_path* when given, each
+    with its folders by path."""
     source = await load_repo_source(session, principal, source_id)
+    query = sa.select(RepoImport).where(RepoImport.source_id == source.source_id)
+    if manifest_path is not None:
+        query = query.where(RepoImport.manifest_path == manifest_path)
     imports = list(
-        await session.scalars(
-            sa.select(RepoImport)
-            .where(RepoImport.source_id == source.source_id)
-            .order_by(RepoImport.created_at.desc())
-            .limit(limit)
-        )
+        await session.scalars(query.order_by(RepoImport.created_at.desc()).limit(limit))
     )
     rows = await session.scalars(
         sa.select(RepoImportTask)

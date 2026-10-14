@@ -379,8 +379,9 @@ describe("TasksPage", () => {
       expect(routerPush).toHaveBeenCalledWith(`/benchmarks/custom/${BENCHMARK_ID}`),
     );
     // The benchmark page sees the import running, so its finish rereads the members.
-    const [key, update] = seed.mock.calls.find(([queryKey]) => queryKey.at(-1) === "imports")!;
+    const [key, update] = seed.mock.calls.find(([queryKey]) => queryKey.includes("imports"))!;
     expect(key).toContain(REPO_SOURCE.source_id);
+    expect(key.at(-1)).toBe("ge.toml");
     expect((update as (earlier: undefined) => unknown)(undefined)).toEqual([started]);
   });
 

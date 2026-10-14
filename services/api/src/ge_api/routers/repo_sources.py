@@ -291,8 +291,10 @@ async def read_source_manifest(
         reports = await read_sets(session, source, github, ref=ref)
     except httpx.HTTPError as exc:
         raise _github_failed(exc) from exc
-    # Imports and links from before eval sets are named here, where the sets are known.
-    await resolve_legacy(session, source.source_id, reports)
+    # Imports and links from before eval sets are named from the default branch's sets
+    # only, the sets their imports read; another ref's sets may sit elsewhere.
+    if ref is None:
+        await resolve_legacy(session, source.source_id, reports)
     await session.commit()
     # Only an unreadable repository's report has no path, and it holds no set.
     sets = [
@@ -308,10 +310,13 @@ async def read_source_manifest(
         if report.path is not None
     ]
     only = reports[0] if len(reports) == 1 else None
+    # Several sets read as found when one is, else as the first one's status and reason.
+    found = next((r for r in reports if r.status == "found"), None)
+    headline = only or (found if found is not None else reports[0])
     return RepoManifestRead(
-        status=only.status if only else "found",
+        status=headline.status,
         commit=reports[0].commit,
-        reason=only.reason if only else None,
+        reason=headline.reason if only or found is None else None,
         manifest=_dumped(only.manifest) if only else None,
         path=only.path if only else None,
         sets=sets,
@@ -373,12 +378,16 @@ async def read_imports(
     session: DbSession,
     source_id: UUID,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    manifest_path: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
 ) -> list[RepoImportRead]:
-    """Newest first, each with its task folders."""
+    """Newest first, of one eval set when *manifest_path* names it, each with its
+    task folders."""
     # Review note (PR 804): no cursor on purpose; backing out targets recent commits,
     # and an older commit comes back by reverting it on GitHub and importing again.
     try:
-        imports = await list_imports(session, principal, source_id, limit)
+        imports = await list_imports(
+            session, principal, source_id, limit, manifest_path
+        )
     except RepoSourceNotFound as exc:
         raise _not_found(exc) from exc
     return [_import_read(item, tasks) for item, tasks in imports]

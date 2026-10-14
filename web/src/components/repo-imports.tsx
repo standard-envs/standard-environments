@@ -30,6 +30,9 @@ export const repoImportKeys = {
   sources: (userId: string) => ["repo-sources", userId] as const,
   imports: (userId: string, sourceId: string) =>
     ["repo-sources", userId, sourceId, "imports"] as const,
+  /** One eval set's imports, under the source's `imports` key so it rereads them all. */
+  setImports: (userId: string, sourceId: string, manifestPath: string | null) =>
+    [...repoImportKeys.imports(userId, sourceId), manifestPath] as const,
 };
 
 /** "12 of 16 read", then the import's own reason when it gives one: why it failed, or
@@ -47,12 +50,14 @@ export function repoManifestQuery(userId: string, source: RepoSource, queryClien
     queryKey: ["repo-manifest", userId, source.source_id] as const,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const read = await fetchRepoManifest(source.source_id, signal);
-      const imports = queryClient.getQueryData<RepoImport[]>(
-        repoImportKeys.imports(userId, source.source_id),
-      );
+      const imports = queryClient
+        .getQueriesData<RepoImport[]>({
+          queryKey: repoImportKeys.imports(userId, source.source_id),
+        })
+        .flatMap(([, data]) => data ?? []);
       const unnamed =
         source.benchmarks.some((link) => link.manifest_path === null) ||
-        (imports ?? []).some((item) => item.manifest_path === null);
+        imports.some((item) => item.manifest_path === null);
       if (unnamed) {
         void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(userId) });
         void queryClient.invalidateQueries({
@@ -99,12 +104,12 @@ export function useRepoSources(enabled = true) {
   });
 }
 
-/** A source's imports of every eval set, reread while any is still running. */
-export function useRepoImports(sourceId: string) {
+/** One eval set's imports (every set's for a null one), reread while one is running. */
+export function useRepoImports(sourceId: string, manifestPath: string | null) {
   const { identity } = useIdentity();
   return useQuery({
-    queryKey: repoImportKeys.imports(identity.userId, sourceId),
-    queryFn: ({ signal }) => fetchRepoImports(sourceId, signal),
+    queryKey: repoImportKeys.setImports(identity.userId, sourceId, manifestPath),
+    queryFn: ({ signal }) => fetchRepoImports(sourceId, manifestPath, signal),
     refetchInterval: (query) =>
       query.state.data?.some((item) => item.state === "running") ? RUNNING_POLL_MS : false,
   });
@@ -139,7 +144,7 @@ function useWatchedImports(
 ) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
-  const all = useRepoImports(sourceId);
+  const all = useRepoImports(sourceId, manifestPath);
   const data = all.data?.filter((item) => item.manifest_path === manifestPath);
   const imports = { ...all, data };
   // Set on start too: a fully reused import is done before any read sees it running.

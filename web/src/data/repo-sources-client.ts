@@ -189,12 +189,15 @@ export function startRepoImport(
   });
 }
 
-/** The repository's newest imports, each with its task folders. */
+/** The repository's newest imports of one eval set (every set's for a null one, a link
+ *  from before eval sets), each with its task folders. */
 export function fetchRepoImports(
   sourceId: string,
+  manifestPath: string | null,
   signal?: AbortSignal,
 ): Promise<RepoImport[]> {
-  return call(`/${sourceId}/imports`, z.array(importSchema), { signal });
+  const query = manifestPath ? `?${new URLSearchParams({ manifest_path: manifestPath })}` : "";
+  return call(`/${sourceId}/imports${query}`, z.array(importSchema), { signal });
 }
 
 /** Move the repository's benchmark to a finished import, to back out to it. */

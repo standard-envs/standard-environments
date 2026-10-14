@@ -1065,6 +1065,49 @@ async def test_a_trust_receipt_from_an_earlier_gate_is_reported(
     )
 
 
+async def test_every_dead_import_of_a_repository_is_superseded(
+    client, session, users, repo, api_app
+) -> None:
+    """Review (eval sets): with a dead import in each of two sets, starting either set
+    supersedes both, so neither reads as still running."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    for path in (SET_B, SET_A):
+        assert (await _import(client, source_id, manifest_path=path)).status_code == 202
+    for item in await _imports(client, source_id):
+        row = await session.get(RepoImport, UUID(item["import_id"]))
+        assert row is not None
+        row.created_at = row.created_at - timedelta(hours=2)
+    await session.commit()
+    repo.install(manifests)
+
+    started = await _import(client, source_id, manifest_path=SET_A)
+
+    assert started.status_code == 202, started.text
+    states = [item["state"] for item in await _imports(client, source_id)]
+    assert states == ["done", "failed", "failed"]
+
+
+async def test_the_imports_list_takes_its_newest_window_per_eval_set(
+    client, session, users, repo
+) -> None:
+    """Review (eval sets): a set's history stays listed however busy another set is."""
+    two_sets(repo)
+    source_id = await _source(client)
+    for path in (SET_B, SET_A, SET_A):
+        assert (await _import(client, source_id, manifest_path=path)).status_code == 202
+
+    listed = await client.get(
+        f"/repo-sources/{source_id}/imports",
+        params={"manifest_path": SET_B, "limit": 1},
+        headers=as_user(OWNER),
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [item["manifest_path"] for item in listed.json()] == [SET_B]
+
+
 async def test_an_import_running_past_an_hour_is_superseded(
     client, session, users, repo, api_app
 ) -> None:

@@ -35,6 +35,8 @@ from test_repo_sources_api import (
 from ge_api.db.tables import (
     DraftRevision,
     PromptWorkspace,
+    RepoBenchmark,
+    RepoImport,
     SkillOverlay,
     Task,
     TaskDraft,
@@ -169,6 +171,35 @@ async def test_the_listing_names_skill_folders_templates_and_task_instructions(
     assert not any(
         file["edited"] for skill in body["skills"] for file in skill["files"]
     )
+
+
+async def test_a_benchmark_imported_before_eval_sets_still_lists_its_prompts(
+    client, session, users, repo
+) -> None:
+    """Review (eval sets): the Prompts tab of an import the migration left without a
+    set names that set from the folders it read, and lists as before."""
+    benchmark_id, source_id = await _linked(client, repo)
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+    listed = await _listing(client, benchmark_id)
+
+    assert listed.status_code == 200, listed.text
+    assert [skill["folder"] for skill in listed.json()["skills"]] == [
+        "review-orchestrator",
+        "review-security",
+    ]
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert named == "ge.toml"
 
 
 async def test_a_benchmark_lists_the_prompts_of_its_own_eval_set(

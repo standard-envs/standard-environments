@@ -338,6 +338,29 @@ async def test_several_manifests_in_the_tree_are_each_an_eval_set(
     assert body["sets"][0]["manifest"]["generate"]["output"] == "build/tasks"
 
 
+async def test_several_sets_none_usable_read_as_the_first_ones_status(
+    client, session, users, api_app
+) -> None:
+    """Review (eval sets): the top-level status says found only when some set is; else
+    it carries the first set's status and reason, as a one-set read would."""
+    await session.commit()
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with("a/ge.toml", "b/ge.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/a/ge.toml": (200, b"schema = 2\n"),
+            "GET /repos/davidbzyk/Ollama/contents/b/ge.toml": (200, b"schema = 2\n"),
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert body["status"] == "invalid"
+    assert body["reason"] == body["sets"][0]["reason"]
+    assert (body["path"], body["manifest"]) == (None, None)
+
+
 async def test_a_truncated_tree_finds_no_manifest(
     client, session, users, api_app
 ) -> None:
