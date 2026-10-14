@@ -593,7 +593,10 @@ class UniversalProjector:
             self.has_text[id(parts)] = True
         if parts is self.pending_text and (text.endswith((" ", "\n")) or len(text) < 4):
             self.text_fragments = True
-        # Paragraph pieces stay apart until a fragment shows they join without breaks.
+        # Paragraph pieces stay apart until a fragment shows they join without breaks:
+        # joining earlier would fix the separator before the turn knows it, and a whole
+        # block's ~49-byte string overhead is small beside its text (8-character deltas,
+        # the measured case, are joined above).
         if parts is self.pending_thinking or self.text_fragments:
             self.loose_parts[id(parts)] = join_loose_parts(
                 parts, self.loose_parts.get(id(parts), 0) + 1
