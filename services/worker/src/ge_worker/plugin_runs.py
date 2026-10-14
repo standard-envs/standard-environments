@@ -26,7 +26,7 @@ from ge_api.plugin_inputs import (
     stage_plugin_run,
     staging_target,
 )
-from ge_api.plugin_run_files import read_plugin_result
+from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analysis_deletion import remember_deleted_analysis_trees
 from ge_api.services.credentials import (
     REFRESHABLE,

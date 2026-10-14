@@ -484,7 +484,7 @@ async def test_shared_result_reader_enforces_cap_and_validation(tmp_path, body, 
     """API deletion and worker finish share bounded result decoding."""
     from uuid import uuid4
 
-    from ge_api.plugin_run_files import read_plugin_result
+    from ge_api.plugin_result_files import read_plugin_result
     from ge_core.gcp_batch.objects import LocalNamedObjectStore
     from ge_core.plugin_exec import result_name
 

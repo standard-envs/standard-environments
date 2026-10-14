@@ -1030,8 +1030,10 @@ through `deploy.env` (`okf/runbooks/main-vm.md`).
 
 When deleting named plugin-run files, API deletion and late worker finish retain a
 valid report root from any bounded result document they observe. API deletion
-commits all observed roots in a separate transaction before deleting any prefix, so
-a later file or row-commit failure preserves both root evidence and retryable rows.
+commits all observed roots using its current session before locking deletion rows,
+then reloads the root and revalidates permissions, state and the plan under locks.
+This needs one connection at a time and preserves roots across later file/commit
+failures while leaving rows retryable.
 Filing that loses
 to cancellation or deletion retains both the original and normalized report roots.
 This preserves known roots for manual cleanup, not atomic publication: an aborted

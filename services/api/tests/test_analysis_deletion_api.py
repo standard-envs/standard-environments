@@ -575,11 +575,18 @@ async def test_result_roots_survive_a_later_prefix_failure(
             await preview_analysis_deletion(session, root, principal)
         ).preview_token
         if failure == "commit":
-            from unittest.mock import AsyncMock
+            commit = session.commit
+            commits = 0
 
-            monkeypatch.setattr(
-                session, "commit", AsyncMock(side_effect=OSError("commit failed"))
-            )
+            async def fail_deletion_commit():
+                """Allow durable markers, then fail the transaction deleting rows."""
+                nonlocal commits
+                commits += 1
+                if commits == 2:
+                    raise OSError("commit failed")
+                await commit()
+
+            monkeypatch.setattr(session, "commit", fail_deletion_commit)
         with pytest.raises(OSError, match="failed"):
             await delete_analysis(session, root, principal, token, store)
         await session.rollback()
@@ -598,3 +605,113 @@ async def test_result_roots_survive_a_later_prefix_failure(
         await delete_analysis(session, root, principal, token, store)
         assert not await _exists(session, root_id)
         assert not await _exists(session, comparison_id)
+
+
+async def test_result_capture_deletes_with_one_pool_connection(
+    isolated_engine, tmp_path
+):
+    """Marker durability never needs a second checkout while deletion holds one."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from ge_api.services.analysis_deletion import (
+        delete_analysis,
+        preview_analysis_deletion,
+    )
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+    from ge_core.models.user import Role
+    from ge_core.plugin_exec import PluginResult, result_name
+    from ge_core.ports.identity import Principal
+
+    engine = create_async_engine(
+        isolated_engine.url, pool_size=1, max_overflow=0, pool_timeout=0.2
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=True)
+    store = LocalNamedObjectStore(tmp_path / "results")
+    principal = Principal(user_id="operator", role=Role.ADMIN)
+    try:
+        async with factory() as session:
+            root = Analysis(
+                target_kind="jobs", producer="run-analysis@0.4.0", status="cancelled"
+            )
+            session.add(root)
+            await session.flush()
+            root_id = root.analysis_id
+            await session.commit()
+            root = await session.get(Analysis, root_id)
+            await store.write(
+                result_name(root_id),
+                PluginResult(exit_code=0, report=TREE).model_dump_json().encode(),
+            )
+            token = (
+                await preview_analysis_deletion(session, root, principal)
+            ).preview_token
+            assert await delete_analysis(session, root, principal, token, store) == [
+                root_id
+            ]
+        async with factory() as session:
+            assert not await _exists(session, root_id)
+            assert await session.get(DeletedAnalysisTree, TREE) is not None
+        assert not await store.exists(result_name(root_id))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [("deleted", "stale"), ("queued", "running"), ("comparison", "stale")],
+)
+async def test_marker_commit_revalidates_the_analysis(
+    isolated_engine, tmp_path, monkeypatch, change, code
+):
+    """A committed marker does not authorize deletion against a stale plan or row."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.analysis_deletion import (
+        delete_analysis,
+        preview_analysis_deletion,
+    )
+    from ge_api.services.plugin_runs import PluginRunRefused
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+    from ge_core.models.user import Role
+    from ge_core.plugin_exec import PluginResult, result_name
+    from ge_core.ports.identity import Principal
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    store = LocalNamedObjectStore(tmp_path / "results")
+    principal = Principal(user_id="operator", role=Role.ADMIN)
+    async with factory() as session:
+        root = Analysis(
+            target_kind="jobs", producer="run-analysis@0.4.0", status="cancelled"
+        )
+        session.add(root)
+        await session.commit()
+        root_id = root.analysis_id
+        await store.write(
+            result_name(root_id),
+            PluginResult(exit_code=0, report=TREE).model_dump_json().encode(),
+        )
+        token = (
+            await preview_analysis_deletion(session, root, principal)
+        ).preview_token
+        commit = session.commit
+
+        async def change_after_marker_commit():
+            """Change the durable row after markers commit and before it is reloaded."""
+            await commit()
+            async with factory() as other, other.begin():
+                row = await other.get(Analysis, root_id)
+                if change == "deleted":
+                    await other.delete(row)
+                elif change == "queued":
+                    row.status = "queued"
+                else:
+                    await _comparison(other, row, by=None)
+
+        monkeypatch.setattr(session, "commit", change_after_marker_commit)
+        with pytest.raises(PluginRunRefused) as refused:
+            await delete_analysis(session, root, principal, token, store)
+        assert refused.value.code == code
+        await session.rollback()
+    assert await store.exists(result_name(root_id))
+    async with factory() as session:
+        assert await session.get(DeletedAnalysisTree, TREE) is not None

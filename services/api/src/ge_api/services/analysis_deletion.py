@@ -11,7 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
@@ -20,7 +20,7 @@ from ge_api.db.tables import (
     DeletedAnalysisRun,
     DeletedAnalysisTree,
 )
-from ge_api.plugin_run_files import read_plugin_result
+from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analyses import may_cancel, may_delete
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_core.models.common import DIGEST_PATTERN
@@ -28,7 +28,7 @@ from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
 
 if TYPE_CHECKING:
-    from ge_api.plugin_run_files import RunFiles
+    from ge_api.plugin_result_files import RunFiles
 
 
 @dataclass(frozen=True)
@@ -155,9 +155,32 @@ async def delete_analysis(
 ) -> list[UUID]:
     """Delete the previewed set: rows first (flushed, not committed), then each run's
     named files, then commit; their report trees wait for the content-store sweep."""
+    root_id = root.analysis_id
     plan = await _plan(session, root, principal)
+    if plan.token != preview_token:
+        raise PluginRunRefused(
+            "what this delete removes has changed; preview it again", code="stale"
+        )
+    if run_files_store is not None:
+        observed = set()
+        for row in plan.ordered:
+            result = await read_plugin_result(run_files_store, row.analysis_id)
+            if result is not None and result.report:
+                observed.add(result.report)
+        if observed:
+            # Commit known roots before locks/files, releasing the one checkout.
+            await remember_deleted_analysis_trees(session, observed)
+            await session.commit()
+            refreshed = await session.get(Analysis, root_id, populate_existing=True)
+            if refreshed is None:
+                raise PluginRunRefused(
+                    "what this delete removes has changed; preview it again",
+                    code="stale",
+                )
+            root = refreshed
+            plan = await _plan(session, root, principal)
     # Locked rows make a new comparison or follow-up naming one wait for this delete.
-    (
+    locked = (
         await session.scalars(
             sa.select(Analysis)
             .where(Analysis.analysis_id.in_([row.analysis_id for row in plan.ordered]))
@@ -165,6 +188,10 @@ async def delete_analysis(
             .execution_options(populate_existing=True)
         )
     ).all()
+    if {row.analysis_id for row in locked} != {row.analysis_id for row in plan.ordered}:
+        raise PluginRunRefused(
+            "what this delete removes has changed; preview it again", code="stale"
+        )
     plan = await _plan(session, root, principal)
     if plan.token != preview_token:
         raise PluginRunRefused(
@@ -172,22 +199,6 @@ async def delete_analysis(
         )
     deleted = [row.analysis_id for row in plan.ordered]
     trees = {row.manifest_digest for row in plan.ordered if row.manifest_digest}
-    if run_files_store is not None:
-        observed = set()
-        for analysis_id in deleted:
-            result = await read_plugin_result(run_files_store, analysis_id)
-            if result is not None and result.report:
-                observed.add(result.report)
-        if observed:
-            # Commit known roots before any prefix goes, independently of row deletion.
-            # Do this before the outer transaction takes any tombstone locks.
-            factory = async_sessionmaker(
-                bind=session.bind,
-                expire_on_commit=False,
-                join_transaction_mode="create_savepoint",
-            )
-            async with factory.begin() as markers:
-                await remember_deleted_analysis_trees(markers, observed)
     try:
         # The predecessor key is deferred; checked here, a violation is refused before
         # any file goes rather than failing the commit after.
@@ -223,8 +234,10 @@ async def delete_analysis(
         raise PluginRunRefused(
             "what this delete removes has changed; preview it again", code="stale"
         ) from exc
-    # A delete failing partway keeps the rows (Delete again finishes it); some run
-    # traces may already be gone, but the report tree waits for commit and the sweep.
+    # A delete failing partway keeps the rows; observed result roots are durable.
+    # Unobserved in-flight publications remain unknown CAS objects, not swept.
+    # Manual cleanup has no global publication barrier.
+    # A second read cannot make result publication and prefix removal atomic.
     if run_files_store is not None:
         for analysis_id in deleted:
             await run_files_store.delete_prefix(run_files(analysis_id))

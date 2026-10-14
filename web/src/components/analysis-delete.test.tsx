@@ -86,3 +86,24 @@ it("shows the server's refusal", async () => {
 
   expect(await screen.findByRole("alert")).toHaveTextContent("another user's comparison is built on this analysis");
 });
+
+
+it("shows a stale confirmation refusal without notifying the caller", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "old", comparisons: 0, clearedFollowups: 0 });
+  const remove = vi.spyOn(analysesApi, "deleteAnalysis").mockRejectedValue(
+    new analysesApi.AnalysisLaunchError("what this delete removes has changed; preview it again", "stale"),
+  );
+  const onDeleted = vi.fn();
+  mount(analysis(), onDeleted);
+
+  await user.click(screen.getByRole("button", { name: /Actions for analysis/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
+
+  expect(remove).toHaveBeenCalledWith(ID, "old");
+  expect(await screen.findByRole("alert")).toHaveTextContent("what this delete removes has changed; preview it again");
+  expect(onDeleted).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Delete analysis" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Actions for analysis/ })).toBeEnabled();
+});

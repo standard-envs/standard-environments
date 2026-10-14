@@ -206,3 +206,17 @@
   status: pass
   method: "Read deletion rules passage against current delete_analysis behavior and compared the wording diff; other sections not reread."
   details: "Removed dated approval provenance while preserving current deletion behavior; approval history remains in PR928."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:44:43Z"
+  kind: reread
+  status: pass
+  method: "Read known-root capture and worker finish passages against same-session marker commit ordering, fresh root reload and locked revalidation; other note sections not reread."
+  details: "Marker capture uses one connection at a time, commits before deletion locks, and revalidates root/plan afterward. Reader contracts moved out of FastAPI wiring; unknown publication boundary unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:44:43Z"
+  kind: reread
+  status: pass
+  method: "Read known-root capture and worker finish passages against same-session marker commit ordering, fresh root reload and locked revalidation; other note sections not reread."
+  details: "Marker capture uses one connection at a time, commits before deletion locks, and revalidates root/plan afterward. Reader contracts moved out of FastAPI wiring; unknown publication boundary unchanged."
