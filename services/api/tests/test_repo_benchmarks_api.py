@@ -27,6 +27,7 @@ from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixtur
 from test_repo_sources_api import (
     OWNER,
     _add,
+    recorded,
 )
 
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask
@@ -142,15 +143,17 @@ async def test_a_link_with_no_import_takes_the_repositorys_only_set(
 async def test_a_read_at_another_ref_names_no_row(client, session, users, repo) -> None:
     """Review (eval sets): only the default branch's sets name rows from before eval
     sets, so a read of another ref cannot attach them to a set that ref holds."""
-    two_sets(repo)
+    manifests = two_sets(repo)
     source_id = await _source(client)
     benchmark_id = await _benchmark(client, source_id, SET_A)
     assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
     await _unname(session, source_id)
+    feature = (200, recorded("commit_head"))
+    repo.install({**manifests, f"GET {REPO}/commits/feature": feature})
 
     read = await client.get(
         f"/repo-sources/{source_id}/manifest",
-        params={"ref": "main"},
+        params={"ref": "feature"},
         headers=as_user(OWNER),
     )
 

@@ -142,9 +142,8 @@ export function useStartImport(
   });
 }
 
-/** One eval set's imports with a start that watches what it began: when the import
- *  started here or seen running finishes, My tasks and the sources reread, then
- *  *onFinished*. A null set is a link from before eval sets. */
+/** One eval set's imports (a null set: a link from before eval sets) and a start; when
+ *  the import it began or saw running finishes, tasks and sources reread, then *onFinished*. */
 function useWatchedImports(
   sourceId: string,
   manifestPath: string | null,
