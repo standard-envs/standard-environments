@@ -226,7 +226,8 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
       link.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/zip" }));
       link.download = `analysis-export-${now.toISOString().replace(/\D/g, "").slice(0, 14)}.zip`;
       link.click();
-      URL.revokeObjectURL(link.href);
+      // Some browsers start the download after click() returns; revoking at once can cancel it.
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     },
   });
   return <>

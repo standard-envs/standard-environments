@@ -22,7 +22,9 @@ const metric = (key: string) => (e: ExecutionMetrics) => completeValue(e, key);
 /** A requested-target field: text and numbers as they are, settings objects as JSON, absent as unknown. */
 const requested = (key: string) => (e: ExecutionMetrics): Cell => {
   const value = e.requested?.[key];
-  return value == null ? null : typeof value === "object" ? JSON.stringify(value) : typeof value === "string" || typeof value === "number" ? value : null;
+  if (typeof value === "string" || typeof value === "number") return value;
+  if (value != null && typeof value === "object") return JSON.stringify(value);
+  return null;
 };
 
 /** The columns shared by every file, naming the run, job, trial and task of a row. */

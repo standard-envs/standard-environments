@@ -192,7 +192,9 @@ it("exports only the ticked runs of a custom benchmark, adding criterion text on
   // The export's own reports, one per ticked run (the dashboard's loads would satisfy a fetch count).
   expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST, SECOND], includeCriterionText: false }));
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export");
+  // The blob URL outlives click() so a browser that starts the download late still gets it.
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export"), { timeout: 2000 });
   expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "manifest.json"]);
   await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
   await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
