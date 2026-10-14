@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tracemalloc
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -16,10 +17,12 @@ from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     COMMIT,
     REPO,
+    SET_B,
     FakeRepo,
     _import,
     _source,
     task_folder,
+    two_sets,
 )
 from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
 from test_repo_sources_api import (
@@ -33,6 +36,9 @@ from test_repo_sources_api import (
 from ge_api.db.tables import (
     DraftRevision,
     PromptWorkspace,
+    RepoBenchmark,
+    RepoImport,
+    RepoImportTask,
     SkillOverlay,
     Task,
     TaskDraft,
@@ -167,6 +173,124 @@ async def test_the_listing_names_skill_folders_templates_and_task_instructions(
     assert not any(
         file["edited"] for skill in body["skills"] for file in skill["files"]
     )
+
+
+async def test_a_benchmark_imported_before_eval_sets_still_lists_its_prompts(
+    client, session, users, repo
+) -> None:
+    """Review (eval sets): the Prompts tab of an import the migration left without a
+    set names that set from the folders it read, and lists as before."""
+    benchmark_id, source_id = await _linked(client, repo)
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+    listed = await _listing(client, benchmark_id)
+
+    assert listed.status_code == 200, listed.text
+    assert [skill["folder"] for skill in listed.json()["skills"]] == [
+        "review-orchestrator",
+        "review-security",
+    ]
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert named == "ge.toml"
+
+
+async def test_opening_an_older_import_names_that_import_alone(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): the Prompts tab reads the sets at its import's commit, which may
+    differ from the default branch's, so it names only the import it opens."""
+    benchmark_id, source_id = await _linked(client, repo)
+    opened = await session.scalar(
+        sa.select(RepoImport).where(RepoImport.source_id == UUID(source_id))
+    )
+    assert opened is not None
+    folder = await session.scalar(
+        sa.select(RepoImportTask.path).where(
+            RepoImportTask.import_id == opened.import_id
+        )
+    )
+    other = RepoImport(
+        source_id=UUID(source_id),
+        commit_sha="b" * 40,
+        gate_evidence="gate.json",
+        state="failed",
+        created_at=datetime.now(UTC),
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        RepoImportTask(
+            import_id=other.import_id, path=folder, tree_sha="t1", state="failed"
+        )
+    )
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+    listed = await _listing(client, benchmark_id)
+
+    assert listed.status_code == 200, listed.text
+    rows = await session.execute(
+        sa.select(RepoImport.import_id, RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert dict(rows.all()) == {opened.import_id: "ge.toml", other.import_id: None}
+    link = await session.scalar(
+        sa.select(RepoBenchmark.manifest_path)
+        .where(RepoBenchmark.benchmark_id == UUID(benchmark_id))
+        .execution_options(populate_existing=True)
+    )
+    assert link is None
+
+
+async def test_a_benchmark_lists_the_prompts_of_its_own_eval_set(
+    client, session, users, repo
+) -> None:
+    """A benchmark kept on one of two sets lists its own set's `[prompts]` alone."""
+    declared = '[prompts]\nskills = ["packages/plugins/{}/skills"]\n'
+    manifests = two_sets(
+        repo,
+        extra_a=declared.format("alpha").encode(),
+        extra_b=declared.format("beta").encode(),
+    )
+    source_id = await _source(client)
+    created = await client.post(
+        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+    )
+    benchmark_id = created.json()["benchmark_id"]
+    linked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": benchmark_id, "manifest_path": SET_B},
+        headers=as_user(OWNER),
+    )
+    assert linked.status_code == 200, linked.text
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    skill = b"---\nname: {}\n---\n"
+    files = {
+        f"packages/plugins/{name}/skills/{name}-review/SKILL.md": skill
+        for name in ("alpha", "beta")
+    }
+    repo.install({**manifests, **committed(repo, files)})
+
+    listed = await _listing(client, benchmark_id)
+
+    assert listed.status_code == 200, listed.text
+    assert [skill["folder"] for skill in listed.json()["skills"]] == ["beta-review"]
 
 
 async def test_without_a_prompts_table_only_the_instructions_are_listed(

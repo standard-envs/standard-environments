@@ -30,15 +30,15 @@ const sourceWire = {
   default_branch: "main",
   manifest_path: "ge.toml",
   created_at: "2026-10-09T18:00:00Z",
-  benchmark_id: null,
-  current_import_id: null,
+  benchmarks: [],
 };
 
 /** `RepoImportRead` as `routers/repo_sources.py` returns it. */
-function importWire(state: "running" | "done", read: number) {
+function importWire(state: "running" | "done", read: number, manifest_path = "ge.toml") {
   return {
     import_id: "5d1e2f3a-0b4c-4d5e-8f60-718293a4b5c6",
     source_id: SOURCE,
+    manifest_path,
     commit_sha: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
     state,
     reason: null,
@@ -63,7 +63,8 @@ function routes(table: Record<string, () => Response>) {
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${url}`;
-    const answer = planned[key];
+    // An import cell asks for its own set; the route answers whatever set is asked.
+    const answer = planned[key] ?? planned[key.replace(/\?manifest_path=[^&]*$/, "")];
     if (!answer) throw new Error(`unplanned ${key}`);
     return answer();
   });
@@ -99,6 +100,7 @@ describe("Repositories", () => {
           commit: null,
           reason: "ge.toml is not in davidbzyk/Ollama",
           manifest: null,
+          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in davidbzyk/Ollama" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -133,6 +135,45 @@ describe("Repositories", () => {
     ).toBe(true);
   });
 
+  it("gives each eval set its own row and imports the set whose button was pressed", async () => {
+    const plugins = ["packages/plugins/code-review/ge.toml", "packages/plugins/run-analysis/ge.toml"];
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "found",
+          commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
+          reason: null,
+          manifest: null,
+          path: null,
+          sets: plugins.map((path) => ({ path, status: "found", reason: null })),
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () =>
+        response([importWire("done", 2, plugins[0])]),
+      [`POST ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () =>
+        response(importWire("running", 0, plugins[1]), 202),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const first = (await screen.findByText(plugins[0])).closest("tr")!;
+    const second = screen.getByText(plugins[1]).closest("tr")!;
+    expect(await within(first).findByText("2 of 2 read")).toBeInTheDocument();
+    expect(within(second).getByText("not imported yet")).toBeInTheDocument();
+    await user.click(within(second).getByRole("button", { name: "Import evals" }));
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ manifest_path: plugins[1] });
+    // Each row reads its own set's newest imports, so a busy set never crowds out another.
+    const listed = fetchMock.mock.calls
+      .map(([url, init]) => (init?.method ?? "GET") === "GET" && String(url))
+      .filter((url) => typeof url === "string" && url.includes("/imports?"));
+    expect(new Set(listed.map((url) => new URL(url as string, "http://localhost").searchParams.get("manifest_path"))))
+      .toEqual(new Set(plugins));
+  });
+
   it("names where a ge.toml found away from the root was read", async () => {
     routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([sourceWire]),
@@ -143,6 +184,7 @@ describe("Repositories", () => {
           reason: null,
           manifest: null,
           path: "packages/plugins/code-review/ge.toml",
+          sets: [{ path: "packages/plugins/code-review/ge.toml", status: "found", reason: null }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -167,6 +209,7 @@ describe("Repositories", () => {
             commit: "4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c",
             reason: null,
             manifest: null,
+            sets: [{ path: "ge.toml", status: "found", reason: null }],
             full_name: "davidbzyk/Ollama",
             default_branch: "main",
           }),
@@ -192,6 +235,7 @@ describe("Repositories", () => {
           commit: null,
           reason: "ge.toml is not in davidbzyk/Ollama",
           manifest: null,
+          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in davidbzyk/Ollama" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -216,6 +260,7 @@ describe("Repositories", () => {
           commit: null,
           reason: "ge.toml is not in davidbzyk/Ollama",
           manifest: null,
+          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in davidbzyk/Ollama" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -246,6 +291,7 @@ describe("Repositories", () => {
           reason:
             "the owner no longer has access to davidbzyk/Ollama on GitHub",
           manifest: null,
+          sets: [],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -268,6 +314,7 @@ describe("Repositories", () => {
           status: "invalid",
           commit: "871cadc",
           reason: "schema: Input should be 1",
+          sets: [{ path: "ge.toml", status: "invalid", reason: "schema: Input should be 1" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -487,6 +534,7 @@ describe("Repositories", () => {
           status: "missing",
           commit: "871cadc",
           reason: "ge.toml is not in",
+          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -534,6 +582,7 @@ describe("Repositories", () => {
           status: "missing",
           commit: "871cadc",
           reason: "ge.toml is not in",
+          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -639,6 +688,7 @@ describe("Repositories", () => {
             status: "missing",
             commit: null,
             reason: "no ge.toml",
+            sets: [{ path: "ge.toml", status: "missing", reason: "no ge.toml" }],
             full_name: "davidbzyk/Ollama",
             default_branch: "main",
           })
@@ -667,6 +717,7 @@ describe("Repositories", () => {
           commit: "871cadc",
           reason: "ge.toml is not in",
           manifest: null,
+          sets: [{ path: "ge.toml", status: "missing", reason: "ge.toml is not in" }],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -694,6 +745,7 @@ describe("Repositories", () => {
           commit: null,
           reason: "App removed",
           manifest: null,
+          sets: [],
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
         }),
@@ -742,6 +794,7 @@ describe("Repositories", () => {
           commit: "871cadc",
           reason: "no ge.toml",
           manifest: null,
+          sets: [{ path: "ge.toml", status: "missing", reason: "no ge.toml" }],
           full_name: "davidbzyk/ollama-v2",
           default_branch: "trunk",
         }),

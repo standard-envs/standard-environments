@@ -38,7 +38,12 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
-from ge_api.services.repo_sources import commit_tree, load_repo_source, read_manifest
+from ge_api.services.repo_sources import (
+    ManifestReport,
+    commit_tree,
+    load_repo_source,
+    read_sets,
+)
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import LegacyTarballBundle
@@ -53,8 +58,14 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_TASKS_ROOT
-from ge_core.repo_tasks import bounded, folder_files, packed, task_folders
+from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
+from ge_core.repo_tasks import (
+    at_or_under,
+    bounded,
+    folder_files,
+    packed,
+    task_folders,
+)
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 from ge_core.storage_stream import TooLarge
 
@@ -78,19 +89,135 @@ class TaskImportRefused(ValueError):
     """One folder cannot become a version; its row records why and it is not retried."""
 
 
+def pick_set(reports: Sequence[ManifestReport], path: str | None) -> ManifestReport:
+    """The eval set whose manifest is at *path*, or the only one when *path* is None;
+    `RepoImportRefused` when the repository is unreadable or names no such set."""
+    if reports[0].path is None:
+        raise RepoImportRefused(reports[0].reason or reports[0].status)
+    paths = ", ".join(str(report.path) for report in reports)
+    if path is None:
+        if len(reports) == 1:
+            return reports[0]
+        raise RepoImportRefused(
+            f"this repository has several eval sets; name one: {paths}"
+        )
+    for report in reports:
+        if report.path == path:
+            return report
+    raise RepoImportRefused(f"no eval set at {path}; this repository has: {paths}")
+
+
+async def chosen_set(
+    session: AsyncSession, source: RepoSource, github: GithubApp, path: str | None
+) -> ManifestReport:
+    """The eval set *path* names at the default branch (`pick_set`), after naming the
+    set of imports and links made before eval sets."""
+    reports = await read_sets(session, source, github)
+    report = pick_set(reports, path)
+    await resolve_legacy(session, source.source_id, reports)
+    return report
+
+
+def _set_roots(reports: Sequence[ManifestReport]) -> dict[str, str]:
+    """Each readable set's tasks folder by path; none when a default-path read with no
+    tree (truncated, unlisted, or no commit) hides the other sets."""
+    if any(r.path == DEFAULT_MANIFEST_PATH and r.tree is None for r in reports):
+        return {}
+    return {
+        report.path: report.tasks_root()
+        for report in reports
+        if report.path is not None and report.status != "invalid"
+    }
+
+
+async def name_import(
+    session: AsyncSession, imported: RepoImport, reports: Sequence[ManifestReport]
+) -> None:
+    """Name an import from before eval sets by the one set of *reports* whose folder
+    holds every folder it read; left unnamed when none or several do."""
+    roots = _set_roots(reports)
+    folders = list(
+        await session.scalars(
+            sa.select(RepoImportTask.path).where(
+                RepoImportTask.import_id == imported.import_id
+            )
+        )
+    )
+    matches = [
+        path
+        for path, root in roots.items()
+        if folders and all(at_or_under(root, f) for f in folders)
+    ]
+    if len(matches) == 1:
+        imported.manifest_path = matches[0]
+
+
+async def resolve_legacy(
+    session: AsyncSession, source_id: UUID, reports: Sequence[ManifestReport]
+) -> None:
+    """Name the set of finished imports and links made before eval sets from the default
+    branch's *reports*: imports by `name_import`, a link without one by the only set."""
+    roots = _set_roots(reports)
+    if not roots:
+        return
+    # A running import keeps its null set until it finishes, beside its null link.
+    # Review note (eval sets): a second import of that set can start only if one was
+    # running across the deploy; both read the newest commit, and the stale sweep
+    # fails a stuck one after an hour.
+    legacy = await session.scalars(
+        sa.select(RepoImport).where(
+            RepoImport.source_id == source_id,
+            RepoImport.manifest_path.is_(None),
+            RepoImport.state != "running",
+        )
+    )
+    # Review note (eval sets): one folder query per unnamed import is not unbounded;
+    # every import since eval sets carries a set, so these are only the older ones.
+    for imported in list(legacy):
+        await name_import(session, imported, reports)
+    await session.flush()
+    links = await session.scalars(
+        sa.select(RepoBenchmark).where(
+            RepoBenchmark.source_id == source_id, RepoBenchmark.manifest_path.is_(None)
+        )
+    )
+    for link in list(links):
+        held = await session.get(RepoImport, link.import_id) if link.import_id else None
+        path = (
+            held.manifest_path
+            if held is not None
+            else next(iter(roots))
+            if len(roots) == 1
+            else None
+        )
+        taken = path is not None and await session.scalar(
+            sa.select(RepoBenchmark.benchmark_id).where(
+                RepoBenchmark.source_id == source_id,
+                RepoBenchmark.manifest_path == path,
+            )
+        )
+        if path is not None and not taken:
+            link.manifest_path = path
+    await session.flush()
+
+
 async def start_import(
-    session: AsyncSession, principal: Principal, source_id: UUID, github: GithubApp
+    session: AsyncSession,
+    principal: Principal,
+    source_id: UUID,
+    github: GithubApp,
+    manifest_path: str | None = None,
 ) -> RepoImport:
-    """Record an import of the default branch's newest commit, one row per task folder;
-    a folder whose git tree an earlier import already read keeps that version."""
+    """Record an import of one eval set at the default branch's newest commit, one row
+    per task folder; a folder already read at the same git tree keeps that version."""
     source = await load_repo_source(session, principal, source_id)
-    report = await read_manifest(session, source, github)
-    if report.status in ("disconnected", "no-access", "invalid"):
+    report = await chosen_set(session, source, github, manifest_path)
+    if report.status == "invalid":
         raise RepoImportRefused(report.reason or report.status)
     if report.commit is None:
         raise RepoImportRefused(f"{source.full_name} has no commit to import")
     manifest = report.manifest
-    root = manifest.generate.output if manifest else DEFAULT_TASKS_ROOT
+    root = report.tasks_root()
     token = await github.installation_token(
         source.installation_id, source.github_repo_id
     )
@@ -130,6 +257,7 @@ async def start_import(
     imported = RepoImport(
         source_id=source.source_id,
         commit_sha=report.commit,
+        manifest_path=report.path,
         # The clock, not the transaction's `now()`: imports order by when each began.
         created_at=datetime.now(UTC),
         gate_evidence=evidence,
@@ -141,7 +269,7 @@ async def start_import(
             await session.flush()
     except sa.exc.IntegrityError as exc:
         raise RepoImportRefused(
-            "an import of this repository is already running"
+            "an import of this eval set is already running"
         ) from exc
     for folder in folders:
         prior = earlier.get((folder.path, folder.tree_sha))
@@ -198,9 +326,9 @@ async def _standing(
 
 
 async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
-    """Fail a running import past `STALE_AFTER`, whose workflow never started or
-    died, so it stops holding the repository's one running slot."""
-    stale = await session.scalar(
+    """Fail every running import past `STALE_AFTER`, whose workflow never started or
+    died, so none holds its eval set's one running slot."""
+    stale_imports = await session.scalars(
         sa.select(RepoImport)
         .where(
             RepoImport.source_id == source_id,
@@ -209,7 +337,7 @@ async def _supersede_stale(session: AsyncSession, source_id: UUID) -> None:
         )
         .with_for_update()
     )
-    if stale is not None:
+    for stale in list(stale_imports):
         stale.state = "failed"
         stale.reason = "superseded: it was still running an hour after it started"
         stale.finished_at = datetime.now(UTC)
@@ -425,11 +553,7 @@ async def finish_import(session: AsyncSession, import_id: UUID) -> None:
     await session.flush()
     if failed:
         return
-    link = await session.scalar(
-        sa.select(RepoBenchmark)
-        .where(RepoBenchmark.source_id == imported.source_id)
-        .with_for_update()
-    )
+    link = await session.scalar(_set_link(imported).with_for_update())
     if link is not None:
         try:
             await _hold(session, link, imported)
@@ -437,6 +561,14 @@ async def finish_import(session: AsyncSession, import_id: UUID) -> None:
             # Still done, so Make current can use it once the benchmark is live again.
             imported.reason = f"the benchmark was not moved: {exc}"
             await session.flush()
+
+
+def _set_link(imported: RepoImport) -> sa.Select[tuple[RepoBenchmark]]:
+    """The link of the import's eval set; a null set pairs with a null one."""
+    return sa.select(RepoBenchmark).where(
+        RepoBenchmark.source_id == imported.source_id,
+        RepoBenchmark.manifest_path.is_not_distinct_from(imported.manifest_path),
+    )
 
 
 async def _hold(
@@ -466,28 +598,29 @@ async def _hold(
 async def make_current(
     session: AsyncSession, principal: Principal, source_id: UUID, import_id: UUID
 ) -> RepoBenchmark:
-    """Move the repository's benchmark to an earlier finished import, to back out."""
+    """Move the eval set's benchmark to an earlier finished import, to back out."""
     source = await load_repo_source(session, principal, source_id)
     imported = await session.get(RepoImport, import_id)
     if imported is None or imported.source_id != source.source_id:
         raise RepoImportNotFound(f"no import {import_id} of this repository")
     if imported.state != "done":
         raise RepoImportRefused("only a finished import can be made current")
-    link = await session.scalar(
-        sa.select(RepoBenchmark)
-        .where(RepoBenchmark.source_id == source.source_id)
-        .with_for_update()
-    )
+    link = await session.scalar(_set_link(imported).with_for_update())
     if link is None:
-        raise RepoImportRefused("this repository has no benchmark")
+        raise RepoImportRefused("this eval set has no benchmark")
     await _hold(session, link, imported)
     return link
 
 
 async def link_benchmark(
-    session: AsyncSession, principal: Principal, source_id: UUID, benchmark_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    source_id: UUID,
+    benchmark_id: UUID,
+    set_path: str | None,
 ) -> RepoBenchmark:
-    """Make a benchmark the repository's own, holding its newest finished import."""
+    """Make a benchmark the eval set *set_path*'s own (`chosen_set` names it), holding
+    the set's newest finished import."""
     source = await load_repo_source(session, principal, source_id)
     # Source before benchmark: a finishing import takes it too, so one sees the other.
     await _lock_source(session, source.source_id)
@@ -498,12 +631,13 @@ async def link_benchmark(
     require_live(benchmark)
     if benchmark.owner_id != source.owner_id:
         raise RepoImportRefused("the benchmark and the repository have other owners")
-    # The source's link and the benchmark's may be two rows; an archived one is dropped.
+    # The set's link and the benchmark's may be two rows; an archived one is dropped.
     live = []
     for row in await session.scalars(
         sa.select(RepoBenchmark).where(
             sa.or_(
-                RepoBenchmark.source_id == source.source_id,
+                (RepoBenchmark.source_id == source.source_id)
+                & RepoBenchmark.manifest_path.is_not_distinct_from(set_path),
                 RepoBenchmark.benchmark_id == benchmark_id,
             )
         )
@@ -515,20 +649,27 @@ async def link_benchmark(
     await session.flush()
     existing = live[0] if live else None
     if existing is not None:
-        if (existing.source_id, existing.benchmark_id) == (
+        if (existing.source_id, existing.benchmark_id, existing.manifest_path) == (
             source.source_id,
             benchmark_id,
+            set_path,
         ):
             return existing
         raise RepoImportRefused(
-            "the repository or the benchmark already belongs to another pair"
+            "the eval set or the benchmark already belongs to another pair"
         )
-    link = RepoBenchmark(benchmark_id=benchmark_id, source_id=source.source_id)
+    link = RepoBenchmark(
+        benchmark_id=benchmark_id, source_id=source.source_id, manifest_path=set_path
+    )
     session.add(link)
     await session.flush()
     latest = await session.scalar(
         sa.select(RepoImport)
-        .where(RepoImport.source_id == source.source_id, RepoImport.state == "done")
+        .where(
+            RepoImport.source_id == source.source_id,
+            RepoImport.manifest_path.is_not_distinct_from(set_path),
+            RepoImport.state == "done",
+        )
         .order_by(RepoImport.created_at.desc())
         .limit(1)
     )
@@ -538,17 +679,20 @@ async def link_benchmark(
 
 
 async def list_imports(
-    session: AsyncSession, principal: Principal, source_id: UUID, limit: int
+    session: AsyncSession,
+    principal: Principal,
+    source_id: UUID,
+    limit: int,
+    manifest_path: str | None = None,
 ) -> list[tuple[RepoImport, list[RepoImportTask]]]:
-    """The repository's newest imports, each with its folders by path."""
+    """The repository's newest imports, of the eval set *manifest_path* when given, each
+    with its folders by path."""
     source = await load_repo_source(session, principal, source_id)
+    query = sa.select(RepoImport).where(RepoImport.source_id == source.source_id)
+    if manifest_path is not None:
+        query = query.where(RepoImport.manifest_path == manifest_path)
     imports = list(
-        await session.scalars(
-            sa.select(RepoImport)
-            .where(RepoImport.source_id == source.source_id)
-            .order_by(RepoImport.created_at.desc())
-            .limit(limit)
-        )
+        await session.scalars(query.order_by(RepoImport.created_at.desc()).limit(limit))
     )
     rows = await session.scalars(
         sa.select(RepoImportTask)
@@ -563,8 +707,9 @@ async def list_imports(
 
 async def benchmark_links(
     session: AsyncSession, source_ids: Sequence[UUID]
-) -> dict[UUID, RepoBenchmark]:
-    """Each source's link to a live benchmark; an archived one frees the source."""
+) -> dict[UUID, list[RepoBenchmark]]:
+    """Each source's links to live benchmarks, one per eval set; an archived one frees
+    its set."""
     links = await session.scalars(
         sa.select(RepoBenchmark)
         .join(
@@ -575,8 +720,12 @@ async def benchmark_links(
             RepoBenchmark.source_id.in_(source_ids),
             CustomBenchmark.archived_at.is_(None),
         )
+        .order_by(RepoBenchmark.manifest_path.nulls_first())
     )
-    return {link.source_id: link for link in links}
+    found: dict[UUID, list[RepoBenchmark]] = {}
+    for link in links:
+        found.setdefault(link.source_id, []).append(link)
+    return found
 
 
 async def _archived(session: AsyncSession, benchmark_id: UUID) -> bool:

@@ -2671,5 +2671,5 @@ the benchmark and returns the completed run deletions with outcome `kept`.
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses merge head `c3e8b2f49016`, joining the metrics cache
-migration `f8b2d640a913` and identity recovery migration `b38ca917f052`.
+Runtime schema readiness uses merge head `d6a3f2189b07`, joining the metrics and identity
+merge `c3e8b2f49016` with evaluation-set migration `5e7a1c2d9b40`.

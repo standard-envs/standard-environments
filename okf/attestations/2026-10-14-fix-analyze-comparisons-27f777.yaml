@@ -75,3 +75,10 @@
   status: pass
   method: "Read indexed fallback against ObservabilitySizeError propagation and saved/absent-report regressions; verified Unicode extraction refusal regression and 61 Python/97 frontend passes."
   details: "Explicit size refusals remain visible instead of falling back to stale saved measurements."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T19:37:04Z"
+  kind: reread
+  status: pass
+  method: "Read runtime schema revision, both migration histories and run-submission schema/lifecycle note against the exact-base merge."
+  details: "Join metrics and identity head c3e8b2f49016 with eval sets head 5e7a1c2d9b40 at d6a3f2189b07."
