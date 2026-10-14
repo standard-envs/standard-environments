@@ -864,11 +864,13 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
     assert backfilled.evaluation_config["model_parameters"] == expected
 
 
+@pytest.mark.parametrize("regrade", [False, True])
 async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
-    session, users
+    session, users, regrade: bool
 ) -> None:
     """Shared database, trial 9936ea3f (2026-10-14): ingest left every self-hosted
-    run unresolved because only the backfill read the route's endpoint model."""
+    run unresolved because only the backfill read the route's endpoint model; a
+    judge-only regrade reads its source agent job's route."""
     from ge_api.db.tables import EndpointModel, ModelEndpoint
     from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 
@@ -912,9 +914,19 @@ async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
     await session.flush()
     session.add(Job(job_id=job_id, n_total_trials=1))
     await session.flush()
+    ingest_job_id = job_id
+    if regrade:
+        source = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        session.add(source)
+        await session.flush()
+        ingest_job_id = await _regrade_of(session, job_id, source.trial_id)
+        job = await session.get(JobSubmission, ingest_job_id)
+        job.retry_of_trial_id = source.trial_id
+        job.source_agent_job_id = job_id
+        await session.flush()
     live_id = uuid4()
     payload = {
-        **_trial(trial_id=live_id, job_id=job_id).harbor_payload,
+        **_trial(trial_id=live_id, job_id=ingest_job_id).harbor_payload,
         "agent_info": {
             "name": "claude-code",
             "version": "2.1.291",
@@ -940,7 +952,7 @@ async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
     await ingest_trial_result(
         session,
         payload,
-        job_id=job_id,
+        job_id=ingest_job_id,
         submitted_by="dev-admin",
         credential_source=CredentialSource.PLATFORM,
     )

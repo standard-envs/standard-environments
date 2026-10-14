@@ -51,10 +51,12 @@ def _own_sign_in(payload: dict, provider: CredentialProvider):
 def test_runner_derived_hosts_and_harbor_stream_keep_a_run_comparable(
     fixture: str, provider: CredentialProvider
 ) -> None:
+    """A real trial's runner hosts and `stream: false` leave its config resolved."""
     assert _own_sign_in(_payload(fixture), provider) is not None
 
 
 def test_runner_hosts_are_not_part_of_the_identity() -> None:
+    """The same run with and without the runner-owned fields has one identity."""
     payload = _payload("claude_code_byo_oauth")
     bare = deepcopy(payload)
     bare["config"]["agent"].pop("extra_allowed_hosts")
@@ -68,6 +70,7 @@ def test_runner_hosts_are_not_part_of_the_identity() -> None:
 
 @pytest.mark.parametrize("where", ["agent", "environment"])
 def test_a_host_the_runner_would_not_add_leaves_the_run_unresolved(where: str) -> None:
+    """A host the runner would not derive is a user change; the run is not compared."""
     payload = _payload("claude_code_byo_oauth")
     payload["config"][where]["extra_allowed_hosts"].append("example.com")
 
@@ -75,6 +78,7 @@ def test_a_host_the_runner_would_not_add_leaves_the_run_unresolved(where: str) -
 
 
 def test_a_streaming_environment_leaves_the_run_unresolved() -> None:
+    """Only Harbor's default `stream: false` is ignored."""
     payload = _payload("claude_code_byo_oauth")
     payload["config"]["environment"]["stream"] = True
 
@@ -82,6 +86,7 @@ def test_a_streaming_environment_leaves_the_run_unresolved() -> None:
 
 
 def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
+    """An endpoint host is expected only when the run went through a gateway."""
     signin = ["claude.ai", "platform.claude.com", "console.anthropic.com"]
     hosts = [*signin, "gateway.example"]
     model = "anthropic/claude-sonnet-5-5"
@@ -139,7 +144,7 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
 
 
 def test_a_routed_run_admits_only_its_one_endpoint_host() -> None:
-    """Review of this change: every unknown host was re-fed as an endpoint."""
+    """A routed run adds one gateway host; a second unknown host is not the runner's."""
     signin = ["claude.ai", "platform.claude.com", "console.anthropic.com"]
     hosts = [*signin, "gateway.example", "evil.example.org"]
 
