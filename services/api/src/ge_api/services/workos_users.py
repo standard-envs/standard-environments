@@ -9,7 +9,7 @@ import re
 import httpx
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from ge_api.profile_schemas import ProfileWrite
+from ge_api.profile_schemas import normalize_profile_name
 from ge_api.services.workos_http import WorkOSUnavailable, workos_request
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class WorkOSUser(BaseModel):
     def valid_name(cls, value: str | None) -> str | None:
         """Use the same name validation as the editable profile."""
         try:
-            return ProfileWrite._name(value) if value else None
+            return normalize_profile_name(value) if value else None
         except ValueError:
             return None
 

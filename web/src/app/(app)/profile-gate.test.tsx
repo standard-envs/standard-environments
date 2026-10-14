@@ -3,6 +3,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { signOutAccount } from "@/app/auth/actions";
+
 import { IdentityProvider } from "@/lib/identity";
 
 import { ProfileGate } from "./profile-gate";
@@ -29,6 +31,7 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 it("keeps the requested page hidden until the required profile saves successfully", async () => {
+  // Saving all required fields releases the original destination.
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => new Response(JSON.stringify(
     init?.method === "PUT" ? {
       ...EMPTY, ...JSON.parse(init.body), display_name: "Ada Lovelace", profile_complete: true,
@@ -48,6 +51,7 @@ it("keeps the requested page hidden until the required profile saves successfull
 });
 
 it("keeps the application hidden on a failed read and lets the user retry", async () => {
+  // A read failure must not expose protected content.
   const fetch = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Temporarily unavailable" }), { status: 503 }))
     .mockResolvedValue(new Response(JSON.stringify({ ...EMPTY, profile_complete: true }), { status: 200 }));
@@ -57,4 +61,18 @@ it("keeps the application hidden on a failed read and lets the user retry", asyn
   expect(screen.queryByText("Private application page")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(screen.getByText("Private application page")).toBeInTheDocument());
+});
+
+
+it("shows a sign-out failure and allows another attempt", async () => {
+  // Failed sign-out leaves the incomplete profile usable and offers a retry.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(EMPTY), { status: 200 })));
+  vi.mocked(signOutAccount).mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValueOnce(undefined);
+  mount();
+  await screen.findByText("friend@example.com");
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not sign out. Please try again.");
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(signOutAccount).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

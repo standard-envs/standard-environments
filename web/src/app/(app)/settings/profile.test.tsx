@@ -223,6 +223,7 @@ describe("Profile", () => {
 
 
 it("requires first name, last name, and LinkedIn before submitting the profile", async () => {
+  // Browser validation stops incomplete profiles before the save request.
   const calls = stubApi({ "GET /settings/profile": () => response(EMPTY) });
   const user = userEvent.setup();
   mount();

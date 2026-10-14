@@ -117,3 +117,10 @@
   status: pass
   method: "Read recovery paragraphs against the atomic Identity.profile_lookup_at claim, migration upgrade/downgrade and focused retry/concurrency tests; other passages not re-read."
   details: "Persist five-minute recovery cooldown across processes for missing names and failed requests, releasing transaction before HTTP I/O."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:04:17Z"
+  kind: reread
+  status: pass
+  method: "Read the profile completion passage against ProfileGate and the failed-sign-out retry test; other passages not re-read."
+  details: "Document sign-out retry feedback while retaining the incomplete profile form."

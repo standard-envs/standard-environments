@@ -62,6 +62,19 @@ def _https_host(value: str, what: str) -> tuple[str, str]:
     return host.lower(), parts.path
 
 
+def normalize_profile_name(value: str | None) -> str:
+    """Trim and validate a name shared by profile saves and WorkOS recovery."""
+    name = _typed(value)
+    if name is None:
+        raise _refuse("Enter your name")
+    if len(name) > _NAME_LIMIT:
+        raise _refuse(f"A name must be at most {_NAME_LIMIT} characters")
+    letters = [char for char in name if char not in _NAME_JOINERS]
+    if not letters or any(_unprintable(char) for char in letters):
+        raise _refuse("A name cannot contain line breaks or control characters")
+    return name
+
+
 class ProfileWrite(BaseModel):
     """Required identity fields and optional links an account saves in its profile."""
 
@@ -75,15 +88,7 @@ class ProfileWrite(BaseModel):
     @classmethod
     def _name(cls, value: str | None) -> str | None:
         """Trimmed, at most 80 characters, with no line break or control character."""
-        name = _typed(value)
-        if name is None:
-            raise _refuse("Enter your name")
-        if len(name) > _NAME_LIMIT:
-            raise _refuse(f"A name must be at most {_NAME_LIMIT} characters")
-        letters = [char for char in name if char not in _NAME_JOINERS]
-        if not letters or any(_unprintable(char) for char in letters):
-            raise _refuse("A name cannot contain line breaks or control characters")
-        return name
+        return normalize_profile_name(value)
 
     @field_validator("github_username")
     @classmethod
