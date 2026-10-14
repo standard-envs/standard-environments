@@ -55,9 +55,9 @@ export function HarnessSource({
   const harness = catalog.data?.items.find((item) => item.id === name);
   const version = useQuery({
     queryKey: ["harness-version", identity.userId, name],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       harnessRequest(
-        `/versions/${encodeURIComponent(name)}`, harnessVersionSchema,
+        `/versions/${encodeURIComponent(name)}`, harnessVersionSchema, { signal },
       ),
     enabled: privateVersion,
   });
@@ -78,10 +78,10 @@ export function HarnessSource({
       refresh,
       initialRevision,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       harnessRequest(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === initialView ? { revision: initialRevision } : {}) })}`,
-        harnessTreeSchema,
+        harnessTreeSchema, { signal },
       ),
     enabled: (privateVersion || !catalog.isPending) && !external,
     retry: false,

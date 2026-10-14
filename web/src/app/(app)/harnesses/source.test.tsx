@@ -257,3 +257,55 @@ it("keeps deeply nested paths selectable without constructing an unbounded tree"
   expect(screen.getByTitle(path)).toHaveAttribute("aria-current", "true");
   expect(container.querySelectorAll("button").length).toBeLessThan(20);
 });
+
+it("cancels an abandoned tree request when switching views and loads the next view", async () => {
+  const user = userEvent.setup();
+  const aborted = vi.fn();
+  const fetcher = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
+    const request = new URL(url, "http://localhost");
+    if (request.pathname.endsWith("/tree") && request.searchParams.get("view") === "original") {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted();
+          reject(new DOMException("Cancelled", "AbortError"));
+        }, { once: true });
+      });
+    }
+    if (request.pathname.endsWith("/tree")) return Promise.resolve(Response.json({
+      kind: "harbor", repository: "Installed Harbor source", revision: "sha256:abc",
+      paths: ["adapter.py"], sizes: {}, entrypoints: ["adapter.py"], view: "adapter",
+    }));
+    return Promise.resolve(new Response('print("adapter loaded")'));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const { container } = render(<QueryClientProvider client={new QueryClient()}>
+    <HarnessSource name="test" />
+  </QueryClientProvider>);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
+  await waitFor(() => expect(aborted).toHaveBeenCalledOnce());
+  await waitFor(() => expect(container.querySelector("code.harness-code"))
+    .toHaveTextContent('print("adapter loaded")'));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("cancels pending private tree and version requests on unmount", async () => {
+  const aborted: string[] = [];
+  const fetcher = vi.fn((url: string, init?: RequestInit): Promise<Response> =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted.push(new URL(url, "http://localhost").pathname);
+        reject(new DOMException("Cancelled", "AbortError"));
+      }, { once: true });
+    }));
+  vi.stubGlobal("fetch", fetcher);
+  const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
+    <HarnessSource name="private-id" privateVersion />
+  </QueryClientProvider>);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  unmount();
+  expect(aborted.sort()).toEqual([
+    "/api/ge/harnesses/versions/private-id",
+    "/api/ge/harnesses/versions/private-id/tree",
+  ]);
+});

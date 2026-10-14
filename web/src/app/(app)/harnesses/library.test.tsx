@@ -203,7 +203,7 @@ it("pages beyond 200 saved versions and searches across pages", async () => {
   expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
   await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "older");
   expect(await screen.findByRole("link", { name: "older-version" })).toBeVisible();
-  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions?limit=200&offset=0&q=older", undefined));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions?limit=200&offset=0&q=older", { signal: expect.any(AbortSignal) }));
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
 });
 
@@ -232,4 +232,23 @@ it.each(["import", "upload"])("returns to fresh first-page results after %s on a
   expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
   expect(screen.queryByRole("link", { name: "older-version" })).not.toBeInTheDocument();
+});
+
+it("cancels a superseded private-version search request", async () => {
+  const user = userEvent.setup();
+  let firstSignal: AbortSignal | null | undefined;
+  const fetch = vi.fn((_url: string, init?: RequestInit) => {
+    if (fetch.mock.calls.length === 1) {
+      firstSignal = init?.signal;
+      return new Promise<Response>(() => {});
+    }
+    return Promise.resolve(Response.json([savedVersion]));
+  });
+  vi.stubGlobal("fetch", fetch);
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "m");
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(firstSignal?.aborted).toBe(true);
 });

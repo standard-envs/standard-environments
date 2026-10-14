@@ -258,13 +258,14 @@ async def file(
     view: Literal["original", "adapter"] = "original",
     raw: bool = False,
 ) -> Response:
-    """Read text at a commit; never interpret source as executable browser content."""
+    """Preview text or download bounded commit bytes as an opaque attachment."""
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             content = await source_file(client, name, view, revision, path)
-        content.decode("utf-8")
-        if b"\x00" in content:
-            raise ValueError("Binary file; use clone or download")
+        if not raw:
+            content.decode("utf-8")
+            if b"\x00" in content:
+                raise ValueError("Binary file; use clone or download")
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except (ValueError, UnicodeError) as exc:
@@ -275,7 +276,7 @@ async def file(
         ) from exc
     return Response(
         content,
-        media_type="text/plain",
+        media_type="application/octet-stream" if raw else "text/plain",
         headers={
             "X-Content-Type-Options": "nosniff",
             **({"Content-Disposition": "attachment"} if raw else {}),

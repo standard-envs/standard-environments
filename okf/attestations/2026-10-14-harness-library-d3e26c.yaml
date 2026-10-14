@@ -190,3 +190,9 @@
   kind: reread
   status: pass
   method: "Read configuration limits and sanitized parser errors against the note; nine regressions failed before fix and 56 package/ingest/CLI tests passed after, including valid pinned requirements, hashes and LF/CRLF continuations. Ruff and mypy passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:12:06Z"
+  kind: reread
+  status: pass
+  method: "Read public raw binary handling, browser query AbortSignal wiring and shared version-save lifecycle against the note. Public API 21 tests, source UI 14 tests and library UI 11 tests pass after reproduced raw/cancellation failures; touched Ruff/mypy/tsc/ESLint passed. Browser showed highlighted Aider Python and searchable 500-of-685 file page."

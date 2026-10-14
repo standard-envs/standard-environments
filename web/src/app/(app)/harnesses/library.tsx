@@ -31,30 +31,34 @@ export function HarnessLibrary() {
     queryFn: ({ signal }) => fetchRepoSources(signal),
     enabled: mine,
   });
-  /** Import a selected repository revision without updating earlier versions. */
-  async function importRepository() {
+  /** Save either transport with one loading, error and cache refresh lifecycle. */
+  async function saveVersion(request: () => Promise<unknown>, fallback: string) {
     setUploading(true);
     setError(null);
     try {
-      await harnessRequest("/imports", harnessVersionSchema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source_id: sourceId, ref: ref || null }),
-      });
+      await request();
       setOffset(0);
       setQuery("");
       await cache.invalidateQueries({
         queryKey: ["harness-versions", identity.userId],
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Import failed");
+      setError(cause instanceof Error ? cause.message : fallback);
     } finally {
       setUploading(false);
     }
   }
+  /** Import a selected repository revision without updating earlier versions. */
+  async function importRepository() {
+    await saveVersion(() => harnessRequest("/imports", harnessVersionSchema, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: sourceId, ref: ref || null }),
+    }), "Import failed");
+  }
   const versions = useQuery({
     queryKey: ["harness-versions", identity.userId, offset, query],
-    queryFn: () => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema),
+    queryFn: ({ signal }) => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema, { signal }),
     enabled: mine,
   });
   const items = (catalog.data?.items ?? []).filter((item) =>
@@ -64,24 +68,11 @@ export function HarnessLibrary() {
   );
   /** Upload through the same bounded archive endpoint used by ge harness push. */
   async function upload(file: File) {
-    setUploading(true);
-    setError(null);
-    try {
-      await harnessRequest("/versions", harnessVersionSchema, {
-        method: "POST",
-        body: file,
-        headers: { "Content-Type": "application/gzip" },
-      });
-      setOffset(0);
-      setQuery("");
-      await cache.invalidateQueries({
-        queryKey: ["harness-versions", identity.userId],
-      });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Upload failed");
-    } finally {
-      setUploading(false);
-    }
+    await saveVersion(() => harnessRequest("/versions", harnessVersionSchema, {
+      method: "POST",
+      body: file,
+      headers: { "Content-Type": "application/gzip" },
+    }), "Upload failed");
   }
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6">

@@ -29172,7 +29172,7 @@
     },
     "/harnesses/{name}/file": {
       "get": {
-        "description": "Read text at a commit; never interpret source as executable browser content.",
+        "description": "Preview text or download bounded commit bytes as an opaque attachment.",
         "operationId": "file",
         "parameters": [
           {

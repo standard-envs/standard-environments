@@ -41,7 +41,7 @@ async def test_public_tree_binds_queries_and_serializes_source(client, monkeypat
 async def test_public_file_binds_queries_and_serves_plain_text(
     client, monkeypatch, raw
 ):
-    """Source stays text with nosniff; only raw downloads get attachment headers."""
+    """Previews stay text; raw downloads are opaque attachments with nosniff."""
     content = b"print('<script>alert(1)</script>')\n"
     source = AsyncMock(return_value=content)
     monkeypatch.setattr(harnesses, "source_file", source)
@@ -52,7 +52,9 @@ async def test_public_file_binds_queries_and_serves_plain_text(
     )
     assert response.status_code == 200, response.text
     assert response.content == content
-    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert response.headers["content-type"] == (
+        "application/octet-stream" if raw else "text/plain; charset=utf-8"
+    )
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers.get("content-disposition") == (
         "attachment" if raw else None
@@ -152,11 +154,40 @@ async def test_public_tree_access_refusal(client, monkeypatch):
     assert response.json()["detail"] == "Access revoked"
 
 
+@pytest.mark.parametrize("view", ["original", "adapter"])
 @pytest.mark.parametrize("content", [b"\x00binary", b"\xff"])
-async def test_public_file_refuses_non_text(client, monkeypatch, content):
-    """Binary and invalid UTF-8 are refused at the HTTP response boundary."""
+async def test_public_file_downloads_non_text_but_refuses_preview(
+    client, monkeypatch, content, view
+):
+    """Both public source views download exact binary bytes while rejecting previews."""
     monkeypatch.setattr(harnesses, "source_file", AsyncMock(return_value=content))
     response = await client.get(
-        "/harnesses/codex/file", params=FILE_PARAMS, headers=as_user("dev-contributor")
+        "/harnesses/codex/file",
+        params={**FILE_PARAMS, "view": view},
+        headers=as_user("dev-contributor"),
     )
     assert response.status_code == 422
+    downloaded = await client.get(
+        "/harnesses/codex/file",
+        params={**FILE_PARAMS, "view": view, "raw": "true"},
+        headers=as_user("dev-contributor"),
+    )
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.content == content
+    assert downloaded.headers["content-type"] == "application/octet-stream"
+    assert downloaded.headers["content-disposition"] == "attachment"
+    assert downloaded.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_public_raw_preserves_source_size_refusal(client, monkeypatch):
+    """Raw changes response presentation without bypassing bounded source retrieval."""
+    source = AsyncMock(side_effect=ValueError("File exceeds 1 MiB"))
+    monkeypatch.setattr(harnesses, "source_file", source)
+    response = await client.get(
+        "/harnesses/codex/file",
+        params={**FILE_PARAMS, "raw": "true"},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "File exceeds 1 MiB"
+    source.assert_awaited_once_with(ANY, "codex", "original", REVISION, "src/main.py")
