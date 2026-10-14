@@ -1185,7 +1185,7 @@ describe("BenchmarkDetail", () => {
     expect(within(rows[2]).getAllByRole("cell")[1]).toHaveTextContent("—");
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Next graded runs" })).not.toBeInTheDocument();
     expect(runsApi.fetchRuns).toHaveBeenCalledWith(
       expect.objectContaining({
         taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
@@ -1240,14 +1240,13 @@ describe("BenchmarkDetail", () => {
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeInTheDocument();
 
-    await user.click(screen.getAllByRole("button", { name: "Next graded runs" })[0]);
+    fireEvent.scroll(screen.getAllByRole("region", { name: /Graded runs for task/ })[0]);
     await vi.waitFor(() => expect(individual).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: tasks[0].id, offset: 5 }),
       expect.anything(),
     ));
     expect(batch).toHaveBeenCalledTimes(1);
-    await user.click(screen.getAllByRole("button", { name: "Previous graded runs" })[0]);
-    expect(await screen.findByText("1–1+ graded runs")).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Completed graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
   it("checks visible tasks omitted from a truncated run-count walk", async () => {
@@ -1447,7 +1446,7 @@ describe("BenchmarkDetail", () => {
     expect(results).toHaveBeenCalledTimes(2);
   });
 
-  it("pages older graded runs and can return from an empty page", async () => {
+  it("retains loaded graded runs when the next page is empty", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)], total: 1, limit: 50, offset: 0,
@@ -1464,12 +1463,10 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "21 graded runs" }));
     await screen.findByRole("table", { name: "Completed graded runs" });
-    await user.click(screen.getByRole("button", { name: "Next graded runs" }));
-    expect(await screen.findByText("No completed graded runs on this page.")).toBeInTheDocument();
-    expect(load).toHaveBeenCalledWith(expect.objectContaining({
+    fireEvent.scroll(screen.getByRole("region", { name: /Graded runs for task/ }));
+    await waitFor(() => expect(load).toHaveBeenCalledWith(expect.objectContaining({
       offset: 20, limit: 20, gradedOnly: true,
-    }), expect.anything());
-    await user.click(screen.getByRole("button", { name: "Previous graded runs" }));
+    }), expect.anything()));
     expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
   });
 

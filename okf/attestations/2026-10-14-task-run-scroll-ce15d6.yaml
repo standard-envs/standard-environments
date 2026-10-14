@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-scroll"
+  at: "2026-10-14T19:49:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed task-expansion paragraphs against TaskRunExpansion and CompletedRunsTable. Verified standard and custom benchmark integration tests and local browser fixture scrolling. Other sections were not re-read."
+  details: "Expanded task run lists now scroll independently and append older runs automatically, with sticky headers and continuation retry."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-run-scroll"
+  at: "2026-10-14T19:49:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed task-expansion paragraphs against TaskRunExpansion and CompletedRunsTable. Verified standard and custom benchmark integration tests and local browser fixture scrolling. Other sections were not re-read."
+  details: "Expanded task run lists now scroll independently and append older runs automatically, with sticky headers and continuation retry."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-run-scroll"
+  at: "2026-10-14T19:49:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed task-expansion paragraphs against TaskRunExpansion and CompletedRunsTable. Verified standard and custom benchmark integration tests and local browser fixture scrolling. Other sections were not re-read."
+  details: "Expanded task run lists now scroll independently and append older runs automatically, with sticky headers and continuation retry."
