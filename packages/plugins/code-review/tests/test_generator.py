@@ -319,6 +319,7 @@ def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
 def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(
     tmp_path, monkeypatch
 ):
+    """A download whose bytes do not hash to the pinned digest stops the image build."""
     import io
     import platform
     import urllib.request
