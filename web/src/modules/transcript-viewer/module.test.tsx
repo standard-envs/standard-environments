@@ -889,6 +889,29 @@ describe("long messages", () => {
     expect(box!.textContent!.length).toBeGreaterThan(70_000);
   });
 
+  it("counts a collapsed result's lines once, not again on every re-render", () => {
+    const transcript = transcriptWith([
+      step({ id: "big", kind: "tool", name: "shell", result: "line\n".repeat(10_000) }),
+    ]);
+    const view = renderViewer(transcript);
+    expect(screen.getByText("10001 lines")).toBeInTheDocument();
+    const indexOf = vi.spyOn(String.prototype, "indexOf");
+    try {
+      view.rerender(
+        <TranscriptViewer
+          instanceId="tv"
+          config={config()}
+          data={{ transcript: { ...transcript } }}
+          actions={{}}
+          capabilities={CAPS}
+        />,
+      );
+      expect(indexOf.mock.calls.length).toBeLessThan(1_000);
+    } finally {
+      indexOf.mockRestore();
+    }
+  });
+
   it("mounts only the rows near the screen, and the rest as they come into view", () => {
     const observers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
     class FakeObserver {

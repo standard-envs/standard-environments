@@ -724,7 +724,7 @@ function ToolRow({
   const expandable = Boolean(step.input || step.result || step.payload);
   const dense = config.density === "dense";
   const payloadId = `${instanceId}-${step.id}-payload`;
-  const resultLines = step.result ? countLines(step.result) : 0;
+  const resultLines = useMemo(() => (step.result ? countLines(step.result) : 0), [step.result]);
   const status =
     step.result === undefined
       ? step.input === undefined && step.payload

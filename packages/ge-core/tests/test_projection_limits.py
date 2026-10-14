@@ -157,6 +157,17 @@ def test_grok_build_has_no_step_count_limit() -> None:
     assert len(steps) == STEPS
 
 
+def test_grok_build_keeps_every_outstanding_call_past_the_old_64() -> None:
+    """Calls opened before any update all stay pending and each becomes a step."""
+    projector = IncrementalGrokBuildProjector()
+    for index in range(100):
+        call = {"type": "tool_call", "toolCallId": f"g{index}", "toolName": "sh"}
+        assert projector.feed_line(json.dumps(call)) == []
+    steps = projector.feed([], finalize=True).steps
+    ids = [call["tool_call_id"] for step in steps for call in step["tool_calls"]]
+    assert ids == [f"g{index}" for index in range(100)]
+
+
 def test_universal_projector_has_no_step_count_limit() -> None:
     """Past the old budget every kimi-code message is still a step."""
     line = json.dumps({"role": "assistant", "content": "hi"})
