@@ -12,3 +12,17 @@
   status: pass
   method: "Read callback routes and broker_session authorization, plugin runtime URL construction, worker launch and secret lifecycle, Terraform IAM condition and exact-prefix tests, and the main VM compose/secret provisioning path. Verified live invalid-capability rejection and applied the scoped IAM change; real model recovery still pending."
   details: "Document the hosted capability callback route, shared-database local callback support, persistent worker URL and Task QA secret prefix."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-runtime-config"
+  at: "2026-10-14T14:32:06Z"
+  kind: reread
+  status: pass
+  method: "Read runtime callback authorization, worker launch/secret lifecycle, Terraform exact-prefix condition, compose and secret provisioning. Applied the targeted IAM plan; four Terraform tests passed. Live Codex Cloud Run turn read 11 sources, completed, rendered in the browser, retained converted native/ATIF artifacts and returned HTTP 200 for ATIF. Invalid capability returned 401; ordinary session path returned 404. Claude and resume not tested."
+  details: "Document the callback, shared database support, worker URL, Task QA secret permission and real Cloud Run acceptance."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/task-qa-runtime-config"
+  at: "2026-10-14T14:32:06Z"
+  kind: reread
+  status: pass
+  method: "Read runtime callback authorization, worker launch/secret lifecycle, Terraform exact-prefix condition, compose and secret provisioning. Applied the targeted IAM plan; four Terraform tests passed. Live Codex Cloud Run turn read 11 sources, completed, rendered in the browser, retained converted native/ATIF artifacts and returned HTTP 200 for ATIF. Invalid capability returned 401; ordinary session path returned 404. Claude and resume not tested."
+  details: "Document the callback, shared database support, worker URL, Task QA secret permission and real Cloud Run acceptance."
