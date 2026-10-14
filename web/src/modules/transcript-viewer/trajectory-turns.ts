@@ -58,6 +58,67 @@ export function groupRows(rows: readonly TranscriptStep[]): RowGroup[] {
   return groups;
 }
 
+/** One turn's share of a segment: its prelude only in the turn's first part. */
+export interface SegmentPart {
+  readonly turn: TranscriptTurn;
+  readonly prelude: readonly TranscriptStep[];
+  readonly groups: readonly RowGroup[];
+  /** Not the turn's first part: its header says so. */
+  readonly continued: boolean;
+}
+
+/** Rows that mount together: whole small turns, or a slice of a long one. */
+export interface TimelineSegment {
+  readonly id: string;
+  readonly parts: readonly SegmentPart[];
+  /** Preludes plus row groups, for the height a segment takes before it mounts. */
+  readonly rowCount: number;
+}
+
+/** Rows per segment: 50,000 steps mounted at once froze Chrome 25.8 s (PR 939, Q25). */
+export const SEGMENT_ROWS = 200;
+
+/** Split turns into segments of about *size* rows, keeping every row in order. */
+export function segmentTimeline(
+  turns: readonly TranscriptTurn[],
+  size: number = SEGMENT_ROWS,
+): TimelineSegment[] {
+  const segments: TimelineSegment[] = [];
+  let parts: SegmentPart[] = [];
+  let count = 0;
+  const closeSegment = () => {
+    if (parts.length === 0) return;
+    const first = parts[0]!;
+    const firstRow = first.prelude[0]?.id ?? (first.groups[0] ? groupId(first.groups[0]) : first.turn.id);
+    segments.push({ id: `segment:${firstRow}`, parts, rowCount: count });
+    parts = [];
+    count = 0;
+  };
+  for (const turn of turns) {
+    const groups = groupRows(turn.rows);
+    let prelude: readonly TranscriptStep[] = turn.prelude;
+    let start = 0;
+    let continued = false;
+    do {
+      const take = Math.max(size - count - prelude.length, 1);
+      const slice = groups.slice(start, start + take);
+      parts.push({ turn, prelude, groups: slice, continued });
+      count += prelude.length + slice.length;
+      start += slice.length;
+      prelude = [];
+      continued = true;
+      if (count >= size) closeSegment();
+    } while (start < groups.length);
+  }
+  closeSegment();
+  return segments;
+}
+
+/** The id of a group's first step. */
+function groupId(group: RowGroup): string {
+  return group.kind === "output" ? group.steps[0]!.id : group.step.id;
+}
+
 /** Group a projected timeline into turns; rows keep their order inside each. */
 export function outlineTrajectory(
   steps: readonly TranscriptStep[],

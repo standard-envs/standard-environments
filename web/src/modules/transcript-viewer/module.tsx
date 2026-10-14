@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { redactSecrets } from "@/lib/atif";
-import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
+import { outlineTrajectory, segmentTimeline, type SegmentPart } from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -216,6 +216,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           })),
     [outline.turns, config.showThinking],
   );
+  const segments = useMemo(() => segmentTimeline(turns), [turns]);
   const needsFinalAnswerFallback =
     transcript.finalAnswer !== undefined &&
     !steps.some((step) => step.kind === "final");
@@ -411,15 +412,23 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         </div>
       ) : null}
 
-      {turns.map((turn, index) => (
-        <Turn
-          key={turn.id}
-          instanceId={instanceId}
-          turn={turn}
-          chrome={outline.multiTurn || running}
-          live={running && index === turns.length - 1}
-          config={config}
-        />
+      {segments.map((segment, index) => (
+        <LazySegment
+          key={segment.id}
+          rows={segment.rowCount}
+          eager={index === 0 || index === segments.length - 1}
+        >
+          {segment.parts.map((part) => (
+            <Turn
+              key={`${part.turn.id}:${part.continued ? "more" : "start"}`}
+              instanceId={instanceId}
+              part={part}
+              chrome={outline.multiTurn || running}
+              live={running && part.turn === turns[turns.length - 1]}
+              config={config}
+            />
+          ))}
+        </LazySegment>
       ))}
 
       {needsFinalAnswerFallback ? (
@@ -457,20 +466,56 @@ function Sep() {
   return <span className="text-faint">·</span>;
 }
 
-/** A turn: a sticky header, its prelude, then every row on its own line. */
+/** A row's height before its segment mounts; a mounted segment takes its real height. */
+const ESTIMATED_ROW_PX = 32;
+/** How far beyond the visible area a segment starts mounting. */
+const MOUNT_MARGIN = "1500px 0px";
+
+/**
+ * A segment of rows that mounts once it nears the screen, then stays mounted so
+ * expanded rows keep their state. Every step is loaded; only unseen rows wait.
+ */
+function LazySegment({
+  rows,
+  eager,
+  children,
+}: {
+  rows: number;
+  eager: boolean;
+  children: React.ReactNode;
+}) {
+  const [shown, setShown] = useState(eager || typeof IntersectionObserver === "undefined");
+  const placeholder = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (shown || !placeholder.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setShown(true);
+      },
+      { rootMargin: MOUNT_MARGIN },
+    );
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [shown]);
+  if (shown) return <>{children}</>;
+  return <div ref={placeholder} aria-hidden="true" style={{ height: rows * ESTIMATED_ROW_PX }} />;
+}
+
+/** A turn's part: a sticky header, its prelude, then every row on its own line. */
 function Turn({
   instanceId,
-  turn,
+  part,
   chrome,
   live,
   config,
 }: {
   instanceId: string;
-  turn: TranscriptTurn;
+  part: SegmentPart;
   chrome: boolean;
   live: boolean;
   config: TranscriptViewerConfig;
 }) {
+  const turn = part.turn;
   return (
     <section>
       {chrome ? (
@@ -478,17 +523,17 @@ function Turn({
           <span
             className={cn("h-1.5 w-1.5 rounded-full", live ? "pulse-dot bg-accent" : "bg-border")}
           />
-          <span>turn {turn.index}</span>
+          <span>turn {turn.index}{part.continued ? " (continued)" : ""}</span>
           <span className="ml-auto normal-case tracking-normal tabular-nums">
             {turn.rows.length} step{turn.rows.length === 1 ? "" : "s"} · {turn.toolCalls} tool call
             {turn.toolCalls === 1 ? "" : "s"}
           </span>
         </div>
       ) : null}
-      {turn.prelude.map((step) => (
+      {part.prelude.map((step) => (
         <SetupRow key={step.id} instanceId={instanceId} step={step} config={config} />
       ))}
-      {groupRows(turn.rows).map((group) =>
+      {part.groups.map((group) =>
         group.kind === "output" ? (
           <OutputBlock
             key={group.steps[0]!.id}

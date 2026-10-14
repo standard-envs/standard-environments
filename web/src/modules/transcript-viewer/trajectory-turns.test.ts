@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TranscriptStep } from "@/contracts";
 
-import { groupRows, outlineTrajectory } from "./trajectory-turns";
+import { groupRows, outlineTrajectory, segmentTimeline } from "./trajectory-turns";
 
 /**
  * Grouping is tested as a function rather than through the renderer, which is
@@ -130,5 +130,40 @@ describe("outlineTrajectory", () => {
 
   it("returns nothing for an empty timeline", () => {
     expect(outlineTrajectory([])).toEqual({ turns: [], multiTurn: false });
+  });
+});
+
+describe("segmentTimeline", () => {
+  /** Every row id a segmentation shows, in order, preludes included. */
+  const shown = (segments: ReturnType<typeof segmentTimeline>) =>
+    segments.flatMap((segment) =>
+      segment.parts.flatMap((part) => [
+        ...part.prelude.map((s) => s.id),
+        ...part.groups.flatMap((g) => (g.kind === "output" ? g.steps.map((s) => s.id) : [g.step.id])),
+      ]),
+    );
+
+  it("splits a long turn into continued parts and keeps every row in order", () => {
+    const steps = [
+      step({ id: "u", kind: "setup" }),
+      ...Array.from({ length: 9 }, (_, i) => step({ id: `t${i}`, kind: "tool" })),
+    ];
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    expect(segments.map((s) => s.rowCount)).toEqual([4, 4, 2]);
+    expect(segments.map((s) => s.parts.map((p) => p.continued))).toEqual([[false], [true], [true]]);
+    expect(segments[0]!.parts[0]!.prelude.map((s) => s.id)).toEqual(["u"]);
+    expect(segments[1]!.parts[0]!.prelude).toEqual([]);
+  });
+
+  it("packs whole small turns into one segment", () => {
+    const steps = ["a", "b", "c"].flatMap((name) => [
+      step({ id: `${name}-u`, kind: "setup" }),
+      step({ id: `${name}-t`, kind: "tool" }),
+    ]);
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    expect(segments.map((s) => s.parts.length)).toEqual([2, 1]);
+    expect(segments.flatMap((s) => s.parts.map((p) => p.continued))).toEqual([false, false, false]);
   });
 });

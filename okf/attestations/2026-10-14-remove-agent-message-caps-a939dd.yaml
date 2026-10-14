@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Reread the No agent message is cut paragraph against live/publisher.py (_read_unfollowed pause before read) and transcript-viewer/module.tsx (fingerprint, mix) after the PR 939 round-3 fixes"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T18:56:26Z"
+  kind: reread
+  status: pass
+  method: "Reread the No agent message is cut paragraph against transcript-viewer/module.tsx (LazySegment, Turn parts) and trajectory-turns.ts (segmentTimeline) after building Q25 option B; measurements from the worktree dev server in Chrome"

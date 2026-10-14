@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -887,6 +887,45 @@ describe("long messages", () => {
     expect(box!.textContent).not.toContain(secret);
     expect(box!.textContent).toContain("«redacted:anthropic-api-key»");
     expect(box!.textContent!.length).toBeGreaterThan(70_000);
+  });
+
+  it("mounts only the rows near the screen, and the rest as they come into view", () => {
+    const observers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+    class FakeObserver {
+      targets: Element[] = [];
+      constructor(public callback: IntersectionObserverCallback) {
+        observers.push(this);
+      }
+      observe(target: Element) {
+        this.targets.push(target);
+      }
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    try {
+      const rows = Array.from({ length: 3_000 }, (_, i) =>
+        step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+      );
+      renderViewer(transcriptWith(rows));
+      // The first and last segments mount at once; the 13 between wait as spacers.
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(400);
+      expect(screen.getByRole("button", { name: /\/2999/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /\/1500\b/ })).toBeNull();
+      const near = observers.find((o) => o.targets.length > 0)!;
+      act(() => {
+        near.callback(
+          [{ isIntersecting: true, target: near.targets[0]! } as IntersectionObserverEntry],
+          near as unknown as IntersectionObserver,
+        );
+      });
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(600);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("renders 3,000 rows and every collapsed row mounts only its label", () => {
