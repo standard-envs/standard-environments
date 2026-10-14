@@ -1242,6 +1242,20 @@ async def test_adopted_plugin_is_frozen_at_admission_and_staged(
     analysis = await session.get(Analysis, UUID(response.json()["analysis_id"]))
     assert analysis.skill_overlay_id == row.candidate_overlay_id
     assert not analysis.public_inputs
+    activation = await session.get(SkillActivation, (ADMIN, row.target["key"]))
+    activation.refinement_id = None
+    await session.commit()
+    reset = await _launch(client, user=ADMIN, job_ids=row.context["job_ids"])
+    assert reset.status_code == 201, reset.text
+    assert reset.json()["analysis_id"] != str(analysis.analysis_id)
+    default_run = await session.get(Analysis, UUID(reset.json()["analysis_id"]))
+    assert default_run.skill_overlay_id is None
+    activation.refinement_id = row.refinement_id
+    await session.commit()
+    duplicate = await _launch(client, user=ADMIN, job_ids=row.context["job_ids"])
+    assert duplicate.json()["analysis_id"] == str(analysis.analysis_id)
+    await session.refresh(analysis)
+    assert analysis.skill_overlay_id == row.candidate_overlay_id
     target = await staging_target(session, analysis)
     sessions = async_sessionmaker(
         bind=await session.connection(),
@@ -2279,7 +2293,10 @@ async def test_reset_then_new_activation_does_not_repin_old_sources(
     assert activation.history[:2] == history
 
 
-@pytest.mark.parametrize("private_kind", ["refinement", "overlay"])
+@pytest.mark.parametrize(
+    "private_kind",
+    ["refinement", "overlay", "comparison_refinement", "comparison_overlay"],
+)
 @pytest.mark.parametrize("reader", ["owner", "other_admin", "revoked_owner"])
 @pytest.mark.parametrize(
     "surface", ["inventory", "files", "files/traces/private.jsonl", "archive"]
@@ -2304,7 +2321,7 @@ async def test_refinement_diagnostics_enforce_private_source_access(
     analysis = await session.get(Analysis, row.analysis_id)
     analysis.agent = "codex"
     plugin_name = "trace-to-skill"
-    if private_kind == "overlay":
+    if private_kind.endswith("overlay"):
         await service.collect_candidate(
             session, bundle_storage, Principal(user_id=ADMIN, role=Role.ADMIN), row
         )
@@ -2312,6 +2329,27 @@ async def test_refinement_diagnostics_enforce_private_source_access(
         analysis.skill_overlay_id = row.candidate_overlay_id
         analysis.producer = "run-analysis@0.4.2"
         plugin_name = "run-analysis"
+    if private_kind.startswith("comparison"):
+        from ge_api.db.tables import AnalysisSource
+
+        source = analysis
+        analysis = Analysis(
+            analysis_id=uuid4(),
+            target_kind="comparison",
+            producer="report-compare@0.1.0",
+            submitted_by=ADMIN,
+            status="failed",
+            agent="codex",
+            model="fixture",
+        )
+        session.add(analysis)
+        await session.flush()
+        session.add(
+            AnalysisSource(
+                analysis_id=analysis.analysis_id, source_analysis_id=source.analysis_id
+            )
+        )
+        plugin_name = "report-compare"
     if reader == "revoked_owner":
         row.context = {**row.context, "job_ids": [str(uuid4())]}
     await session.commit()
@@ -2347,3 +2385,44 @@ async def test_refinement_diagnostics_enforce_private_source_access(
                 assert response.content == b"private objective and source evidence"
     finally:
         api_app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_diagnostics_limit_counts_authorized_rows(client, session, users):
+    """Unreadable recent history cannot consume the requested diagnostics limit."""
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    readable = Analysis(
+        analysis_id=uuid4(),
+        target_kind="jobs",
+        producer="trace-to-skill@0.1.0",
+        submitted_by=ADMIN,
+        status="failed",
+        agent="codex",
+        model="fixture",
+        created_at=now - timedelta(days=1),
+    )
+    session.add(readable)
+    session.add_all(
+        [
+            Analysis(
+                analysis_id=uuid4(),
+                target_kind="refinement",
+                producer="trace-to-skill@0.1.0",
+                submitted_by=ADMIN,
+                status="failed",
+                agent="codex",
+                model="fixture",
+                created_at=now,
+            )
+            for _ in range(51)
+        ]
+    )
+    await session.commit()
+    response = await client.get(
+        "/settings/plugins/trace-to-skill/runs?limit=1", headers=as_user(ADMIN)
+    )
+    assert response.status_code == 200, response.text
+    assert [item["analysis_id"] for item in response.json()] == [
+        str(readable.analysis_id)
+    ]

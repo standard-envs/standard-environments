@@ -423,8 +423,18 @@ async def launch_plugin_run(
         error := recommendation_followup_error(spec, previous)
     ):
         raise PluginRunRefused(error, code="same_run")
+    from ge_api.services.skill_refinement import active_plugin_overlay
+
+    overlay_id = await active_plugin_overlay(
+        session, principal, found.name, found.version
+    )
     active = await _active_launch(
-        session, spec, principal, found.name, previous_analysis_id
+        session,
+        spec,
+        principal,
+        found.name,
+        previous_analysis_id,
+        overlay_id=overlay_id,
     )
     if active is not None:
         return active
@@ -478,11 +488,6 @@ async def launch_plugin_run(
     await session.refresh(credential)
     if credential_health(credential) not in RUNNABLE_HEALTH:
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
-    from ge_api.services.skill_refinement import active_plugin_overlay
-
-    overlay_id = await active_plugin_overlay(
-        session, principal, found.name, found.version
-    )
     refusal = await _override_credential_refusal(
         session, overlay_id, credential.credential_id
     )
@@ -536,6 +541,8 @@ async def _active_launch(
     principal: Principal,
     name: str,
     previous_analysis_id: UUID | None = None,
+    *,
+    overlay_id: UUID | None = None,
 ) -> Analysis | None:
     """The caller's queued launch of plugin *name* on exactly *spec*, locked so two
     clicks cannot both start one; a second click returns it."""
@@ -577,6 +584,7 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
+            Analysis.skill_overlay_id.is_not_distinct_from(overlay_id),
             Analysis.previous_analysis_id.is_not_distinct_from(previous_analysis_id),
             Analysis.baseline_analysis_id.is_not_distinct_from(
                 spec.baseline_analysis_id

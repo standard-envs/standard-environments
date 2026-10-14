@@ -237,6 +237,43 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     assert row.started_at is not None
 
 
+async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):
+    """The refinement manifest receives the execution ID through the launch order."""
+    found = plugin("trace-to-skill", Path(__file__).parents[3] / "packages/plugins")
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        analysis.target_kind = AnalysisTarget.REFINEMENT
+        analysis.producer = f"{found.name}@{found.version}"
+        analysis.submitted_by = ADMIN
+        session.add(
+            PluginSettings(
+                plugin=found.name,
+                launch=PluginLaunch.ADMINS,
+                agent="codex",
+                model=analysis.model,
+                picked_model=analysis.picked_model,
+                credential_id=analysis.credential_id,
+            )
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/trace-to-skill"
+    )
+    ((env, _),) = jobs.runs
+    order = PluginOrder.model_validate_json(env[ORDER_ENV])
+    assert order.target_ids == (str(analysis_id),)
+    instruction = found.instruction(
+        order.target,
+        list(order.target_ids),
+        model=order.model,
+        skill_dir="/skill",
+        out="/out",
+    )
+    assert f"This is execution {analysis_id};" in instruction
+
+
 async def test_a_launch_after_a_deploy_changed_the_plugin_starts_nothing(
     sessions, store, tmp_path
 ) -> None:

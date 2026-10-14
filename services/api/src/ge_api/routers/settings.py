@@ -963,6 +963,14 @@ async def plugin_run_files(services: CoreServices) -> AsyncIterator[RunFiles | N
 PluginRunFiles = Annotated[RunFiles | None, Depends(plugin_run_files)]
 
 
+def _source_scoped_diagnostics(row: Analysis) -> bool:
+    """Private runs and derived comparisons retain their report source authorization."""
+    return (
+        row.target_kind in {AnalysisTarget.REFINEMENT, AnalysisTarget.COMPARISON}
+        or row.skill_overlay_id is not None
+    )
+
+
 async def _plugin_run(
     session: AsyncSession, analysis_id: UUID, principal: Admin
 ) -> Analysis:
@@ -970,7 +978,7 @@ async def _plugin_run(
     row = await session.get(Analysis, analysis_id)
     if row is None or row.agent is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
-    if row.target_kind == AnalysisTarget.REFINEMENT or row.skill_overlay_id is not None:
+    if _source_scoped_diagnostics(row):
         facts = await analysis_facts(session, [row], principal)
         if row.analysis_id not in facts.readable:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
@@ -989,48 +997,58 @@ async def list_plugin_runs(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[PluginRunRead]:
     """Admin diagnostics retain owner/source authorization for private artifacts."""
-    rows = list(
-        await session.scalars(
-            sa.select(Analysis)
-            .where(
-                Analysis.producer.startswith(f"{name}@", autoescape=True),
-                Analysis.agent.is_not(None),
-                sa.or_(
-                    sa.and_(
-                        Analysis.target_kind != AnalysisTarget.REFINEMENT,
-                        Analysis.skill_overlay_id.is_(None),
-                    ),
-                    Analysis.submitted_by == principal.user_id,
-                ),
-            )
-            .order_by(Analysis.created_at.desc(), Analysis.analysis_id)
-            .limit(limit)
-        )
+    base_query = sa.select(Analysis).where(
+        Analysis.producer.startswith(f"{name}@", autoescape=True),
+        Analysis.agent.is_not(None),
+        sa.or_(
+            sa.and_(
+                Analysis.target_kind != AnalysisTarget.REFINEMENT,
+                Analysis.skill_overlay_id.is_(None),
+            ),
+            Analysis.submitted_by == principal.user_id,
+        ),
     )
-    private = [
-        row
-        for row in rows
-        if row.target_kind == AnalysisTarget.REFINEMENT
-        or row.skill_overlay_id is not None
-    ]
-    facts = await analysis_facts(session, private, principal) if private else None
-    return [
-        PluginRunRead(
-            analysis_id=row.analysis_id,
-            target_kind=row.target_kind,
-            status=row.status,
-            producer=row.producer,
-            model=row.model,
-            error=row.error,
-            created_at=row.created_at,
+    query = base_query
+    page_size = max(limit, 50)
+    result: list[PluginRunRead] = []
+    while len(result) < limit:
+        rows = list(
+            await session.scalars(
+                query.order_by(
+                    Analysis.created_at.desc(), Analysis.analysis_id.desc()
+                ).limit(page_size)
+            )
         )
-        for row in rows
-        if (
-            row.target_kind != AnalysisTarget.REFINEMENT
-            and row.skill_overlay_id is None
+        if not rows:
+            break
+        scoped = [row for row in rows if _source_scoped_diagnostics(row)]
+        facts = await analysis_facts(session, scoped, principal) if scoped else None
+        for row in rows:
+            if _source_scoped_diagnostics(row) and (
+                facts is None or row.analysis_id not in facts.readable
+            ):
+                continue
+            result.append(
+                PluginRunRead(
+                    analysis_id=row.analysis_id,
+                    target_kind=row.target_kind,
+                    status=row.status,
+                    producer=row.producer,
+                    model=row.model,
+                    error=row.error,
+                    created_at=row.created_at,
+                )
+            )
+            if len(result) == limit:
+                break
+        if len(rows) < page_size:
+            break
+        last = rows[-1]
+        query = base_query.where(
+            sa.tuple_(Analysis.created_at, Analysis.analysis_id)
+            < (last.created_at, last.analysis_id)
         )
-        or (facts is not None and row.analysis_id in facts.readable)
-    ]
+    return result
 
 
 @router.get(

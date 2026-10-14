@@ -346,6 +346,8 @@ frozen evidence; ownership-only rollback/reset remain available for recovery. Co
 quality. The decision retains the evaluation summary and atomically replaces the
 user's active pointer only if its expected predecessor still matches. Plugin
 activation affects that user's newly admitted executions of the same plugin version.
+Queued-launch deduplication includes the resolved overlay identity, so resetting or
+changing the active skill admits a distinct run while preserving existing work.
 A private override must belong to the configured credential owner, checked at admission
 and again by the worker before staging and secret materialization. Shared sponsored
 launches still work for shipped plugin instructions. Before staging any private
@@ -368,9 +370,11 @@ prepared again against the current baseline. Neither action changes queued work.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
 owned activation does not require access to its old evidence. Generic plugin
-diagnostics apply the same owner/frozen-evidence checks to refinement and private-overlay inventories,
-file lists, individual downloads and archives; ordinary admin diagnostics retain
-their established access policy. Benchmark deletion
+diagnostics apply source authorization to refinements, private overlays and derived
+comparisons across inventories, file lists, individual downloads and archives.
+Inventories scan bounded batches until the requested number of authorized rows is
+found or history ends; unreadable recent runs cannot hide older readable runs.
+Ordinary admin diagnostics retain their established access policy. Benchmark deletion
 refuses while it would remove an active revision or a rollback predecessor; the
 owner can reset that activation in Settings first. Reset marks the revision rolled
 back as it clears the pointer. Rollback and deletion pins use the same reachable
