@@ -357,3 +357,11 @@ async def test_unrelated_value_error_is_not_reported_as_missing_revision(
     )
     with pytest.raises(ValueError, match="invalid retained evidence"):
         await _read(client, benchmark)
+
+
+async def test_empty_revision_is_not_an_implicit_current_revision(
+    client, session, users
+):
+    """Only an omitted revision selects current membership by default."""
+    benchmark, _ = await _benchmark(session, 1)
+    assert (await _read(client, benchmark, revision="")).status_code == 404

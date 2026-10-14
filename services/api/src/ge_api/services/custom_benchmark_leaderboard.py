@@ -210,7 +210,7 @@ async def benchmark_leaderboard(
     current, snapshots, pools, unresolved = await leaderboard_snapshots(
         session, benchmark
     )
-    chosen = revision or current
+    chosen = current if revision is None else revision
     if chosen not in snapshots:
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
     members = snapshots[chosen]
@@ -218,9 +218,8 @@ async def benchmark_leaderboard(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
     )
     selected_pools = [pool for pool, identity in pools.items() if identity == chosen]
-    # Rank against all configurations, but read trials only for this revision and
-    # return evidence only for the ranked page plus incomplete configurations.
-    # Cache invalidation or SQL metric rewrites need measured cost to justify them.
+    # Review: rank all configurations; return only the page plus incomplete rows.
+    # Caching or SQL rewrites need measured costs to justify their complexity.
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
         statement = (

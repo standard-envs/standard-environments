@@ -1728,3 +1728,23 @@ it("opens the Leaderboard deep link for a benchmark owner", async () => {
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
 });
+
+it("refreshes an open leaderboard when its watched run settles", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([member(1)]);
+    const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([runGroupWith(1)]));
+    const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+      items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+    });
+    renderDetail("leaderboard");
+    await screen.findByText(/No configuration has completed/);
+    await waitFor(() => expect(groups).toHaveBeenCalled());
+    const before = leaderboard.mock.calls.length;
+    groups.mockResolvedValue(groupPage([runGroupWith(0)]));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(before + 1));
+  } finally {
+    vi.useRealTimers();
+  }
+});

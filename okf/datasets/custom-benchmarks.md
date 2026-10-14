@@ -640,7 +640,7 @@ only when the stored source digest matches current membership or a retained full
 launch; unresolved groups are disclosed and remain available in Run scores.
 
 The current revision opens by default; historical revisions remain selectable.
-Only an unknown revision maps to 404; other aggregation errors remain failures.
+An empty or unknown revision maps to 404; other aggregation errors remain failures.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
