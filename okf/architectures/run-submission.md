@@ -2669,3 +2669,5 @@ the benchmark and returns the completed run deletions with outcome `kept`.
 
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
+
+Runtime schema readiness advances with the metrics cache migration to `f8b2d640a913`.

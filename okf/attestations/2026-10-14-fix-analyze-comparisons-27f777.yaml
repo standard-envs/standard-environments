@@ -19,3 +19,10 @@
   status: pass
   method: "Reread changed comparison, cache and deletion passages against both purge services, separate progress/export query keys and selection color allocation. Other run lifecycle behavior was not re-audited."
   details: "Both purge paths delete derived metrics; exports await completed queries; colors are distinct within the selected runs."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T17:16:15Z"
+  kind: reread
+  status: pass
+  method: "Checked the new cache migration against schema_revision.py and migration-head regressions; read the updated readiness note."
+  details: "Runtime readiness now expects the same single Alembic head as the metrics cache migration."

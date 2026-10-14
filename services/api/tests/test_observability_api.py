@@ -266,11 +266,13 @@ async def test_round_snapshot_filters_stale_and_purged_projections(
     assert public_job["model_quantization"] is None
     assert public_job["model_load_settings"] == {}
     payload = response.json()["trials"][str(trial.trial_id)]["harbor_payload"]
-    assert set(payload) == {"agent_execution", "step_results"}
-    assert set(payload["step_results"][0]) == {"step_name", "agent_result"}
+    assert payload == {}
     owner = await client.get(url, headers=as_user(RUNNER))
     assert owner.json()["jobs"][str(job.job_id)]["model_quantization"] == "q4"
     assert owner.json()["jobs"][str(job.job_id)]["model_load_settings"]
+    owner_payload = owner.json()["trials"][str(trial.trial_id)]["harbor_payload"]
+    assert set(owner_payload) == {"agent_execution", "step_results"}
+    assert set(owner_payload["step_results"][0]) == {"step_name", "agent_result"}
 
     trial.harbor_payload = {"updated": True}
     await session.flush()
@@ -284,7 +286,7 @@ async def test_round_snapshot_filters_stale_and_purged_projections(
         "projections"
     ] == {}
     purged = (await client.get(url, headers=as_user("dev-admin"))).json()
-    assert purged["trials"][str(trial.trial_id)]["harbor_payload"] is None
+    assert purged["trials"][str(trial.trial_id)]["harbor_payload"] == {}
 
 
 async def test_incomplete_and_unfinished_reads_are_not_cached(
