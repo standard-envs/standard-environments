@@ -304,6 +304,23 @@ def test_universal_whole_paragraphs_are_never_joined(monkeypatch) -> None:
     assert step["message"] == "\n\n".join(paragraphs)
 
 
+def test_claude_code_blocks_are_joined_as_they_arrive(monkeypatch) -> None:
+    """Text and thinking blocks join in batches with their blank-line breaks kept."""
+    monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)
+    projector = IncrementalClaudeCodeProjector()
+    texts = [f"para {i}" for i in range(10)]
+    thoughts = [f"thought {i}" for i in range(10)]
+    blocks = [{"type": "thinking", "thinking": t} for t in thoughts]
+    blocks += [{"type": "text", "text": t} for t in texts]
+    message = {"id": "m1", "content": blocks}
+    projector.feed_line(json.dumps({"type": "assistant", "message": message}))
+    assert len(projector.pending_text) == 4
+    assert len(projector.pending_thinking) == 4
+    [step] = projector.feed([], finalize=True).steps
+    assert step["message"] == "\n\n".join(texts)
+    assert step["reasoning_content"] == "\n\n".join(thoughts)
+
+
 def test_grok_build_text_deltas_are_joined_as_they_arrive(monkeypatch) -> None:
     """Grok's `text` events are deltas: joined in batches, one whole step."""
     monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)

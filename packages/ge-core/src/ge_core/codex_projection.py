@@ -21,12 +21,12 @@ CostEstimator = Callable[[str | None, dict[str, Any]], float | None]
 PENDING_JOIN_PARTS = 4096
 
 
-def join_loose_parts(parts: list[str], loose: int) -> int:
-    """Join the last *loose* pieces of *parts* into one once PENDING_JOIN_PARTS of
-    them have arrived; returns how many pieces stay loose."""
+def join_loose_parts(parts: list[str], loose: int, separator: str = "") -> int:
+    """Join the last *loose* pieces of *parts* with *separator* once PENDING_JOIN_PARTS
+    have arrived; returns how many pieces stay loose."""
     if loose < PENDING_JOIN_PARTS:
         return loose
-    parts[-loose:] = ["".join(parts[-loose:])]
+    parts[-loose:] = [separator.join(parts[-loose:])]
     return 0
 
 

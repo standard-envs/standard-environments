@@ -10,6 +10,7 @@ from ge_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    join_loose_parts,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ class IncrementalClaudeCodeProjector:
         self.pending_model: str | None = None
         self.pending_thinking: list[str] = []
         self.pending_text: list[str] = []
+        self.loose_parts: dict[int, int] = {}  # blocks per list since its last join
         self.pending_usage: dict[str, Any] | None = None
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_call_ids: set[str] = set()  # each pending call's id
@@ -217,6 +219,10 @@ class IncrementalClaudeCodeProjector:
         if not isinstance(value, str) or not value:
             return
         parts.append(value)
+        # Blocks render joined by a blank line, so a batch keeps that separator.
+        self.loose_parts[id(parts)] = join_loose_parts(
+            parts, self.loose_parts.get(id(parts), 0) + 1, "\n\n"
+        )
         self.saw_content = True
 
     def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
@@ -245,6 +251,7 @@ class IncrementalClaudeCodeProjector:
         self.pending_model = None
         self.pending_thinking.clear()
         self.pending_text.clear()
+        self.loose_parts.clear()
         self.pending_usage = None
         self.pending_tool_calls.clear()
         self.pending_call_ids.clear()
