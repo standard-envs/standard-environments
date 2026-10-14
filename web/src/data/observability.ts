@@ -127,6 +127,10 @@ export function configurationName(c: Record<string, unknown>): string {
 /** Key on the requested target so a failed launch slot and its scored trials share one configuration; saved rows without it keep their recorded fields. */
 export function configurationKey(e: ExecutionMetrics): string {
   if (e.requested) return JSON.stringify(canonicalConfiguration(e.requested));
+  // A row with no requested target (saved metrics.json, or a job packing several targets) keys on every
+  // recorded field, reported ones included, so it never shares a key with a requested-target row of the
+  // same target. Renaming it to the requested shape would drop the reported split saved rows rely on;
+  // that grouping change is the principal's call.
   const configuration = Object.fromEntries(Object.entries(e.configuration).filter(([key]) => key !== "task_digest"));
   return JSON.stringify(canonicalConfiguration({ harness: e.harness, model: e.model, ...configuration }));
 }
