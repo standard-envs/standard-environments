@@ -363,8 +363,14 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `bbc54537`
-(fork branch `patched/v0.24.0`). What moved:
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `59a06495`
+(fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14). What moved:
+
+- 2026-10-14, harbor-patches#31: antigravity-cli runs every step of a multi-step task.
+  A multi-step trial installs the agent once and calls `run()` per step; step one's
+  root lock on `~/.gemini/config/hooks.json` made every later step exit in its setup,
+  and `run()` removed the seeded sign-in after each step. A later step now keeps the
+  locked file, verifies it as root without changing ownership, and reseeds the token.
 
 - Agents declare their kwargs on an `options_model` (a pydantic model that forbids
   extra keys) instead of `__init__` parameters. `launch_options` offers every scalar

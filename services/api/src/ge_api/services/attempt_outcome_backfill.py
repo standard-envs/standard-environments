@@ -36,6 +36,7 @@ from ge_core.harbor.attempt_outcome import (
     TIMEOUT_ZERO_KEY,
     classify_agent_phase,
     classify_score_reason,
+    classify_step_failures,
     graded_agent_timeout,
     scored_agent_timeout,
     ungraded_agent_timeout,
@@ -139,7 +140,9 @@ async def backfill_attempt_outcomes(
     no_answers: list[UUID] = []
     for trial in trials:
         payload = dict(trial.harbor_payload or {})
-        failure = classify_agent_phase(
+        # The timeout repair above never promotes a step-failed trial: its
+        # `_finished_agent_timeout` rejects any step exception but a timeout.
+        failure = classify_step_failures(payload) or classify_agent_phase(
             payload, gateway_requests=_gateway_requests(payload)
         )
         if failure is None:
