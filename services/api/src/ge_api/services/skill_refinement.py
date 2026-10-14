@@ -57,7 +57,9 @@ async def owned_refinement(
 ) -> SkillRefinement:
     """Load an owned revision without reading any of its source evidence."""
     row = (
-        await db.get(SkillRefinement, refinement_id, with_for_update=lock)
+        await db.get(
+            SkillRefinement, refinement_id, with_for_update=lock, populate_existing=lock
+        )
         if refinement_id
         else None
     )

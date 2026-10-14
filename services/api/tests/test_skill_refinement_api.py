@@ -1015,3 +1015,23 @@ async def test_adopted_plugin_is_frozen_at_admission_and_staged(
     skill = next(entry for entry in entries if entry.path == "analyze-runs/SKILL.md")
     assert b"Inspect the cited evidence" in await bundle_storage.get_bytes(skill.digest)
     assert any(entry.path.startswith("analyze-runs/inputs/") for entry in entries)
+
+
+async def test_locked_refinement_refreshes_a_concurrent_snapshot(session, refinement):
+    """A staging loser observes the winner's manifest after taking the row lock."""
+    import sqlalchemy as sa
+
+    _, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    assert row.inputs_digest is None
+    winner = content_digest(b"winner manifest")
+    await session.execute(
+        sa.update(SkillRefinement)
+        .where(SkillRefinement.refinement_id == row.refinement_id)
+        .values(inputs_digest=winner)
+        .execution_options(synchronize_session=False)
+    )
+    refreshed = await service.owned_refinement(
+        session, Principal(user_id=ADMIN, role=Role.ADMIN), row.refinement_id, lock=True
+    )
+    assert refreshed.inputs_digest == winner
