@@ -257,6 +257,18 @@ it("sums the review headline over trials with complete answer-key evidence only"
   expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
 });
 
+it("shows a self-hosted trace model by its bare name in the Harbor metadata", () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  // self_hosted_canonical_model writes self-hosted/<server model id>.
+  const run: ObservedRun = { id: "selfhosted", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("traced", 1), trace_metadata: { schema_version: "ATIF-v1.7", agent: "claude-code", version: "2", model: "self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF" } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="selfhosted" /></QueryClientProvider>);
+  expect(screen.getByText("ATIF-v1.7 · claude-code@2 · NVIDIA-Nemotron-3.5-GGUF")).toBeInTheDocument();
+});
+
 it("does not count a partial cost subtotal as measured in the total-cost coverage", async () => {
   const original = vi.mocked(loadRunTraces).getMockImplementation()!;
   vi.mocked(loadRunTraces).mockImplementation(async (report) => report);

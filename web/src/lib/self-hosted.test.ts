@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { EndpointModel, EndpointStatus, ModelEndpoint } from "@/contracts";
 
@@ -284,6 +284,17 @@ describe("displayModelName", () => {
       expect(displayModelName(id)).toBe(id);
     }
     expect(displayModelName(null)).toBeNull();
+  });
+
+  it("types a label as a plain string, never as the stored id's own type", () => {
+    const stored = "self-hosted/unsloth/x" as const;
+    expectTypeOf(displayModelName(stored)).toEqualTypeOf<string>();
+    expectTypeOf(displayModelName(null)).toEqualTypeOf<null>();
+  });
+
+  it("strips only a self-hosted provider's configuration", () => {
+    // OpenRouter admits a two-segment provider-relative name (platform_gateway_providers.py).
+    expect(configurationModelLabel("openrouter", "self-hosted/foo")).toBe("openrouter/self-hosted/foo");
   });
 
   it("labels a frozen configuration without repeating the provider", () => {

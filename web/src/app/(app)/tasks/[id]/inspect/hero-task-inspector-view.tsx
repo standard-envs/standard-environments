@@ -393,7 +393,7 @@ function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {
           model={run.model}
           title={
             run.model
-              ? `Requires a configured credential compatible with ${run.agent} and ${run.model}`
+              ? `Requires a configured credential compatible with ${run.agent} and ${displayModelName(run.model)}`
               : undefined
           }
         />
