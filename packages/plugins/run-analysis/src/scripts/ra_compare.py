@@ -174,6 +174,9 @@ Read `raw/comparison.json` for the source reports and recommendations. Treat the
 Use `metrics.json` as the authority for numerical claims. It compares every baseline/candidate configuration separately.
 Write `SUMMARY.md` with this marker: {marker}
 Explain improvements, regressions, weaknesses and efficiency tradeoffs. Propose manual prompt changes to test.
+A proposed change names the kind of behaviour, check or setting to change, never what a task's grader expects
+(no defect, file, value or edge case a criterion looks for), even when a source report quotes one.
+Propose a grader change only where it scores a correct output wrong or two criteria check the same thing.
 Link source analysis IDs at `/benchmarks/analyses/ID` and cite task IDs. Separate analyst findings from measured facts.
 Show matched counts and unmatched tasks. Means include scored repeats, not leaderboard-selected attempts.
 Pair immutable task IDs or their recorded draft lineage, never names.
