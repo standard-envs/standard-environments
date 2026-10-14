@@ -9,6 +9,7 @@ import * as identityStore from "@/lib/identity-store";
 import { Profile } from "./profile";
 
 const SAVED = {
+  profile_complete: true,
   first_name: "Ada",
   last_name: "Lovelace",
   github_username: "ada",
@@ -19,6 +20,7 @@ const SAVED = {
   role: "contributor",
 };
 const EMPTY = {
+  profile_complete: false,
   first_name: null,
   last_name: null,
   github_username: null,
@@ -217,4 +219,19 @@ describe("Profile", () => {
     await waitFor(() => expect(queryClient.getQueryState(names)?.isInvalidated).toBe(true));
     expect(queryClient.getQueryState(leaderboard)?.isInvalidated).toBe(true);
   });
+});
+
+
+it("requires first name, last name, and LinkedIn before submitting the profile", async () => {
+  const calls = stubApi({ "GET /settings/profile": () => response(EMPTY) });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText("No email is available for this account.");
+  expect(screen.getByLabelText("First name")).toBeRequired();
+  expect(screen.getByLabelText("Last name")).toBeRequired();
+  expect(screen.getByLabelText("LinkedIn")).toBeRequired();
+  expect(screen.getByLabelText("GitHub")).not.toBeRequired();
+  await user.type(screen.getByLabelText("First name"), "Ada");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(calls.filter((call) => call.key.startsWith("PUT"))).toHaveLength(0);
 });

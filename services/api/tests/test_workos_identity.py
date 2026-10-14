@@ -148,7 +148,13 @@ async def test_current_identity_does_not_expose_provider_secrets(client, api_app
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert set(response.json()) == {"user_id", "role", "capabilities", "display_name"}
+    assert set(response.json()) == {
+        "user_id",
+        "role",
+        "capabilities",
+        "display_name",
+        "profile_complete",
+    }
 
 
 async def test_current_identity_rejects_unauthenticated_requests(client, api_app):
@@ -239,3 +245,47 @@ async def test_signed_users_cannot_read_each_others_credentials(
     assert (
         await client.get(path, headers={"X-Dev-User": users["contributor"]})
     ).status_code == 401
+
+
+async def test_workos_recovers_missing_claim_and_names_without_replacing_edits(
+    isolated_engine,
+):
+    """A verified WorkOS profile fills missing data and preserves user-entered names."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lookup = AsyncMock()
+    lookup.get.return_value = WorkOSUser(
+        id="user_alice",
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Smith",
+    )
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    first = await repository.resolve("workos-test", "user_alice")
+    assert first.display_name == "Alice Smith"
+    assert first.profile_complete is False
+    async with sessions() as session, session.begin():
+        row = await session.get(User, first.user_id)
+        assert row.email == "alice@example.com"
+        assert (row.first_name, row.last_name) == ("Alice", "Smith")
+        row.first_name, row.last_name, row.display_name = (
+            "Alicia",
+            "Jones",
+            "Alicia Jones",
+        )
+        row.linkedin_url = "https://www.linkedin.com/in/alicia"
+    updated = await repository.resolve(
+        "workos-test", "user_alice", email="new@example.com"
+    )
+    assert updated.profile_complete is True
+    async with sessions() as session:
+        row = await session.get(User, first.user_id)
+        assert (row.first_name, row.last_name, row.display_name) == (
+            "Alicia",
+            "Jones",
+            "Alicia Jones",
+        )
+        assert row.email == "new@example.com"

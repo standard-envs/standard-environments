@@ -111,10 +111,11 @@ an already-open resource stream; those remain PR04/PR14 work.
 Migration `b7d3f9a1c6e2` (2026-10-07) adds the profile columns to `users`, drops
 `uq_users_email`, and clears `display_name` on every account that has an `identities`
 row, so a mapped fixture label such as "Dev Admin" is not shown as a person's name.
-The email is a display fact taken from the signed access token's `email` claim, never a
-key: nothing matches accounts by it. The downgrade clears only the emails two accounts
+The email is a display fact taken from a signed token or the verified subject's WorkOS
+user lookup, never a key: nothing matches accounts by it. The downgrade clears only the emails two accounts
 share before it restores the constraint. Profile events are still not consumed; a changed
-WorkOS email reaches `users.email` on the first request whose refreshed token carries it
+WorkOS email reaches `users.email` through signed requests, with a cached user lookup
+as fallback when the token has no email claim
 ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 Migration 212 only advances the schema head after migration 456 and adds a partial

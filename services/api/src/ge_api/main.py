@@ -114,9 +114,11 @@ from ge_api.services.temporal_control import (
     configure_runner_publications,
 )
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -195,7 +197,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.api_settings = api_settings
     app.state.sessionmaker = get_sessionmaker(api_settings)
-    principal_repository = DatabasePrincipalRepository(app.state.sessionmaker)
+    workos_users = None
+    if core_settings.identity.backend == "oidc" and api_settings.workos_api_key:
+        workos_users = WorkOSUsers(
+            api_settings.workos_api_key.get_secret_value(),
+            workos_provider(core_settings.identity),
+        )
+    principal_repository = DatabasePrincipalRepository(
+        app.state.sessionmaker, workos_users=workos_users
+    )
     app.state.services = build_services(
         core_settings,
         principal_repository=principal_repository,

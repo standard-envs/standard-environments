@@ -1,0 +1,77 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -46,6 +46,7 @@ function ProfileForm({ userId }: { userId: string }) {
         <span className="text-[10.5px] text-faint">{spec.label}</span>
         <input
           type="text"
+          required={spec.required}
           placeholder={spec.placeholder}
           disabled={profile.isLoading || write.isPending}
           value={draft[key]}
@@ -67,10 +68,16 @@ function ProfileForm({ userId }: { userId: string }) {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4">
+    <form
+      className="mx-auto max-w-6xl space-y-4 p-4"
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        write.mutate(draft, { onSuccess: () => setEdited({}) });
+      }}
+    >
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Runs and contributions are credited to the name you enter here. Every field
-        is optional.
+        Runs and contributions are credited to the name you enter here. First name,
+        last name, and LinkedIn are required. GitHub and website are optional.
       </p>
 
       <section className="surface-card space-y-3 p-4">
@@ -108,7 +115,7 @@ function ProfileForm({ userId }: { userId: string }) {
       <Button
         variant="primary"
         disabled={!dirty || write.isPending}
-        onClick={() => write.mutate(draft, { onSuccess: () => setEdited({}) })}
+        type="submit"
       >
         {write.isPending ? "Saving…" : "Save"}
       </Button>
@@ -118,6 +125,6 @@ function ProfileForm({ userId }: { userId: string }) {
           {(unplaced ?? profile.error)?.message}
         </p>
       ) : null}
-    </div>
+    </form>
   );
 }

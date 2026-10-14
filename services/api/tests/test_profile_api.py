@@ -42,6 +42,7 @@ async def test_a_new_profile_reads_empty_with_its_role(client, users) -> None:
         "display_name": "Dev Friend",
         "email": None,
         "role": "dev",
+        "profile_complete": False,
     }
 
 
@@ -60,6 +61,7 @@ async def test_saving_a_profile_stores_it_and_names_the_account(
         "display_name": "Ada Lovelace",
         "email": None,
         "role": "admin",
+        "profile_complete": True,
     }
     assert (row.first_name, row.last_name) == ("Ada", "Lovelace")
     assert row.display_name == "Ada Lovelace"
@@ -70,18 +72,14 @@ async def test_saving_a_profile_stores_it_and_names_the_account(
 @pytest.mark.parametrize(
     ("names", "display"),
     [
-        ({"first_name": "Ada"}, "Ada"),
-        ({"last_name": "Lovelace"}, "Lovelace"),
         ({"first_name": "  Ada  ", "last_name": " Lovelace "}, "Ada Lovelace"),
-        ({"first_name": "", "last_name": "   "}, None),
-        ({}, None),
     ],
 )
 async def test_the_display_name_is_the_trimmed_first_and_last_name(
     client, session, users, names, display
 ) -> None:
     saved = await client.put(
-        "/settings/profile", json={**_EMPTY, **names}, headers=as_user("dev-lab")
+        "/settings/profile", json={**_PROFILE, **names}, headers=as_user("dev-lab")
     )
 
     assert saved.status_code == 200
@@ -101,7 +99,7 @@ async def test_the_display_name_is_the_trimmed_first_and_last_name(
 async def test_github_is_stored_as_a_username(client, users, typed, stored) -> None:
     saved = await client.put(
         "/settings/profile",
-        json={**_EMPTY, "github_username": typed},
+        json={**_PROFILE, "github_username": typed},
         headers=as_user("dev-contributor"),
     )
 
@@ -152,7 +150,7 @@ async def test_a_bad_value_is_refused_on_its_field_and_nothing_is_stored(
 async def test_a_linkedin_profile_link_is_stored(client, users, url) -> None:
     saved = await client.put(
         "/settings/profile",
-        json={**_EMPTY, "linkedin_url": url},
+        json={**_PROFILE, "linkedin_url": url},
         headers=as_user("dev-contributor"),
     )
 
@@ -189,7 +187,7 @@ async def test_a_name_in_any_script_is_saved_as_typed(client, users, name) -> No
     """Code review, 2026-10-07: a zero-width non-joiner (Persian names) was refused."""
     saved = await client.put(
         "/settings/profile",
-        json={**_EMPTY, "first_name": name},
+        json={**_PROFILE, "first_name": name},
         headers=as_user("dev-contributor"),
     )
 
@@ -214,7 +212,7 @@ async def test_a_name_with_a_line_break_or_control_character_is_refused(
 ) -> None:
     refused = await client.put(
         "/settings/profile",
-        json={**_EMPTY, "last_name": name},
+        json={**_PROFILE, "last_name": name},
         headers=as_user("dev-contributor"),
     )
 
@@ -244,7 +242,8 @@ async def test_people_lists_each_accounts_email_and_links(
 
 async def test_names_resolve_for_known_ids_only(client, session, users) -> None:
     await client.put("/settings/profile", json=_PROFILE, headers=as_user("dev-admin"))
-    await client.put("/settings/profile", json=_EMPTY, headers=as_user("dev-lab"))
+    (await _user(session, "dev-lab")).display_name = None
+    await session.flush()
 
     response = await client.get(
         "/identity/names",
@@ -292,3 +291,97 @@ async def test_names_need_sign_in(api_app, client, users) -> None:
     visitor = await client.get("/identity/names", params={"user_id": ["dev-admin"]})
 
     assert visitor.status_code == 401
+
+
+@pytest.mark.parametrize("field", ["first_name", "last_name", "linkedin_url"])
+@pytest.mark.parametrize("value", ["", "   ", None])
+async def test_required_profile_fields_cannot_be_cleared(
+    client, session, users, field, value
+):
+    """Incomplete profile saves fail without altering the existing account."""
+    await client.put(
+        "/settings/profile", json=_PROFILE, headers=as_user("dev-contributor")
+    )
+    refused = await client.put(
+        "/settings/profile",
+        json={**_PROFILE, field: value},
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 422
+    assert [error["loc"] for error in refused.json()["detail"]] == [["body", field]]
+    row = await _user(session, "dev-contributor")
+    assert row.display_name == "Ada Lovelace"
+    assert row.linkedin_url == _PROFILE["linkedin_url"]
+
+
+async def test_required_profile_fields_cannot_be_omitted(client, users):
+    """An empty body cannot erase identity fields through the API."""
+    refused = await client.put(
+        "/settings/profile", json={}, headers=as_user("dev-contributor")
+    )
+    assert refused.status_code == 422
+    assert {error["loc"][-1] for error in refused.json()["detail"]} == {
+        "first_name",
+        "last_name",
+        "linkedin_url",
+    }
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/settings/profile", "/identity/current", "/admin/people", "/identity/names"],
+)
+async def test_oidc_accounts_must_complete_profiles_except_onboarding_routes(
+    api_app, client, users, path
+):
+    """API access cannot bypass the browser's completion screen, even for an admin."""
+    from ge_core.config import IdentityBackend
+    from ge_core.ports.identity import Principal, Role
+
+    services = api_app.state.services
+    identity = AsyncMock()
+    identity.authenticate.return_value = Principal(
+        user_id="dev-admin", role=Role.ADMIN, profile_complete=False
+    )
+    settings = services.settings.model_copy(
+        update={
+            "identity": services.settings.identity.model_copy(
+                update={"backend": IdentityBackend.OIDC}
+            )
+        }
+    )
+    api_app.state.services = replace(services, identity=identity, settings=settings)
+    response = await client.get(path, headers={"Authorization": "Bearer session"})
+    assert response.status_code == (
+        200 if path in {"/settings/profile", "/identity/current"} else 403
+    )
+
+
+async def test_optional_user_routes_also_require_profile_completion(api_app, client):
+    """The optional-user dependency enforces completion for authenticated callers."""
+    from fastapi import Request
+    from fastapi.exceptions import HTTPException
+
+    from ge_api.deps import get_optional_user
+    from ge_core.config import IdentityBackend
+    from ge_core.ports.identity import Principal, Role
+
+    services = api_app.state.services
+    identity = AsyncMock()
+    identity.authenticate.return_value = Principal(
+        user_id="friend", role=Role.DEV, profile_complete=False
+    )
+    settings = services.settings.model_copy(
+        update={
+            "identity": services.settings.identity.model_copy(
+                update={"backend": IdentityBackend.OIDC}
+            )
+        }
+    )
+    api_app.state.services = replace(services, identity=identity, settings=settings)
+    request = Request(
+        {"type": "http", "app": api_app, "path": "/datasets", "headers": []}
+    )
+    with pytest.raises(HTTPException) as refused:
+        await get_optional_user(request)
+    assert refused.value.status_code == 403
