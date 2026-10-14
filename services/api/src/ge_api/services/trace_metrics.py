@@ -7,6 +7,7 @@ import hashlib
 import json
 from collections import Counter
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -240,12 +241,28 @@ def compact_trajectory(
     return result
 
 
+@dataclass(frozen=True)
+class MetricsExtraction:
+    """Numeric projection plus reader-owned terminal-refusal cache admission."""
+
+    document: dict[str, Any] | None
+    terminal_refusal: bool = False
+
+
 def extract_metrics(
     resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
 ) -> dict[str, Any] | None:
+    """Expose extracted measurements without internal cache-admission metadata."""
+    return extract_metrics_result(resolved, step_names).document
+
+
+def extract_metrics_result(
+    resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
+) -> MetricsExtraction:
     """Use the same sealed and native transcript sources as the trajectory viewer."""
     source = read_trajectory_metrics_source(resolved, step_names=step_names)
     document = source.document if source is not None else None
+    terminal_refusal = source.terminal_refusal if source is not None else False
     readable_source_names = source.readable_source_names if source is not None else ()
     source_final_costs = (
         [mapping(final).get("total_cost_usd") for final in source.source_final_metrics]
@@ -267,7 +284,8 @@ def extract_metrics(
             document = {**(document or {}), **projected.model_dump(mode="json")}
             source_final_costs.clear()
             readable_source_names = ("root",)
-    return (
+            terminal_refusal = False
+    projection = (
         json.loads(
             scrub(
                 json.dumps(
@@ -283,13 +301,15 @@ def extract_metrics(
         else None
     )
 
+    return MetricsExtraction(projection, terminal_refusal)
+
 
 async def extract_async(
     resolved: ResolvedTrialArtifacts, step_names: list[str]
-) -> dict[str, Any] | None:
+) -> MetricsExtraction:
     """Finish blocking reads before releasing their storage client and slot."""
     worker = asyncio.create_task(
-        asyncio.to_thread(extract_metrics, resolved, step_names)
+        asyncio.to_thread(extract_metrics_result, resolved, step_names)
     )
     try:
         return await asyncio.shield(worker)
@@ -377,7 +397,7 @@ async def _read_metrics_locked(
     original_artifact_storage: ObjectStorage,
     lane_outputs: LaneOutputStorage,
 ) -> dict[str, Any] | None:
-    """Cache complete metrics while source identity and visibility remain unchanged."""
+    """Cache terminal extraction outcomes while source identity and visibility agree."""
     authorized = await authorized_trial(session, principal, trial_id)
     if authorized is None:
         return None
@@ -422,7 +442,9 @@ async def _read_metrics_locked(
         limit_refused = False
         try:
             await session.close()
-            document = await extract_async(resolved, step_names)
+            extracted = await extract_async(resolved, step_names)
+            document = extracted.document
+            limit_refused = extracted.terminal_refusal
             if document is not None:
                 check_projection_limits(document)
         except TraceProjectionLimitExceeded:
@@ -435,7 +457,7 @@ async def _read_metrics_locked(
         return None
     if revision != source_revision(*current):
         return {"state": "pending", "revision": source_revision(*current)}
-    # Missing and unfinished traces retry; completed size refusals are stable.
+    # Missing and unfinished traces retry; completed terminal refusals are stable.
     if document is None:
         if limit_refused and current[0].finished_at is not None:
             await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
@@ -445,7 +467,9 @@ async def _read_metrics_locked(
             "revision": revision,
             **({"reason": "projection_limit"} if limit_refused else {}),
         }
-    if current[0].finished_at is not None and document["trace_status"] == "available":
+    if current[0].finished_at is not None and (
+        document["trace_status"] == "available" or limit_refused
+    ):
         await store_metrics(session, trial_id, revision, document)
         # Publish the cache before releasing the stripe so waiting requests see it.
         await session.commit()

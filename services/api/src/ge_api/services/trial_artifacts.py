@@ -1350,17 +1350,20 @@ def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | No
 class TrajectoryMetricsSource:
     """A bounded trajectory and original per-source final metrics, including gaps."""
 
-    document: dict[str, Any]
+    document: dict[str, Any] | None
     source_final_metrics: tuple[dict[str, Any] | None, ...]
     readable_source_names: tuple[str, ...] = ()
+    terminal_refusal: bool = False
 
 
 def _trajectory_metrics_source(
     document: dict[str, Any] | None,
     sources: list[tuple[str, dict[str, Any] | None]],
+    *,
+    terminal_refusal: bool = False,
 ) -> TrajectoryMetricsSource | None:
     """Keep original final metrics separate from synthesized playback totals."""
-    if document is None:
+    if document is None and not terminal_refusal:
         return None
     return TrajectoryMetricsSource(
         document,
@@ -1375,6 +1378,7 @@ def _trajectory_metrics_source(
             for name, source in sources
             if source is not None
         ),
+        terminal_refusal,
     )
 
 
@@ -1385,6 +1389,14 @@ def read_sealed_trajectory(
     step_names: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """Read bounded root/live or combined step playback as a document."""
+    entries = _agent_trajectory_entries(resolved)
+    if (
+        not step_names
+        and len(entries) == 1
+        and entries[0].segments == ("agent",)
+        and resolved.tree is None
+    ):
+        return read_trajectory_source(Path(resolved.trial_dir))
     source = read_trajectory_metrics_source(
         resolved, stream_ref=stream_ref, step_names=step_names
     )
@@ -1414,13 +1426,6 @@ def read_trajectory_metrics_source(
             )
             for name in step_names
         ]
-    if (
-        len(entries) == 1
-        and entries[0].segments == ("agent",)
-        and resolved.tree is None
-    ):
-        document = read_trajectory_source(Path(resolved.trial_dir))
-        return _trajectory_metrics_source(document, [("root", document)])
     root_only = len(entries) == 1 and entries[0].segments == ("agent",)
     raw = (
         read_live_control(resolved, "trajectory.json")
@@ -1442,42 +1447,55 @@ def read_trajectory_metrics_source(
 def _read_bounded_trajectories(
     entries: list[_Entry],
 ) -> TrajectoryMetricsSource | None:
-    """Bound retained structure before JSON allocation under process read admission."""
+    """Bound allocations and classify sealed refusals separately from retryable I/O."""
     documents = []
     remaining = MAX_AUTHORITATIVE_BYTES
     structure_remaining = _MAX_TRAJECTORY_STRUCTURE
+    refused = retryable = False
     for entry in entries:
         opened = _open_entry(entry)
         value = None
-        if opened is not None:
+        if opened is None:
+            retryable = True
+        else:
             with opened:
                 if opened.size > remaining:
-                    return None
+                    return TrajectoryMetricsSource(None, (), terminal_refusal=True)
                 remaining -= opened.size
                 try:
                     payload = opened.read_exact()
-                    if payload is None:
-                        return None
+                except (OSError, ValueError):
+                    payload = None
+                if payload is None:
+                    retryable = True
+                else:
                     structure_remaining = _trajectory_structure_budget(
                         payload, structure_remaining
                     )
                     if structure_remaining < 0:
-                        return None
-                    parsed = json.loads(payload)
-                    value = parsed if isinstance(parsed, dict) else None
-                except (OSError, ValueError, RecursionError):
-                    pass
+                        return TrajectoryMetricsSource(None, (), terminal_refusal=True)
+                    try:
+                        parsed = json.loads(payload)
+                        value = parsed if isinstance(parsed, dict) else None
+                    except (ValueError, RecursionError):
+                        value = None
+                    refused |= value is None
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
+    terminal_refusal = refused and not retryable
     if len(documents) == 1 and entries[0].segments == ("agent",):
-        return _trajectory_metrics_source(documents[0][1], documents)
+        return _trajectory_metrics_source(
+            documents[0][1], documents, terminal_refusal=terminal_refusal
+        )
     if not _combined_growth_fits(
         documents, MAX_AUTHORITATIVE_BYTES - remaining, structure_remaining
     ):
-        return None
+        return TrajectoryMetricsSource(None, (), terminal_refusal=True)
     combined = combine_trajectories(documents)
     if combined is not None and _bounded_json_size(combined) is None:
-        return None
-    return _trajectory_metrics_source(combined, documents)
+        return TrajectoryMetricsSource(None, (), terminal_refusal=True)
+    return _trajectory_metrics_source(
+        combined, documents, terminal_refusal=terminal_refusal
+    )
 
 
 def _trajectory_structure_budget(payload: bytes, remaining: int) -> int:

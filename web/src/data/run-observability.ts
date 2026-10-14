@@ -324,7 +324,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal,
           enriched = enrichTrace(entry, wire.projection);
           if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
         } else {
-          enriched = { ...entry, trace_error: wire.reason === "projection_limit" ? "Some traces are too large for chart metrics. Raw evidence remains available." : wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
+          enriched = { ...entry, trace_error: wire.reason === "projection_limit" ? "Some traces are malformed or exceed chart limits. Raw evidence remains available." : wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
         }
       } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
       signal?.throwIfAborted();

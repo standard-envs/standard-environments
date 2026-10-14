@@ -387,7 +387,7 @@ it("associates full configuration labels with keyboard-focusable disclosures", a
 
 /** Admission limits must explain unavailable charts while preserving raw evidence access. */
 it("shows trace and run size refusals with access to raw evidence", async () => {
-  const message = "Some traces are too large for chart metrics. Raw evidence remains available.";
+  const message = "Some traces are malformed or exceed chart limits. Raw evidence remains available.";
   const runMessage = "This run is too large for interactive charts. Raw trial evidence remains available.";
   const report = { schema: 1 as const, extractor_version: 1 as const, scope: "test", executions: [{ ...row("large", 1), trace_error: message }] };
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ id: "large-run", label: "Readable run", date: "2026-10-12T12:00:00Z", report, error: runMessage }]} baselineId="large-run" /></QueryClientProvider>);

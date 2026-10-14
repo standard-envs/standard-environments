@@ -530,7 +530,9 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
         nonlocal waiter
         waiter = await accepting.scalar(sa.text("SELECT pg_backend_pid()"))
         extracted.set()
-        return {"trace_status": "available", "trace_steps": []}
+        return trace_metrics.MetricsExtraction(
+            {"trace_status": "available", "trace_steps": []}
+        )
 
     monkeypatch.setattr(deletion, "_purge_bucket", gated_cleanup)
     monkeypatch.setattr(trace_metrics, "resolve_trial_artifacts", resolve)

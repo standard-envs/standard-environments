@@ -152,3 +152,17 @@
   status: pass
   method: "Read trace_metrics.py aggregate guards and readable-source counts, trial_artifacts.py source names, and TokenComparison marker visibility against these paragraphs; backend regression run passed 90 tests. No live benchmark latency check."
   details: "Preserve readable zero-turn sources, reject aggregate overflow, and display isolated chart points."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T21:06:27Z"
+  kind: reread
+  status: pass
+  method: "Read bounded reader refusal classification, typed extraction metadata and cache admission in trial_artifacts.py and trace_metrics.py against these paragraphs; 155 focused reader/cache/API tests passed. No deployment or live latency validation."
+  details: "Cache deterministic reader refusals and stable partial projections while retaining transient retries and sibling coverage."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T21:06:27Z"
+  kind: reread
+  status: pass
+  method: "Read bounded reader refusal classification, typed extraction metadata and cache admission in trial_artifacts.py and trace_metrics.py against these paragraphs; 155 focused reader/cache/API tests passed. No deployment or live latency validation."
+  details: "Cache deterministic reader refusals and stable partial projections while retaining transient retries and sibling coverage."

@@ -199,7 +199,7 @@ it("clears queued progress on abort and ignores late responses from an aborted l
 it("retains indexed metrics and explains a projection size refusal without suggesting evidence is pending", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "unavailable", reason: "projection_limit" })));
   const row = (await loadRunTraces(report())).executions[0];
-  expect(row.trace_error).toBe("Some traces are too large for chart metrics. Raw evidence remains available.");
+  expect(row.trace_error).toBe("Some traces are malformed or exceed chart limits. Raw evidence remains available.");
   expect(row.metrics.cost_usd.value).toBe(.5);
   expect(row.trace_steps).toBeUndefined();
 });

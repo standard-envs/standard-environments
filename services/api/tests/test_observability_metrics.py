@@ -214,7 +214,7 @@ def test_malformed_steps_do_not_break_native_projection_guard(
     assert result["metrics"]["trace_cost_usd"]["value"] == 0.4
 
 
-@pytest.mark.parametrize("sealed", [None, document([{"source": "agent"}])])
+@pytest.mark.parametrize("sealed", [None, document([{"source": "agent"}]), "refused"])
 def test_missing_or_single_step_trace_keeps_native_projection(
     tmp_path, monkeypatch, sealed
 ):
@@ -228,7 +228,9 @@ def test_missing_or_single_step_trace_keeps_native_projection(
         trace_metrics,
         "read_trajectory_metrics_source",
         Mock(
-            return_value=TrajectoryMetricsSource(sealed, (sealed["final_metrics"],))
+            return_value=TrajectoryMetricsSource(None, (), terminal_refusal=True)
+            if sealed == "refused"
+            else TrajectoryMetricsSource(sealed, (sealed["final_metrics"],))
             if sealed
             else None
         ),
@@ -242,9 +244,11 @@ def test_missing_or_single_step_trace_keeps_native_projection(
     )
     project = Mock(return_value=projected)
     monkeypatch.setattr(trace_metrics, "project_oversized_transcript", project)
-    result = extract_metrics(
+    extracted = trace_metrics.extract_metrics_result(
         ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
     )
+    result = extracted.document
+    assert not extracted.terminal_refusal
     project.assert_called_once_with(tmp_path, "goose", None)
     assert [step["input_tokens"] for step in result["trace_steps"]] == [10, 20]
 
@@ -333,7 +337,7 @@ async def test_cancelled_extraction_keeps_worker_alive_until_it_finishes(monkeyp
         finished.set()
         return None
 
-    monkeypatch.setattr(trace_metrics, "extract_metrics", extract)
+    monkeypatch.setattr(trace_metrics, "extract_metrics_result", extract)
     task = asyncio.create_task(trace_metrics.extract_async(None, []))
     await asyncio.to_thread(entered.wait, 5)
     task.cancel()

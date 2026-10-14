@@ -100,7 +100,7 @@ async def test_concurrent_completed_reads_reuse_committed_cache(
         """Hold the first cold read while the other requests queue behind it."""
         entered.set()
         await release.wait()
-        return projection
+        return trace_metrics.MetricsExtraction(projection)
 
     extractor = AsyncMock(side_effect=extract)
     monkeypatch.setattr(trace_metrics, "extract_async", extractor)

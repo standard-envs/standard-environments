@@ -354,7 +354,9 @@ async def test_incomplete_and_unfinished_reads_are_not_cached(
 
         async def extract(*args, status=status):
             """Return the coverage state under test without retained I/O."""
-            return {"trace_status": status, "trace_steps": []}
+            return trace_metrics.MetricsExtraction(
+                {"trace_status": status, "trace_steps": []}
+            )
 
         monkeypatch.setattr(trace_metrics, "extract_async", extract)
         response = await client.get(url, headers=as_user(RUNNER))
@@ -384,7 +386,9 @@ async def test_source_change_or_purge_during_extraction_is_not_cached(
             else:
                 trial.harbor_payload = {"changed": True}
             await session.flush()
-            return {"trace_status": "available", "trace_steps": []}
+            return trace_metrics.MetricsExtraction(
+                {"trace_status": "available", "trace_steps": []}
+            )
 
         monkeypatch.setattr(trace_metrics, "extract_async", extract)
         response = await client.get(
