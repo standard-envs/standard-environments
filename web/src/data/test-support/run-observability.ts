@@ -11,5 +11,7 @@ export async function fetchRunObservability(id: string, signal: AbortSignal) {
     if (!response.ok) throw new Error("Unavailable record");
     return response.json();
   };
-  return projectRunObservability(id, group, page.items, { job: (key) => read("jobs", key), trial: (key) => read("trials", key), task: (key) => read("tasks", key) }, signal);
+  return projectRunObservability({ groupId: id, group, rows: page.items,
+    records: { job: (key) => read("jobs", key), trial: (key) => read("trials", key), task: (key) => read("tasks", key) },
+  }, signal);
 }

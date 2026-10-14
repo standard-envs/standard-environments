@@ -170,7 +170,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null });
   }
   const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
-  const report = await projectRunObservability(groupId, group, rows, records, signal, kind);
+  const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
   return { ...report, executions: report.executions.map((entry) => entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry) };
 }
 
@@ -185,8 +185,21 @@ function enrichTrace(entry: ExecutionMetrics, raw: unknown): ExecutionMetrics {
   return { ...entry, ...projection, trace_error: undefined, ...(steps ? { steps } : {}), metrics: { ...entry.metrics, ...projection.metrics } };
 }
 
+/** Authorized snapshot inputs shared by the production loader and fixture adapter. */
+export interface RunObservabilitySnapshot {
+  groupId: string;
+  group: Pick<RunGroup, "targets">;
+  rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode">[];
+  records: {
+    job: (id: string) => Promise<unknown>;
+    trial: (id: string) => Promise<unknown>;
+    task: (id: string) => Promise<unknown>;
+  };
+  kind?: "run_group" | "round";
+}
+
 /** Project a batched snapshot using the established execution and configuration semantics. */
-export async function projectRunObservability(groupId: string, group: Pick<RunGroup, "targets">, rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode">[], records: { job: (id: string) => Promise<unknown>; trial: (id: string) => Promise<unknown>; task: (id: string) => Promise<unknown> }, signal: AbortSignal, kind = "run_group"): Promise<MetricsReport> {
+export async function projectRunObservability({ groupId, group, rows, records, kind = "run_group" }: RunObservabilitySnapshot, signal: AbortSignal): Promise<MetricsReport> {
   const jobs = new Map<string, Array<typeof rows[number]>>();
   for (const row of rows) {
     const slots = jobs.get(row.jobId);

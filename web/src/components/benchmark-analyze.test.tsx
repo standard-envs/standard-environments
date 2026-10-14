@@ -54,6 +54,7 @@ function mount(kind: "custom" | "dataset" = "custom") {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
 }
 
+/** Public leaderboard fields must survive configuration formatting and run filtering. */
 it("labels and filters public rounds by their recorded model, harness version and reasoning effort", async () => {
   const roundId = "33333333-3333-4333-8333-333333333333";
   vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValueOnce({
@@ -368,6 +369,7 @@ it("shows a run's agent time subtotal as a clock duration", async () => {
 });
 
 
+/** An admission refusal must not trigger an unbounded saved-report read. */
 it.each([true, false])("shows a snapshot size refusal without saved-report fallback; saved report: %s", async (savedExists) => {
   const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
   if (!savedExists) vi.mocked(fetchAnalyses).mockResolvedValue([]);

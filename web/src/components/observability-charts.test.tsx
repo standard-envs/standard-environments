@@ -9,6 +9,7 @@ afterEach(cleanup);
 
 const label = "Model · Harness version · high reasoning";
 
+/** Read-only rows retain full-label keyboard access without claiming a button action. */
 it("keeps static bars out of button navigation while retaining keyboard access to full labels", async () => {
   const user = userEvent.setup();
   render(<><Bars rows={[{ label, value: 2 }]} /><button>Next control</button></>);
@@ -25,6 +26,7 @@ it("keeps static bars out of button navigation while retaining keyboard access t
   expect(screen.getByRole("button", { name: "Next control" })).toHaveFocus();
 });
 
+/** One focus stop must support both native activation keys and the full label. */
 it("keeps selectable bars as a single keyboard stop with working Enter and Space actions", async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
@@ -47,6 +49,7 @@ it("keeps selectable bars as a single keyboard stop with working Enter and Space
 });
 
 
+/** Chart containers must leave their labels and trial links in the accessibility tree. */
 it("exposes distribution labels and evidence links outside an image role", async () => {
   const user = userEvent.setup();
   const execution: ExecutionMetrics = {

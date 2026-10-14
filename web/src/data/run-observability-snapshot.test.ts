@@ -12,8 +12,10 @@ const SLOT = "55555555-5555-4555-8555-555555555555";
 const BENCHMARK = "66666666-6666-4666-8666-666666666666";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
+/** Release the snapshot transport stub after each production-wire case. */
 afterEach(() => vi.unstubAllGlobals());
 
+/** A production-shaped snapshot must preserve metrics without refetching warm traces. */
 it("loads a run-group snapshot through the production wire parser and reuses warm traces", async () => {
   const projection = {
     trace_status: "available",

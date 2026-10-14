@@ -343,6 +343,7 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   expect(within(time).getByRole("group", { name: /^m · codex@.*10:00 · 2\/3 measured$/ })).toBeInTheDocument();
 });
 
+/** Judge differences remain identifiable when choosing paired configurations. */
 it("disambiguates matching model and harness labels in paired selectors", async () => {
   const user = userEvent.setup();
   const runs: ObservedRun[] = ["baseline", "candidate"].map((id) => ({ id, label: id, date: "2026-10-12T12:00:00Z", report: {
@@ -355,10 +356,12 @@ it("disambiguates matching model and harness labels in paired selectors", async 
   expect(within(select).getByRole("option", { name: /judge: judge-b/ })).toBeInTheDocument();
 });
 
+/** Loading and failed trace reads must stay visible and recover through retry. */
 it("reports indexed loading and retries failed trace reads", async () => {
   const report = { schema: 1 as const, extractor_version: 1 as const, scope: "test", executions: [row("retry", 1)] };
   const runs = [{ id: "retry-run", label: "Readable run", date: "2026-10-12T12:00:00Z", report, loading: true }];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Change indexed readiness without replacing the query cache under test. */
   const tree = (loading: boolean) => <QueryClientProvider client={client}><RunObservabilityDashboard runs={runs.map((run) => ({ ...run, loading }))} baselineId="retry-run" /></QueryClientProvider>;
   const view = render(tree(true));
   expect(screen.getByRole("status")).toHaveTextContent("Loading trace metrics");
@@ -371,6 +374,7 @@ it("reports indexed loading and retries failed trace reads", async () => {
   client.clear();
 });
 
+/** Keyboard focus must identify the disclosure containing the complete configuration. */
 it("associates full configuration labels with keyboard-focusable disclosures", async () => {
   const { ObservabilityLabel } = await import("./observability-label");
   render(<ObservabilityLabel label="Model · Harness version · high reasoning" />);
@@ -381,6 +385,7 @@ it("associates full configuration labels with keyboard-focusable disclosures", a
   expect(tooltip).toHaveClass("group-focus-within:block");
 });
 
+/** Admission limits must explain unavailable charts while preserving raw evidence access. */
 it("shows trace and run size refusals with access to raw evidence", async () => {
   const message = "Some traces are too large for chart metrics. Raw evidence remains available.";
   const runMessage = "This run is too large for interactive charts. Raw trial evidence remains available.";

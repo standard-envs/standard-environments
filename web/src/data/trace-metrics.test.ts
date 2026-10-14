@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadRunTraces, fetchRunObservability, ObservabilitySizeError } from "./run-observability";
 import { metricsReportSchema } from "./observability";
 
+/** Restore fetch and clock state so each trace-loading case starts independently. */
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 /** Indexed rows remain authoritative while compact trace data arrives. */
@@ -14,6 +15,7 @@ function report(count = 1) {
 const projection = { trace_status: "available", trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: null, cost_usd: null }],
   metrics: { trace_cost_usd: { value: .4, covered: 1, eligible: 1, source: "primary ATIF final_metrics.total_cost_usd" } }, tools: { exec: 4 }, inner_tools: { exec_command: 3, apply_patch: 1, exec: 1 }, commands: { cat: 1, git: 1, rg: 1 } };
 
+/** Trace enrichment must preserve indexed spend and consume only compact responses. */
 it("requests compact metrics only and preserves indexed cost and extracted tool counts", async () => {
   const fetcher = vi.fn(async () => Response.json({ state: "available", projection }));
   vi.stubGlobal("fetch", fetcher);
@@ -26,6 +28,7 @@ it("requests compact metrics only and preserves indexed cost and extracted tool 
   expect(result.inner_tools).toEqual(projection.inner_tools);
 });
 
+/** A slow request must not hold back already available chart measurements. */
 it("publishes ready trials without waiting for a slow trial", async () => {
   let resolve!: (response: Response) => void;
   vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("trial-0") ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(Response.json({ state: "available", projection }))));
@@ -37,6 +40,7 @@ it("publishes ready trials without waiting for a slow trial", async () => {
   await loading;
 });
 
+/** Cancellation must stop queued reads as well as reject active requests. */
 it("cancels active work and never starts queued requests after cancellation", async () => {
   const controller = new AbortController();
   const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })));
@@ -48,6 +52,7 @@ it("cancels active work and never starts queued requests after cancellation", as
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
 
+/** A trace outage must leave authoritative indexed measurements intact. */
 it("retains indexed metrics and exposes a trace failure", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("outage", { status: 503 })));
   const row = (await loadRunTraces(report())).executions[0];
@@ -56,6 +61,7 @@ it("retains indexed metrics and exposes a trace failure", async () => {
   expect(row.trace_steps).toBeUndefined();
 });
 
+/** Round membership must work with or without jobs and reuse cached projections. */
 it.each([true, false])("loads public round records in one request, job linked: %s", async (linked) => {
   const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], projections: { "11111111-1111-4111-8111-111111111111": projection }, jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
     trials: { "11111111-1111-4111-8111-111111111111": { trial_id: "11111111-1111-4111-8111-111111111111", task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null, cost_usd: null, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [] } }, tasks: {} }));
@@ -69,6 +75,7 @@ it.each([true, false])("loads public round records in one request, job linked: %
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+/** Transient missing or changing evidence must produce an actionable trace state. */
 it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (state) => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state })));
   const row = (await loadRunTraces(report())).executions[0];
@@ -76,6 +83,7 @@ it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (s
   expect(row.metrics.cost_usd.value).toBe(.5);
 });
 
+/** Chart progress must not replace the complete report shared with exports. */
 it("keeps exports waiting for the complete report while chart progress is published", async () => {
   const { QueryClient } = await import("@tanstack/react-query");
   const { runTracesQuery } = await import("./run-traces-query");
@@ -97,6 +105,7 @@ it("keeps exports waiting for the complete report while chart progress is publis
   client.clear();
 });
 
+/** One invalid cached row must not discard valid peers or indexed measurements. */
 it.each([
   { trace_metadata: { schema_version: "ATIF-v1.7", agent: "codex", version: 42, model: null } },
   { trace_metadata: { schema_version: "ATIF-v1.7", agent: "codex", version: null, model: { name: "model" } } },
@@ -135,6 +144,7 @@ it.each([
 });
 
 
+/** A burst must allocate one partial report and finish without a stale timer update. */
 it("coalesces burst completions before publishing and flushes the complete report immediately", async () => {
   vi.useFakeTimers();
   let resolveSlow!: (response: Response) => void;
@@ -162,6 +172,7 @@ it("coalesces burst completions before publishing and flushes the complete repor
   expect(progress).toHaveBeenCalledTimes(2);
 });
 
+/** An aborted load must never publish queued updates or late responses. */
 it("clears queued progress on abort and ignores late responses from an aborted load", async () => {
   vi.useFakeTimers();
   const controller = new AbortController();
@@ -183,6 +194,7 @@ it("clears queued progress on abort and ignores late responses from an aborted l
   expect(progress).not.toHaveBeenCalled();
 });
 
+/** A permanent chart-size refusal must not masquerade as evidence still loading. */
 it("retains indexed metrics and explains a projection size refusal without suggesting evidence is pending", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "unavailable", reason: "projection_limit" })));
   const row = (await loadRunTraces(report())).executions[0];
@@ -191,6 +203,7 @@ it("retains indexed metrics and explains a projection size refusal without sugge
   expect(row.trace_steps).toBeUndefined();
 });
 
+/** Snapshot admission errors must retain their specific type and evidence guidance. */
 it("explains snapshot size refusals without hiding raw evidence access", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("bounded snapshot", { status: 413 })));
   const loading = fetchRunObservability("round", new AbortController().signal, "round");
@@ -200,6 +213,7 @@ it("explains snapshot size refusals without hiding raw evidence access", async (
   );
 });
 
+/** Step counts follow recorded names, with root fallback only for one declared step. */
 it.each([
   {
     name: "matches reordered named metrics and leaves a missing step unchanged",

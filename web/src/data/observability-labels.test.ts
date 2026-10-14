@@ -9,11 +9,13 @@ function report() {
   })) });
 }
 
+/** Otherwise identical configurations expose their recorded distinguishing field. */
 it("names actual configuration differences without anonymous config ordinals", () => {
   const labels = [...configurationLabels(report()).values()];
   expect(labels).toEqual(["gpt-6-luna · codex@0.162.1 · high · judge: judge-a", "gpt-6-luna · codex@0.162.1 · high · judge: judge-b"]);
 });
 
+/** Display labels stay human-readable while selected run identities determine colors. */
 it("uses readable configuration and date, while color depends only on run identity", () => {
   const run = { id: "run-uuid", date: "2026-10-12T12:00:00Z", label: "legacy", report: report() };
   expect(runLabel(run)).toContain("codex@0.162.1 · high");
