@@ -38,6 +38,7 @@ function mount(handler: (url: string) => object | Promise<object> = () => page()
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+// Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {
   mount();
   expect(await screen.findAllByText("0.1400")).toHaveLength(2);

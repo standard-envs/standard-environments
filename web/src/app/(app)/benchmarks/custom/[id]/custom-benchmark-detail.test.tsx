@@ -1703,6 +1703,7 @@ it("says the delete failed for runs whose cleanup failed", async () => {
 });
 
 
+// Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("loads Leaderboard lazily after Task QA and mirrors its tab in the URL", async () => {
   serve([member(1)]);
   identityStore.setIdentity(identityStore.PRESETS.admin);
