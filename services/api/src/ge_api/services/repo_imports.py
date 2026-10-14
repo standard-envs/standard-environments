@@ -46,7 +46,7 @@ from ge_api.services.repo_sources import (
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import set_visibility
-from ge_core.bundle import LegacyTarballBundle
+from ge_core.bundle import MAX_BUNDLE_ENTRIES, LegacyTarballBundle
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
@@ -427,6 +427,9 @@ async def _pointed(
                     f"{named.path} is both committed and named by a pointer"
                 )
             found[named.path] = named
+            # The stream's own entry cap, met here so no later manifest is read.
+            if len(committed) + len(found) > MAX_BUNDLE_ENTRIES:
+                raise ValueError(f"bundle has more than {MAX_BUNDLE_ENTRIES} entries")
     return found
 
 

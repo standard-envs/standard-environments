@@ -29,6 +29,7 @@ from test_repo_sources_api import (
 )
 
 from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
+from ge_api.services import repo_imports
 from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
     MAX_EVIDENCE_BYTES,
@@ -885,6 +886,32 @@ async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
     assert (beta["state"], beta["reason"]) == (
         "failed",
         "environment/task.toml is both committed and named by a pointer",
+    )
+
+
+async def test_pointers_past_the_bundle_entry_cap_refuse_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (Codex, PR 950): pointer expansion meets the bundle's entry cap as it
+    goes, so a huge manifest fails the folder before the stream is built."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    for n in range(30):
+        (staged / "skill" / "inputs" / f"{n}.json").write_text(str(n))
+    stored = await bundle_storage.put_dir_layered(staged)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    monkeypatch.setattr(repo_imports, "MAX_BUNDLE_ENTRIES", 20)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    alpha, beta = done["tasks"]
+    assert alpha["state"] == "done"
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        "bundle has more than 20 entries",
     )
 
 

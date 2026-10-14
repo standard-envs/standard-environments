@@ -331,6 +331,25 @@ def _plugin_toml(path: Path, prepare: str, check: str) -> Path:
     return path
 
 
+def _snapshot_module():
+    """This eval's snapshot.py, loaded by path: code-review's generator has one by that name."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ra_snapshot", GENERATOR / "snapshot.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _order(tmp_path: Path, **extra) -> Path:
+    """The order.json generate.py writes, with the app's report caps, plus *extra*."""
+    order = tmp_path / "order.json"
+    body = {"target": "run_group", "target_ids": ["g"], "report_limits": generate.report_limits()}
+    order.write_text(json.dumps(body | extra))
+    return order
+
+
 def test_collect_copies_only_recorded_report_files_and_records_a_passing_check(tmp_path: Path) -> None:
     """The hook copies only the files [report] records and writes a passing check.json."""
     out = tmp_path / "analysis"
@@ -342,7 +361,7 @@ def test_collect_copies_only_recorded_report_files_and_records_a_passing_check(t
     (out / "raw" / "planted.txt").write_text("the analyst wrote this")
     plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
     artifacts = tmp_path / "artifacts"
-    collect_report.collect(plugin, tmp_path, tmp_path, tmp_path / "order.json", out, artifacts)
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, artifacts)
     copied = sorted(p.relative_to(artifacts / "report").as_posix()
                     for p in (artifacts / "report").rglob("*") if p.is_file())  # fmt: skip
     assert copied == ["SUMMARY.md", "sections/g/tasks/t.md"]
@@ -354,7 +373,7 @@ def test_collect_records_a_failed_check_and_stops_at_it(tmp_path: Path) -> None:
     out = tmp_path / "analysis"
     out.mkdir()
     plugin = _plugin_toml(tmp_path / "plugin.toml", "import sys; sys.exit(1)", "pass")
-    collect_report.collect(plugin, tmp_path, tmp_path, tmp_path / "order.json", out, tmp_path / "a")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
     verdict = json.loads((tmp_path / "a" / "check.json").read_text())
     assert verdict["passed"] is False and list(verdict["steps"]) == ["prepare_check"]
 
@@ -372,9 +391,90 @@ def test_collect_runs_the_plugin_checks_on_its_own_interpreter_not_one_on_path(
     out = tmp_path / "analysis"
     out.mkdir()
     plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
-    collect_report.collect(plugin, tmp_path, tmp_path, tmp_path / "order.json", out, tmp_path / "a")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
     assert not (tmp_path / "planted-ran").exists()
     assert json.loads((tmp_path / "a" / "check.json").read_text())["passed"] is True
+
+
+def test_collect_leaves_a_linked_report_file_behind(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): as the app's `plain_file`, a report file that is a link is
+    not followed, so the grader never reads what it points at."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    (tmp_path / "elsewhere.md").write_text("not the analyst's report")
+    (out / "SUMMARY.md").symlink_to(tmp_path / "elsewhere.md")
+    plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    assert not (tmp_path / "a" / "report" / "SUMMARY.md").exists()
+
+
+def test_collect_withholds_a_report_past_the_apps_caps_without_a_check(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): a report the app would refuse as too large is not graded;
+    check.json fails with the app's reason and the plugin's checks never run."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    (out / "SUMMARY.md").write_text("x" * 3 * 1024 * 1024)
+    marker = tmp_path / "checked"
+    plugin = _plugin_toml(tmp_path / "plugin.toml", f"open({str(marker)!r}, 'w')", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    verdict = json.loads((tmp_path / "a" / "check.json").read_text())
+    assert verdict == {"passed": False, "steps": {"collect": {
+        "exit": 1, "output": "a report file is past the 2 MiB a reader can open"}}}  # fmt: skip
+    assert not marker.exists() and not any((tmp_path / "a" / "report").iterdir())
+
+
+def test_collect_hands_the_check_alone_the_staged_inputs_digest(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): a comparison's check reads the integrity digest from the
+    variable the plugin names, as the app passes it; prepare_check does not get it."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    probe = "import os, sys; sys.exit(0 if os.environ.get('GE_DIGEST') {} 'abc' else 1)"
+    plugin = _plugin_toml(tmp_path / "plugin.toml", probe.format("!="), probe.format("=="))
+    with plugin.open("a") as manifest:
+        manifest.write('input_integrity = { target = "comparison", path = "comparison.json", '
+                       'max_bytes = 10, environment_variable = "GE_DIGEST" }\n')  # fmt: skip
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path, input_digest="abc"), out, tmp_path / "a")
+    assert json.loads((tmp_path / "a" / "check.json").read_text())["passed"] is True
+
+
+def test_a_comparison_case_becomes_a_task_naming_its_analysis(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): every target the plugin accepts is one the eval runs; a
+    comparison case's task instructs `--comparison <analysis>` and carries its digest."""
+    case = _case(tmp_path / "cases", report=False)
+    (case / "case.toml").write_text('target = "comparison"\ntarget_ids = ["c974dceb"]\n')
+    criteria, multi_step = generate.load_scan(case)
+    generate.write_scan(case, criteria, multi_step, input_digest="d" * 64)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    assert "--comparison c974dceb" in (task / "instruction.md").read_text()
+    order = json.loads((task / "environment" / "order.json").read_text())
+    assert order["input_digest"] == "d" * 64
+    assert order["report_limits"] == generate.report_limits()
+
+
+def test_snapshot_records_the_digest_the_app_takes_and_only_for_its_target(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): the scan's digest is `staged_input_digest` of the file the
+    plugin's `input_integrity` row names, and only for that row's target."""
+    import hashlib
+
+    snapshot = _snapshot_module()
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    (tmp_path / "comparison.json").write_text('{"a": 1}')
+    assert snapshot.input_digest(found, "comparison", tmp_path) == hashlib.sha256(b'{"a": 1}').hexdigest()
+    assert snapshot.input_digest(found, "run_group", tmp_path) is None
+
+
+def test_a_snapshot_without_a_report_drops_the_earlier_oracle(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): re-snapshotting a case with no report removes the old
+    report.tar.gz, so the task replays no stale analysis."""
+    snapshot = _snapshot_module()
+
+    case = _case(tmp_path / "cases")
+    assert (case / generate.REPORT).is_file()
+    snapshot.clear_oracle(case)
+    assert not (case / generate.REPORT).exists()
 
 
 def test_the_collect_hook_starts_isolated_on_the_images_interpreter(tmp_path: Path) -> None:
@@ -468,7 +568,11 @@ def _staged(tmp_path: Path, case: Path):
     shutil.copytree(case / generate.LOCAL_INPUTS, inputs)
     facts = tomllib.loads((case / "case.toml").read_text())
     order = tmp_path / "order.json"
-    order.write_text(json.dumps({"target": facts["target"], "target_ids": facts["target_ids"]}))
+    order.write_text(
+        json.dumps(
+            {"target": facts["target"], "target_ids": facts["target_ids"], "report_limits": generate.report_limits()}
+        )
+    )
     return found, skill, inputs, order
 
 

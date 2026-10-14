@@ -33,9 +33,9 @@ covers:
 
 A case is a folder under `evals/generator/cases/<slug>/` holding:
 
-- `case.toml`: the target (run group, round or jobs), an earlier analysis whose recommendations are staged, and the recorded analysis whose report the oracle replays;
+- `case.toml`: the target (run group, round, jobs or comparison), an earlier analysis whose recommendations are staged, and the recorded analysis whose report the oracle replays;
 - `inputs.cas.toml`: a pointer to the files the app staged for that target, a layer manifest in the content store, by digest and prefix;
-- `scan.json`: what those files hold that the grader needs, namely the hidden judge criteria found in each `reward-details.json` and whether any trial is multi-step.
+- `scan.json`: what those files hold that the grader needs, namely the hidden judge criteria found in each `reward-details.json`, whether any trial is multi-step, and the integrity digest of a declared input.
 
 `generator/snapshot.py` writes all three. It runs the app's own staging (`stage_plugin_run`) as the principal the app would read the target as, then writes the pointer to the stored manifest. The staged files never enter git. The import fills them in from the content store at `environment/inputs/` (`repo-imports.md`), and the runner pulls them like any bundle's files. For local runs, `snapshot.py` also writes them to the gitignored `cases/<slug>/inputs/`, and `generate.py` copies that folder into each task when it is present. The pipeline digest in `ge.toml` skips these folders, so one commit digests the same everywhere.
 
@@ -43,7 +43,9 @@ A case is a folder under `evals/generator/cases/<slug>/` holding:
 
 `generator/generate.py` writes one task per case under `evals/tasks/<slug>/`, and `tests/test_eval_generator.py::test_the_committed_evals_match_a_fresh_regeneration` fails when the committed tasks differ from a fresh run. The analyst's image holds the shipped skill with the inputs, read-only, plus an untouched copy of the skill and the plugin manifest for the collect hook. A case with no recorded report becomes a task without `solution/` or `reference_analysis`; `snapshot.py --analysis` adds the oracle later.
 
-After the analyst exits, the collect hook (`collect_report.py`) runs as the analyst user. It starts on the image's own interpreter by path under `-I` (`[agent] python` in `bundle.toml`), and it runs the plugin's `prepare_check` and `check` on that same interpreter, so nothing the analyst left on PATH or in its user site-packages runs in the check. It copies only the files the plugin's `[report]` records into the artifacts and writes `check.json`.
+After the analyst exits, the collect hook (`collect_report.py`) runs as the analyst user. It starts on the image's own interpreter by path under `-I` (`[agent] python` in `bundle.toml`), and it runs the plugin's `prepare_check` and `check` on that same interpreter, so nothing the analyst left on PATH or in its user site-packages runs in the check. It copies only the files the plugin's `[report]` records into the artifacts, never following a link, and writes `check.json`.
+
+The hook applies the app's report caps, which `generate.py` writes into `order.json` from `ge_core.plugin_exec`. A report past them gets the app's own reason in `check.json`, nothing is copied, and the checks never run. When the plugin's `input_integrity` row covers the case's target (the comparison target, `comparison.json`), `snapshot.py` records the file's digest as `staged_input_digest` takes it before a run. The hook then passes that digest to `check` alone, in the variable the row names. A case may use any target the plugin's manifest lists; a comparison case is snapshotted from its analysis and names it, as the worker does.
 
 ## Grading
 

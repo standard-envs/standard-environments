@@ -47,3 +47,17 @@
   status: unknown
   method: "Dependency-only: Named only because pyproject.toml changed: [tool.ruff] extend-exclude gains packages/plugins/run-analysis/evals/tasks (generated eval tasks). Searched both note bodies for ruff, extend-exclude and lint: neither names them. The notes' other claims were not re-read."
   details: "Ruff skips the generated run-analysis eval tasks; nothing these notes describe changed"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:26:29Z"
+  kind: reread
+  status: pass
+  method: "PR 950 review round (gitar, Codex): read the changed sentences against repo_imports._pointed_chunks and _pointed (the MAX_BUNDLE_ENTRIES check), collect_report.recorded/too_large/collect, generate.report_limits/scan_input_digest/load_case and snapshot.input_digest/clear_oracle/case_toml. Each fix has a test that failed on the previous code and passes now: test_a_pointed_file_the_store_lost_refuses_the_folder, test_pointers_past_the_bundle_entry_cap_refuse_the_folder, and six in test_eval_generator.py. The rest of each note was not re-read."
+  details: "Lost pointed files and the entry cap fail the folder; the collect hook applies the app's caps, no links and the integrity digest; comparison cases"
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:26:29Z"
+  kind: reread
+  status: pass
+  method: "PR 950 review round (gitar, Codex): read the changed sentences against repo_imports._pointed_chunks and _pointed (the MAX_BUNDLE_ENTRIES check), collect_report.recorded/too_large/collect, generate.report_limits/scan_input_digest/load_case and snapshot.input_digest/clear_oracle/case_toml. Each fix has a test that failed on the previous code and passes now: test_a_pointed_file_the_store_lost_refuses_the_folder, test_pointers_past_the_bundle_entry_cap_refuse_the_folder, and six in test_eval_generator.py. The rest of each note was not re-read."
+  details: "Lost pointed files and the entry cap fail the folder; the collect hook applies the app's caps, no links and the integrity digest; comparison cases"

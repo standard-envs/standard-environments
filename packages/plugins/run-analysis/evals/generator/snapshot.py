@@ -34,9 +34,10 @@ from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import build_services
 from ge_core.bundle import skill_reference_parts
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.plugin_exec import staged_input_digest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import plugin, plugins_root
+from ge_core.run_plugins import Plugin, plugin, plugins_root
 
 #: The recorded report's archive inside a case folder; `generate.py` reads it.
 REPORT_ARCHIVE = "report.tar.gz"
@@ -76,6 +77,11 @@ def case_toml(target: StagingTarget, report: Analysis | None) -> str:
     spec = target.spec
     if spec.kind is AnalysisTarget.JOBS:
         ids = [str(job_id) for job_id in spec.job_ids]
+    elif spec.kind is AnalysisTarget.COMPARISON:
+        # The worker names a comparison by the comparison analysis itself (`_target_ids`).
+        if report is None:
+            raise SystemExit("a comparison case is snapshotted from its analysis: --analysis")
+        ids = [str(report.analysis_id)]
     else:
         ids = [str(spec.group_id if spec.kind is AnalysisTarget.RUN_GROUP else spec.round_id)]
     previous = target.previous_analysis_id
@@ -88,6 +94,20 @@ def case_toml(target: StagingTarget, report: Analysis | None) -> str:
     if report is not None:
         lines.append(f'report = "{report.analysis_id}"  # {report.producer}, {report.agent} {report.model}')
     return "\n".join(lines) + "\n"
+
+
+def input_digest(found: Plugin, target: str, local: Path) -> str | None:
+    """The staged input's integrity digest the app takes before a run of *target*
+    (`staged_input_digest`), or None when the plugin declares none for it."""
+    integrity = found.report.input_integrity
+    if integrity is None or integrity.target != target:
+        return None
+    return staged_input_digest(local / integrity.path, integrity.max_bytes)
+
+
+def clear_oracle(out: Path) -> None:
+    """Drop an earlier snapshot's recorded report, so the case replays none."""
+    (out / REPORT_ARCHIVE).unlink(missing_ok=True)
 
 
 async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
@@ -147,14 +167,20 @@ async def snapshot(target: StagingTarget, previous: str | None, report: str | No
     assert parts is not None
     out.mkdir(parents=True, exist_ok=True)
     prefix = f"{parts[1]}/{found.inputs.folder}/"
+    # Review note (Codex, PR 950): no sweep root is registered for this manifest. Once imported,
+    # the task's `archive_digest` roots a bundle naming the same leaves, so the sweep keeps them;
+    # only a run purged and swept between snapshot and first import loses them.
     # The pointer names the staged files in the content store; the local copy serves runs here.
     (out / generate.POINTER).write_text(f'manifest = "{parts[0]}"\nprefix = "{prefix}"\n', encoding="utf-8")
     local = out / generate.LOCAL_INPUTS
     count, size = await _write_files(services.storage, parts[0], prefix, local)
     files = sorted(p for p in local.rglob("*") if p.is_file())
     generate.write_scan(out, *generate.scan_files(
-        (f.relative_to(local).as_posix(), f.stat().st_size, f.open) for f in files))  # fmt: skip
+        (f.relative_to(local).as_posix(), f.stat().st_size, f.open) for f in files),
+        input_digest=input_digest(found, target.spec.kind.value, local))  # fmt: skip
     recorded = await _one(Analysis, Analysis.analysis_id, report) if report else None
+    if recorded is None:
+        clear_oracle(out)
     if recorded is not None:
         async with get_sessionmaker()() as session:
             theirs = (await staging_target(session, recorded)).spec

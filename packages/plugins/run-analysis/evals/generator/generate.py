@@ -26,6 +26,7 @@ from functools import partial
 from pathlib import Path
 from typing import IO
 
+from ge_core.plugin_exec import MAX_REPORT_BYTES, MAX_REPORT_FILE_BYTES, MAX_REPORT_FILES, REPORT_FILE_LIMITS
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
 HERE = Path(__file__).resolve().parent
@@ -45,8 +46,6 @@ SCAN = "scan.json"
 LOCAL_INPUTS = "inputs"
 #: A recorded analysis's report files, from snapshot.py; the solution replays it.
 REPORT = "report.tar.gz"
-#: The fetch flag for each target kind, as the plugin's instruction names it.
-TARGET_FLAG = {"run_group": "--group", "jobs": "--job", "round": "--round"}
 #: Where the grader builds the judges' workspace; the judge TOMLs name files under it.
 GRADE_DIR = "/grade"
 #: The hidden judge criteria file, for the hazards judge; all judges share one workspace.
@@ -81,10 +80,10 @@ def load_bundle(path: Path) -> tuple[dict, dict]:
     return bundle, shared
 
 
-def load_case(folder: Path) -> dict:
-    """A case folder's row: case.toml plus its slug."""
+def load_case(folder: Path, found: Plugin) -> dict:
+    """A case folder's row: case.toml plus its slug, for a target *found* accepts."""
     case = {"slug": folder.name, **tomllib.loads((folder / "case.toml").read_text())}
-    if case["target"] not in TARGET_FLAG:
+    if case["target"] not in found.manifest.targets:
         raise GenerationError(f"{folder.name}: target {case['target']!r} is not one this eval runs")
     for name in (POINTER, SCAN):
         if not (folder / name).is_file():
@@ -138,9 +137,13 @@ def scan_inputs(archive: Path) -> tuple[dict[str, list[str]], bool]:
         return scan_files((m.name, m.size, partial(tar.extractfile, m)) for m in members)  # type: ignore[misc]
 
 
-def write_scan(folder: Path, criteria: dict[str, list[str]], multi_step: bool) -> None:
-    """Record what the scan found beside the case's pointer."""
+def write_scan(folder: Path, criteria: dict[str, list[str]], multi_step: bool,
+               input_digest: str | None = None) -> None:  # fmt: skip
+    """Record what the scan found beside the case's pointer, and the staged input's integrity
+    digest when the plugin declares one for the case's target."""
     body = {"criteria": criteria, "multi_step": multi_step}
+    if input_digest is not None:
+        body["input_digest"] = input_digest
     (folder / SCAN).write_text(json.dumps(body, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
@@ -148,6 +151,17 @@ def load_scan(folder: Path) -> tuple[dict[str, list[str]], bool]:
     """The scan snapshot.py recorded for a case: (hidden criteria by file, multi-step)."""
     body = json.loads((folder / SCAN).read_text(encoding="utf-8"))
     return body["criteria"], body["multi_step"]
+
+
+def scan_input_digest(folder: Path) -> str | None:
+    """The staged input's integrity digest snapshot.py recorded, or None."""
+    return json.loads((folder / SCAN).read_text(encoding="utf-8")).get("input_digest")
+
+
+def report_limits() -> dict:
+    """The app's report caps (`ge_core.plugin_exec`), for the collect hook to apply."""
+    return {"max_files": MAX_REPORT_FILES, "max_bytes": MAX_REPORT_BYTES,
+            "file_bytes": MAX_REPORT_FILE_BYTES, "file_limits": dict(REPORT_FILE_LIMITS)}  # fmt: skip
 
 
 # --- file templates ------------------------------------------------------------------------
@@ -534,7 +548,9 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
                          shared=shared)  # fmt: skip
     task = out / case["slug"]
     shutil.rmtree(task, ignore_errors=True)
-    order = {"target": case["target"], "target_ids": list(case["target_ids"])}
+    order = {"target": case["target"], "target_ids": list(case["target_ids"]), "report_limits": report_limits()}
+    if (digest := scan_input_digest(folder)) is not None:
+        order["input_digest"] = digest
     files: dict[str, str | bytes] = {
         "task.toml": task_toml(bundle, shared, found, case, keyed, multi_step),
         "instruction.md": instruction(found, case, bundle),
@@ -571,7 +587,7 @@ def generate(args) -> list[Path]:
     for folder in sorted(p for p in args.cases.iterdir() if (p / "case.toml").is_file()):
         if args.only and folder.name not in args.only:
             continue
-        case = load_case(folder)
+        case = load_case(folder, found)
         task = write_task(case=case, rows=rows, bundle=bundle, shared=shared, found=found,
                           cases=args.cases, out=args.out)  # fmt: skip
         tasks.append(task)
