@@ -40,6 +40,7 @@ from ge_core.plugin_exec import (
     result_name,
 )
 from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import plugin
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
@@ -47,6 +48,7 @@ from ge_worker.plugin_runs import (
     Seen,
 )
 
+ANALYSIS_PLUGIN = plugin("run-analysis", Path(__file__).parents[3] / "packages/plugins")
 ADMIN = "plugin-admin"
 LAUNCHER = "plugin-launcher"
 JOB_ACCOUNT = "ge-plugin-run@p.iam.gserviceaccount.com"
@@ -185,7 +187,7 @@ async def _seed(
         )
         analysis = Analysis(
             target_kind=AnalysisTarget.JOBS,
-            producer="run-analysis@0.4.1",
+            producer=f"run-analysis@{ANALYSIS_PLUGIN.version}",
             submitted_by=LAUNCHER,
             status=status,
             agent="codex",
@@ -1224,7 +1226,7 @@ async def test_comparison_stage_checks_actual_source_states(
         sources = [
             Analysis(
                 target_kind="jobs",
-                producer="run-analysis@0.4.1",
+                producer=f"run-analysis@{ANALYSIS_PLUGIN.version}",
                 agent="codex",
                 submitted_by=LAUNCHER,
                 status=state,
@@ -1275,7 +1277,7 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
     row = SimpleNamespace(
         status=AnalysisStatus.QUEUED,
         target_kind=AnalysisTarget.ROUND,
-        producer="run-analysis@0.4.1",
+        producer=f"run-analysis@{ANALYSIS_PLUGIN.version}",
         round_id=uuid4(),
         submitted_by=LAUNCHER,
         public_inputs=False,

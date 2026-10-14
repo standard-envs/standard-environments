@@ -2599,6 +2599,8 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "analyses",
         "analysis_jobs",
         "analysis_sources",
+        "skill_refinements",
+        "skill_activations",
         "dataset_pipeline_runs",
         "run_groups",
         "run_group_attempt_current_executions",
