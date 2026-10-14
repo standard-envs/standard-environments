@@ -157,11 +157,25 @@ describe("segmentTimeline", () => {
   });
 
   it("splits a long raw-output run across segments by its steps", () => {
-    const steps = Array.from({ length: 10 }, (_, i) => step({ id: `o${i}`, kind: "output" }));
+    const steps = Array.from({ length: 10 }, (_, i) => step({ id: `o${i}`, kind: "output", detail: `line ${i}\n` }));
     const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
     expect(shown(segments)).toEqual(steps.map((s) => s.id));
     expect(segments.map((s) => s.rowCount)).toEqual([4, 4, 2]);
     expect(segments.every((s) => s.parts.every((p) => p.groups.every((g) => g.kind === "output")))).toBe(true);
+  });
+
+  it("splits a raw-output run only after a chunk that ends its line", () => {
+    const steps = Array.from({ length: 10 }, (_, i) =>
+      step({ id: `o${i}`, kind: "output", detail: i === 5 ? "end of line\n" : "mid-wo" }),
+    );
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    const slices = segments.flatMap((s) => s.parts.flatMap((p) => p.groups));
+    expect(slices.map((g) => (g.kind === "output" ? g.steps.length : 0))).toEqual([6, 4]);
+    expect(slices.map((g) => g.kind === "output" && [g.joinedBefore, g.joinedAfter])).toEqual([
+      [false, true],
+      [true, false],
+    ]);
   });
 
   it("splits a long setup prelude across segments too", () => {

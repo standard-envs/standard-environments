@@ -1320,7 +1320,7 @@ def _fold_stream(
     steps: list[dict[str, Any]] = []
     batch: list[str] = []
     with opened.reader() as source:
-        for raw in source:
+        for raw in _snapshot_lines(source, opened.size):
             line = raw.decode("utf-8").rstrip("\n")
             if not line:
                 continue
@@ -1333,6 +1333,19 @@ def _fold_stream(
     projection = projector.feed(batch, finalize=True)
     steps.extend(projection.steps)
     return projection, steps
+
+
+def _snapshot_lines(source: IO[bytes], size: int) -> Iterator[bytes]:
+    """The lines of *source* within its first *size* bytes, then one read past them so a
+    stored object verifies its digest; growth after the open is never read."""
+    left = size
+    while left > 0:
+        line = source.readline(left)
+        if not line:
+            return
+        left -= len(line)
+        yield line
+    source.read(1)
 
 
 def _trajectory_entry(trial_dir: PurePath, tree: StoredTree | None) -> _Entry:
@@ -1681,7 +1694,7 @@ def open_artifact_download(
             kind=entry.kind,
             media_type="application/json",
             filename=download_filename(resolved.trial_id, entry.name),
-            chunks=_scrubbed_json_file_chunks(opened),
+            chunks=_FileChunks(opened, _scrubbed_json_file_chunks(opened)),
         )
     if entry.kind == "output-file":
         with opened:
@@ -1707,7 +1720,7 @@ def open_artifact_download(
         kind=entry.kind,
         media_type=_media_type(entry.name, entry.kind),
         filename=download_filename(resolved.trial_id, entry.name),
-        chunks=_scrubbed_chunks(opened),
+        chunks=_FileChunks(opened, _scrubbed_chunks(opened)),
     )
 
 
@@ -2280,7 +2293,7 @@ def _scrubbed_run_file(
         opened.close()
         return None
     if row.previewable:
-        return _scrubbed_chunks(opened)
+        return _FileChunks(opened, _scrubbed_chunks(opened))
     with opened:
         try:
             payload = opened.read_exact()
@@ -2450,7 +2463,28 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     )
 
 
-def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
+class _FileChunks(Iterator[str]):
+    """Chunks that own their open file: closing them closes it, even before the first
+    chunk, when a generator's own ``finally`` never runs."""
+
+    def __init__(self, opened: _Opened, chunks: Generator[str, None, None]) -> None:
+        """Hold the file and the generator reading it."""
+        self._opened = opened
+        self._chunks = chunks
+
+    def __next__(self) -> str:
+        """The next chunk."""
+        return next(self._chunks)
+
+    def close(self) -> None:
+        """Close the generator, then the file; both are safe to close twice."""
+        try:
+            self._chunks.close()
+        finally:
+            self._opened.close()
+
+
+def _scrubbed_chunks(opened: _Opened) -> Generator[str, None, None]:
     """Read the file forwards, scrubbing each buffered window before it leaves.
 
     Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
@@ -2472,7 +2506,7 @@ def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
     yield decoder.decode(b"", final=True)
 
 
-def _scrubbed_json_file_chunks(opened: _Opened) -> Iterator[str]:
+def _scrubbed_json_file_chunks(opened: _Opened) -> Generator[str, None, None]:
     """Stream one JSON file through the structured scrub, holding one value at a time.
 
     Blocking; a malformed document ends the stream with ``ValueError``."""

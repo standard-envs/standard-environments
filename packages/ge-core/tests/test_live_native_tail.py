@@ -1354,6 +1354,31 @@ def test_structured_tail_stamps_arrival_time_on_steps_without_one(
     assert all(before <= t <= datetime.now(UTC) for t in parsed)
 
 
+def test_a_long_line_grows_its_carry_in_place_and_splits_once() -> None:
+    """A poll with no newline extends the carried line without copying it."""
+    carry = bytearray(b'{"type":"response_item","payload":"')
+    for _ in range(100):
+        lines, after = native_tail_module._complete_lines(carry, b"x" * 1024)
+        assert lines == [] and after is carry
+    lines, after = native_tail_module._complete_lines(carry, b'"}\n{"next"')
+    assert [bytes(line)[-3:] for line in lines] == [b'x"}']
+    assert after == b'{"next"'
+
+
+def test_the_event_budget_scans_only_the_new_chunk() -> None:
+    """The carried line holds no newline, so the budget scan never reads it."""
+
+    class LengthOnly:
+        """A carry that answers its length and refuses to be read."""
+
+        def __len__(self) -> int:
+            """The carried line's length."""
+            return 50 * 1024 * 1024
+
+    chunk = b"rest of the line\n" + b"{}\n" * 3
+    assert native_tail_module._bounded_event_chunk(LengthOnly(), chunk) == chunk
+
+
 def test_tail_follows_a_log_past_the_old_100000_event_limit(tmp_path: Path) -> None:
     """Polls of at most 10,000 events carry a 100,050-event log through to its end."""
     trial, native = _native_trial(tmp_path)

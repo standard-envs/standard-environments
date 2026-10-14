@@ -427,6 +427,7 @@ class UniversalProjector:
         # A short or whitespace-ended text piece: the text pieces join with no breaks.
         self.text_fragments = False
         self.loose_parts: dict[int, int] = {}  # pieces per list since its last join
+        self.has_text: dict[int, bool] = {}  # a list holds non-blank text
         self.pending_calls: list[dict[str, Any]] = []
         self.pending_call_keys: set[tuple[Any, Any]] = set()  # (id, name) of each
         self.pending_results: dict[str | None, str] = {}
@@ -578,12 +579,15 @@ class UniversalProjector:
         if delta:
             self.pending_delta = True
             parts.append(text)
-        elif parts and "".join(parts).strip():
+        elif self.has_text.get(id(parts), False):
             parts.append(text)
         else:
             parts[:] = [text]
             self.loose_parts[id(parts)] = 0
+            self.has_text[id(parts)] = False
             self.text_fragments = self.text_fragments and parts is not self.pending_text
+        if text.strip():
+            self.has_text[id(parts)] = True
         if parts is self.pending_text and (text.endswith((" ", "\n")) or len(text) < 4):
             self.text_fragments = True
         # Paragraph pieces stay apart until a fragment shows they join without breaks.
@@ -640,6 +644,7 @@ class UniversalProjector:
         self.pending_thinking = []
         self.text_fragments = False
         self.loose_parts = {}
+        self.has_text = {}
         self.pending_calls = []
         self.pending_call_keys = set()
         self.pending_results = {}

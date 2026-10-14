@@ -553,6 +553,9 @@ function Turn({
             instanceId={instanceId}
             steps={group.steps}
             config={config}
+            joinedBefore={group.joinedBefore}
+            joinedAfter={group.joinedAfter}
+            runDurationMs={group.runDurationMs}
           />
         ) : (
           <Row key={group.step.id} instanceId={instanceId} step={group.step} config={config} />
@@ -866,17 +869,35 @@ function OutputBlock({
   instanceId,
   steps,
   config,
+  joinedBefore = false,
+  joinedAfter = false,
+  runDurationMs,
 }: {
   instanceId: string;
   steps: readonly TranscriptStep[];
   config: TranscriptViewerConfig;
+  /** A slice of a longer run: drawn as one panel with the slices beside it. */
+  joinedBefore?: boolean;
+  joinedAfter?: boolean;
+  runDurationMs?: number;
 }) {
   const last = steps[steps.length - 1]!;
-  const durationMs = steps.reduce((sum, step) => sum + step.durationMs, 0);
+  const durationMs = runDurationMs ?? steps.reduce((sum, step) => sum + step.durationMs, 0);
   return (
-    <div className="border-b border-border-soft px-3 py-1.5">
+    <div
+      data-output-slice
+      className={cn(
+        "px-3",
+        joinedBefore ? "pt-0" : "pt-1.5",
+        joinedAfter ? "pb-0" : "border-b border-border-soft pb-1.5",
+      )}
+    >
       <div className="flex gap-2.5">
-        <span className="w-[13px] shrink-0 text-center font-mono text-faint">›</span>
+        <span
+          className={cn("w-[13px] shrink-0 text-center font-mono text-faint", joinedBefore && "invisible")}
+        >
+          ›
+        </span>
         <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.55] text-muted">
           {steps.map((step) => (
             // Inline, so a chunk cut mid-word by a poll continues on the same line.
@@ -888,7 +909,7 @@ function OutputBlock({
             />
           ))}
         </div>
-        <Meta step={{ ...last, durationMs }} config={config} />
+        {joinedAfter ? null : <Meta step={{ ...last, durationMs }} config={config} />}
       </div>
     </div>
   );

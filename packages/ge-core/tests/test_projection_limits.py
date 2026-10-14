@@ -321,6 +321,24 @@ def test_claude_code_blocks_are_joined_as_they_arrive(monkeypatch) -> None:
     assert step["reasoning_content"] == "\n\n".join(thoughts)
 
 
+def test_universal_whole_blocks_append_without_rejoining_the_turn() -> None:
+    """A non-delta block is added without joining every earlier block of the turn."""
+    import tracemalloc
+
+    projector = shaped(HARNESS_SHAPES["kimi-cli"])()
+    paragraph = "p" * 1_000
+    for index in range(1_000):
+        projector._append(projector.pending_text, f"{paragraph}{index}", False)
+    tracemalloc.start()
+    try:
+        projector._append(projector.pending_text, f"{paragraph}last", False)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(projector.pending_text) == 1_001
+    assert peak < 100_000
+
+
 def test_grok_build_text_deltas_are_joined_as_they_arrive(monkeypatch) -> None:
     """Grok's `text` events are deltas: joined in batches, one whole step."""
     monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)

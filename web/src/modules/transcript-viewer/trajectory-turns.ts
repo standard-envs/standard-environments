@@ -35,7 +35,15 @@ export interface TrajectoryOutline {
 /** A run of raw output rows renders as one continuous text; every other row alone. */
 export type RowGroup =
   | { readonly kind: "row"; readonly step: TranscriptStep }
-  | { readonly kind: "output"; readonly steps: readonly TranscriptStep[] };
+  | {
+      readonly kind: "output";
+      readonly steps: readonly TranscriptStep[];
+      /** A slice of a longer run: it continues the slice before or after it. */
+      readonly joinedBefore?: boolean;
+      readonly joinedAfter?: boolean;
+      /** The whole run's duration, which its last slice shows. */
+      readonly runDurationMs?: number;
+    };
 
 /** Adjacent raw chunks belong together: a poll boundary is not a line break.
  * One group grows in place, so a long run costs its length, not its square. */
@@ -119,13 +127,22 @@ export function segmentTimeline(
         groups.push(group);
         count += 1;
       } else {
-        // A raw-output run counts by its steps, so a long one spans segments too.
+        // A raw-output run counts by its steps, so a long one spans segments too; it
+        // splits only after a chunk that ends a line, so no word breaks across slices.
+        const runDurationMs = group.steps.reduce((sum, step) => sum + step.durationMs, 0);
         for (let start = 0; start < group.steps.length; ) {
-          const take = Math.max(size - count, 1);
-          const steps = group.steps.slice(start, start + take);
-          groups.push({ kind: "output", steps });
+          let end = Math.min(start + Math.max(size - count, 1), group.steps.length);
+          while (end < group.steps.length && !endsLine(group.steps[end - 1]!)) end += 1;
+          const steps = group.steps.slice(start, end);
+          groups.push({
+            kind: "output",
+            steps,
+            joinedBefore: start > 0,
+            joinedAfter: end < group.steps.length,
+            runDurationMs,
+          });
           count += steps.length;
-          start += steps.length;
+          start = end;
           if (count >= size && start < group.steps.length) {
             closePart();
             closeSegment();
@@ -141,6 +158,11 @@ export function segmentTimeline(
   }
   closeSegment();
   return segments;
+}
+
+/** Whether a raw chunk's shown text ends its line. */
+function endsLine(step: TranscriptStep): boolean {
+  return (step.payload ?? step.detail).endsWith("\n");
 }
 
 /** The id of a group's first step. */

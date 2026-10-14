@@ -882,6 +882,70 @@ def test_truncated_direct_download_ends_with_an_error_and_releases_the_file(
     assert closed
 
 
+@pytest.mark.parametrize(
+    "name", ["steps/first/agent/trajectory.json", "steps/first/agent/codex.txt"]
+)
+def test_a_download_closed_before_its_first_chunk_closes_its_file(
+    tmp_path, monkeypatch, name
+):
+    """A client gone before the body starts still releases the open file."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    closed: list[bool] = []
+    original = trial_artifacts._LocalFile.close
+
+    def close(self):
+        """Record the close, then close."""
+        closed.append(True)
+        original(self)
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "close", close)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, name)
+    assert download is not None
+    download.chunks.close()
+    assert closed
+
+
+def test_the_fold_reads_only_what_the_file_held_when_opened(tmp_path):
+    """Lines appended after the open are never fed: the fold stops at that size."""
+    from ge_api.services import trial_artifacts
+
+    log = tmp_path / "trial" / "agent" / "goose.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("first\nsecond\n")
+    entry = trial_artifacts._Entry(
+        name="agent/goose.txt",
+        kind="agent-transcript",
+        root=tmp_path / "trial",
+        segments=("agent",),
+        filename="goose.txt",
+        tree=None,
+    )
+    opened = trial_artifacts._open_entry(entry)
+    assert opened is not None
+    with log.open("a") as handle:
+        handle.write("appended\n" * 1_000)
+
+    class Recorder:
+        """A projector that records every line it is fed."""
+
+        def __init__(self):
+            """Start with nothing fed."""
+            self.lines: list[str] = []
+
+        def feed(self, lines, *, finalize=False):
+            """Record the lines; project nothing."""
+            self.lines.extend(lines)
+            return type("Projection", (), {"steps": []})()
+
+    recorder = Recorder()
+    with opened:
+        assert trial_artifacts._fold_stream(recorder, opened) is None
+    assert "appended" not in recorder.lines
+
+
 def test_streamed_json_reads_nesting_as_deep_as_json_loads_and_no_deeper():
     """The stream reads nesting up to the depth limit, under what `json.loads` read."""
     from ge_api.services import trial_artifacts

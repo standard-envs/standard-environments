@@ -913,6 +913,18 @@ describe("long messages", () => {
     }
   });
 
+  it("draws a raw-output run split across segments as one panel", () => {
+    const chunks = Array.from({ length: 250 }, (_, i) =>
+      step({ id: `o${i}`, kind: "output", detail: `line ${i}\n`, durationMs: 10 }),
+    );
+    renderViewer(transcriptWith(chunks));
+    const slices = document.querySelectorAll("[data-output-slice]");
+    expect(slices).toHaveLength(2);
+    const markers = [...document.querySelectorAll("span")].filter((s) => s.textContent === "›");
+    expect(markers.filter((m) => !m.classList.contains("invisible"))).toHaveLength(1);
+    expect([...slices].filter((s) => s.classList.contains("border-b"))).toHaveLength(1);
+  });
+
   it("server-renders the same first and last segments the browser starts with", () => {
     const rows = Array.from({ length: 3_000 }, (_, i) =>
       step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
