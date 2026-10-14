@@ -270,6 +270,10 @@ class BenchmarkDeletionPreviewRead(BaseModel):
     last_activity_at: datetime
 
 
+class BenchmarkDeletionConfirm(DeletionConfirm):
+    """The preview token one confirmation consumes."""
+
+
 class BenchmarkDeletionRead(BaseModel):
     """One round's outcome: `deleted`, `archived` until its remaining runs go, or
     `kept` when the benchmark stopped being deletable while its runs went."""
@@ -305,7 +309,7 @@ async def preview_delete_benchmark(
 )
 async def confirm_delete_benchmark(
     benchmark_id: UUID,
-    body: DeletionConfirm,
+    body: BenchmarkDeletionConfirm,
     principal: Contributor,
     session: DbSession,
     services: CoreServices,

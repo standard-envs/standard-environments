@@ -420,7 +420,8 @@ it changed. Deletion rules:
   worker's `plugin_run_finish` verifies the execution has ended before removing
   `plugin-runs/<id>/` when no row names it. A cancellation acknowledgment alone is
   insufficient: the activity retries while the execution is running or its state
-  cannot be read, and still revokes the run's secret on each attempt. The benchmark run's
+  cannot be read. Retryable finish failures retain the secret until rotation hand-back
+  and filing/cleanup succeed. The benchmark run's
   trajectories and trials are never part of an analysis (`ra_publish` leaves out `raw/`).
 
 ## Indexed and saved measurement parity

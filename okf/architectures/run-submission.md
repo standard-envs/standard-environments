@@ -2577,8 +2577,9 @@ download, scrubbed, inside the published skill folder. It writes the admin's cre
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
-when the analysis was cancelled, then files the result and deletes the secret whatever
-happened.
+when the analysis was cancelled, then publishes credential rotations and files the
+result before deleting the secret. Retryable finish errors retain the per-run secret;
+terminated workflows still require the labelled-secret operator cleanup.
 
 Before launch, workers refresh only the provider/kind pairs registered in
 `credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and

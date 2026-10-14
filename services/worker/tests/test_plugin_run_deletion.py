@@ -262,3 +262,96 @@ async def test_deleted_run_preserves_a_refreshed_sign_in(
             stored = json.loads(await store.get(credential.secret_ref))
             assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+@pytest.mark.parametrize(
+    "deleted,failure",
+    [
+        (True, "running"),
+        (True, "status"),
+        (True, "cancel"),
+        (True, "secret-read"),
+        (True, "result"),
+        (True, "rotation"),
+        (True, "cleanup"),
+        (False, "result"),
+        (False, "rotation"),
+        (False, "filing"),
+    ],
+)
+async def test_finish_retry_preserves_rotation_material(
+    sessions, store, tmp_path, monkeypatch, deleted, failure
+):
+    """A failed finish retains the sign-in until its retry publishes and cleans up."""
+    import json
+    from unittest.mock import AsyncMock
+
+    from test_cli_model_listing import _codex_auth
+
+    from ge_api.db.tables import DeletedAnalysisRun, UserCredential
+    from ge_core.models.credential import CredentialKind
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, jobs, secrets)
+    activities = PluginRunActivities(deps)
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    secret_id = f"ge-plugin-{analysis_id}"
+    secrets.versions[secret_id].append(_codex_auth("rt-rotated-by-cli").encode())
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, analysis_id)
+        credential_id = row.credential_id
+        if deleted:
+            session.add(
+                DeletedAnalysisRun(
+                    analysis_id=analysis_id,
+                    deleted_by=LAUNCHER,
+                    status="cancelled",
+                    agent=row.agent,
+                    execution=row.execution,
+                    deployment=row.deployment,
+                )
+            )
+            await session.delete(row)
+    targets = {
+        "status": (jobs, "get"),
+        "cancel": (jobs, "cancel"),
+        "secret-read": (secrets, "read_secret_version"),
+        "result": (plugin_runs, "read_plugin_result"),
+        "rotation": (plugin_runs, "publish_rotated_sign_in"),
+        "cleanup": (deps.named, "delete_prefix"),
+        "filing": (plugin_runs, "file_plugin_result"),
+    }
+    with monkeypatch.context() as patch:
+        if failure == "running":
+            patch.setattr(jobs, "cancel", AsyncMock())
+        else:
+            target, name = targets[failure]
+            patch.setattr(
+                target, name, AsyncMock(side_effect=RuntimeError("retryable outage"))
+            )
+        with pytest.raises(RuntimeError):
+            await activities.finish(
+                str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+            )
+    assert secrets.deleted == []
+    assert secret_id in secrets.versions
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+    async with sessions() as session:
+        credential = await session.get(UserCredential, credential_id)
+        stored = json.loads(await store.get(credential.secret_ref))
+        assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
+    assert secrets.deleted == [secret_id]
+    if failure == "secret-read":
+        await activities.finish(
+            str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+        )
+        assert secrets.deleted == [secret_id, secret_id]

@@ -10,6 +10,7 @@ from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
 import sqlalchemy as sa
+from google.api_core.exceptions import NotFound
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
@@ -51,7 +52,7 @@ from ge_core.plugin_exec import (
 from ge_core.plugin_exec import (
     CredentialKind as RunCredential,
 )
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
@@ -461,8 +462,8 @@ class PluginRunActivities:
         seen: Seen,
         launched: Launched | None = None,
     ) -> None:
-        """File the run from its result document, publish a sign-in the CLI refreshed,
-        and delete the run's secret, whatever happened."""
+        """File the result and publish rotations before deleting the run secret;
+        failed attempts retain it for retry."""
         deps = self._ready()
         async with deps.sessions() as session:
             owner = await session.scalar(
@@ -479,6 +480,7 @@ class PluginRunActivities:
             if launched is not None and launched.execution:
                 await deps.jobs.cancel(launched.execution)
             return
+        completed = False
         try:
             execution = launched.execution if launched is not None else ""
             if not execution:
@@ -520,6 +522,7 @@ class PluginRunActivities:
                     async with deps.sessions() as session, session.begin():
                         await remember_deleted_analysis_trees(session, {result.report})
                 await deps.named.delete_prefix(run_files(UUID(analysis_id)))
+                completed = True
                 return
             async with deps.sessions() as session, session.begin():
                 await file_plugin_result(
@@ -530,8 +533,10 @@ class PluginRunActivities:
                     message=seen.message,
                     result=result,
                 )
+            completed = True
         finally:
-            await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
+            if completed:
+                await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
 
     def all(self) -> list[Any]:
         """The activities the control worker registers."""
@@ -628,7 +633,7 @@ async def _publish_rotation(
     try:
         current = await deps.secrets.read_secret_version(latest)
         handed = await deps.secrets.read_secret_version(launched.secret_version)
-    except Exception as exc:  # noqa: BLE001 -- the secret may be gone; nothing to publish
+    except (NotFound, SecretNotFound) as exc:
         logger.warning("plugin run %s: no sign-in to check: %s", analysis_id, exc)
         return
     if current == handed:

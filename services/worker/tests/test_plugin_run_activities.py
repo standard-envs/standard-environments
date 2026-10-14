@@ -106,6 +106,10 @@ class FakeSecrets:
     async def read_secret_version(self, name: str) -> bytes:
         """One version, `latest` the newest."""
         secret_id, version = name.split("/secrets/")[1].split("/versions/")
+        from ge_core.ports.secrets import SecretNotFound
+
+        if secret_id not in self.versions:
+            raise SecretNotFound(secret_id)
         versions = self.versions[secret_id]
         return versions[-1] if version == "latest" else versions[int(version) - 1]
 
@@ -921,8 +925,8 @@ async def test_staging_holds_no_transaction_while_it_reads_and_uploads(
 async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
     sessions, store, tmp_path
 ) -> None:
-    """A polling outage still cancels and revokes the secret; finish retries until
-    it can verify the execution stopped before cleaning its files."""
+    """A polling outage requests cancellation but retains the secret until finish
+    can verify shutdown and complete the credential hand-back."""
     analysis_id = await _seed(sessions, store)
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
@@ -941,7 +945,8 @@ async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
         )
 
     assert jobs.cancelled == [EXECUTION]
-    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+    assert secrets.deleted == []
+    assert f"ge-plugin-{analysis_id}" in secrets.versions
 
 
 async def test_an_execution_the_launch_could_not_record_is_stopped(

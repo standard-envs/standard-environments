@@ -431,6 +431,9 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 
 ## Deleting a benchmark
 
+The confirmation body retains the `BenchmarkDeletionConfirm` OpenAPI component
+name and its required preview token of 1–100 characters.
+
 `POST /custom-benchmarks/{id}/delete/preview` then `POST /custom-benchmarks/{id}/delete` (`services/benchmark_deletion.py`) delete a benchmark and every run launched from it, graded runs included; task versions, drafts, forks and the connected repository stay. The principal set these rules on 2026-10-12 (plan `2026-10-12-delete-custom-benchmark-plan.md`):
 
 - Who may delete (`can_delete`): the owner deletes a private benchmark; an admin deletes someone else's private one only after 30 days with no edit and no run group (`ABANDONED_AFTER`, `last_activity`); a public benchmark only an admin deletes. Anyone else gets 404, as on archive.

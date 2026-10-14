@@ -23,6 +23,10 @@ class DeletionPreview(BaseModel):
     job_ids: list[UUID] = Field(min_length=1, max_length=MAX_SELECTED_RUNS)
 
 
+class DeletionConfirmation(DeletionConfirm):
+    """The expiring preview token, scoped to its owner and selected run IDs."""
+
+
 @router.post("/preview", response_model=OwnedRunDeletionPreviewRead)
 async def preview(
     body: DeletionPreview, principal: Contributor, session: DbSession
@@ -36,7 +40,7 @@ async def preview(
 
 @router.post("", response_model=OwnedRunDeletionRead)
 async def confirm(
-    body: DeletionConfirm,
+    body: DeletionConfirmation,
     principal: Contributor,
     session: DbSession,
     services: CoreServices,

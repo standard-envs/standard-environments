@@ -36,6 +36,10 @@ class DraftDeletionPreviewRead(BaseModel):
     published_task_ids: list[UUID]
 
 
+class DraftDeletionConfirm(DeletionConfirm):
+    """The preview token one confirmation consumes."""
+
+
 class DraftDeletionRead(BaseModel):
     """One round's outcome: `deleted`, or `kept` until its remaining runs go."""
 
@@ -62,7 +66,7 @@ async def preview_draft_delete(
 @router.post("/{draft_id}/delete", response_model=DraftDeletionRead)
 async def confirm_draft_delete(
     draft_id: UUID,
-    body: DeletionConfirm,
+    body: DraftDeletionConfirm,
     principal: Contributor,
     session: DbSession,
     services: CoreServices,

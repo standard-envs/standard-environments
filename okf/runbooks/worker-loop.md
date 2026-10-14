@@ -1016,10 +1016,12 @@ deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop s
 VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
 the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, writes the run's secret, runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
-30 s, and always files the result and deletes the secret. After requesting cancellation,
+30 s, and files the result before deleting the secret. After requesting cancellation,
 finish reads the execution state before cleaning files of a deleted analysis. It retries
-while the execution is still running or the state read fails; each attempt still
-revokes the secret. Deleted analyses retain deployment and execution in
+while the execution is still running or the state read fails. A retryable cancellation,
+status, secret-read, rotation, result-read or filing/cleanup failure keeps the secret
+for retry; cleanup removes it only after successful completion. Missing secrets are
+idempotent, while transient secret-read failures propagate. Deleted analyses retain deployment and execution in
 `deleted_analysis_runs`, so a lost launch activity result does not lose shutdown
 authority. A launch completing after deletion commits its handle before requesting
 cancellation; finish can recover that handle even if cancellation fails. Once the

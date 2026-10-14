@@ -241,3 +241,52 @@
   status: pass
   method: "Read deletion snapshot and finish/rotation passages against retained agent schema, deletion insertion, worker fallback and existing guarded credential publisher; other sections not reread."
   details: "Deleted runs retain non-secret agent format for credential rotation before per-run secret cleanup; revocation/replacement guards and lost-launch metadata limitation remain."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:11:21Z"
+  kind: reread
+  status: pass
+  method: "Read finish secret lifecycle passages against completed-only cleanup, rotation exception handling, workflow retries and failure-then-retry tests; other sections not reread."
+  details: "Per-run secret survives retryable finish failures until hand-back and filing/cleanup succeed; missing secrets remain idempotent. Existing deletion OpenAPI model identities restored without changing payloads."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:11:21Z"
+  kind: reread
+  status: pass
+  method: "Read finish secret lifecycle passages against completed-only cleanup, rotation exception handling, workflow retries and failure-then-retry tests; other sections not reread."
+  details: "Per-run secret survives retryable finish failures until hand-back and filing/cleanup succeed; missing secrets remain idempotent. Existing deletion OpenAPI model identities restored without changing payloads."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:11:21Z"
+  kind: reread
+  status: pass
+  method: "Read finish secret lifecycle passages against completed-only cleanup, rotation exception handling, workflow retries and failure-then-retry tests; other sections not reread."
+  details: "Per-run secret survives retryable finish failures until hand-back and filing/cleanup succeed; missing secrets remain idempotent. Existing deletion OpenAPI model identities restored without changing payloads."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:44Z"
+  kind: reread
+  status: pass
+  method: "Read owned-run and benchmark deletion passages against restored request model names and unchanged token constraints; other sections not reread."
+  details: "Public OpenAPI component names remain DeletionConfirmation, DraftDeletionConfirm and BenchmarkDeletionConfirm while field validation is shared."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:44Z"
+  kind: reread
+  status: pass
+  method: "Read owned-run and benchmark deletion passages against restored request model names and unchanged token constraints; other sections not reread."
+  details: "Public OpenAPI component names remain DeletionConfirmation, DraftDeletionConfirm and BenchmarkDeletionConfirm while field validation is shared."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:45Z"
+  kind: reread
+  status: pass
+  method: "Read ADR activity decoupling/recovery and current worker status, plus architecture control queue/plugin workflow paragraph against workflow finish call; only its module docstring changes, activity contracts and retry configuration unchanged. Other sections not reread."
+  details: "Finish activity retains retry material; workflow scheduling and infrastructure decisions unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:45Z"
+  kind: reread
+  status: pass
+  method: "Read ADR activity decoupling/recovery and current worker status, plus architecture control queue/plugin workflow paragraph against workflow finish call; only its module docstring changes, activity contracts and retry configuration unchanged. Other sections not reread."
+  details: "Finish activity retains retry material; workflow scheduling and infrastructure decisions unchanged."
