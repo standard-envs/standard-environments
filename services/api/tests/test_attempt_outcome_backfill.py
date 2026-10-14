@@ -99,6 +99,52 @@ async def test_legacy_zero_usage_trials_are_reclassified_and_their_scores_errore
     assert again.reclassified == 0
 
 
+async def test_a_stored_multi_step_trial_with_a_crashed_step_is_reclassified(
+    session, users
+) -> None:
+    """Trials 3c1d5ae3 and siblings (2026-10-14): steps 2-8 crashed in agy setup and
+    were stored as a scored 0; the backfill fails them, as live ingest now does."""
+    step = {
+        "agent_execution": FINISHED,
+        "agent_result": {"n_input_tokens": 412, "n_output_tokens": 30},
+    }
+    crashed = _trial(
+        412,
+        payload_extra={
+            "step_results": [
+                {**step, "step_name": "security", "exception_info": None},
+                {
+                    **step,
+                    "step_name": "tests",
+                    "exception_info": {
+                        "exception_type": "NonZeroAgentExitCodeError",
+                        "exception_message": "hooks.json: Permission denied",
+                    },
+                },
+            ]
+        },
+    )
+    session.add(crashed)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=crashed.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(session)
+
+    assert report.reclassified_trial_ids == [crashed.trial_id]
+    await session.refresh(crashed)
+    assert crashed.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = crashed.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["message"].startswith("step tests:")
+    assert await _reward_rows(session, crashed.trial_id) == [
+        (None, "errored", "agent_failed")
+    ]
+
+
 async def test_a_job_level_gateway_that_saw_requests_keeps_a_legacy_zero_scored(
     session, users
 ) -> None:

@@ -9,8 +9,12 @@ from pathlib import Path
 import pytest
 
 from ge_core.harbor.attempt_outcome import (
+    AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
+    AGENT_TIMEOUT,
+    TASK_IMAGE_BUILD_FAILED,
     classify_agent_phase,
+    classify_step_failures,
     collect_agent_final_message,
     collect_agent_model_calls,
     trajectory_final_message,
@@ -942,3 +946,73 @@ def test_a_grouped_dimension_that_never_judged_is_still_no_answer() -> None:
         }
     }
     assert classify_score_reason(details) == NO_ANSWER
+
+
+def _step(name: str, exception: dict | None = None, reward: float | None = 1.0) -> dict:
+    """One `step_results` entry as Harbor 0.24 writes it (shared database)."""
+    return {
+        "step_name": name,
+        "exception_info": exception,
+        "agent_execution": {"finished_at": "2026-10-14T03:00:00Z"},
+        "agent_result": {"n_input_tokens": 10, "n_output_tokens": 5},
+        "verifier": {"started_at": "2026-10-14T03:00:01Z"},
+        "verifier_result": None if reward is None else {"rewards": {"reward": reward}},
+    }
+
+
+_AGY_HOOKS = {
+    "exception_type": "NonZeroAgentExitCodeError",
+    "exception_message": (
+        'Command failed (exit 1): h="$HOME/.gemini/config/hooks.json" && mkdir -p'
+        " ... rm: cannot remove '/home/reviewer/.gemini/config/hooks.json':"
+        " Permission denied"
+    ),
+}
+_VALIDATOR_IMAGE = {
+    "exception_type": "TaskImageBuildError",
+    "exception_message": (
+        "steps/validator/tests: docker buildx failed (exit 1); see "
+        "image-build-steps-validator-tests.jsonl"
+    ),
+}
+
+
+def test_a_step_whose_agent_crashed_fails_the_attempt_instead_of_scoring_0() -> None:
+    """Trial 3c1d5ae3: steps 2-8 of antigravity-cli failed in agent setup, scored 0."""
+    trial = {
+        "exception_info": None,
+        "step_results": [
+            _step("security"),
+            *(_step(name, _AGY_HOOKS, 0.0) for name in ("tests", "validator")),
+        ],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("agent", AGENT_ENVIRONMENT_ERROR)
+    assert failure.message is not None and failure.message.startswith("step tests:")
+
+
+def test_a_step_whose_grader_image_did_not_build_fails_the_verifier_phase() -> None:
+    """Trial 9936ea3f: the validator step's grader image failed to build."""
+    trial = {
+        "exception_info": None,
+        "step_results": [_step("security"), _step("validator", _VALIDATOR_IMAGE, None)],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code) == ("verifier", TASK_IMAGE_BUILD_FAILED)
+    assert failure.message is not None and "step validator:" in failure.message
+
+
+def test_clean_steps_and_a_step_agent_timeout_still_score() -> None:
+    timeout = {"exception_type": AGENT_TIMEOUT, "exception_message": "timed out"}
+    clean = {"step_results": [_step("security"), _step("tests", reward=0.0)]}
+    timed_out = {"step_results": [_step("security"), _step("tests", timeout, 0.0)]}
+
+    assert classify_step_failures(clean) is None
+    assert classify_step_failures(timed_out) is None
+    assert classify_step_failures({"step_results": []}) is None

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -40,6 +41,8 @@ ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
+#: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
+_TESTS_IMAGE = re.compile(r"(?:steps/[^/\s]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -335,6 +338,26 @@ def classify_agent_record(
     return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
 
 
+def classify_step_failures(trial_result: Mapping[str, Any]) -> AttemptFailure | None:
+    """A multi-step trial is a failed attempt when a step raised other than an agent
+    timeout: that step's agent or grader never ran through, so its 0 is not a score."""
+    steps = trial_result.get("step_results")
+    if not isinstance(steps, list):
+        return None
+    for step in steps:
+        if not isinstance(step, Mapping):
+            continue
+        info = step.get("exception_info")
+        if not isinstance(info, Mapping) or info.get("exception_type") == AGENT_TIMEOUT:
+            continue
+        failure = classify_verifier_phase(step, None) or classify_agent_record(step)
+        if failure is not None:
+            name = step.get("step_name") or "unnamed"
+            message = f"step {name}: {failure.message or ''}"[:MAX_MESSAGE_CHARS]
+            return failure._replace(message=message)
+    return None
+
+
 def classify_verifier_phase(
     trial_result: Mapping[str, Any], verifier_stdout: str | None
 ) -> AttemptFailure | None:
@@ -346,7 +369,7 @@ def classify_verifier_phase(
         "TaskImageBuildSetupError",
     ):
         message = str(info.get("exception_message") or "")
-        if message.startswith("tests:"):
+        if _TESTS_IMAGE.match(message):
             setup = info.get("exception_type") == "TaskImageBuildSetupError"
             return AttemptFailure(
                 "verifier",

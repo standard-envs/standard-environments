@@ -1,0 +1,46 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:13:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new outcome-table row and step-failure paragraph against classify_step_failures in attempt_outcome.py and its four call sites (results.py, cli_run_artifacts.py, cli_run_import.py, attempt_outcome_backfill.py); read the pin lines in both Harbor notes against packages/ge-core/pyproject.toml and harbor-patches#31. The rest of each note was not re-read."
+  details: "A multi-step trial with a step exception other than an agent timeout is a failed attempt; Harbor pin 59a06495 lets antigravity-cli run every step."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:13:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new outcome-table row and step-failure paragraph against classify_step_failures in attempt_outcome.py and its four call sites (results.py, cli_run_artifacts.py, cli_run_import.py, attempt_outcome_backfill.py); read the pin lines in both Harbor notes against packages/ge-core/pyproject.toml and harbor-patches#31. The rest of each note was not re-read."
+  details: "A multi-step trial with a step exception other than an agent timeout is a failed attempt; Harbor pin 59a06495 lets antigravity-cli run every step."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:13:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new outcome-table row and step-failure paragraph against classify_step_failures in attempt_outcome.py and its four call sites (results.py, cli_run_artifacts.py, cli_run_import.py, attempt_outcome_backfill.py); read the pin lines in both Harbor notes against packages/ge-core/pyproject.toml and harbor-patches#31. The rest of each note was not re-read."
+  details: "A multi-step trial with a step exception other than an agent timeout is a failed attempt; Harbor pin 59a06495 lets antigravity-cli run every step."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against cli_run_import._status and cli_run_artifacts._completed_grade_attempt_failure, which now call classify_step_failures. The rest of the note was not re-read."
+  details: "Imported multi-step runs with a failed step are failed, as at live ingest."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (bbc54537 to 59a06495); searched both notes for harbor and rewardkit and found no claim about the pinned commit. Not otherwise read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (bbc54537 to 59a06495); searched both notes for harbor and rewardkit and found no claim about the pinned commit. Not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because dataset-loading-pipeline.md, which it depends on, gained one sentence on CLI import status for failed steps; searched this note for import status, cli_run_import and step and found no claim the sentence changes. Not otherwise read."

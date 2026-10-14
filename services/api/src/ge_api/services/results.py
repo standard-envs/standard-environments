@@ -193,6 +193,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_record,
     classify_grader_attestation,
     classify_score_reason,
+    classify_step_failures,
     classify_verifier_phase,
     collect_agent_final_message,
     collect_agent_model_call_evidence,
@@ -1657,6 +1658,7 @@ async def ingest_trial_result(
     )
     attempt_failure = (
         (None if scored_timeout else classify_agent_record(evidence.agent_record))
+        or classify_step_failures(scrubbed_trial)
         or classify_agent_phase(
             evidence.agent_record
             if evidence.agent_record is not None

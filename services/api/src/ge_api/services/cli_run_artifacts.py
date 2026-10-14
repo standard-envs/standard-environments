@@ -30,6 +30,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_agent_record,
     classify_grader_attestation,
+    classify_step_failures,
     classify_verifier_phase,
     graded_agent_timeout,
     scored_agent_timeout,
@@ -1256,6 +1257,7 @@ def _completed_grade_attempt_failure(
     evidence = candidate.evidence
     return (
         (None if graded_timeout else classify_agent_record(evidence.agent_record))
+        or classify_step_failures(payload)
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
             final_message=evidence.agent_final_message,
