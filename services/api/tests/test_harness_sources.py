@@ -240,3 +240,14 @@ async def test_public_tree_fallback_bounds_metadata_entries(monkeypatch):
         with pytest.raises(ValueError, match="count"):
             await harness_upstream.tree_sizes(client, "example/large", "a" * 40)
     assert not harness_upstream._TREES
+
+
+@pytest.mark.parametrize(
+    "name", ["pathology-json-agent", "digital-hospital-role-agent"]
+)
+def test_external_source_provider_has_an_actionable_unavailable_message(name):
+    """Catalog sources outside GitHub remain discoverable without invalid fetches."""
+    with pytest.raises(
+        LookupError, match="Browse the upstream source at https://huggingface.co/"
+    ):
+        source_location(name, "original")

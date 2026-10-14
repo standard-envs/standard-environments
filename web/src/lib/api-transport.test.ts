@@ -506,3 +506,53 @@ it("forwards API timings and measures the upstream wait without caching the resp
     clock.mockRestore();
   }
 });
+
+const harnessArchiveLocation = `https://github.com/openai/codex/archive/${"a".repeat(40)}.tar.gz`;
+
+describe("harness archive redirects", () => {
+  it.each([
+    ["session GET", forwardAuthenticatedRequest, "GET"],
+    ["API key GET", forwardApiKeyRequest, "GET"],
+    ["development GET", forwardDevHeaderRequest, "GET"],
+    ["session HEAD", forwardAuthenticatedRequest, "HEAD"],
+    ["API key HEAD", forwardApiKeyRequest, "HEAD"],
+    ["development HEAD", forwardDevHeaderRequest, "HEAD"],
+  ] as const)("passes a pinned GitHub archive redirect to the %s caller without forwarding credentials", async (_name, forward, method) => {
+    const cancel = vi.fn();
+    const upstream = new Response(new ReadableStream({ cancel }), {
+      status: 303,
+      headers: { location: harnessArchiveLocation, "set-cookie": "secret=upstream", authorization: "Bearer secret" },
+    });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(upstream);
+    const response = await forward(new Request("https://ge.test/api/ge/harnesses/codex/archive", { method }), ["harnesses", "codex", "archive"], configuration, "secret", fetcher);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(harnessArchiveLocation);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get("authorization")).toBeNull();
+    expect(await response.text()).toBe("");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(String(fetcher.mock.calls[0][0])).toBe("https://api.internal.test/harnesses/codex/archive");
+    expect(fetcher.mock.calls[0][1]?.redirect).toBe("manual");
+  });
+
+  it.each([
+    ["https://attacker.test/archive.tar.gz", ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("github.com", "github.com.attacker.test"), ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("github.com", "user@github.com"), ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("https:", "http:"), ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("a".repeat(40), "main"), ["harnesses", "codex", "archive"], "GET", 303],
+    [`${harnessArchiveLocation}?token=secret`, ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation, ["tasks"], "GET", 303],
+    [harnessArchiveLocation, ["harnesses", "versions", "v1", "archive"], "GET", 303],
+    [harnessArchiveLocation, ["harnesses", "codex", "archive"], "POST", 303],
+    [harnessArchiveLocation, ["harnesses", "codex", "archive"], "GET", 302],
+  ])("refuses noncanonical archive redirects: %s %s %s %s", async (location, path, method, status) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status, headers: { location } }));
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/", { method, headers: { origin: configuration.origin } }), path, configuration, "token", fetcher);
+    expect(response.status).toBe(502);
+    expect(response.headers.get("location")).toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+});

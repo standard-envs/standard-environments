@@ -90,6 +90,16 @@ async function forwardIdentifiedRequest(
     clearTimeout(headerTimer);
     if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
       await upstream.body?.cancel();
+      const location = upstream.headers.get("location") ?? "";
+      if (
+        upstream.status === 303 && ["GET", "HEAD"].includes(request.method) &&
+        path.length === 3 && path[0] === "harnesses" && path[2] === "archive" &&
+        /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\/archive\/[a-f0-9]{40}\.tar\.gz$/.test(location)
+      ) {
+        return new Response(null, { status: 303, headers: {
+          Location: location, "Cache-Control": "no-store", Vary: "Cookie",
+        } });
+      }
       return error(502, "Unexpected API redirect");
     }
     const outgoing = new Headers({ "Cache-Control": "no-store", Vary: "Cookie" });

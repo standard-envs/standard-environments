@@ -26,6 +26,18 @@ function sourceDescription(privateVersion: boolean, view: string, installedSourc
   return "Original implementation from upstream.";
 }
 
+/** Keep external provider links limited to public HTTPS URLs. */
+function externalSource(url: string | null | undefined) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname !== "github.com" &&
+      !parsed.username && !parsed.password ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Repository-style tree and file browser; integration details remain secondary. */
 export function HarnessSource({
   name,
@@ -55,6 +67,8 @@ export function HarnessSource({
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const external = !privateVersion && view === "original"
+    ? externalSource(harness?.upstreamUrl) : null;
   const tree = useQuery({
     queryKey: [
       "harness-source",
@@ -68,6 +82,7 @@ export function HarnessSource({
       harnessRequest<HarnessTree>(
         `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === initialView ? { revision: initialRevision } : {}) })}`,
       ),
+    enabled: (privateVersion || !catalog.isPending) && !external,
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -96,7 +111,7 @@ export function HarnessSource({
   const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
   const repository = tree.data?.repository.startsWith("https://github.com/")
     ? tree.data.repository
-    : null;
+    : external;
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
     setCopied(false);
@@ -193,7 +208,7 @@ export function HarnessSource({
               {tab === "original" ? "Original source" : "Harbor adapter"}
             </button>
           ))}
-          <button
+          {!external && <button
             className="ml-auto text-sm text-muted"
             onClick={() => {
               if (!refresh) {
@@ -203,7 +218,7 @@ export function HarnessSource({
             }}
           >
             {installedSource ? "Reload source" : "Refresh upstream"}
-          </button>
+          </button>}
         </div>
       )}
       {refresh && !installedSource && baseline && tree.data && repository && (
@@ -232,7 +247,10 @@ export function HarnessSource({
           {tree.error.message}
         </p>
       )}
-      {tree.isPending && <p className="text-muted">Reading source tree…</p>}
+      {external && <p className="rounded-lg border border-border p-5 text-sm text-muted">
+        In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
+      </p>}
+      {tree.isPending && !external && <p className="text-muted">Reading source tree…</p>}
       {tree.data && (
         <>
           <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">

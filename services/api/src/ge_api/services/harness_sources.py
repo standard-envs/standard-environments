@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, Field
@@ -104,6 +105,12 @@ def source_location(
         return "harbor-package", None, [path + ".py", path]
     if view == "adapter":
         raise LookupError("No Harbor adapter is available for this harness yet")
+    if urlsplit(item.upstream_url).hostname != "github.com":
+        raise LookupError(
+            "In-app source browsing currently supports GitHub repositories "
+            "and installed packages. "
+            f"Browse the upstream source at {item.upstream_url}"
+        )
     return item.upstream_url, item.upstream_revision or None, item.source_paths
 
 

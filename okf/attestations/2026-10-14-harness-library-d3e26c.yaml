@@ -135,3 +135,10 @@
   kind: reread
   status: pass
   method: "Read the CLI adapter download and extraction paths against the note. Verified refusal of preexisting symlink destinations, complete source and executable modes; 30 CLI/package tests passed including cumulative metadata limits."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:06:53Z"
+  kind: reread
+  status: pass
+  method: "Read source location handling and source UI against the source-library note; verified both Hugging Face catalog entries are refused with actionable upstream locations and external HTTPS provider UI omits GitHub-only actions. Red-before and green-after: 19 source service tests and 6 source UI tests pass."
+  details: "Non-GitHub originals remain externally browsable, with explicit in-app limitation and separate adapter views."

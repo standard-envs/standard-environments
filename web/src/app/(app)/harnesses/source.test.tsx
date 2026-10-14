@@ -67,3 +67,18 @@ it("reports clipboard denial and lets the user retry copying", async () => {
   expect(writeText).toHaveBeenNthCalledWith(1, "print(42)\n");
   expect(writeText).toHaveBeenNthCalledWith(2, "print(42)\n");
 });
+
+
+it("offers external source browsing without GitHub-only controls or requests", async () => {
+  catalog.upstreamUrl = "https://huggingface.co/datasets/example/source";
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(await screen.findByText(/In-app source browsing currently supports GitHub/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", catalog.upstreamUrl);
+  expect(screen.queryByRole("link", { name: "Fork" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Download harness source" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Refresh upstream" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+});
