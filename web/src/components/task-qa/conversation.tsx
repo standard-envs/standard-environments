@@ -151,11 +151,11 @@ export function Conversation({
         context_revision: row.context_revision,
       });
       pending.current = null;
-      await client.invalidateQueries({ queryKey });
     } catch (cause) {
       setError(String(cause));
       throw cause;
     } finally {
+      await client.invalidateQueries({ queryKey });
       setSending(false);
     }
   }

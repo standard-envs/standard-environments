@@ -405,3 +405,23 @@ it("refreshes evidence after a rejected save so Apply does not stay stuck on an 
     "/sessions/session/context", "PUT", { expected_revision: 2, context },
   ));
 });
+
+it("refreshes a stale evidence revision when sending is rejected", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) => {
+    if (path.endsWith("/messages") && method === "POST") {
+      row = { ...row, context_revision: 2, cursor: 4 };
+      throw new Error("Evidence selection changed; review it before sending");
+    }
+    return previous(path, method, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText(/^Evidence ·/);
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Compare these tasks");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2));
+});
