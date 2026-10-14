@@ -11,14 +11,24 @@ export function runColors(ids: readonly string[]): Map<string, string> {
 /** Full configuration names retain meaningful differences instead of anonymous ordinals. */
 export function configurationLabels(report: Pick<MetricsReport, "executions">): Map<string, string> {
   const keys = [...new Set(report.executions.map(configurationKey))];
-  const configs = keys.map((key) => JSON.parse(key) as Record<string, unknown>);
-  const names = configs.map(configurationName);
-  return new Map(keys.map((key, index) => {
-    const peers = configs.filter((_, i) => names[i] === names[index]);
-    const fields = [...new Set(peers.flatMap(Object.keys))].sort().filter((field) => new Set(peers.map((c) => JSON.stringify(c[field]))).size > 1);
-    const differences = fields.map((field) => `${field.replaceAll("_", " ")}: ${configs[index][field] == null ? "not recorded" : typeof configs[index][field] === "object" ? JSON.stringify(configs[index][field]) : String(configs[index][field])}`);
-    return [key, [names[index], ...differences].join(" · ")];
-  }));
+  const labels = new Map(keys.map((key) => [key, ""]));
+  const buckets = new Map<string, Array<{ key: string; config: Record<string, unknown> }>>();
+  for (const key of keys) {
+    const config = JSON.parse(key) as Record<string, unknown>;
+    const name = configurationName(config);
+    const bucket = buckets.get(name) ?? [];
+    bucket.push({ key, config });
+    buckets.set(name, bucket);
+  }
+  for (const [name, bucket] of buckets) {
+    const fields = [...new Set(bucket.flatMap(({ config }) => Object.keys(config)))].sort()
+      .filter((field) => new Set(bucket.map(({ config }) => JSON.stringify(config[field]))).size > 1);
+    for (const { key, config } of bucket) {
+      const differences = fields.map((field) => `${field.replaceAll("_", " ")}: ${config[field] == null ? "not recorded" : typeof config[field] === "object" ? JSON.stringify(config[field]) : String(config[field])}`);
+      labels.set(key, [name, ...differences].join(" · "));
+    }
+  }
+  return labels;
 }
 
 /** Model, harness and reasoning lead; submission time distinguishes repeated runs. */
