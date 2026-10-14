@@ -18,6 +18,7 @@ from test_repo_imports_api import (
     SET_B,
     _import,
     _imports,
+    _manifest_at,
     _never,
     _source,
     two_sets,
@@ -209,12 +210,36 @@ async def test_an_import_from_before_a_path_change_keeps_no_set(
     assert named is None
 
 
+async def test_an_import_under_two_nested_sets_stays_unnamed(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): when one set's folder sits inside another's, an older import
+    under both is left unnamed rather than given the first match."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    await _unname(session, source_id)
+    outer = (200, _manifest_at("packages/plugins"))
+    repo.install({**manifests, f"GET {REPO}/contents/{SET_B}": outer})
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert named is None
+
+
 async def test_rows_from_before_eval_sets_are_named_by_the_folders_they_read(
     client, session, users, repo
 ) -> None:
-    """A link and import the migration left without a set are named on the next sets
-    read, by the set whose folder holds every folder imported; one under no set's
-    folder stays unnamed rather than guessed."""
+    """Rows the migration left unnamed take the set whose folder holds every folder
+    imported on the next sets read; one under no set's folder stays unnamed."""
     two_sets(repo)
     source_id = await _source(client)
     benchmark_id = await _benchmark(client, source_id, SET_A)

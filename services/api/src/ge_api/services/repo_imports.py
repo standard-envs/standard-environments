@@ -165,6 +165,8 @@ async def resolve_legacy(
             RepoImport.state != "running",
         )
     )
+    # Review note (eval sets): one folder query per unnamed import is not unbounded;
+    # every import since eval sets carries a set, so these are only the older ones.
     for imported in list(legacy):
         await name_import(session, imported, reports)
     await session.flush()
