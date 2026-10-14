@@ -202,8 +202,13 @@ async def test_checkpoint_converts_main_and_subagent_and_resumes_in_new_home(tmp
         """No tool is needed to initialize a resumed session."""
         return {}
 
+    resume_server = (
+        "import sys\n"
+        f"assert sys.argv[sys.argv.index('--resume') + 1] == {session_id!r}\n"
+        "assert '--session-id' not in sys.argv\n" + SERVER
+    )
     harness = ClaudeConversation(
-        [sys.executable, "-u", "-c", SERVER], tool, cwd=str(restored)
+        [sys.executable, "-u", "-c", resume_server], tool, cwd=str(restored)
     )
     try:
         assert (

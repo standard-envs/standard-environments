@@ -412,7 +412,7 @@ async def runtime_allowed(
         raise HTTPException(403, "Task QA is disabled or restricted to admins")
     if (
         credential is None
-        or settings.credential_id != row.credential_id
+        or settings.credential_id is None
         or credential_health(credential) not in RUNNABLE_HEALTH
     ):
         raise HTTPException(409, "The Task QA credential is no longer available")

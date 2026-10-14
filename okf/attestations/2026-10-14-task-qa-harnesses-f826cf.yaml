@@ -19,3 +19,17 @@
   status: pass
   method: "Re-read Task QA runtime/storage against review fixes in checkpoint publication, Claude result handling, shared binary lookup and credential-home setup."
   details: "Empty native checkpoints cannot persist an unusable thread ID; native errors and paragraph boundaries remain visible."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T03:36:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA runtime and in-app plugin launch sections against frozen credential admission and both worker refresh guards; checked TM-30 acceptance and the original plugin plan for the unchanged one-shot credential boundary. Unrelated run lanes were not re-read."
+  details: "Existing conversations retain their healthy credential across harness changes; both launch paths refresh only registered provider/kind pairs, and Claude one-shot retains the accepted TM-30 boundary."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-task-qa-harnesses"
+  at: "2026-10-14T03:36:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read Task QA runtime and in-app plugin launch sections against frozen credential admission and both worker refresh guards; checked TM-30 acceptance and the original plugin plan for the unchanged one-shot credential boundary. Unrelated run lanes were not re-read."
+  details: "Existing conversations retain their healthy credential across harness changes; both launch paths refresh only registered provider/kind pairs, and Claude one-shot retains the accepted TM-30 boundary."

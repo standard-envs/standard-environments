@@ -2560,6 +2560,10 @@ only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds
 when the analysis was cancelled, then files the result and deletes the secret whatever
 happened.
 
+Before launch, workers refresh only the provider/kind pairs registered in
+`credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and
+passes through unchanged while its stored health remains runnable.
+
 In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
 the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
 sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container

@@ -85,6 +85,9 @@ value to Admins only for conversational plugins, matching the choice it submits.
 Public entry points and other harnesses are deferred. Settings offer only harnesses
 with an installed conversation adapter, native trace patterns and a Harbor converter.
 The same capability check rejects unsupported settings and session creation.
+Changing the harness or credential applies to new conversations; existing sessions
+keep their frozen credential while it remains healthy and its owner active.
+Off, clearing the configured credential, and credential revocation still stop them.
 The conversation itself is not an evaluation task or a run-analysis report.
 Repository-backed benchmarks use prompt workspaces; ordinary private collections
 use their tasks' drafts and do not require a GitHub connection.
@@ -164,7 +167,8 @@ successive text blocks retain paragraph breaks.
 API keys and raw Claude subscription tokens enter only the sandbox child's
 environment through a private credential file. Codex retains its auth.json flow.
 Claude subscription refresh is not implemented because the credential vault stores
-an access token, not a refresh bundle.
+an access token, not a refresh bundle. Workers refresh only provider/kind pairs in
+`credentials.REFRESHABLE`, so raw Claude tokens are launched without a Codex refresh.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
 on completion. Lost launch responses recover the saved execution handle. Each turn

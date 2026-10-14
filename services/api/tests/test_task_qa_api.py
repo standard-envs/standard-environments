@@ -909,8 +909,9 @@ async def test_stop_during_startup_retires_the_runtime_capability(client, sessio
     assert (await client.post(path + "/next", headers=headers)).status_code == 401
 
 
+@pytest.mark.parametrize("restriction", ["off", "revoked"])
 async def test_claude_session_freezes_settings_and_preserves_existing_codex(
-    client, session, qa
+    client, session, qa, restriction
 ):
     """A new harness pick leaves existing conversation threads unchanged."""
     from test_plugin_runs_api import ANTHROPIC_KEY
@@ -947,3 +948,19 @@ async def test_claude_session_freezes_settings_and_preserves_existing_codex(
         TaskQaSession, UUID(old["session_id"]), populate_existing=True
     )
     assert original.agent == "codex"
+    await message(client, old)
+    path, headers = await runtime(session, old)
+    assert (await client.post(path + "/next", headers=headers)).status_code == 200
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import PluginSettings, UserCredential
+
+    if restriction == "off":
+        settings = await session.get(PluginSettings, "task-qa")
+        settings.launch = "off"
+    else:
+        frozen = await session.get(UserCredential, original.credential_id)
+        frozen.revoked_at = datetime.now(UTC)
+    await session.commit()
+    response = await client.post(path + "/next", headers=headers)
+    assert response.status_code == (403 if restriction == "off" else 409)
