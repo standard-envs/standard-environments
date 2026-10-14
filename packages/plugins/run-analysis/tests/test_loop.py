@@ -4,6 +4,7 @@ next analysis gives each earlier suggestion a verdict."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import ra_check
 import ra_common
@@ -88,6 +89,28 @@ def test_the_brief_lists_each_tasks_earlier_suggestions(api, out, tmp_path, caps
 
     briefs = "".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md"))
     assert f"`{earlier}` (task_prompt, task version 1): Name the output file in the first sentence." in briefs
+
+
+def test_every_brief_keeps_the_graders_answers_out_of_suggestions(api, out, capsys):
+    """The task brief forbids carrying what a criterion checks into a suggestion and counting
+    by hand; the group and master briefs forbid it in their improvements (run-analysis evals:
+    four of six recorded analyses leaked hidden criteria into suggestions)."""
+    fetch(out, EARLY)
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+
+    def flat(text: str) -> str:
+        """The text with its line wrapping undone."""
+        return " ".join(text.split())
+
+    task = flat("".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md")))
+    assert "## Keep the grader's answers out" in task
+    assert "would read the same for another task in this benchmark" in task
+    assert "Do not count anything yourself" in task
+    assert "two criteria checking the same thing" in task
+    templates = Path(ra_plan.__file__).parent / "templates"
+    for name in ("GROUP-BRIEF.md.tmpl", "MASTER-BRIEF.md.tmpl"):
+        assert "never what a task's grader expects" in flat((templates / name).read_text())
 
 
 def test_finish_writes_each_suggestion_and_verdict_to_recommendations(api, out, tmp_path, capsys):
