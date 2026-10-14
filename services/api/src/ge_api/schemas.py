@@ -119,7 +119,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
-from ge_core.repo_manifest import relative_repo_path
+from ge_core.repo_manifest import MAX_MANIFEST_PATH, relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
 from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
@@ -897,7 +897,9 @@ class RepoSourceCreate(BaseModel):
     installation_id: int = Field(gt=0)
     github_repo_id: int = Field(gt=0)
     #: None keeps a re-added source's stored path; a new source gets `ge.toml`.
-    manifest_path: str | None = Field(default=None, min_length=1, max_length=255)
+    manifest_path: str | None = Field(
+        default=None, min_length=1, max_length=MAX_MANIFEST_PATH
+    )
 
     @field_validator("manifest_path")
     @classmethod
@@ -966,6 +968,15 @@ class OrgGithubLink(BaseModel):
     github_login: str | None = Field(default=None, min_length=1, max_length=100)
 
 
+class RepoSetBenchmarkRead(BaseModel):
+    """One eval set's benchmark and the import it holds."""
+
+    #: The set's `ge.toml` path; null for a link from before eval sets not yet named.
+    manifest_path: str | None
+    benchmark_id: UUID
+    current_import_id: UUID | None
+
+
 class RepoSourceRead(BaseModel):
     """A connected repository."""
 
@@ -978,9 +989,25 @@ class RepoSourceRead(BaseModel):
     default_branch: str
     manifest_path: str
     created_at: datetime
-    #: The custom benchmark this repository keeps on its current import, if any.
+    #: The benchmark each eval set keeps on its current import.
+    benchmarks: list[RepoSetBenchmarkRead] = []
+    #: The one benchmark when the repository keeps exactly one, for older clients.
     benchmark_id: UUID | None = None
     current_import_id: UUID | None = None
+
+
+class RepoImportCreate(BaseModel):
+    """Which eval set to import; it may be left out when the repository has one."""
+
+    manifest_path: str | None = Field(
+        default=None, min_length=1, max_length=MAX_MANIFEST_PATH
+    )
+
+    @field_validator("manifest_path")
+    @classmethod
+    def _relative_manifest_path(cls, value: str | None) -> str | None:
+        """A relative path inside the repository, when one is given."""
+        return None if value is None else relative_repo_path(value)
 
 
 class RepoImportTaskRead(BaseModel):
@@ -1001,6 +1028,8 @@ class RepoImportRead(BaseModel):
 
     import_id: UUID
     source_id: UUID
+    #: The eval set imported; null for an import from before eval sets not yet named.
+    manifest_path: str | None = None
     commit_sha: str
     state: Literal["running", "done", "failed"]
     reason: str | None
@@ -1009,31 +1038,43 @@ class RepoImportRead(BaseModel):
     tasks: list[RepoImportTaskRead]
 
 
-class RepoBenchmarkLink(BaseModel):
-    """The caller's custom benchmark to keep on this repository's imports."""
+class RepoBenchmarkLink(RepoImportCreate):
+    """The caller's custom benchmark to keep on one eval set's imports."""
 
     benchmark_id: UUID
 
 
 class RepoBenchmarkRead(BaseModel):
-    """A repository's benchmark and the import it holds."""
+    """An eval set's benchmark and the import it holds."""
 
     model_config = ConfigDict(from_attributes=True)
 
     benchmark_id: UUID
     source_id: UUID
+    manifest_path: str | None = None
     import_id: UUID | None
 
 
+class RepoSetRead(BaseModel):
+    """One eval set: its `ge.toml`, found, missing (so `evals/` is read) or invalid."""
+
+    path: str
+    status: Literal["found", "missing", "invalid"]
+    reason: str | None = None
+    manifest: dict[str, Any] | None = None
+
+
 class RepoManifestRead(BaseModel):
-    """A source's `ge.toml` at a commit, or why it could not be read."""
+    """A source's eval sets at a commit, or why the repository could not be read."""
 
     status: Literal["found", "missing", "invalid", "disconnected", "no-access"]
     commit: str | None = None
     reason: str | None = None
     manifest: dict[str, Any] | None = None
-    #: Where a found manifest was read: the source's path, or the one its tree holds.
+    #: The one set's manifest path; null with several sets, which `sets` lists.
     path: str | None = None
+    #: Every eval set, each imported and kept by a benchmark of its own.
+    sets: list[RepoSetRead] = []
     #: The source's name and branch as now stored, refreshed when GitHub moved them.
     full_name: str
     default_branch: str

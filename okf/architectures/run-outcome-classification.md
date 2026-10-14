@@ -466,8 +466,20 @@ also skips a row if live ingestion changed the retained payload after the page
 read. This identity is the strict grouping key for suite leaderboards: a funding
 source, resolved model, harness-version, or reasoning-effort change always
 separates results. A runner-bound Codex or Antigravity OAuth file remains
-comparable when Harbor retains a masked path only if the job's agent credential
-provider matches the harness; the path itself is never identity or public output.
+comparable when Harbor retains a masked path or its unexpanded `${NAME}` template,
+unless the job's agent credential names another provider; a job whose binding was
+deleted is read as the harness's one sign-in provider. The path itself is never
+identity or public output. A retained grader secret in Harbor's own masked shape
+(`****`, or 4 + `****` + 3 characters) counts as redacted, like `[redacted:…]`.
+Time limits on getting ready (`agent_setup_timeout_multiplier`,
+`environment_build_timeout_multiplier`) are not identity; the task-time ones are.
+An Antigravity run launched before the `antigravity/` route prefix, as
+`google/`, `anthropic/` or `openai/<model>`, is the Antigravity provider's model
+(`ModelProvider.earlier_prefixes`). A run whose job has no judge rows takes its judge
+from the judge selectors in its grader env; an empty selector there means unset, and
+a direct judge whose provider has one sign-in kind (agy) is read as signed in with it,
+except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), where
+a missing judge binding stays unproven and the run unresolved.
 Distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
