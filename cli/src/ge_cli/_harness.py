@@ -30,6 +30,7 @@ from ge_core.harness_package import (
     scan_source,
     unpack,
 )
+from ge_core.secret_scan import secret_name
 
 app = typer.Typer(
     help="Explore, modify and upload harness source.", no_args_is_help=True
@@ -95,7 +96,8 @@ def local_files(root: Path) -> SourceFiles:
         for name in filenames:
             file = current / name
             if name in ignored or any(
-                part.startswith(".env") for part in file.relative_to(root).parts
+                part.startswith(".env") and secret_name(part)
+                for part in file.relative_to(root).parts
             ):
                 continue
             metadata = file.lstat()

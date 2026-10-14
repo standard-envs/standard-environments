@@ -19,10 +19,10 @@ vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata fo
 afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
 
 /** Render the actual source client against a controlled HTTP boundary. */
-function renderSource(kind: "github" | "harbor", fileStatus = 200) {
+function renderSource(kind: "github" | "harbor", fileStatus = 200, fileContent = "print(42)\n") {
   vi.stubGlobal("fetch", vi.fn(/** Serve tree metadata and file bytes or preview refusal. */ async (url: string) => {
-    if (url.includes("/tree")) return Response.json({ kind, repository: kind === "github" ? "https://github.com/example/source" : "Renamed installed source", revision: kind === "github" ? "a".repeat(40) : "sha256:abc", paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original" });
-    return fileStatus === 200 ? new Response("print(42)\n") : Response.json({ detail: "File is binary; download its archive" }, { status: fileStatus });
+    if (url.includes("/tree")) return Response.json({ kind, repository: kind === "github" ? "https://github.com/example/source" : "Renamed installed source", revision: kind === "github" ? "a".repeat(40) : "sha256:abc", paths: ["src/main.py"], sizes: { "src/main.py": new TextEncoder().encode(fileContent).length }, entrypoints: ["src/main.py"], view: "original" });
+    return fileStatus === 200 ? new Response(fileContent) : Response.json({ detail: "File is binary; download its archive" }, { status: fileStatus });
   }));
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
 }
@@ -344,3 +344,25 @@ it("retains integration metadata in collapsed secondary details", /** Check reta
   expect(screen.queryByRole("link", { name: "javascript:alert(1)" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "docs/proof.md" })).not.toBeInTheDocument();
 });
+
+
+it("preserves full file actions when the source preview is character-limited",
+  /** Keep complete file bytes available through copying and revision-bound downloads. */
+  async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const content = "a".repeat(100_001) + "hidden tail";
+    const { container } = renderSource("github", 200, content);
+    expect(await screen.findByRole("status")).toHaveTextContent("10,000 characters");
+    expect(container.querySelector("code")?.textContent).toHaveLength(10_000);
+    expect(container.querySelector("code")?.textContent).toBe(content.slice(0, 10_000));
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith(content);
+    expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
+      "href", `/api/ge/harnesses/test/file?view=original&revision=${"a".repeat(40)}&path=src%2Fmain.py&raw=true`,
+    );
+    expect(screen.getByRole("link", { name: "Download harness source" })).toHaveAttribute(
+      "href", `https://github.com/example/source/archive/${"a".repeat(40)}.tar.gz`,
+    );
+  },
+);

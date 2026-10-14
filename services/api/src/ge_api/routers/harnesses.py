@@ -192,6 +192,20 @@ async def download(
     )
 
 
+@router.head("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
+async def download_head(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    version_id: UUID,
+    settings: ApiConfig,
+) -> Response:
+    """Verify private archive access and return GET headers without a response body."""
+    response = await download(principal, session, storage, version_id, settings)
+    response.body = b""
+    return response
+
+
 @router.get(
     "/{name}/tree", response_model=SourceTree, dependencies=[Depends(source_slot)]
 )

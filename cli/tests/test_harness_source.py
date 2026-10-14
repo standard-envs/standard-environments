@@ -449,3 +449,37 @@ def test_github_pull_refuses_invalid_response_revision_before_git(
     assert "exact lowercase commit" in result.output
     run.assert_not_called()
     assert not destination.exists()
+
+
+def test_local_files_retains_dotenv_templates_and_excludes_live_credentials(tmp_path):
+    """CLI packaging follows the shared dotenv template policy at every depth."""
+    templates = {
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.dist",
+        "nested/.env.production.example",
+        "nested/.env.sample",
+    }
+    credentials = {
+        ".env",
+        ".env.local",
+        "nested/.env.production",
+        ".env.secrets/key.txt",
+    }
+    for path in templates | credentials:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("API_KEY=your_api_key\n")
+    files = _harness.local_files(tmp_path)
+    assert set(files) == templates
+    _harness.scan_source(files)
+
+
+def test_dotenv_template_with_real_credentials_is_still_refused(tmp_path):
+    """Keeping template files does not bypass their credential-content scan."""
+    (tmp_path / "ge.toml").write_text('[harness]\nname="template"\n')
+    (tmp_path / ".env.example").write_text("GE_API_KEY=ge-sk-012345abcdef." + "a" * 32)
+    result = CliRunner().invoke(_harness.app, ["validate", str(tmp_path)])
+    assert result.exit_code != 0
+    assert "credentials" in result.output

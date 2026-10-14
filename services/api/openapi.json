@@ -28999,6 +28999,46 @@
         "tags": [
           "harnesses"
         ]
+      },
+      "head": {
+        "description": "Verify private archive access and return GET headers without a response body.",
+        "operationId": "downloadHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Head",
+        "tags": [
+          "harnesses"
+        ]
       }
     },
     "/harnesses/versions/{version_id}/file": {

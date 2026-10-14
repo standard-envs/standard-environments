@@ -24,6 +24,15 @@ async def test_upload_download_and_owner_boundary(client, users):
     )
     assert downloaded.status_code == 200, downloaded.text
     assert unpack(downloaded.content)["main.py"] == b"print(42)\n"
+    head = await client.head(f"/harnesses/versions/{version}/archive", headers=owner)
+    assert head.status_code == 200
+    assert head.content == b""
+    for name in ("content-type", "content-length", "content-disposition"):
+        assert head.headers[name] == downloaded.headers[name]
+    stranger_head = await client.head(
+        f"/harnesses/versions/{version}/archive", headers=as_user("dev-reviewer")
+    )
+    assert stranger_head.status_code == 404
     tree = await client.get(f"/harnesses/versions/{version}/tree", headers=owner)
     assert tree.status_code == 200, tree.text
     assert tree.json()["paths"] == ["ge.toml", "main.py"]
@@ -267,6 +276,9 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     for suffix in read_paths:
         allowed = await client.get(version_url + suffix, headers=headers)
         assert allowed.status_code == 200, allowed.text
+    allowed_head = await client.head(version_url + "/archive", headers=headers)
+    assert allowed_head.status_code == 200
+    assert allowed_head.content == b""
     stranger = await client.post(
         "/harnesses/imports", headers=as_user("dev-reviewer"), json=body
     )
@@ -325,7 +337,10 @@ async def test_import_downloads_one_archive_and_enforces_tree(
         assert (
             denied.json()["detail"] == "Source repository access could not be confirmed"
         )
-    assert github.can_read.await_count == len(read_paths)
+    denied_head = await client.head(version_url + "/archive", headers=headers)
+    assert denied_head.status_code == 403
+    assert denied_head.content == b""
+    assert github.can_read.await_count == len(read_paths) + 1
     for call in github.can_read.await_args_list:
         assert call.args == ("fixture", source.full_name, source.github_user_id)
     listed = await client.get("/harnesses/versions", headers=headers)
@@ -368,6 +383,10 @@ async def test_archive_slots_do_not_block_metadata_or_public_files(
             f"/harnesses/versions/{version}/archive", headers=owner
         )
         assert response.status_code == 429
+        head = await client.head(
+            f"/harnesses/versions/{version}/archive", headers=owner
+        )
+        assert head.status_code == 429
     finally:
         harnesses._SOURCE_SLOTS.release()
         harnesses._SOURCE_SLOTS.release()

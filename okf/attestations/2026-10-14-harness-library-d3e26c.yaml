@@ -304,3 +304,10 @@
   status: pass
   method: "Read the shared revision predicate, CLI pre-subprocess check, cache records and eviction against the note; inspected nine CLI failures before the fix and 67 passing CLI/source cases, plus the cache rescan failure and 45 passing cache/source tests. Ruff and scoped mypy pass."
   details: "Validate API-provided CLI commits before Git; cache each tree estimate off-loop and evict using bounded integer totals."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:09:12Z"
+  kind: reread
+  status: pass
+  method: "Read private archive HEAD, shared dotenv filename policy and pre-highlighting character bounds against the note. Verified red/green evidence for 11 API, 102 CLI/package and 23 web tests plus touched static checks; browser Aider preview shows truncation and full raw/archive links."
+  details: "Private HEAD parity, retained safe dotenv templates and 10,000-character preview bound with complete copy/download actions."

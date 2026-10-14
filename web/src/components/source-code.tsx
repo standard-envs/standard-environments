@@ -39,6 +39,7 @@ const languages: Record<string, string> = {
 };
 
 const MAX_PREVIEW_LINES = 2000;
+const MAX_PREVIEW_CHARACTERS = 10_000;
 
 /** Highlight a bounded source preview while retaining multiline language context. */
 export function SourceCode({
@@ -48,9 +49,14 @@ export function SourceCode({
   content: string;
   path: string;
 }) {
-  const lines = useMemo(/** Split only enough lines to detect preview truncation. */ () => content.split("\n", MAX_PREVIEW_LINES + 1), [content]);
-  const truncated = lines.length > MAX_PREVIEW_LINES;
-  const preview = truncated ? lines.slice(0, MAX_PREVIEW_LINES).join("\n") : content;
+  const characterLimited = content.length > MAX_PREVIEW_CHARACTERS;
+  const lines = useMemo(
+    /** Bound characters before splitting lines or highlighting the source. */
+    () => content.slice(0, MAX_PREVIEW_CHARACTERS).split("\n", MAX_PREVIEW_LINES + 1),
+    [content],
+  );
+  const truncated = characterLimited || lines.length > MAX_PREVIEW_LINES;
+  const preview = lines.slice(0, MAX_PREVIEW_LINES).join("\n");
   const language = languages[path.split(".").pop() ?? ""];
   const highlighted = useMemo(
     /** Highlight the bounded preview when its language is known. */ () =>
@@ -63,7 +69,9 @@ export function SourceCode({
     <>
       {truncated && (
         <p role="status" className="border-b border-border px-4 py-2 text-sm text-muted">
-          Preview limited to the first 2,000 lines. Use Raw / download for the full file.
+          {characterLimited
+            ? "Preview limited to 10,000 characters and 2,000 lines. Use Raw / download for the full file."
+            : "Preview limited to the first 2,000 lines. Use Raw / download for the full file."}
         </p>
       )}
       <div className="flex max-h-[75vh] overflow-auto font-mono text-[13px] leading-6">

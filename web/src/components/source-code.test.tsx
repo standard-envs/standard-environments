@@ -1,5 +1,6 @@
 import { render } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import hljs from "highlight.js/lib/core";
 import { SourceCode } from "./source-code";
 
 it("preserves Python source and multiline strings without interpreting HTML",
@@ -54,5 +55,28 @@ it.each(["main.py", "README.custom"])("bounds newline-heavy previews in %s",
     expect(getByRole("status")).toHaveTextContent(
       "Preview limited to the first 2,000 lines. Use Raw / download for the full file.",
     );
+  },
+);
+
+
+it.each(["main.js", "README.custom"])("bounds a single long line before highlighting in %s",
+  /** Bound both highlighted and plain text previews without processing the hidden tail. */
+  (path) => {
+    const content = "a".repeat(100_001) + "hidden tail";
+    const highlight = vi.spyOn(hljs, "highlight");
+    try {
+      const { container, getByRole } = render(<SourceCode content={content} path={path} />);
+      expect(container.querySelector("code")?.textContent).toHaveLength(10_000);
+      expect(container.querySelector("code")?.textContent).toBe(content.slice(0, 10_000));
+      expect(container.querySelectorAll('a[href^="#L"]')).toHaveLength(1);
+      expect(getByRole("status")).toHaveTextContent("10,000 characters");
+      if (path.endsWith(".js")) {
+        expect(highlight).toHaveBeenCalledWith(content.slice(0, 10_000), expect.any(Object));
+      } else {
+        expect(highlight).not.toHaveBeenCalled();
+      }
+    } finally {
+      highlight.mockRestore();
+    }
   },
 );
