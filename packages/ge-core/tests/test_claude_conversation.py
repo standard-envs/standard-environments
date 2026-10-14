@@ -285,7 +285,17 @@ def test_one_shot_usage_uses_final_claude_result_once(tmp_path):
     assert last_message(path) == "Report written"
 
 
-async def test_failed_result_retains_claude_api_error(tmp_path):
+@pytest.mark.parametrize(
+    ("native", "expected"),
+    [
+        ({"result": "Invalid API key"}, "Invalid API key"),
+        (
+            {"errors": ["Invalid API key", "Sign in again"]},
+            "Invalid API key\nSign in again",
+        ),
+    ],
+)
+async def test_failed_result_retains_claude_api_error(tmp_path, native, expected):
     """An expired credential produces an actionable terminal error, not an empty one."""
     harness = ClaudeConversation([], None, cwd=str(tmp_path))
 
@@ -294,11 +304,11 @@ async def test_failed_result_retains_claude_api_error(tmp_path):
 
     harness._write = write
     await harness.events.put(
-        {"type": "result", "is_error": True, "result": "Invalid API key", "usage": {}}
+        {"type": "result", "is_error": True, **native, "usage": {}}
     )
     events = await collect(harness, "question")
     assert events[-1]["kind"] == "failed"
-    assert events[-1]["payload"]["error"] == "Invalid API key"
+    assert events[-1]["payload"]["error"] == expected
 
 
 async def test_separate_native_text_blocks_keep_paragraph_breaks(tmp_path):

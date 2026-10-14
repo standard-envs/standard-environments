@@ -455,6 +455,11 @@ async def _recover_session(
     await publish_rotation()
     try:
         await save_checkpoint(harness.thread_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Recovery checkpoint could not be retained (%s)", type(exc).__name__
+        )
+    try:
         if current:
             await broker.event(
                 "failed",

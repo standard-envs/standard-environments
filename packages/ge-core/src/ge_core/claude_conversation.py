@@ -292,13 +292,14 @@ class ClaudeConversation:
                         if event.get("is_error")
                         else "completed"
                     )
+                    error = event.get("errors") or event.get("result")
+                    if isinstance(error, list):
+                        error = "\n".join(map(str, error))
                     yield {
                         "kind": kind,
                         "payload": {
                             "usage": usage,
-                            "error": (event.get("errors") or event.get("result"))
-                            if event.get("is_error")
-                            else None,
+                            "error": error if event.get("is_error") else None,
                         },
                     }
                     return

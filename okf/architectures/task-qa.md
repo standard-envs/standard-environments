@@ -159,7 +159,8 @@ generation resumes the native thread; Claude restores its transcript under the n
 HOME's project path. Model and effort remain frozen for the session. Empty checkpoints do not publish
 a preallocated native ID, so failure before the first transcript remains recoverable.
 A missing transcript for an established thread still refuses resume. Claude result
-errors retain their explanation, and successive text blocks retain paragraph breaks.
+errors retain their explanation as text, joining native error lists with newlines;
+successive text blocks retain paragraph breaks.
 API keys and raw Claude subscription tokens enter only the sandbox child's
 environment through a private credential file. Codex retains its auth.json flow.
 Claude subscription refresh is not implemented because the credential vault stores
@@ -178,7 +179,9 @@ evidence, and the session loop owns final resource cleanup. Detached tool replie
 retrieve their exceptions and report only the exception type as a transport error;
 expected cancellation stays quiet. A native stdout
 disconnect raises through failure cleanup, which retains available traces and
-records the failed turn before the generation exits. Failed events retain scrubbed
+records the failed turn before the generation exits. A failed recovery checkpoint
+logs its exception type without suppressing the failed-turn and idle events.
+Failed events retain scrubbed
 error details; history, exports and the transcript project the reason alongside
 any partial answer without changing usage or evidence records.
 

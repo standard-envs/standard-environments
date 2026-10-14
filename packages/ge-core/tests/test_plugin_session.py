@@ -276,3 +276,34 @@ async def test_startup_failure_does_not_publish_an_unresumable_thread(tmp_path):
         thread_id="preallocated-but-not-created",
     )
     assert events == []
+
+
+async def test_recovery_checkpoint_failure_still_terminates_turn():
+    """Storage failure cannot suppress the active turn's failed and idle events."""
+    events = []
+
+    async def close():
+        """The disconnected harness is already stopped."""
+
+    async def publish_rotation():
+        """No credential rotation occurred."""
+
+    async def save_checkpoint(thread_id):
+        """Reproduce an unavailable CAS after native process failure."""
+        raise OSError("CAS unavailable")
+
+    async def event(kind, payload, turn_id=None):
+        """Capture the events that release the active turn and runtime."""
+        events.append((kind, payload, turn_id))
+
+    await runtime._recover_session(
+        SimpleNamespace(close=close, thread_id="native-thread"),
+        SimpleNamespace(event=event),
+        "active-turn",
+        publish_rotation,
+        save_checkpoint,
+    )
+    assert [(kind, turn_id) for kind, _, turn_id in events] == [
+        ("failed", "active-turn"),
+        ("idle", None),
+    ]
