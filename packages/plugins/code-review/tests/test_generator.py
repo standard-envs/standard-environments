@@ -307,18 +307,14 @@ def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
     script = gen.install_agy_py(row)
     dest = tmp_path / "agy"
     monkeypatch.setattr(platform, "machine", lambda: machine)
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda url, timeout: io.BytesIO(tars[url])
-    )
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(tars[url]))
 
     exec(compile(script.replace("/usr/local/bin/agy", str(dest)), "install_agy", "exec"))
 
     assert dest.read_bytes() == f"agy {build}".encode()
 
 
-def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(
-    tmp_path, monkeypatch
-):
+def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_path, monkeypatch):
     """A download whose bytes do not hash to the pinned digest stops the image build."""
     import io
     import platform

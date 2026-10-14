@@ -187,11 +187,11 @@ RUN chmod +x /tests/test.sh
 """
 
 
-def _py_literal(text: str, indent: int) -> str:
-    """A Python string literal, split across lines so a generated file stays in 100 columns."""
-    parts = [text[i : i + 64] for i in range(0, len(text), 64)]
-    if len(parts) == 1:
+def _py_literal(text: str, indent: int, key: str) -> str:
+    """A Python string literal as ruff formats it in 100 columns: split only if too long."""
+    if indent + len(f'"{key}": {json.dumps(text)},') <= 100:
         return json.dumps(text)
+    parts = [text[i : i + 64] for i in range(0, len(text), 64)]
     pad = " " * indent
     return "(\n" + "".join(f"{pad}    {json.dumps(p)}\n" for p in parts) + f"{pad})"
 
@@ -201,7 +201,7 @@ def install_agy_py(agy: dict) -> str:
     builds = "".join(
         f'    "{arch}": {{\n'
         + "".join(
-            f'        "{key}": {_py_literal(build[key], 8)},\n'
+            f'        "{key}": {_py_literal(build[key], 8, key)},\n'
             for key in ("url", "digest", "member")
         )
         + "    },\n"
