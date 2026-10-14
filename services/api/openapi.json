@@ -28992,6 +28992,111 @@
         ]
       }
     },
+    "/observability/trials/{trial_id}/trace-metrics": {
+      "get": {
+        "description": "Authorize cached numeric metrics; cold reads return no transcript text.",
+        "operationId": "readTraceMetrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Readtracemetrics",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Trace Metrics",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/observability/{kind}/{target_id}": {
+      "get": {
+        "description": "Return indexed observations independently of expensive trace extraction.",
+        "operationId": "readObservability",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "run_group",
+                "round"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Readobservability",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Observability",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
     "/orgs": {
       "get": {
         "description": "The caller's orgs and the GitHub Organizations they could link one to.",

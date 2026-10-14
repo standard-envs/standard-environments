@@ -71,6 +71,7 @@ from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
+from ge_core.harbor.task_instruction import is_step_name
 from ge_core.harbor.trajectory_metrics import combine_trajectories
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry
@@ -1346,11 +1347,28 @@ def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | No
 
 
 def read_sealed_trajectory(
-    resolved: ResolvedTrialArtifacts, *, stream_ref: str | None = None
+    resolved: ResolvedTrialArtifacts,
+    *,
+    stream_ref: str | None = None,
+    step_names: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """The trial's final document, unscrubbed: the stored `.ge-live` trajectory for
     *stream_ref*, else `agent/trajectory.json`; None when absent. Blocking."""
     entries = _agent_trajectory_entries(resolved)
+    if step_names:
+        if len(step_names) > 1000 or any(not is_step_name(name) for name in step_names):
+            return None
+        entries = [
+            _Entry(
+                name=f"steps/{name}/agent/trajectory.json",
+                kind="agent-trajectory",
+                root=resolved.trial_dir,
+                segments=("steps", name, "agent"),
+                filename="trajectory.json",
+                tree=resolved.tree,
+            )
+            for name in step_names
+        ]
     if (
         len(entries) == 1
         and entries[0].segments == ("agent",)

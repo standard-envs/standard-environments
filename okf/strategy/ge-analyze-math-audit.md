@@ -73,3 +73,12 @@ call objects (the version-1 unit); the unwrapped Codex `exec` count is `inner_to
 Total cost coverage counts only executions whose cost is complete. The review
 headline sums known, matched and submitted counts over one cohort: trials with all
 three complete.
+
+## Compact trace transport (2026-10-14)
+
+Chart transport now uses batched indexed records and server-side compact trace
+projections. The extraction retains the existing per-turn, copied-context, tool-call
+and coverage formulas. Shared tool-use fixtures cover code-mode and shell counts.
+Recorded step order controls concatenation; a missing declared step keeps aggregate
+turns unavailable while retaining readable step counts. This change does not re-audit
+the historical amounts above or establish provider billing.

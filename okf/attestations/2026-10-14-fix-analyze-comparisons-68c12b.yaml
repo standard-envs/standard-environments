@@ -1,0 +1,70 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."

@@ -1,0 +1,68 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { loadRunTraces, fetchRunObservability } from "./run-observability";
+import { metricsReportSchema } from "./observability";
+
+afterEach(() => vi.unstubAllGlobals());
+
+/** Indexed rows remain authoritative while compact trace data arrives. */
+function report(count = 1) {
+  return metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "indexed", executions: Array.from({ length: count }, (_, i) => ({
+    execution_id: `trial-${i}`, trial_id: `trial-${i}`, task_id: "task", task_name: "org/task", capability: null, harness: "codex", model: "model",
+    outcome: "scored", reward: .5, trace_status: "unavailable", tools: {}, findings: {}, metrics: { cost_usd: { value: .5, covered: 1, eligible: 1, source: "indexed" } },
+  })) });
+}
+const projection = { trace_status: "available", trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: null, cost_usd: null }],
+  metrics: { trace_cost_usd: { value: .4, covered: 1, eligible: 1, source: "primary ATIF final_metrics.total_cost_usd" } }, tools: { exec: 4 }, inner_tools: { exec_command: 3, apply_patch: 1, exec: 1 }, commands: { cat: 1, git: 1, rg: 1 } };
+
+it("requests compact metrics only and preserves indexed cost and extracted tool counts", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "available", projection }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = (await loadRunTraces(report())).executions[0];
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/observability/trials/trial-0/trace-metrics"), { signal: undefined });
+  expect(result.metrics.cost_usd.value).toBe(.5);
+  expect(result.metrics.trace_cost_usd.value).toBe(.4);
+  expect(result.trace_steps).toEqual(projection.trace_steps);
+  expect(result.inner_tools).toEqual(projection.inner_tools);
+});
+
+it("publishes ready trials without waiting for a slow trial", async () => {
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("trial-0") ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(Response.json({ state: "available", projection }))));
+  const progress = vi.fn();
+  const loading = loadRunTraces(report(2), undefined, progress);
+  await vi.waitFor(() => expect(progress).toHaveBeenCalled());
+  expect(progress.mock.calls[0][0].executions.map((e: { trace_status: string }) => e.trace_status)).toEqual(["unavailable", "available"]);
+  resolve(Response.json({ state: "available", projection }));
+  await loading;
+});
+
+it("cancels active work and never starts queued requests after cancellation", async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })));
+  vi.stubGlobal("fetch", fetcher);
+  const loading = loadRunTraces(report(8), controller.signal).catch((error) => error);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+  controller.abort();
+  expect(await loading).toBe(controller.signal.reason);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("retains indexed metrics and exposes a trace failure", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("outage", { status: 503 })));
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.metrics.cost_usd.value).toBe(.5);
+  expect(row.trace_error).toBe("Trace metrics could not be loaded");
+  expect(row.trace_steps).toBeUndefined();
+});
+
+it.each([true, false])("loads public round records in one request, job linked: %s", async (linked) => {
+  const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
+    trials: { "11111111-1111-4111-8111-111111111111": { trial_id: "11111111-1111-4111-8111-111111111111", task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null, cost_usd: null, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [] } }, tasks: {} }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await fetchRunObservability("round", new AbortController().signal, "round");
+  expect(result.executions).toHaveLength(1);
+  expect(result.executions[0].task_name).toBe("org/name");
+  expect(result.executions[0].lineage).toBeUndefined();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

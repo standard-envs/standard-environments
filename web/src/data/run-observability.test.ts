@@ -2,12 +2,24 @@ import outcomeCases from "../../../packages/plugins/run-analysis/tests/fixtures/
 import { afterEach, expect, it, vi } from "vitest";
 import { configurationKey, metricsReportSchema } from "./observability";
 import { fetchRunGroup, fetchRunGroupLineage } from "./run-groups-client";
-import { fetchRunObservability, loadRunTraces } from "./run-observability";
+import { projectRunObservability } from "./run-observability";
+
+/** Feed the execution projection the same records a batched API snapshot contains. */
+async function fetchRunObservability(id: string, signal: AbortSignal) {
+  const group = await fetchRunGroup(id, signal);
+  const page = await fetchRunGroupLineage(id, {}, signal);
+  return projectRunObservability(id, group, page.items, async (path) => {
+    const response = await fetch(path, { signal });
+    if (!response.ok) throw new Error("Unavailable record");
+    return response.json();
+  }, signal);
+}
 
 const TASK = "11111111-1111-4111-8111-111111111111";
 const TRIAL = "22222222-2222-4222-8222-222222222222";
 const JOB = "33333333-3333-4333-8333-333333333333";
-vi.mock("./run-groups-client", () => ({
+vi.mock("./run-groups-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./run-groups-client")>(),
   fetchRunGroup: vi.fn(async () => ({ targets: [{ harness: "codex", modelName: "model" }], environment: "gcpbatch" })),
   fetchRunGroupLineage: vi.fn(async () => ({ items: [{ jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null })),
 }));
@@ -30,30 +42,6 @@ it("retains a graded timeout and distinguishes missing telemetry from measured z
   expect(report.executions[0].metrics.wall_seconds.value).toBe(60);
   expect(metricsReportSchema.parse(report).executions[0].criteria).toEqual([{ dimension: "recall", criterion_id: "bug-1", name: "Bug", score: 1 }]);
 });
-
-vi.mock("./trial-stream", () => ({ fetchRecordedTrajectory: vi.fn(async () => ({ kind: "trajectory", trajectory: {
-  schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, final_metrics: { total_cost_usd: .4 },
-  steps: [{ step_id: 1, source: "agent", is_copied_context: true, metrics: { prompt_tokens: 999 } },
-    { step_id: 2, source: "agent", metrics: { prompt_tokens: 100, completion_tokens: 0 } },
-    { step_id: 3, source: "agent", metrics: {} }],
-} })) }));
-
-it("keeps cost sources separate and preserves missing turn usage while excluding copied context", async () => {
-  const { metricsReportSchema } = await import("./observability");
-  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
-    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-    outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {},
-    metrics: { cost_usd: { value: .5, covered: 1, eligible: 1, source: "model_gateway_snapshot" } },
-  }] });
-  const result = (await loadRunTraces(report)).executions[0];
-  expect(result.metrics.cost_usd.value).toBe(.5);
-  expect(result.metrics.trace_cost_usd.value).toBe(.4);
-  expect(result.trace_steps).toEqual([
-    { turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: null, cost_usd: null },
-    { turn: 2, input_tokens: null, output_tokens: null, cached_tokens: null, cost_usd: null },
-  ]);
-});
-
 
 it("expands a shared job once and retains each trial's own recorded configuration", async () => {
   const groupBy = Object.getOwnPropertyDescriptor(Map, "groupBy");
@@ -112,76 +100,6 @@ it("shows the agent-reported provider and resolved revision without splitting th
   // Saved analyses carry no requested target, so their rows keep keying on what was recorded.
   expect(new Set(executions.map((e) => configurationKey({ ...e, requested: undefined }))).size).toBe(3);
 });
-
-it("rejects with the abort reason when a multi-step trial's step reads are cancelled", async () => {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  const { metricsReportSchema } = await import("./observability");
-  /** A recorded Harbor step result with no timings. */
-  const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
-  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
-    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-    outcome: "scored", reward: 0, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps: [step("security"), step("tests")],
-  }] });
-  const controller = new AbortController();
-  const fetcher = vi.mocked(fetchRecordedTrajectory);
-  const original = fetcher.getMockImplementation()!;
-  fetcher.mockClear();
-  fetcher.mockImplementation((_id, signal) => new Promise((_resolve, reject) => {
-    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-  }));
-  try {
-    const loading = loadRunTraces(report, controller.signal).catch((error) => error);
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
-    controller.abort();
-    // A cancelled read is not an unreadable step: the whole load rejects, publishing no partial trace.
-    expect(await loading).toBe(controller.signal.reason);
-  } finally {
-    fetcher.mockImplementation(original);
-  }
-});
-
-it("aborts active trace reads, skips cancelled queued reads and frees slots for the next run", async () => {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  const { metricsReportSchema } = await import("./observability");
-  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: Array.from({ length: 4 }, (_, i) => ({
-    execution_id: `trial-${i}`, trial_id: `trial-${i}`, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-    outcome: "scored", reward: 0, trace_status: "unavailable", metrics: {}, tools: {}, findings: {},
-  })) });
-  const controller = new AbortController();
-  const rejects: ((reason: unknown) => void)[] = [];
-  const fetcher = vi.mocked(fetchRecordedTrajectory);
-  const original = fetcher.getMockImplementation()!;
-  fetcher.mockClear();
-  fetcher.mockImplementation((_id, signal) => new Promise((_resolve, reject) => {
-    rejects.push(reject);
-    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-  }));
-  const active = loadRunTraces(report, controller.signal).catch((error) => error);
-  const queuedController = new AbortController();
-  let queued: Promise<unknown> | undefined;
-  try {
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
-    queued = loadRunTraces(report, queuedController.signal).catch((error) => error);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    queuedController.abort();
-    expect(fetcher.mock.calls.every(([, signal]) => signal === controller.signal)).toBe(true);
-    controller.abort();
-    expect(await active).toBe(controller.signal.reason);
-    expect(await queued).toBe(queuedController.signal.reason);
-    expect(fetcher).toHaveBeenCalledTimes(4);
-    fetcher.mockResolvedValue(null);
-    await loadRunTraces(report);
-    expect(fetcher).toHaveBeenCalledTimes(8);
-  } finally {
-    controller.abort();
-    queuedController.abort();
-    rejects.forEach((reject) => reject(controller.signal.reason));
-    await active;
-    await queued;
-    fetcher.mockImplementation(original);
-  }
-});
-
 
 it.each(["pending", "running", "succeeded", "cancelled", "failed"])(
   "matches saved execution policy for a %s job without a trial", async (status) => {
@@ -352,137 +270,6 @@ it("keeps the timed steps when another step never started, matching the Python e
     ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
   const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
   expect(execution.metrics.agent_execution_seconds).toEqual({ value: 320, source: "result.step_results.agent_execution", covered: 1, eligible: 2 });
-});
-
-it("loadRunTraces reads steps/<step>/agent/trajectory.json when the trial has no root trajectory", async () => {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  /** One agent step with `calls` shell calls, as Codex's ATIF writes it. */
-  const agentStep = (id: number, calls: number) => ({ step_id: id, source: "agent", metrics: { prompt_tokens: 10 * id },
-    tool_calls: Array.from({ length: calls }, (_, i) => ({ tool_call_id: `c${id}-${i}`, function_name: "shell", arguments: { cmd: "ls" } })) });
-  const byStep: Record<string, unknown> = {
-    "steps/security/agent/trajectory.json": [agentStep(1, 1), agentStep(2, 1)], "steps/tests/agent/trajectory.json": [agentStep(1, 0)],
-  };
-  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
-  vi.mocked(fetchRecordedTrajectory).mockClear();
-  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => byStep[path]
-    ? { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, steps: byStep[path] } } : null) as never);
-  try {
-    /** A recorded Harbor step result with no timings. */
-    const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
-    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
-      execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-      outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
-    }] });
-    const result = (await loadRunTraces(report)).executions[0];
-    expect(vi.mocked(fetchRecordedTrajectory).mock.calls.map(([, , path]) => path)).toEqual(["steps/security/agent/trajectory.json", "steps/tests/agent/trajectory.json"]);
-    expect(result.trace_status).toBe("available");
-    expect(result.steps!.map((s) => [s.step_name, s.turns, s.tool_calls])).toEqual([["security", 2, 2], ["tests", 1, 0]]);
-    expect(result.metrics.tool_calls).toMatchObject({ value: 2, covered: 2, eligible: 2 });
-    expect(result.trace_steps).toHaveLength(3);
-    expect(result.tools).toEqual({ shell: 2 });
-  } finally {
-    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
-  }
-});
-
-it("counts tools named like object properties across a multi-step trial's traces", async () => {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  /** One agent step calling each tool in `names` once. */
-  const agentStep = (names: string[]) => ({ step_id: 1, source: "agent", metrics: { prompt_tokens: 10 },
-    tool_calls: names.map((function_name, i) => ({ tool_call_id: `c${i}`, function_name, arguments: {} })) });
-  const byStep: Record<string, unknown> = {
-    "steps/security/agent/trajectory.json": [agentStep(["toString", "__proto__"])], "steps/tests/agent/trajectory.json": [agentStep(["toString", "__proto__"])],
-  };
-  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
-  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => byStep[path]
-    ? { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, steps: byStep[path] } } : null) as never);
-  try {
-    /** A recorded Harbor step result with no timings. */
-    const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
-    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
-      execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-      outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
-    }] });
-    const { tools } = (await loadRunTraces(report)).executions[0];
-    expect([Object.hasOwn(tools, "__proto__") && tools["__proto__"], tools.toString]).toEqual([2, 2]);
-  } finally {
-    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
-  }
-});
-
-it("a missing step trajectory leaves turns unknown, and a one-step trial reads its step's trajectory", async () => {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  const { EXECUTION_COLUMNS } = await import("./analysis-export");
-  /** One agent step with `calls` shell calls, as Codex's ATIF writes it. */
-  const agentStep = (id: number, calls: number) => ({ step_id: id, source: "agent", metrics: { prompt_tokens: 10 * id },
-    tool_calls: Array.from({ length: calls }, (_, i) => ({ tool_call_id: `c${id}-${i}`, function_name: "shell", arguments: { cmd: "ls" } })) });
-  const byPath: Record<string, unknown> = { "steps/security/agent/trajectory.json": [agentStep(1, 1)], "steps/review/agent/trajectory.json": [agentStep(1, 2), agentStep(2, 0)] };
-  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
-  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => byPath[path]
-    ? { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" }, steps: byPath[path] } } : null) as never);
-  /** A recorded Harbor step result with no timings. */
-  const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
-  /** A scored trial with the given recorded steps. */
-  const trial = (id: string, steps: ReturnType<typeof step>[]) => ({ execution_id: id, trial_id: id, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-    outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps });
-  const turns = EXECUTION_COLUMNS.find((c) => c.name === "turns")!;
-  try {
-    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test",
-      executions: [trial("11111111-1111-4111-8111-111111111111", [step("security"), step("tests")]), trial("22222222-2222-4222-8222-222222222222", [step("review")])] });
-    const [partial, single] = (await loadRunTraces(report)).executions;
-    expect(partial.steps!.map((s) => [s.step_name, s.turns ?? null])).toEqual([["security", 1], ["tests", null]]);
-    expect(turns.read(partial)).toBeNull();
-    expect(single.steps!.map((s) => [s.step_name, s.turns, s.tool_calls])).toEqual([["review", 2, 2]]);
-    expect(turns.read(single)).toBe(2);
-  } finally {
-    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
-  }
-});
-
-it("keeps the steps that read when another step's read fails", async () => {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  const original = vi.mocked(fetchRecordedTrajectory).getMockImplementation()!;
-  vi.mocked(fetchRecordedTrajectory).mockImplementation((async (_id: string, _signal: unknown, path: string) => {
-    if (path.includes("tests")) throw new Error("artifact read failed");
-    return { kind: "trajectory", trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", tool_calls: [] }] } };
-  }) as never);
-  /** A recorded Harbor step result with no timings. */
-  const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
-  try {
-    const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
-      execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-      outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
-    }] });
-    const [result] = (await loadRunTraces(report)).executions;
-    expect(result.steps!.map((s) => [s.step_name, s.turns ?? null])).toEqual([["security", 1], ["tests", null]]);
-    // Trial totals would undercount, so the trial stays out of every trace aggregate.
-    expect(result.trace_status).toBe("unavailable");
-    expect(result.trace_steps).toBeUndefined();
-    expect(result.tools).toEqual({});
-    expect(result.metrics.steps).toEqual({ value: null, source: "primary ATIF trace", covered: 1, eligible: 2 });
-    expect(result.metrics.llm_calls).toBeUndefined();
-  } finally {
-    vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
-  }
-});
-
-it("unwraps Codex code-mode exec into its tools and shell programs", async () => {
-  const { default: cases } = await import("../../../packages/plugins/run-analysis/tests/fixtures/tool_usage.json");
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  vi.mocked(fetchRecordedTrajectory).mockResolvedValueOnce({ kind: "trajectory", trajectory: {
-    schema_version: "ATIF-v1.7", agent: { name: "codex", version: "0.162.1" },
-    steps: [{ step_id: 1, source: "agent", tool_calls: cases[0].calls.map((c, i) => ({ tool_call_id: `call-${i}`, ...c })) }],
-  } } as never);
-  const report = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
-    execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
-    outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {},
-  }] });
-  const result = (await loadRunTraces(report)).executions[0];
-  expect(result.inner_tools).toEqual(cases[0].expected.tools);
-  expect(result.commands).toEqual(cases[0].expected.commands);
-  // Version-1 contract: `tool_calls` and `tools` count the recorded call objects, so older saved reports stay comparable.
-  expect(result.tools).toEqual({ exec: 4 });
-  expect(result.metrics.tool_calls.value).toBe(4);
 });
 
 it("gives saved metrics rows the steps the live projection recorded, so step traces load", async () => {

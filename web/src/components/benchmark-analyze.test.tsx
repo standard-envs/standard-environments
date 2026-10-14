@@ -43,6 +43,7 @@ vi.mock("@/data/analyses-client", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
 afterEach(cleanup);
@@ -58,12 +59,12 @@ it("loads a saved report's multi-step traces with the steps the live projection 
     output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
   vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
     execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], steps }] }) as never);
   onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
   mount();
   await screen.findByText(/1 matched tasks/);
   await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything(), expect.any(Function)));
 });
 
 it("keeps showing a saved report when the live read that adds its steps fails", async () => {
@@ -86,17 +87,17 @@ it("reloads a saved report's traces once Refresh fills in the steps an earlier l
   await screen.findByText(/1 matched tasks/);
   vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
     execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], steps }] }) as never);
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything(), expect.any(Function)));
 });
 
 it("reloads a saved report's traces when Refresh brings newer step records", async () => {
   /** The live projection of FIRST's trial with the given step names. */
   const live = (names: string[]) => async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
     execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [],
     steps: names.map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
       output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} })) }] });
   vi.mocked(fetchRunObservability).mockImplementation(live(["security"]) as never);
@@ -108,14 +109,14 @@ it("reloads a saved report's traces when Refresh brings newer step records", asy
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
     expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST,
-      steps: [expect.objectContaining({ step_name: "security" }), expect.objectContaining({ step_name: "tests" })] })]) }), expect.anything()));
+      steps: [expect.objectContaining({ step_name: "security" }), expect.objectContaining({ step_name: "tests" })] })]) }), expect.anything(), expect.any(Function)));
 });
 
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
   const user = userEvent.setup();
   mount();
   await screen.findByText(/1 matched tasks · 1 improved/);
-  expect(screen.getAllByText("Missed edge case", { exact: false })).toHaveLength(2);
+  expect(fetchAnalysisFile).not.toHaveBeenCalled();
   expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
@@ -226,18 +227,14 @@ it("does not enable comparison from uploaded reports alone", async () => {
   vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [{ analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" }] as never);
   const user = userEvent.setup();
   mount();
-  await screen.findByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.");
+  expect(await screen.findAllByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.")).toHaveLength(2);
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
 });
 
 it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope", async (kind) => {
   mount(kind);
-  if (kind === "custom") expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
-  else {
-    expect(screen.getByText(/Indexed trial measurements and saved report metrics/)).toBeInTheDocument();
-    expect(screen.queryByText(/trace behavior load automatically/)).not.toBeInTheDocument();
-  }
+  expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
 });
 
 
@@ -327,6 +324,7 @@ it("offers no export on a public dataset leaderboard", async () => {
 
 it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
   vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);
+  vi.mocked(fetchRunObservability).mockResolvedValueOnce({ schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{ execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] });
   mount();
   expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
@@ -335,7 +333,7 @@ it("shows missing capability metadata as unavailable instead of an Unclassified 
 it("shows a run's agent time subtotal as a clock duration", async () => {
   /** A saved metrics.json for run *id*: one scored execution with 965.9 s of agent time. */
   const report = (id: string) => ({ content: JSON.stringify({ schema: 1, extractor_version: 1, scope: "agent time", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available", metrics: { agent_execution_seconds: { value: 965.9, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {} }] }) });
-  vi.mocked(fetchAnalysisFile).mockImplementation(async (id) => report(id) as never);
+  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ ...JSON.parse(report(id).content), executions: JSON.parse(report(id).content).executions.map((e: object) => ({ ...e, criteria: [] })) }));
   mount();
   expect(await screen.findAllByText("Agent time: 16:06 (1/1 complete)")).not.toHaveLength(0);
   expect(screen.queryByText(/Agent time: 965\.9/)).not.toBeInTheDocument();

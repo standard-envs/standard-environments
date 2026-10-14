@@ -54,6 +54,7 @@ from ge_api.routers import (
     jobs,
     judges,
     orgs,
+    observability,
     owned_run_deletion,
     people,
     prompt_workspaces,
@@ -573,6 +574,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
+    app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)

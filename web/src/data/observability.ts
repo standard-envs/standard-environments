@@ -62,6 +62,7 @@ export const metricsReportSchema = z.object({
     model: z.string().nullable(),
     outcome: z.string(),
     reward: z.number().finite().nullable(),
+    trace_error: z.string().optional(),
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
     tools: z.record(z.string(), z.number().int().nonnegative()),

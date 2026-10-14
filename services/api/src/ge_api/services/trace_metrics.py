@@ -1,0 +1,241 @@
+"""Cached numeric trajectory projections without message bodies."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections import Counter
+from contextlib import suppress
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables.harbor import TrialMetricProjection
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    project_oversized_transcript,
+    projection_eligible,
+    read_sealed_trajectory,
+    trial_traces_visible_to,
+)
+from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.scrubber import scrub
+
+EXTRACTOR_VERSION = 1
+METRIC_SLOTS = asyncio.Semaphore(2)
+
+
+def source_revision(trial: Trial, job: JobSubmission) -> str:
+    """Bind a cache entry to retained evidence and its recorded completion state."""
+    values = [
+        trial.artifacts_digest,
+        job.output_dir,
+        str(trial.finished_at),
+        trial.harbor_payload,
+    ]
+    return hashlib.sha256(
+        json.dumps(values, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def measurement(
+    value: Any, source: str = "primary ATIF trace", covered: int = 1, eligible: int = 1
+) -> dict[str, Any]:
+    """Keep missing measurements separate from measured zero."""
+    return {"value": value, "source": source, "covered": covered, "eligible": eligible}
+
+
+def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
+    """Extract ordered agent-turn metrics and counts without transcript text."""
+    steps = [
+        s
+        for s in document.get("steps", [])
+        if isinstance(s, dict) and not s.get("is_copied_context")
+    ]
+    agents = [s for s in steps if s.get("source") == "agent"]
+    calls = [c for s in steps for c in s.get("tool_calls", []) if isinstance(c, dict)]
+    tools = Counter(str(c.get("function_name", "unknown")) for c in calls)
+    llm = [
+        n
+        for s in agents
+        if (n := metric_number(s.get("llm_call_count"), count=True)) is not None
+    ]
+    agent = document.get("agent") or {}
+    coverage = (document.get("extra") or {}).get("_ge_retained_metrics") or {}
+    eligible = coverage.get("total_trajectories", 1)
+    covered = coverage.get("observed_trajectories", 1)
+    from ge_api.services.trace_tool_metrics import tool_usage
+
+    inner, commands = tool_usage(calls)
+    result: dict[str, Any] = {
+        "trace_status": "available" if covered == eligible else "unavailable",
+        "metrics": {
+            "tool_calls": measurement(
+                len(calls) if covered == eligible else None,
+                covered=covered,
+                eligible=eligible,
+            ),
+            "steps": measurement(
+                len(steps) if covered == eligible else None,
+                covered=covered,
+                eligible=eligible,
+            ),
+            "llm_calls": measurement(
+                sum(llm) if llm and covered == eligible else None,
+                "ATIF steps",
+                len(llm),
+                len(agents),
+            ),
+            "trace_cost_usd": measurement(
+                metric_number(
+                    (document.get("final_metrics") or {}).get("total_cost_usd")
+                ),
+                "primary ATIF final_metrics.total_cost_usd",
+                coverage.get(
+                    "cost_usd_covered_trajectories",
+                    int(
+                        (document.get("final_metrics") or {}).get("total_cost_usd")
+                        is not None
+                    ),
+                ),
+                eligible,
+            ),
+        },
+        "tools": dict(tools),
+        "inner_tools": inner,
+        "commands": commands,
+        "trace_metadata": {
+            "schema_version": str(document.get("schema_version", "unknown")),
+            "agent": str(agent.get("name", "unknown")),
+            "version": agent.get("version"),
+            "model": agent.get("model_name"),
+        },
+    }
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for step in steps:
+        name = (
+            (step.get("extra") or {})
+            .get("trajectory_name", "root")
+            .removeprefix("steps/")
+        )
+        groups.setdefault(name, []).append(step)
+    result["step_metrics"] = {
+        name: {
+            "turns": sum(s.get("source") == "agent" for s in rows),
+            "tool_calls": sum(len(s.get("tool_calls") or []) for s in rows),
+        }
+        for name, rows in groups.items()
+    }
+    if covered != eligible:
+        result["tools"], result["inner_tools"], result["commands"] = {}, {}, {}
+        result["metrics"] = {
+            key: value
+            for key, value in result["metrics"].items()
+            if key in {"tool_calls", "steps"}
+        }
+    if covered == eligible:
+        result["trace_steps"] = [
+            {
+                "turn": i + 1,
+                **{
+                    target: metric_number((s.get("metrics") or {}).get(field))
+                    for target, field in (
+                        ("input_tokens", "prompt_tokens"),
+                        ("output_tokens", "completion_tokens"),
+                        ("cached_tokens", "cached_tokens"),
+                        ("cost_usd", "cost_usd"),
+                    )
+                },
+            }
+            for i, s in enumerate(agents)
+        ]
+    return result
+
+
+def extract_metrics(
+    resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
+) -> dict[str, Any] | None:
+    """Use the same sealed and native transcript sources as the trajectory viewer."""
+    document = read_sealed_trajectory(resolved, step_names=step_names)
+    if (
+        not step_names
+        and projection_eligible(resolved.agent_name)
+        and (document is None or len(document.get("steps", [])) == 1)
+    ):
+        projected = project_oversized_transcript(
+            resolved.trial_dir, resolved.agent_name, resolved.tree
+        )
+        if projected is not None:
+            document = {**(document or {}), **projected.model_dump(mode="json")}
+    return (
+        json.loads(scrub(json.dumps(compact_trajectory(document))))
+        if document
+        else None
+    )
+
+
+async def extract_async(
+    resolved: ResolvedTrialArtifacts, step_names: list[str]
+) -> dict[str, Any] | None:
+    """Finish blocking reads before releasing their storage client and slot."""
+    worker = asyncio.create_task(
+        asyncio.to_thread(extract_metrics, resolved, step_names)
+    )
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError as cancelled:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        with suppress(Exception):
+            worker.result()
+        raise cancelled
+
+
+async def authorized_trial(
+    session: AsyncSession, principal: Any, trial_id: UUID
+) -> tuple[Trial, JobSubmission] | None:
+    """Authorize before cache lookup, including purge state."""
+    row = (
+        await session.execute(
+            sa.select(Trial, JobSubmission)
+            .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+            .where(
+                Trial.trial_id == trial_id,
+                trial_traces_visible_to(principal),
+                JobSubmission.purged_at.is_(None),
+            )
+        )
+    ).first()
+    return (row[0], row[1]) if row else None
+
+
+async def store_metrics(
+    session: AsyncSession, trial_id: UUID, revision: str, document: dict[str, Any]
+) -> None:
+    """Replace the derived cache only; retained evidence is untouched."""
+    statement = insert(TrialMetricProjection).values(
+        trial_id=trial_id,
+        source_revision=revision,
+        extractor_version=EXTRACTOR_VERSION,
+        document=document,
+    )
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["trial_id"],
+            set_={
+                "source_revision": statement.excluded.source_revision,
+                "extractor_version": statement.excluded.extractor_version,
+                "document": statement.excluded.document,
+            },
+        )
+    )

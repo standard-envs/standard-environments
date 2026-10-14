@@ -232,9 +232,11 @@ it("gives configurations that differ only in judge distinct Compare labels", asy
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="judgesrun" /></QueryClientProvider>);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
-  const labels = cost.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("judgesru"));
+  const labels = cost.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("m · codex@"));
   expect(labels).toHaveLength(2);
   expect(new Set(labels).size).toBe(2);
+  expect(labels.join(" ")).toContain("judge: claude-haiku-5-5");
+  expect(labels.join(" ")).not.toContain("config 2");
 });
 
 it("shows review trends in Compare only when a selected run has an answer key", async () => {
@@ -338,5 +340,5 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   expect(within(cost).getByRole("button", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Compare runs" }));
   const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
-  expect(within(time).getByRole("button", { name: "teamrun1 · gpt-6-luna 10:00 · 2/3 measured" })).toBeInTheDocument();
+  expect(within(time).getByRole("button", { name: /^m · codex@.*10:00 · 2\/3 measured$/ })).toBeInTheDocument();
 });
