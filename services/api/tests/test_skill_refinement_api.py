@@ -2049,11 +2049,36 @@ async def test_cited_packet_integrity_and_authorization(
     assert recovered.json()["text"] == packet.sources[0].text
 
 
+@pytest.mark.parametrize("benchmark_scope", [False, True])
+@pytest.mark.parametrize("damaged", [None, "missing", "corrupt"])
 async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays(
-    client, session, bundle_storage, refinement, tmp_path, monkeypatch
+    client,
+    session,
+    bundle_storage,
+    refinement,
+    tmp_path,
+    monkeypatch,
+    benchmark_scope,
+    damaged,
 ):
     """The picker exposes usable registered paths and no other owner's metadata."""
-    base, _, _ = refinement
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, _ = refinement
+    revision = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, revision.session_id)
+    if benchmark_scope:
+        benchmark = await _create(client, user=ADMIN)
+        conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+    if damaged:
+        broken_overlay = await session.get(SkillOverlay, revision.base_overlay_id)
+        broken_overlay.manifest_digest = (
+            "sha256:" + "f" * 64
+            if damaged == "missing"
+            else (await bundle_storage.put_bytes(b"not a manifest")).digest
+        )
     blob = await bundle_storage.put_bytes(b"skill instructions")
     owned = await service.overlay_from_entries(
         session,
@@ -2085,12 +2110,15 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     assert registered["label"] == "Run analysis"
     assert "analyze-runs/SKILL.md" in registered["paths"]
     assert "analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl" in registered["paths"]
-    assert options[f"overlay:{owned.overlay_id}"] == {
-        "key": f"overlay:{owned.overlay_id}",
-        "overlay_id": str(owned.overlay_id),
-        "label": "My private skill",
-        "paths": ["private/SKILL.md"],
-    }
+    if benchmark_scope:
+        assert options[f"overlay:{owned.overlay_id}"] == {
+            "key": f"overlay:{owned.overlay_id}",
+            "overlay_id": str(owned.overlay_id),
+            "label": "My private skill",
+            "paths": ["private/SKILL.md"],
+        }
+    else:
+        assert not any(key.startswith("overlay:") for key in options)
     assert f"overlay:{foreign.overlay_id}" not in options
     assert "Other owner secret" not in response.text
     assert "confidential" not in response.text

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:59:14Z"
+  kind: reread
+  status: pass
+  method: "Reread Skill refinement target discovery, read isolation and diagnostics paragraphs against target_options, refinement_targets and list_analyses; other sections were not reread."
+  details: "Document benchmark-only overlay choices, per-overlay artifact isolation and authorization-aware shared analysis pagination."

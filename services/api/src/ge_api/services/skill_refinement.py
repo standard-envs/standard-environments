@@ -151,7 +151,11 @@ def editable_overlay_path(path: str) -> bool:
 
 
 async def target_options(
-    db: AsyncSession, storage: ObjectStorage, principal: Principal
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    *,
+    include_overlays: bool,
 ) -> list[dict[str, Any]]:
     """Offer registered editable plugin bundles and the caller's existing overlays."""
     root = plugins_root()
@@ -175,13 +179,18 @@ async def target_options(
         if root
         else []
     )
+    if not include_overlays:
+        return options
     overlays = await db.scalars(
         sa.select(SkillOverlay)
         .where(SkillOverlay.owner_id == principal.user_id)
         .order_by(SkillOverlay.created_at.desc())
     )
     for overlay in overlays:
-        entries = await read_manifest(storage, overlay.manifest_digest)
+        try:
+            entries = await read_manifest(storage, overlay.manifest_digest)
+        except TaskTreeUnavailable:
+            continue
         paths = [
             e.path for e in entries if not e.directory and editable_overlay_path(e.path)
         ]

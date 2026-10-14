@@ -274,8 +274,10 @@ plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Registered plugins opt in through `skill.editable` prose paths.
 Run-analysis declares its skill and briefing templates. An invalid plugin registry
-omits plugin targets without hiding readable owned overlays. Uploaded skill overlays
-can be refined for a private benchmark; code review uses this same path.
+omits plugin targets without hiding readable owned overlays. A missing or corrupt
+overlay manifest hides only that overlay. Uploaded skill overlays are offered only
+inside a private benchmark; My Tasks retains plugin targets. Code review uses the
+benchmark path.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
 and evidence scope. Explicit benchmark overlay selections stay authoritative even
@@ -312,6 +314,8 @@ isolate unavailable artifacts, and the panel keeps polling with adoption disable
 until review artifacts recover. Analysis listings batch revision/conversation lookup
 and reauthorize each distinct frozen benchmark/context once per request, including
 failed authorization results. Distinct source scopes still receive separate checks.
+Shared analysis listings scan bounded pages after source authorization, so unreadable
+recent reports cannot consume the requested limit or hide older readable reports.
 Refinement list/refresh checks session ownership before per-revision authorization;
 revoked current or historical conversation sources cannot hide recovery metadata.
 Conversation content still requires every retained source scope to be readable.

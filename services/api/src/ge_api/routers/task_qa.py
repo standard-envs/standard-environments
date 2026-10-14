@@ -732,8 +732,10 @@ async def refinement_targets(
     """List existing skill bundles without changing the conversation's evidence."""
     from ge_api.services.skill_refinement import target_options
 
-    await session_for(db, principal, session_id)
-    return await target_options(db, storage, principal)
+    conversation = await session_for(db, principal, session_id)
+    return await target_options(
+        db, storage, principal, include_overlays=conversation.benchmark_id is not None
+    )
 
 
 @router.get("/sessions/{session_id}/refinements")

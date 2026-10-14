@@ -686,12 +686,33 @@ async def list_analyses(
             Analysis.owner_only.is_(False), Analysis.submitted_by == principal.user_id
         )
     )
-    rows = await session.execute(
-        query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
-            limit
+    result: list[tuple[Analysis, str | None]] = []
+    batch_size = max(limit, 50)
+    cursor = None
+    while len(result) < limit:
+        page = query
+        if cursor is not None:
+            page = page.where(
+                sa.tuple_(Analysis.created_at, Analysis.analysis_id) < cursor
+            )
+        rows = (
+            await session.execute(
+                page.order_by(
+                    Analysis.created_at.desc(), Analysis.analysis_id.desc()
+                ).limit(batch_size)
+            )
+        ).all()
+        if not rows:
+            break
+        facts = await analysis_facts(session, [row for row, _ in rows], principal)
+        result.extend(
+            (row, name) for row, name in rows if row.analysis_id in facts.readable
         )
-    )
-    return [(row, name) for row, name in rows.all()]
+        if len(rows) < batch_size:
+            break
+        last = rows[-1][0]
+        cursor = (last.created_at, last.analysis_id)
+    return result[:limit]
 
 
 async def require_comparison_metrics(
