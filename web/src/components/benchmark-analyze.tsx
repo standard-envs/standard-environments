@@ -64,10 +64,13 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
         ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
     },
   }) : null;
+  /** The run group's live projection (the cached query the export reads too); null for a dataset target. */
   const live = () => (target.kind === "run_group" ? client.fetchQuery(indexedObservability(userId, target.groupId)) : Promise.resolve(null));
   // A saved row records no steps; the live projection supplies them so multi-step traces load.
+  // That is best-effort: a failed live read leaves the saved report as it was.
   const needsSteps = saved?.executions.some((e) => e.trial_id && !e.steps);
-  const indexed = !saved || needsSteps ? await live() : null;
+  const indexed = !saved ? await live()
+    : needsSteps ? await live().catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
   const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
   return { newest: analyses[0], ready, metrics, metricsRevision: saved ? ready!.analysisId : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }

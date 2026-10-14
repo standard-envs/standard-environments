@@ -66,6 +66,14 @@ it("loads a saved report's multi-step traces with the steps the live projection 
     expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
 });
 
+it("keeps showing a saved report when the live read that adds its steps fails", async () => {
+  vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
+  mount();
+  // The saved metrics.json still renders; only the step paths are missing.
+  expect(await screen.findByText(/1 matched tasks/)).toBeInTheDocument();
+});
+
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
   const user = userEvent.setup();
   mount();

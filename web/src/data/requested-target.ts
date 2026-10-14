@@ -12,6 +12,9 @@ export const frozenJobSchema = z.object({
 });
 type Target = RunGroup["targets"][number];
 /** The launch target's requested fields, by the name the key and the export use. */
+// Review (PR 929): the credential route is left out on purpose. A configuration is what was
+// evaluated; the route is how it was paid, and every row still exports it as `auth_route`.
+// The recorded-field key before this PR left it out too.
 export const TARGET_FIELDS: Record<string, (target: Target) => unknown> = {
   harness: (t) => t.harness, harness_version: (t) => t.harnessVersion, model: (t) => t.modelName, provider: (t) => t.modelProvider,
   reasoning_effort: (t) => t.reasoningEffort, judge_backend: (t) => t.judge?.backend, judge_model: (t) => t.judge?.model, judge_effort: (t) => t.judge?.effort,
