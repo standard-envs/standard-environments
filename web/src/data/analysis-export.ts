@@ -79,7 +79,8 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "llm_calls", read: metric("llm_calls") },
   { name: "gateway_requests", read: (e) => e.detail?.gateway_requests },
   { name: "gateway_failed_requests", read: (e) => e.detail?.gateway_failed_requests },
-  { name: "step_count", read: (e) => e.steps?.length },
+  // A trial Harbor ran as one step records no step_results; it is the one row steps.csv writes for it.
+  { name: "step_count", read: (e) => (e.steps?.length ? e.steps.length : e.trial_id ? 1 : null) },
 ];
 
 /** A step row reads from its execution and the step; a trial without recorded steps is one step with no name. */
@@ -161,7 +162,10 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
   const stepRows: StepRow[] = executions.flatMap((e) => e.steps?.length ? e.steps.map((step) => ({ e, step })) : e.trial_id ? [{ e, step: {
     step_name: "", status: e.outcome, exception_type: null, input_tokens: completeValue(e, "input_tokens"), cached_tokens: completeValue(e, "cached_tokens"),
     output_tokens: completeValue(e, "output_tokens"), cost_usd: completeValue(e, "cost_usd"), agent_seconds: completeValue(e, "agent_execution_seconds"),
-    verifier_seconds: e.detail?.verifier_seconds ?? null, rewards: e.reward != null ? { reward: e.reward } : {}, turns: e.trace_steps?.length, tool_calls: completeValue(e, "tool_calls"),
+    verifier_seconds: e.detail?.verifier_seconds ?? null, turns: e.trace_steps?.length, tool_calls: completeValue(e, "tool_calls"),
+    // The trial's own top-level reward dimensions; `<step>/<key>` ones belong to named steps.
+    rewards: { ...(e.reward != null ? { reward: e.reward } : {}),
+      ...Object.fromEntries(Object.entries(e.rewards ?? {}).filter(([key, value]) => !key.includes("/") && value != null)) },
   } }] : []);
   const criterionRows: CriterionContext[] = executions.flatMap((e) => (e.criterion_results ?? []).map((c) => ({ e, c })));
   const executionColumns = [...EXECUTION_COLUMNS, ...rewardColumns(executions, (e) => Object.keys(e.rewards ?? {}).filter((k) => !k.includes("/")), (e, key) => e.rewards?.[key])];

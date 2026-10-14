@@ -492,7 +492,8 @@ row. Rules that hide or relabel results (all lanes):
   "Include criterion text" box is ticked.
 - A step's status is `errored` when Harbor recorded an exception for it, else `scored`
   when its verifier recorded at least one reward, else `ungraded` (`rewards: {}` too).
-- A trial with no recorded steps is one `steps.csv` row with an empty `step_name`.
+- A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying
+  its top-level reward dimensions; its `step_count` is 1.
 - `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
   column version 1; `gateway_requests` and `gateway_failed_requests` come from
   `harbor_payload._ge_gateway_usage`.

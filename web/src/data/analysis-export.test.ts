@@ -133,9 +133,12 @@ it("steps.csv has one row per execution step with recorded tokens and no cost wh
 });
 
 it("a trial without recorded steps exports as one unnamed step of its own totals", async () => {
-  const { steps } = await exported(false, { harbor_payload: null });
+  const { steps, executions } = await exported(false, { harbor_payload: null });
   expect(steps).toHaveLength(1);
-  expect(steps[0]).toMatchObject({ step_name: "", status: "scored", reward: "0.2222", input_tokens: "12720379" });
+  // Its one step carries the trial's own reward dimensions, as a multi-step row carries its step's.
+  expect(steps[0]).toMatchObject({ step_name: "", status: "scored", reward: "0.2222", "reward.recall": "0.2222", "reward.findings": "2", "reward.format": "1", input_tokens: "12720379" });
+  expect(steps[0]).not.toHaveProperty("reward.security/reward");
+  expect(executions.find((r) => r.trial_id === steps[0].trial_id)!.step_count).toBe("1");
 });
 
 it("criteria.csv omits the answer-key text by default and adds it when asked", async () => {
