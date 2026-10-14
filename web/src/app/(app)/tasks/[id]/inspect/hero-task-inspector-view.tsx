@@ -36,6 +36,7 @@ import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/da
 import { useTaskFile } from "@/data/hooks";
 import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
 import { readTaskToml } from "@/lib/task-toml";
+import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
 import { formatBytes, formatDuration } from "@/lib/utils";
 
@@ -377,7 +378,7 @@ function RunsWorkspace({
 }
 
 function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
-  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Trace state</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={rewardClass(run.reward)}>{run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{run.model ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><div className={styles.traceChips}>{run.exceptionType ? <Chip color="warning" size="sm"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}<Chip variant="tertiary" size="sm"><Chip.Label>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip.Label></Chip></div></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
+  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Trace state</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={rewardClass(run.reward)}>{run.reward === null ? "—" : run.reward.toFixed(2)}</span></td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><div className={styles.traceChips}>{run.exceptionType ? <Chip color="warning" size="sm"><Chip.Label>{run.exceptionType}</Chip.Label></Chip> : null}<Chip variant="tertiary" size="sm"><Chip.Label>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip.Label></Chip></div></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
 }
 
 function RunActions({ run, devUserId }: { run: TaskRun; devUserId: string }) {

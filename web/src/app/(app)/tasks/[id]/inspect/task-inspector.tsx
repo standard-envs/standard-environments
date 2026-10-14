@@ -13,6 +13,7 @@ import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
+import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 import { cn, formatDuration } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -444,7 +445,7 @@ function Runs({ runs }: { runs: TaskRuns }) {
               <span className="min-w-0 flex-1">
                 <span className="block text-[12.5px]">{run.agent}</span>
                 <span className="block font-mono text-[10.5px] text-faint">
-                  {run.model ?? "no model"}
+                  {displayModelName(run.model) ?? "no model"}
                   {run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}
                   {run.toolCallCount !== null
                     ? ` · ${run.toolCallCount} tool calls`

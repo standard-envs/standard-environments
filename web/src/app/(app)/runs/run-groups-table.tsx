@@ -1,5 +1,6 @@
 "use client";
 
+import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
@@ -495,7 +496,7 @@ function GroupRow({
                             key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}
                           >
                             {targetHarnessLabel(target)} ·{" "}
-                            {target.modelName ?? "runtime default"}
+                            {displayModelName(target.modelName) ?? "runtime default"}
                             {targetMetaLine(target) ? (
                               <span className="block text-[10.5px] text-faint">
                                 {targetMetaLine(target)}
@@ -866,7 +867,7 @@ function GroupRow({
               <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
                 <span>{targetHarnessLabel(target)}</span>
                 <span className="block text-[10.5px] text-faint">
-                  {target.modelName ?? "runtime default"}
+                  {displayModelName(target.modelName) ?? "runtime default"}
                 </span>
                 {targetMetaLine(target) ? (
                   <span className="block text-[10.5px] text-faint">

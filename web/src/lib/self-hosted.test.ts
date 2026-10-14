@@ -5,6 +5,8 @@ import type { EndpointModel, EndpointStatus, ModelEndpoint } from "@/contracts";
 import {
   needsQuantization,
   capabilityChips,
+  configurationModelLabel,
+  displayModelName,
   findStudioLoadModel,
   isSelfHostedAlias,
   lastSeenNote,
@@ -254,5 +256,35 @@ describe("selfHostedSourceLabel", () => {
     expect(
       selfHostedSourceLabel([endpoint({ serverKind: undefined })], "sh-1a2b3c4d-qwen-qwen3.8-27b"),
     ).toBe("Self-hosted · studio box");
+  });
+});
+
+describe("displayModelName", () => {
+  // Written by `self_hosted_canonical_model` (ge_core.models.model_shapes).
+  const NEMOTRON = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
+
+  it("drops the self-hosted prefix and its provider segment", () => {
+    expect(displayModelName(`self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    expect(displayModelName("self-hosted/lmstudio-community/qwen3.8-27b")).toBe(
+      "qwen3.8-27b",
+    );
+  });
+
+  it("keeps a single-segment name whole", () => {
+    expect(displayModelName("self-hosted/gpt-oss:20b")).toBe("gpt-oss:20b");
+  });
+
+  it("leaves every other id alone so distinct models stay distinct", () => {
+    for (const id of ["openrouter/anthropic/claude-x", "anthropic/claude-x", "sh-1a2b3c4d-qwen"]) {
+      expect(displayModelName(id)).toBe(id);
+    }
+    expect(displayModelName(null)).toBeNull();
+  });
+
+  it("labels a frozen configuration without repeating the provider", () => {
+    expect(configurationModelLabel("self-hosted", `self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    expect(configurationModelLabel("openrouter", "anthropic/claude-x")).toBe(
+      "openrouter/anthropic/claude-x",
+    );
   });
 });

@@ -25,6 +25,7 @@ import {
   type TrialOutcome,
 } from "@/lib/failure-modes";
 import { deriveVerdict, presentGate } from "@/lib/verifier";
+import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -301,7 +302,7 @@ function AgreementMatrix({
                           <div key={outcome.trialId} className="mb-2 last:mb-0">
                             <div className="font-mono text-[10.5px] text-faint">
                               {outcome.agent}
-                              {outcome.model ? ` · ${outcome.model}` : ""} ·{" "}
+                              {outcome.model ? ` · ${displayModelName(outcome.model)}` : ""} ·{" "}
                               {outcome.score.toFixed(1)}
                             </div>
                             {outcome.reasoning ? (

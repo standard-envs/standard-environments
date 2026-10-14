@@ -9,6 +9,7 @@ import type { Run, RunQuery } from "@/data/runs-client";
 
 import { runHref, runLogsHref } from "./run-link";
 import { runTaskLabel } from "./runs-table";
+import { displayModelName } from "@/lib/self-hosted";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 /**
@@ -173,7 +174,7 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
         {run.agent ?? "—"}
       </span>
       <span className="font-mono text-[11px] text-faint">
-        {run.model ?? "runtime default"}
+        {displayModelName(run.model) ?? "runtime default"}
       </span>
       <div className="flex-1" />
       <span className="font-mono text-[11px] text-faint">

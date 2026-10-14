@@ -19,6 +19,25 @@ export function isSelfHostedAlias(providerModelId: string): boolean {
   return SELF_HOSTED_ALIAS.test(providerModelId);
 }
 
+/** Mirrors `SELF_HOSTED_MODEL_PREFIX` in `ge_core.models.model_shapes`. */
+const SELF_HOSTED_MODEL_PREFIX = "self-hosted/";
+
+/** A run's model name for display: `self-hosted/<provider>/<model>` shows as
+ * `<model>`; every other id is returned unchanged. Display only, never a key. */
+export function displayModelName<T>(name: T): T {
+  if (typeof name !== "string" || !name.startsWith(SELF_HOSTED_MODEL_PREFIX)) return name;
+  const rest = name.slice(SELF_HOSTED_MODEL_PREFIX.length);
+  const slash = rest.indexOf("/");
+  return (slash > 0 && slash < rest.length - 1 ? rest.slice(slash + 1) : rest) as T;
+}
+
+/** `provider/name` for a frozen configuration; a self-hosted name stands alone. */
+export function configurationModelLabel(provider: string, name: string): string {
+  return name.startsWith(SELF_HOSTED_MODEL_PREFIX)
+    ? displayModelName(name)
+    : `${provider}/${name}`;
+}
+
 export const SERVER_KIND_LABEL: Record<KnownServerKind, string> = {
   lmstudio: "LM Studio",
   ollama: "Ollama",

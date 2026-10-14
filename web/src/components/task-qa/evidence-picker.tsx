@@ -10,6 +10,7 @@ import {
 } from "@/data/run-groups-client";
 import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
+import { displayModelName } from "@/lib/self-hosted";
 import type { TaskOption } from "./types";
 
 /** Explicit evidence and edit selection, independent of Analyze's URL selection. */
@@ -271,6 +272,6 @@ export function EvidencePicker({
 
 /** The run's recorded model and harness distinguish otherwise identical run names. */
 function label(group: RunGroup) {
-  return `${new Date(group.createdAt).toLocaleString()} · ${group.targets.map((target) => `${target.modelName ?? target.harness} ${target.reasoningEffort ?? ""}`).join(", ")} · ${group.groupId.slice(0, 8)}`;
+  return `${new Date(group.createdAt).toLocaleString()} · ${group.targets.map((target) => `${displayModelName(target.modelName) ?? target.harness} ${target.reasoningEffort ?? ""}`).join(", ")} · ${group.groupId.slice(0, 8)}`;
 }
 
