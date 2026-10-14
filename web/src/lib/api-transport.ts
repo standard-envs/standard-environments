@@ -2,7 +2,7 @@
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
-const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
+const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
 
 /**
  * Forwards a browser request with one server-attached identity header (403);

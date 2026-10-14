@@ -176,3 +176,84 @@ it("switches between original source and Harbor adapter with their own revisions
       { view: "adapter", revision: adapterRevision, path: "adapter/wrapper.py", raw: "false" },
     ]));
 });
+
+it("bounds large source trees while search and paging retain every file", async () => {
+  const user = userEvent.setup();
+  const paths = Array.from({ length: 1200 }, (_, index) => `file-${String(index).padStart(4, "0")}.py`);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/tree")
+    ? Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths, sizes: {}, entrypoints: [paths[0]], view: "original" })
+    : new Response("print(1)")));
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}><HarnessSource name="test" /></QueryClientProvider>,
+  );
+  await screen.findByRole("button", { name: /file-0000.py/ });
+  expect(container.querySelectorAll("tbody tr").length).toBeLessThanOrEqual(500);
+  expect(screen.getByText("1–500 of 1200 files")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Next files" }));
+  expect(screen.getByRole("button", { name: /file-0500.py/ })).toBeVisible();
+  await user.type(screen.getByRole("searchbox", { name: "Search source paths" }), "1199");
+  expect(screen.getByRole("button", { name: /file-1199.py/ })).toBeVisible();
+  expect(screen.getByText("1–1 of 1 matches · 1200 files total")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Download harness source" })).toBeVisible();
+});
+
+it("makes private raw files downloadable even when preview is refused", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/tree")) return Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["data.bin"], sizes: { "data.bin": 3 }, entrypoints: [], view: "private" });
+    if (url.includes("/file")) return Response.json({ detail: "File is binary" }, { status: 422 });
+    return Response.json({ version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc", name: "private", digest: "sha256:abc", parent: null, entrypoint: null, upstream_url: null, upstream_revision: null, created_at: "2026-10-14T12:00:00Z" });
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("File is binary");
+  expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
+    "href", "/api/ge/harnesses/versions/private-id/file?path=data.bin&raw=true",
+  );
+});
+
+it("opens a deep-linked file on its page at the requested revision", async () => {
+  const revision = "c".repeat(40);
+  const selected = "src/nested/selected.py";
+  const paths = [...Array.from({ length: 600 }, (_, index) => `file-${index}.py`), selected];
+  const requests: URL[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const parsed = new URL(url, "http://localhost");
+    requests.push(parsed);
+    if (parsed.pathname.endsWith("/tree")) return Response.json({
+      kind: "github", repository: "https://github.com/example/source", revision,
+      paths, sizes: {}, entrypoints: [paths[0]], view: "original",
+    });
+    return new Response("print('selected')");
+  }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <HarnessSource name="test" initialPath={selected} initialRevision={revision} />
+  </QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: /selected.py/ }))
+    .toHaveAttribute("aria-current", "true");
+  expect(screen.getByTitle("src")).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByTitle("src/nested")).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("501–601 of 601 files")).toBeVisible();
+  await waitFor(() => expect(requests.filter((url) => url.pathname.endsWith("/file")))
+    .toHaveLength(1));
+  expect(Object.fromEntries(requests[0].searchParams)).toEqual({
+    view: "original", refresh: "false", revision,
+  });
+  expect(Object.fromEntries(requests[1].searchParams)).toEqual({
+    view: "original", revision, path: selected, raw: "false",
+  });
+  expect(screen.getByRole("link", { name: "Download harness source" }))
+    .toHaveAttribute("href", `https://github.com/example/source/archive/${revision}.tar.gz`);
+});
+
+it("keeps deeply nested paths selectable without constructing an unbounded tree", async () => {
+  const path = `${"d/".repeat(2100)}main.py`;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/tree")
+    ? Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths: [path], sizes: {}, entrypoints: [path], view: "original" })
+    : new Response("print(1)")));
+  const { container } = render(<QueryClientProvider client={new QueryClient()}>
+    <HarnessSource name="test" />
+  </QueryClientProvider>);
+  expect(await screen.findByText("Showing full paths because this page has deeply nested folders."))
+    .toBeVisible();
+  expect(screen.getByTitle(path)).toHaveAttribute("aria-current", "true");
+  expect(container.querySelectorAll("button").length).toBeLessThan(20);
+});

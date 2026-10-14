@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import {
@@ -14,9 +14,7 @@ import {
   harnessVersionSchema,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
-import { SourceCode } from "@/components/source-code";
-import type { ManifestEntry } from "@/data/dataset-client";
-import { FileTree } from "@/components/file-tree";
+import { SourceBrowser } from "./source-browser";
 
 /** Describe each source view without implying that an adapter is the original. */
 function sourceDescription(privateVersion: boolean, view: string, installedSource: boolean) {
@@ -90,12 +88,12 @@ export function HarnessSource({
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
-  const path =
+  const path = useMemo(() =>
     selected && tree.data?.paths.includes(selected)
       ? selected
       : (tree.data?.entrypoints[0] ??
         tree.data?.paths.find((path) => /(^|\/)README\.md$/i.test(path)) ??
-        tree.data?.paths[0]);
+        tree.data?.paths[0]), [selected, tree.data]);
   const file = useQuery({
     queryKey: [
       "harness-file",
@@ -115,6 +113,15 @@ export function HarnessSource({
   const repository = tree.data?.repository.startsWith("https://github.com/")
     ? tree.data.repository
     : external;
+  /** Keep the selected source and its immutable revision in the browser URL. */
+  const selectFile = useCallback((path: string) => {
+    setSelected(path);
+    setCopied(false);
+    setCopyError(null);
+    if (!privateVersion && tree.data) window.history.replaceState(
+      null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
+    );
+  }, [privateVersion, tree.data, view]);
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
     setCopied(false);
@@ -266,94 +273,16 @@ export function HarnessSource({
               </span>
             )}
           </div>
-          <div className="grid overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
-            <aside className="max-h-[75vh] overflow-auto border-b border-border lg:border-b-0 lg:border-r">
-              <FileTree
-                key={`${name}-${view}`}
-                compact
-                revealSelected
-                selectedPath={path}
-                entries={[
-                  ...new Set(
-                    tree.data.paths.flatMap((path) =>
-                      path
-                        .split("/")
-                        .slice(0, -1)
-                        .map((_, index) =>
-                          path
-                            .split("/")
-                            .slice(0, index + 1)
-                            .join("/"),
-                        ),
-                    ),
-                  ),
-                ]
-                  .map<ManifestEntry>((path) => ({
-                    path,
-                    directory: true,
-                    sizeBytes: null,
-                    mode: null,
-                    digest: null,
-                  }))
-                  .concat(
-                    tree.data.paths.map((path) => ({
-                      path,
-                      directory: false,
-                      sizeBytes: tree.data!.sizes?.[path] ?? null,
-                      mode: null,
-                      digest: null,
-                    })),
-                  )}
-                onSelectFile={(entry) => {
-                  setSelected(entry.path);
-                  setCopied(false);
-                  setCopyError(null);
-                  if (!privateVersion)
-                    window.history.replaceState(
-                      null,
-                      "",
-                      `?${new URLSearchParams({ view, revision: tree.data!.revision, path: entry.path })}`,
-                    );
-                }}
-              />
-            </aside>
-            <section className="min-w-0">
-              <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
-                <span className="mr-auto break-all font-mono">{path}</span>
-                {file.data !== undefined && (
-                  <button onClick={() => void copy(file.data!)}>
-                    {copied ? "Copied" : "Copy"}
-                  </button>
-                )}
-                {path && (
-                  <a
-                    href={
-                      privateVersion
-                        ? privateHarnessUrl(name, "file", path)
-                        : harnessFileUrl(
-                            name,
-                            view,
-                            tree.data.revision,
-                            path,
-                            true,
-                          )
-                    }
-                  >
-                    Raw / download
-                  </a>
-                )}
-              </div>
-              {file.isFetching ? (
-                <p className="p-5 text-muted">Loading file…</p>
-              ) : file.error ? (
-                <p role="alert" className="p-5 text-warn">
-                  {file.error.message}
-                </p>
-              ) : (
-                <SourceCode content={file.data ?? ""} path={path ?? ""} />
-              )}
-            </section>
-          </div>
+          <SourceBrowser
+            key={`${name}-${view}-${tree.data.revision}`}
+            tree={tree.data} path={path} onSelect={selectFile}
+            content={file.data} loading={file.isFetching} error={file.error}
+            copied={copied} onCopy={copy}
+            rawUrl={path ? privateVersion
+              ? `${privateHarnessUrl(name, "file", path)}&raw=true`
+              : harnessFileUrl(name, view, tree.data.revision, path, true)
+              : undefined}
+          />
         </>
       )}
       <details className="text-sm">

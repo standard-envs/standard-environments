@@ -102,6 +102,23 @@ describe("authenticated API bridge", () => {
     expect(await response.text()).toContain("data: running");
   });
 
+  it("preserves source download attachment and content-sniffing protection", async () => {
+    const bytes = new Uint8Array([0, 255, 42]);
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(bytes, { headers: {
+      "content-type": "application/octet-stream",
+      "content-disposition": "attachment; filename=source.bin",
+      "x-content-type-options": "nosniff",
+    } }));
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/harnesses/versions/id/file?path=source.bin&raw=true"),
+      ["harnesses", "versions", "id", "file"], configuration, "token", fetcher,
+    );
+    expect(response.headers.get("content-type")).toBe("application/octet-stream");
+    expect(response.headers.get("content-disposition")).toBe("attachment; filename=source.bin");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
   it.each([["..", "admin"], ["\\attacker"], [""]])("refuses unsafe path %s", async (...path) => {
     const fetcher = vi.fn<typeof fetch>();
     expect((await forwardAuthenticatedRequest(new Request("https://ge.test/"), path, configuration, "token", fetcher)).status).toBe(400);

@@ -180,3 +180,56 @@ it("shows an actionable error for malformed private-version metadata", async () 
   );
   expect(screen.queryByRole("link", { name: "my-codex" })).not.toBeInTheDocument();
 });
+
+it("pages beyond 200 saved versions and searches across pages", async () => {
+  const user = userEvent.setup();
+  const page = Array.from({ length: 200 }, (_, index) => ({
+    ...savedVersion,
+    version_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    name: `version-${index}`,
+  }));
+  const older = { ...savedVersion, name: "older-version" };
+  const fetch = vi.fn(async (url: string) => {
+    const params = new URL(url, "https://app.test").searchParams;
+    return Response.json(params.get("q") === "older" || params.get("offset") === "200" ? [older] : page);
+  });
+  vi.stubGlobal("fetch", fetch);
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("link", { name: "version-0" });
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  expect(await screen.findByRole("link", { name: "older-version" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "version-0" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "older");
+  expect(await screen.findByRole("link", { name: "older-version" })).toBeVisible();
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions?limit=200&offset=0&q=older", undefined));
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+});
+
+it.each(["import", "upload"])("returns to fresh first-page results after %s on a later page", async (operation) => {
+  const user = userEvent.setup();
+  let published = false;
+  const first = Array.from({ length: 200 }, (_, index) => ({
+    ...savedVersion, version_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, name: `version-${index}`,
+  }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { published = true; return Response.json(savedVersion); }
+    const offset = new URL(url, "https://app.test").searchParams.get("offset");
+    return Response.json(offset === "200" ? [{ ...savedVersion, name: "older-version" }] : published ? [savedVersion] : first);
+  }));
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("link", { name: "version-0" });
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("link", { name: "older-version" });
+  if (operation === "import") {
+    await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
+    await user.click(screen.getByRole("button", { name: "Import version" }));
+  } else {
+    await user.upload(screen.getByLabelText("Upload .tar.gz"), new File(["archive"], "source.tar.gz", { type: "application/gzip" }));
+  }
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  expect(screen.queryByRole("link", { name: "older-version" })).not.toBeInTheDocument();
+});

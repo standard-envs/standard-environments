@@ -28814,8 +28814,44 @@
     },
     "/harnesses/versions": {
       "get": {
-        "description": "List the caller's most recent private source snapshots.",
+        "description": "Page through the caller's snapshots, optionally filtering names literally.",
         "operationId": "versions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -28830,6 +28866,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Versions",
@@ -28840,6 +28886,17 @@
       "post": {
         "description": "Bound body ingress separately, then admit archive work without waiting.",
         "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -28946,7 +29003,7 @@
     },
     "/harnesses/versions/{version_id}/file": {
       "get": {
-        "description": "Return escaped-as-text source only to its authorized owner.",
+        "description": "Preview text or download exact file bytes after the same source authorization.",
         "operationId": "privateFile",
         "parameters": [
           {
@@ -28966,6 +29023,16 @@
             "schema": {
               "title": "Path",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
             }
           }
         ],

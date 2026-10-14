@@ -8,11 +8,12 @@ from contextlib import contextmanager
 from datetime import datetime
 from threading import BoundedSemaphore
 from typing import Literal
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import RedirectResponse
 
@@ -86,19 +87,43 @@ class VersionRead(BaseModel):
 
 
 @router.get("/versions", response_model=list[VersionRead])
-async def versions(principal: CurrentUser, session: DbSession) -> list[HarnessVersion]:
-    """List the caller's most recent private source snapshots."""
+async def versions(
+    principal: CurrentUser,
+    session: DbSession,
+    limit: int = Query(default=200, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    q: str = Query(default="", max_length=200),
+) -> list[HarnessVersion]:
+    """Page through the caller's snapshots, optionally filtering names literally."""
     return list(
         await session.scalars(
             sa.select(HarnessVersion)
-            .where(HarnessVersion.owner_id == principal.user_id)
-            .order_by(HarnessVersion.created_at.desc())
-            .limit(200)
+            .where(
+                HarnessVersion.owner_id == principal.user_id,
+                HarnessVersion.name.icontains(q, autoescape=True),
+            )
+            .order_by(
+                HarnessVersion.created_at.desc(), HarnessVersion.version_id.desc()
+            )
+            .limit(limit)
+            .offset(offset)
         )
     )
 
 
-@router.post("/versions", response_model=VersionRead, status_code=201)
+@router.post(
+    "/versions",
+    response_model=VersionRead,
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "required": True,
+        }
+    },
+)
 async def upload(
     principal: CurrentUser,
     session: DbSession,
@@ -303,13 +328,26 @@ async def private_file(
     storage: Storage,
     version_id: UUID,
     path: str,
+    raw: bool = False,
 ) -> Response:
-    """Return escaped-as-text source only to its authorized owner."""
+    """Preview text or download exact file bytes after the same source authorization."""
     row = await owned(session, principal.user_id, version_id, settings)
     files = await version_files(storage, row)
     if path not in files:
         raise HTTPException(404, "File not found")
     content = files[path]
+    if raw:
+        filename = quote(path.rsplit("/", 1)[-1], safe="")
+        return Response(
+            content,
+            media_type="application/octet-stream",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": (
+                    f"attachment; filename=\"source\"; filename*=UTF-8''{filename}"
+                ),
+            },
+        )
     if len(content) > 1024 * 1024 or b"\x00" in content:
         raise HTTPException(
             422, "File is binary or exceeds 1 MiB; download the archive"

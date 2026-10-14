@@ -178,3 +178,9 @@
   kind: reread
   status: pass
   method: "Read owner metadata route opt-out and default live permission checks on all source-content routes against the note; 15 versions/admission tests passed after two regression failures, 8 source UI tests and targeted ESLint passed including adapter switching."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:03:21Z"
+  kind: reread
+  status: pass
+  method: "Read paginated source-browser construction and deep-link selection, server-filtered owner version pagination, binary raw authorization/attachment behavior and upload OpenAPI declaration against note. Validated 20 API tests plus five filename cases, 28 source/client tests, ten library tests and 56 transport tests; reproduced regressions before fixes, touched Ruff/mypy/tsc/ESLint passed."

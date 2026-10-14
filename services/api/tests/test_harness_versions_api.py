@@ -255,7 +255,12 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     github.installation_token.assert_not_awaited()
     stranger_metadata = await client.get(version_url, headers=as_user("dev-reviewer"))
     assert stranger_metadata.status_code == 404
-    read_paths = ("/tree", "/file?path=run.sh", "/archive")
+    read_paths = (
+        "/tree",
+        "/file?path=run.sh",
+        "/file?path=run.sh&raw=true",
+        "/archive",
+    )
     for suffix in read_paths:
         allowed = await client.get(version_url + suffix, headers=headers)
         assert allowed.status_code == 200, allowed.text

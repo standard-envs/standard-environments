@@ -20,6 +20,7 @@ export function HarnessLibrary() {
   const catalog = useAgentCatalog(identity.userId);
   const [query, setQuery] = useState("");
   const [mine, setMine] = useState(false);
+  const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const cache = useQueryClient();
@@ -40,6 +41,8 @@ export function HarnessLibrary() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_id: sourceId, ref: ref || null }),
       });
+      setOffset(0);
+      setQuery("");
       await cache.invalidateQueries({
         queryKey: ["harness-versions", identity.userId],
       });
@@ -50,8 +53,8 @@ export function HarnessLibrary() {
     }
   }
   const versions = useQuery({
-    queryKey: ["harness-versions", identity.userId],
-    queryFn: () => harnessRequest("/versions", harnessVersionsSchema),
+    queryKey: ["harness-versions", identity.userId, offset, query],
+    queryFn: () => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema),
     enabled: mine,
   });
   const items = (catalog.data?.items ?? []).filter((item) =>
@@ -69,6 +72,8 @@ export function HarnessLibrary() {
         body: file,
         headers: { "Content-Type": "application/gzip" },
       });
+      setOffset(0);
+      setQuery("");
       await cache.invalidateQueries({
         queryKey: ["harness-versions", identity.userId],
       });
@@ -104,7 +109,11 @@ export function HarnessLibrary() {
           aria-label="Search harnesses"
           placeholder="Search harnesses…"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          maxLength={200}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOffset(0);
+          }}
           className="ml-auto rounded-lg border border-border bg-bg px-3 py-2 text-sm"
         />
       </div>
@@ -174,11 +183,7 @@ export function HarnessLibrary() {
             <p>Loading your harnesses…</p>
           ) : (
             <div className="divide-y divide-border">
-              {versions.data
-                ?.filter((item) =>
-                  item.name.toLowerCase().includes(query.toLowerCase()),
-                )
-                .map((item) => (
+              {versions.data?.map((item) => (
                   <article
                     key={item.version_id}
                     className="flex flex-wrap items-center justify-between gap-3 py-4"
@@ -204,12 +209,26 @@ export function HarnessLibrary() {
                 ))}
               {versions.data?.length === 0 && (
                 <p className="py-12 text-muted">
-                  Your modified harnesses will appear here after you push or
-                  upload them.
+                  {query ? "No saved versions match your search." : offset > 0
+                    ? "No more saved versions. Return to the previous page."
+                    : "Your modified harnesses will appear here after you push or upload them."}
                 </p>
               )}
             </div>
           )}
+          <nav aria-label="Saved versions pages" className="flex items-center justify-between gap-4 text-sm">
+            <button
+              disabled={offset === 0 || versions.isFetching || uploading}
+              onClick={() => setOffset(Math.max(0, offset - 200))}
+              className="text-accent disabled:opacity-50"
+            >Previous page</button>
+            <span className="text-muted">Page {offset / 200 + 1} · Up to 200 versions per page</span>
+            <button
+              disabled={versions.data?.length !== 200 || versions.isFetching || uploading}
+              onClick={() => setOffset(offset + 200)}
+              className="text-accent disabled:opacity-50"
+            >Next page</button>
+          </nav>
         </>
       ) : (
         <>
