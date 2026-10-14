@@ -889,6 +889,26 @@ async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
     )
 
 
+async def test_a_pointer_over_the_manifest_size_cap_is_refused_unread(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (PR 950): a pointer blob past `MAX_MANIFEST_BYTES` fails its folder by
+    its declared size, before any byte of it is read from GitHub."""
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "sha256:{"0" * 64}"\n')
+    repo.install()
+    monkeypatch.setattr(repo_imports, "MAX_MANIFEST_BYTES", 16)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        "environment/inputs.cas.toml is over 16 bytes",
+    )
+
+
 async def test_pointers_past_the_bundle_entry_cap_refuse_the_folder(
     client, session, users, repo, bundle_storage, tmp_path, monkeypatch
 ) -> None:
