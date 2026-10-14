@@ -169,7 +169,7 @@ def test_grok_build_keeps_every_outstanding_call_past_the_old_64() -> None:
 
 
 def test_universal_pending_calls_are_deduplicated_without_rescanning() -> None:
-    """Thousands of open calls in one turn: each new call is checked in constant work."""
+    """Thousands of open calls in one turn: each new call costs constant work."""
 
     class CountingList(list):
         """A list that counts the items its iterations visit."""
