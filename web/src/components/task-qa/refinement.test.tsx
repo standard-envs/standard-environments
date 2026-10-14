@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest, type QaSession } from "@/data/task-qa-client";
 import { Refinement } from "./refinement";
+import { fetchCustomBenchmarks, type CustomBenchmark } from "@/data/custom-benchmarks-client";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 vi.mock("@/data/plugin-settings-client", () => ({
@@ -252,4 +253,26 @@ it("activates an evaluated candidate with review feedback and the expected activ
       expected_active_id: "previous",
     },
   ));
+});
+
+
+it.each([undefined, "benchmark"])("offers eligible evaluation benchmarks for target %s", async (targetBenchmark) => {
+  vi.mocked(fetchCustomBenchmarks).mockResolvedValue([
+    { benchmarkId: "public", name: "Public cases", visibility: "public" },
+    { benchmarkId: "benchmark", name: "Target cases", visibility: "private" },
+    { benchmarkId: "other", name: "Other cases", visibility: "private" },
+  ] as CustomBenchmark[]);
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "eval", objective: "Choose compatible cases", status: "proposed",
+      candidate: {}, diffs: [], feedback: [], experiment: null, evaluation: {},
+      target: { key: targetBenchmark ? "benchmark:benchmark" : "plugin:run-analysis", benchmark_id: targetBenchmark },
+    }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByRole("option", { name: "Target cases" });
+  expect(screen.queryByRole("option", { name: "Public cases" })).not.toBeInTheDocument();
+  if (targetBenchmark) expect(screen.queryByRole("option", { name: "Other cases" })).not.toBeInTheDocument();
+  else expect(screen.getByRole("option", { name: "Other cases" })).toBeInTheDocument();
 });

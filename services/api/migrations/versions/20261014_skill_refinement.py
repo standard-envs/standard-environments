@@ -53,7 +53,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Refuse lossy downgrade while retained refinement executions exist."""
-    count = op.get_bind().execute(sa.text("SELECT (SELECT count(*) FROM analyses WHERE target_kind = 'refinement' OR skill_overlay_id IS NOT NULL) + (SELECT count(*) FROM skill_refinements) + (SELECT count(*) FROM skill_overlays WHERE owner_only) + (SELECT count(*) FROM trials WHERE owner_only) + (SELECT count(*) FROM run_groups WHERE owner_only) + (SELECT count(*) FROM analyses WHERE owner_only) + (SELECT count(*) FROM job_submissions WHERE harbor_job_config->'skill_overlay'->>'owner_only' = 'true')")).scalar_one()
+    count = op.get_bind().execute(sa.text("SELECT (SELECT count(*) FROM analyses WHERE target_kind = 'refinement' OR skill_overlay_id IS NOT NULL) + (SELECT count(*) FROM skill_refinements) + (SELECT count(*) FROM skill_overlays WHERE owner_only) + (SELECT count(*) FROM trials WHERE owner_only) + (SELECT count(*) FROM run_groups WHERE owner_only) + (SELECT count(*) FROM analyses WHERE owner_only) + (SELECT count(*) FROM job_submissions WHERE harbor_job_config->'skill_overlay'->>'owner_only' = 'true' OR harbor_job_config->>'owner_only' = 'true')")).scalar_one()
     if count:
         raise RuntimeError("Retained refinement executions require the refinement schema")
     for table in ("skill_overlays", "analyses", "trials", "run_groups"):

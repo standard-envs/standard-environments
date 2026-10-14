@@ -1452,9 +1452,26 @@ async def cancel_run_group(
     return await read_run_group(session, group_id, principal)
 
 
-async def request_group_cancel(session: AsyncSession, group: RunGroup) -> None:
-    """Marks a locked group and its unstarted or failed runs cancelled; the caller
-    has already authorized the cancel and commits."""
+async def operator_cancel_run_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> None:
+    """Stop current children and future retries without returning private group data."""
+    if not principal.is_admin:
+        raise RunGroupForbidden("operator cancellation requires admin")
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if group is None:
+        raise RunGroupNotFound("no run group")
+    await request_group_cancel(session, group, include_running=True)
+    await session.commit()
+
+
+async def request_group_cancel(
+    session: AsyncSession, group: RunGroup, *, include_running: bool = False
+) -> None:
+    """Record group cancellation; operators may also stop current running children.
+    The caller holds the group lock, authorizes the request and commits."""
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
         .join(
@@ -1477,10 +1494,10 @@ async def request_group_cancel(session: AsyncSession, group: RunGroup) -> None:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
         )
-        # A trial whose agent runs or that reached its grader finishes and grades;
-        # the group's own timestamp keeps it from being retried if it fails.
+        # Ordinary cancellation lets started trials finish; operator cancellation
+        # stops them too. The group timestamp prevents further automatic retries.
         unstarted = job.status not in _TERMINAL and not _has_started(job)
-        if unstarted or failed:
+        if unstarted or failed or (include_running and job.status not in _TERMINAL):
             job.cancel_requested_at = job.cancel_requested_at or requested_at
 
 

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.jobs import JobSubmission
 from ge_api.db.tables.run_groups import RunGroup
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -83,6 +84,7 @@ from ge_api.services.run_groups import (
     finalize_run_group,
     launch_record,
     list_run_groups,
+    operator_cancel_run_group,
     prepare_run_group,
     read_run_group,
     read_run_group_cohort,
@@ -1034,3 +1036,15 @@ async def cancel_run_group_route(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+
+
+@router.post("/{group_id}/operator-cancel", status_code=status.HTTP_202_ACCEPTED)
+async def operator_cancel_run_group_route(
+    principal: Admin, session: DbSession, group_id: UUID
+) -> dict[str, bool]:
+    """Cancel a group's current work without exposing its children or evidence."""
+    try:
+        await operator_cancel_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(status_code=404, detail="no run group") from exc
+    return {"accepted": True}

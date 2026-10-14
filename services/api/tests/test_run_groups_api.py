@@ -2674,3 +2674,38 @@ async def test_run_group_uses_complete_retained_trial_cost(
     )
     assert response.status_code == 200, response.text
     assert response.json()["cost_usd"] == expected
+
+
+async def test_operator_can_stop_private_group_without_reading_child_ids(
+    client, session, users
+):
+    """Operators stop running group children without a private read."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-stop"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    group = await session.get(RunGroup, group_id)
+    group.owner_only = True
+    jobs = list((await session.scalars(sa.select(JobSubmission))).all())
+    assert jobs
+    for job in jobs:
+        job.harbor_job_config = {**job.harbor_job_config, "owner_only": True}
+        job.status = RunStatus.RUNNING
+    await session.flush()
+    path = f"/run-groups/{group_id}"
+    assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+    denied = await client.post(path + "/operator-cancel", headers=as_user(USER))
+    assert denied.status_code == 403
+    response = await client.post(
+        path + "/operator-cancel", headers=as_user("dev-admin")
+    )
+    assert response.status_code == 202, response.text
+    assert response.json() == {"accepted": True}
+    for job in jobs:
+        await session.refresh(job)
+        assert job.cancel_requested_at is not None
+    assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404

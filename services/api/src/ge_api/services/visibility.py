@@ -89,14 +89,22 @@ def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
 def private_job(job: JobSubmission) -> bool:
     """Whether a frozen run record carries owner-only skill instructions."""
     record = (job.harbor_job_config or {}).get("skill_overlay")
-    return isinstance(record, dict) and record.get("owner_only") is True
+    return (job.harbor_job_config or {}).get("owner_only") is True or (
+        isinstance(record, dict) and record.get("owner_only") is True
+    )
 
 
 def job_evidence_allowed(principal: Principal | None) -> sa.ColumnElement[bool]:
     """Private skill execution evidence stays with its submitter."""
-    private = JobSubmission.harbor_job_config["skill_overlay"][
-        "owner_only"
-    ].as_boolean()
+    private = sa.or_(
+        sa.func.coalesce(
+            JobSubmission.harbor_job_config["owner_only"].as_boolean(), False
+        ),
+        sa.func.coalesce(
+            JobSubmission.harbor_job_config["skill_overlay"]["owner_only"].as_boolean(),
+            False,
+        ),
+    )
     return sa.or_(
         sa.func.coalesce(private, False).is_(False),
         JobSubmission.submitted_by == principal.user_id if principal else sa.false(),

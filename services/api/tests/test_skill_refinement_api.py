@@ -2578,3 +2578,43 @@ async def test_private_refinement_evidence_survives_revision_deletion(
             analysis.analysis_id
             not in (await analysis_facts(session, [analysis], foreign)).readable
         )
+
+
+async def test_overlay_discovery_bounds_database_rows_before_manifest_reads(
+    session, bundle_storage, refinement, monkeypatch
+):
+    """Old generated bundles cannot make discovery read unbounded CAS history."""
+    _, record, _ = refinement
+    revision = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    baseline = await session.get(SkillOverlay, revision.base_overlay_id)
+    for number in range(105):
+        session.add(
+            SkillOverlay(
+                owner_id=ADMIN,
+                manifest_digest=baseline.manifest_digest,
+                folders=baseline.folders,
+                file_count=baseline.file_count,
+                unpacked_bytes=baseline.unpacked_bytes,
+                label=f"History {number}",
+            )
+        )
+    await session.flush()
+    original = service.read_manifest
+    reads = 0
+
+    async def counted(*args, **kwargs):
+        """Count object reads at the shared manifest boundary."""
+        nonlocal reads
+        reads += 1
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "read_manifest", counted)
+    choices = await service.target_options(
+        session,
+        bundle_storage,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        include_overlays=True,
+    )
+    assert reads <= 100
+    assert len([choice for choice in choices if "overlay_id" in choice]) == 100
+    assert any(choice.get("plugin") == "run-analysis" for choice in choices)

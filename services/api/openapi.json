@@ -29208,6 +29208,54 @@
         ]
       }
     },
+    "/jobs/{job_id}/operator-cancel": {
+      "post": {
+        "description": "Let an operator stop spend without returning private execution metadata.",
+        "operationId": "operatorCancelJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Operatorcanceljob",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Operator Cancel Job",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/jobs/{job_id}/retry-agent": {
       "post": {
         "operationId": "retryAgent",
@@ -31333,6 +31381,54 @@
           }
         },
         "summary": "List retained execution lineage for one run group",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/operator-cancel": {
+      "post": {
+        "description": "Cancel a group's current work without exposing its children or evidence.",
+        "operationId": "operatorCancelRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Operatorcancelrungrouproute",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Operator Cancel Run Group Route",
         "tags": [
           "run-groups"
         ]
@@ -33768,7 +33864,7 @@
     },
     "/skill-overlays/{overlay_id}": {
       "get": {
-        "description": "The overlay to its owner or an admin; anyone else gets 404.",
+        "description": "Private refinements stay owner-only; ordinary uploads retain admin access.",
         "operationId": "readOverlay",
         "parameters": [
           {

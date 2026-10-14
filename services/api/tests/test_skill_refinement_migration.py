@@ -78,7 +78,7 @@ def test_refinement_downgrade_preserves_ordinary_override_analysis(database_url)
             engine.dispose()
 
 
-@pytest.mark.parametrize("kind", ["overlay", "trial", "analysis", "job"])
+@pytest.mark.parametrize("kind", ["overlay", "trial", "analysis", "job", "derived_job"])
 def test_private_evidence_blocks_downgrade_after_lineage_deletion(database_url, kind):
     """Durable private artifacts cannot lose their owner-only flag on downgrade."""
     from ge_api.db.tables import JobSubmission, Trial
@@ -111,10 +111,12 @@ def test_private_evidence_blocks_downgrade_after_lineage_deletion(database_url, 
                         submitted_by=user.user_id,
                         owner_only=True,
                     )
-                elif kind == "job":
+                elif kind in {"job", "derived_job"}:
                     row = JobSubmission(
                         submitted_by=user.user_id,
-                        harbor_job_config={"skill_overlay": {"owner_only": True}},
+                        harbor_job_config={"skill_overlay": {"owner_only": True}}
+                        if kind == "job"
+                        else {"owner_only": True},
                     )
                 else:
                     row = Analysis(
@@ -130,8 +132,9 @@ def test_private_evidence_blocks_downgrade_after_lineage_deletion(database_url, 
                     command.downgrade(config, "5e7a1c2d9b40")
                 session.refresh(row)
                 assert (
-                    row.harbor_job_config["skill_overlay"]["owner_only"]
-                    if kind == "job"
+                    row.harbor_job_config.get("owner_only")
+                    or row.harbor_job_config.get("skill_overlay", {}).get("owner_only")
+                    if kind in {"job", "derived_job"}
                     else row.owner_only
                 )
                 session.delete(row)

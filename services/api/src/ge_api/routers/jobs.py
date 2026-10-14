@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -522,6 +523,20 @@ async def cancel_job(
         )
     await request_job_cancellation(session, job)
     return await _read(session, job)
+
+
+@router.post("/{job_id}/operator-cancel", status_code=status.HTTP_202_ACCEPTED)
+async def operator_cancel_job(
+    principal: Admin, session: DbSession, job_id: UUID
+) -> dict[str, bool]:
+    """Let an operator stop spend without returning private execution metadata."""
+    job = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
+    )
+    if job is None:
+        raise HTTPException(status_code=404, detail="no job")
+    await request_job_cancellation(session, job)
+    return {"accepted": True}
 
 
 @router.post(

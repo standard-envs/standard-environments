@@ -276,8 +276,10 @@ Task QA for admins. Registered plugins opt in through `skill.editable` prose pat
 Run-analysis declares its skill and briefing templates. An invalid plugin registry
 omits plugin targets without hiding readable owned overlays. A missing or corrupt
 overlay manifest hides only that overlay. Uploaded skill overlays are offered only
-inside a private benchmark; My Tasks retains plugin targets. Code review uses the
-benchmark path.
+inside a private benchmark; My Tasks retains plugin targets. Discovery reads at most
+the 100 newest owned overlay manifests, ordered by creation time and ID, so generated
+history cannot make CAS reads unbounded. Older overlays remain addressable by ID.
+Code review uses the benchmark path.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
 and evidence scope. Explicit benchmark overlay selections stay authoritative even
@@ -338,6 +340,8 @@ Failed or cancelled induction marks the revision terminal. Relaunch refuses with
 a create-revision instruction; Revise preserves the prior execution and its access checks.
 
 Evaluation uses the existing comparison launcher with two frozen skill overlays.
+The picker offers private benchmarks only; a benchmark-overlay revision is restricted
+to its target benchmark, while plugin revisions can select another private benchmark.
 For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
 skills can run on separately authored analysis eval tasks. The evaluator is not
 rewritten by refinement. Model, judge, effort, repetition and lane settings must
@@ -382,6 +386,10 @@ Live trial previews and final streamed trajectories enforce the same owner polic
 before output reads, for UUIDs and live references on local and remote lanes.
 Ordinary uploaded overlays and executions retain existing admin access. Downgrade
 refuses while private execution evidence remains rather than dropping its access marker.
+Native Harbor trial analysis inherits source privacy in a job-level `owner_only` config
+marker at admission and staging; derived trials retain it after source and job deletion.
+Operators can cancel private jobs or groups through admin-only `operator-cancel` routes
+that return only an acceptance acknowledgment; private read projections stay denied.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
 owned activation does not require access to its old evidence. Generic plugin

@@ -26,6 +26,7 @@ type Revision = {
   objective: string;
   target: {
     key: string;
+    benchmark_id?: string;
     paths: string[];
     request: { plugin?: string; overlay_id?: string };
   };
@@ -285,7 +286,7 @@ function RevisionCard({
 }) {
   const [reason, setReason] = useState("");
   const [evaluationBenchmark, setEvaluationBenchmark] = useState(
-    benchmarkId ?? "",
+    revision.target.benchmark_id ?? benchmarkId ?? "",
   );
   const [tasks, setTasks] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -314,14 +315,20 @@ function RevisionCard({
     enabled: ready && !revision.experiment,
     queryFn: ({ signal }) => fetchCustomBenchmarks(signal),
   });
+  const eligibleBenchmarks = benchmarks.data?.filter((item) =>
+    item.visibility === "private" &&
+    (!revision.target.benchmark_id || item.benchmarkId === revision.target.benchmark_id),
+  );
+  const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
+    ? evaluationBenchmark : "";
   const members = useQuery({
-    queryKey: ["refinement-eval-tasks", base, evaluationBenchmark],
-    enabled: ready && !!evaluationBenchmark && !revision.experiment,
+    queryKey: ["refinement-eval-tasks", base, selectedBenchmark],
+    enabled: ready && !!selectedBenchmark && !revision.experiment,
     queryFn: async ({ signal }) => {
       const result = [];
       for (let offset = 0; ; offset += 500) {
         const page = await fetchCustomBenchmarkMembers(
-          evaluationBenchmark,
+          selectedBenchmark,
           { offset, limit: 500 },
           signal,
         );
@@ -450,14 +457,14 @@ function RevisionCard({
             Evaluation benchmark
             <select
               className="block w-full border border-border-soft bg-panel p-2"
-              value={evaluationBenchmark}
+              value={selectedBenchmark}
               onChange={(event) => {
                 setEvaluationBenchmark(event.target.value);
                 setTasks([]);
               }}
             >
               <option value="">Choose evaluation tasks</option>
-              {benchmarks.data?.map((item) => (
+              {eligibleBenchmarks?.map((item) => (
                 <option key={item.benchmarkId} value={item.benchmarkId}>
                   {item.name}
                 </option>
@@ -491,10 +498,10 @@ function RevisionCard({
           ) : null}
           <button
             className="button-secondary"
-            disabled={busy || !tasks.length}
+            disabled={busy || !selectedBenchmark || !tasks.length}
             onClick={() =>
               void action("experiment", {
-                benchmark_id: evaluationBenchmark,
+                benchmark_id: selectedBenchmark,
                 task_ids: tasks,
               })
             }

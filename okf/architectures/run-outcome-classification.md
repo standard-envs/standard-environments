@@ -1439,6 +1439,11 @@ the plugin's folder layout stays its own. The runs list's
 opened run group offers GE analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).
 
+Native Harbor analysis of an owner-only trial freezes a job-level `owner_only` marker
+without claiming it executes the source skill overlay. Admission and wrapper staging
+inherit either the trial marker or private source-job metadata. Shared job visibility
+and ingestion honor both forms, and derived trials remain private after lineage deletion.
+
 Cancelled Harbor analyses retain their terminal error and timestamp in analysis history. Markdown publication failures preserve the completed JSON result; opening the report retries publication.
 
 Harbor analysis admission uses the configured token/rate estimate and stores it on each new job before gateway execution. Default clicks reuse active jobs without another spend check; an explicit credential change conflicts with an active route. Readiness requires an available gateway and offers caller-owned provider API keys to repair a revoked BYOK credential on every lane.

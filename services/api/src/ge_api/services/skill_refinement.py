@@ -184,7 +184,8 @@ async def target_options(
     overlays = await db.scalars(
         sa.select(SkillOverlay)
         .where(SkillOverlay.owner_id == principal.user_id)
-        .order_by(SkillOverlay.created_at.desc())
+        .order_by(SkillOverlay.created_at.desc(), SkillOverlay.overlay_id.desc())
+        .limit(100)
     )
     for overlay in overlays:
         try:

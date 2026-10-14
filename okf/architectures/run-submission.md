@@ -937,6 +937,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   none, and `lineage` reports no pending automatic retry and no operator reason. Result recovery re-terminalizes the same job and is not
   a replacement, so a finished result can still be read back. The runs table shows
   "cancelling — … finishing and grading" while a job is live, then "cancelled".
+- **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
+  and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
+  for another owner's private execution. The group route marks current running children
+  as well as unstarted work and prevents retries. Workers own shutdown and cleanup;
+  neither route returns job/group metadata or grants evidence access. Ordinary owner
+  cancellation retains its existing drain behavior and response.
 - **Exhausted result processing names itself.** `_finalize_terminalization_failure`
   stamps `terminal_result_processing_failed` (stage from `_retry_failure_stage`,
   `failure_retryable` false) when nothing classified the job, so a failed run never
