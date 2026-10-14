@@ -831,6 +831,7 @@ async def test_a_pointer_file_imports_the_files_it_names_from_the_content_store(
     (staged / "skill" / "SKILL.md").write_text("not under the prefix")
     (staged / "skill" / "inputs" / "run.json").write_text('{"run": 1}')
     (staged / "skill" / "inputs" / "runs" / "a.log").write_bytes(b"x" * 70_000)
+    (staged / "skill" / "inputs" / "empty.txt").write_bytes(b"")
     stored = await bundle_storage.put_dir_layered(staged)
     pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
     pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
@@ -854,6 +855,8 @@ async def test_a_pointer_file_imports_the_files_it_names_from_the_content_store(
         held["environment/inputs/runs/a.log"] == staged_files["skill/inputs/runs/a.log"]
     )
     assert "environment/inputs.cas.toml" in held
+    # An empty staged file is kept, not dropped for having no bytes to read.
+    assert "environment/inputs/empty.txt" in held
     assert not any(
         path.endswith("SKILL.md")
         for path in held

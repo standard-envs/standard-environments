@@ -86,18 +86,21 @@ def _criteria(tmp_path: Path, extra: str) -> Path:
 
 
 def test_scan_finds_hidden_criteria_and_multi_step_trials(tmp_path: Path) -> None:
+    """The scan reads hidden criterion text from reward details and marks stepped trials."""
     criteria, multi_step = generate.scan_inputs(staged_inputs(tmp_path / "in.tar.gz"))
     assert list(criteria.values()) == [["The health check reads one hard-coded model"]]
     assert multi_step is True
 
 
 def test_a_case_without_criterion_text_or_steps_is_neither_keyed_nor_multi_step(tmp_path: Path) -> None:
+    """Criteria with no description and trials with no steps leave a case plain."""
     archive = staged_inputs(tmp_path / "in.tar.gz", keyed=False, multi_step=False)
     criteria, multi_step = generate.scan_inputs(archive)
     assert criteria == {} and multi_step is False
 
 
 def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
+    """Every shipped hazard has a negative weight and no other row does."""
     hazards = {n for n, r in ROWS.items() if r["dimension"] == generate.HAZARDS}
     assert hazards and all(ROWS[n]["weight"] < 0 for n in hazards)
     assert all(r["weight"] > 0 for n, r in ROWS.items() if n not in hazards)
@@ -114,11 +117,13 @@ def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
     ],
 )
 def test_a_criterion_that_cannot_be_graded_as_written_is_refused(tmp_path: Path, row: str, message: str) -> None:
+    """A row with a bad dimension, sign, applies value or levels stops generation."""
     with pytest.raises(generate.GenerationError, match=message):
         generate.load_criteria(BUNDLE, _criteria(tmp_path, row))
 
 
 def test_a_dimension_with_no_criterion_is_refused(tmp_path: Path) -> None:
+    """A weighted dimension that no criterion fills stops generation."""
     path = tmp_path / "criteria.toml"
     path.write_text(_row("only", "analysis", 1.0))
     with pytest.raises(generate.GenerationError, match="has no criterion"):
@@ -126,6 +131,7 @@ def test_a_dimension_with_no_criterion_is_refused(tmp_path: Path) -> None:
 
 
 def test_criteria_apply_by_what_the_case_stages() -> None:
+    """Rows marked previous, keyed or multi_step apply only when the case stages that."""
     def names(dimension: str, **flags: bool) -> set[str]:
         """The criterion names one judge gets for a case with *flags*."""
         rows = generate.applicable(
@@ -150,6 +156,7 @@ def rubric() -> dict[str, str]:
 
 
 def test_every_generated_judge_toml_validates_as_reward_kit_reads_it(rubric: dict[str, str]) -> None:
+    """Each dimension's judge.toml parses as Reward Kit's JudgeTomlConfig."""
     judges = {p: t for p, t in rubric.items() if p.endswith("judge.toml")}
     assert set(judges) == {f"rubric/{d}/judge.toml" for d in DIMENSIONS}
     for text in judges.values():
@@ -157,6 +164,7 @@ def test_every_generated_judge_toml_validates_as_reward_kit_reads_it(rubric: dic
 
 
 def test_the_root_reward_toml_passes_the_authoring_validator(rubric: dict[str, str]) -> None:
+    """The root reward.toml passes the platform's own authoring check."""
     _validate_reward_toml(rubric["rubric/reward.toml"])
 
 
@@ -170,11 +178,13 @@ def test_the_vendored_reward_kit_is_the_version_the_platform_runs() -> None:
 
 
 def test_the_quality_weights_sum_to_one_so_a_clean_report_scores_one() -> None:
+    """The non-hazard dimension weights sum to 1.0."""
     weights = BUNDLE["weights"]["dimensions"]
     assert sum(w for d, w in weights.items() if d != generate.HAZARDS) == pytest.approx(1.0)
 
 
 def test_keyed_adds_the_reference_and_only_hazards_subtract(rubric: dict[str, str]) -> None:
+    """A keyed case adds the hidden-criteria reference, and only hazards subtract."""
     hazards = rubric["rubric/hazards/judge.toml"]
     assert 'reference = "/tests/key/hidden-criteria.md"' in hazards
     assert 'aggregation = "weighted-sum"' in hazards
@@ -231,6 +241,7 @@ def _case(cases: Path, *, report: bool = True) -> Path:
 
 
 def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Path) -> None:
+    """A generated task parses as Harbor's TaskConfig and keeps its key in tests/ alone."""
     from harbor.models.task.config import TaskConfig
 
     case = _case(tmp_path / "cases")
@@ -259,10 +270,50 @@ def test_a_written_task_names_its_inputs_by_pointer_and_holds_no_archive(tmp_pat
     assert "COPY inputs/ " in dockerfile and "ADD " not in dockerfile
 
 
-def test_a_case_with_no_recorded_report_writes_no_task(tmp_path: Path) -> None:
+def test_a_case_with_no_recorded_report_writes_a_task_without_a_solution(tmp_path: Path) -> None:
+    """Review (eval cases): a case is gradable before any analysis of it is recorded, so it
+    becomes a task with no oracle solution and no reference analysis."""
     case = _case(tmp_path / "cases", report=False)
+    (case / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\n')
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
-    assert not (tmp_path / "tasks" / "c").exists()
+    task = tmp_path / "tasks" / "c"
+    assert (task / "task.toml").is_file() and not (task / "solution").exists()
+    assert "reference_analysis" not in (task / "task.toml").read_text()
+
+
+def test_a_missing_check_file_writes_no_reward_so_the_trial_errors(tmp_path: Path) -> None:
+    """Review (eval cases): no check.json means the collect hook never finished, an
+    infrastructure fault; no reward is written, so Harbor counts an error, not a 0.0."""
+    artifacts = _artifacts(tmp_path, False)
+    (artifacts / "check.json").unlink()
+
+    def judge(*_):
+        """No judge may run on a report the hook never checked."""
+        raise AssertionError("no judge may run")
+
+    code = finish.finish(artifacts, _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    assert code == 1 and not (tmp_path / "out" / "reward.json").exists()
+
+
+def test_the_pipeline_digest_ignores_the_local_inputs(tmp_path: Path) -> None:
+    """Review (eval cases): the gitignored inputs/ folders differ by machine, so the
+    pipeline digest skips them and one commit digests alike everywhere."""
+    manifest = tomllib.loads((GENERATOR.parents[1] / "ge.toml").read_text())
+    package = tmp_path / "packages" / "plugins" / "run-analysis"
+    for part in ("src", "evals/generator/rubric"):
+        shutil.copytree(GENERATOR.parents[1] / part, package / part)
+
+    def digest() -> str:
+        """The manifest's digest command, run from the copy's root."""
+        command = manifest["pipeline"]["digest_command"]
+        done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    before = digest()
+    local = package / "evals" / "generator" / "cases" / "c" / generate.LOCAL_INPUTS
+    local.mkdir(parents=True)
+    (local / "run.json").write_text("{}")
+    assert digest() == before
 
 
 # --- collect hook ---------------------------------------------------------------------------
@@ -280,6 +331,7 @@ def _plugin_toml(path: Path, prepare: str, check: str) -> Path:
 
 
 def test_collect_copies_only_recorded_report_files_and_records_a_passing_check(tmp_path: Path) -> None:
+    """The hook copies only the files [report] records and writes a passing check.json."""
     out = tmp_path / "analysis"
     (out / "sections" / "g" / "tasks").mkdir(parents=True)
     (out / "SUMMARY.md").write_text("s")
@@ -297,6 +349,7 @@ def test_collect_copies_only_recorded_report_files_and_records_a_passing_check(t
 
 
 def test_collect_records_a_failed_check_and_stops_at_it(tmp_path: Path) -> None:
+    """A failing prepare_check is recorded and the check after it does not run."""
     out = tmp_path / "analysis"
     out.mkdir()
     plugin = _plugin_toml(tmp_path / "plugin.toml", "import sys; sys.exit(1)", "pass")
@@ -356,7 +409,9 @@ def _tests(tmp_path: Path) -> Path:
 
 
 def test_a_report_that_failed_the_plugin_check_scores_zero_without_a_judge(tmp_path: Path) -> None:
+    """A report failing the plugin's check scores 0.0 on every dimension, unjudged."""
     def judge(*_):
+        """No judge may run on a report that failed the check."""
         raise AssertionError("no judge may run")
 
     code = finish.finish(_artifacts(tmp_path, False), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
@@ -366,12 +421,14 @@ def test_a_report_that_failed_the_plugin_check_scores_zero_without_a_judge(tmp_p
 
 
 def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
+    """A checked report reaches the judges with its files and the hidden criteria."""
     tests = _tests(tmp_path)
     (tests / "key").mkdir()
     (tests / "key" / "hidden-criteria.md").write_text("- hidden")
     seen = {}
 
     def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """Record the workspace's files and score every dimension 0.5."""
         seen["files"] = sorted(p.name for p in workspace.iterdir())
         output.write_text(json.dumps({"reward": 0.5} | dict.fromkeys(DIMENSIONS, 0.5)))
         output.with_name("reward-details.json").write_text("{}")
@@ -383,7 +440,9 @@ def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
 
 
 def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
+    """A judge error leaves no reward, so Harbor records an error and retries."""
     def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """Score every dimension but report one criterion's judge error."""
         output.write_text(json.dumps({"reward": 1.0} | dict.fromkeys(DIMENSIONS, 1.0)))
         output.with_name("reward-details.json").write_text(json.dumps(
             {"analysis": {"criteria": [{"name": "rounds", "error": "timeout"}]}}))  # fmt: skip
@@ -445,6 +504,7 @@ def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:
 
 
 def test_the_committed_evals_match_a_fresh_regeneration(tmp_path: Path) -> None:
+    """The committed tasks are exactly what generate.py writes now."""
     assert generate.main(["--out", str(tmp_path)]) == 0
     committed = generate.OUT
 

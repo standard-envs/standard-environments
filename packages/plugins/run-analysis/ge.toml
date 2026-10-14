@@ -10,7 +10,7 @@ output = "packages/plugins/run-analysis/evals/tasks"
 
 [pipeline]
 # Moves whenever anything the analyst runs (src/) or the evals are built from (evals/generator/) changes.
-digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/run-analysis'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts]; print(h.hexdigest())"]
+digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/run-analysis'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:5:2] != ('cases', 'inputs')]; print(h.hexdigest())"]
 
 [prompts]
 # The prompts the app's editor changes. The skill is also baked into every task under `mirrors`,

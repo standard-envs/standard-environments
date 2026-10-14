@@ -151,6 +151,8 @@ def pointed_files(
     """The files *pointer* names, as tree entries in the folder its file name gives;
     each entry's `sha` is the file's content-store digest."""
     folder = path.removesuffix(POINTER_SUFFIX)
+    if not folder or folder.endswith("/"):
+        raise ValueError(f"{path} names no folder: call it <folder>{POINTER_SUFFIX}")
     prefix = pointer.prefix.strip("/")
     prefix = f"{prefix}/" if prefix else ""
     found = [

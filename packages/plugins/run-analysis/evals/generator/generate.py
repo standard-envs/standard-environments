@@ -49,7 +49,7 @@ REPORT = "report.tar.gz"
 TARGET_FLAG = {"run_group": "--group", "jobs": "--job", "round": "--round"}
 #: Where the grader builds the judges' workspace; the judge TOMLs name files under it.
 GRADE_DIR = "/grade"
-#: The hidden judge criteria file, shown only to the hazards judge.
+#: The hidden judge criteria file, for the hazards judge; all judges share one workspace.
 HIDDEN = "hidden-criteria.md"
 #: The dimension whose criteria subtract their weight; every other dimension scores 0 to 1.
 HAZARDS = "hazards"
@@ -240,7 +240,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
  && npm install -g @anthropic-ai/claude-code@{i["claude"]} @openai/codex@{i["codex"]} \\
  && claude --version && codex --version
 COPY vendor/{b["rewardkit_wheel"]} /opt/grader/
-RUN pip install --no-cache-dir uv \\
+RUN pip install --no-cache-dir uv=={i["uv"]} \\
  && uv pip install --system --no-cache --exclude-newer {i["exclude_newer"]} \\
       '/opt/grader/{b["rewardkit_wheel"]}[all]' \\
  && python3 -c "from rewardkit.agents import known_agents; assert {{'agy', 'claude-code', 'codex'}} <= known_agents()"
@@ -266,21 +266,7 @@ export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 # Reward Kit's LiteLLM would fetch a price list from GitHub, which the allowlist blocks.
 export LITELLM_LOCAL_MODEL_COST_MAP=True
 
-# Codex judge: seed its login from CODEX_AUTH_JSON(_B64) when the run sent one, and let it read
-# files (its own sandbox cannot start here; the grader container is the sandbox).
-export CODEX_HOME="${{CODEX_HOME:-$HOME/.codex}}"
-mkdir -p "$CODEX_HOME"
-if [ ! -f "$CODEX_HOME/auth.json" ]; then
-  if [ -n "${{CODEX_AUTH_JSON:-}}" ]; then
-    printf '%s' "$CODEX_AUTH_JSON" > "$CODEX_HOME/auth.json"
-  elif [ -n "${{CODEX_AUTH_JSON_B64:-}}" ]; then
-    printf '%s' "$CODEX_AUTH_JSON_B64" | base64 -d > "$CODEX_HOME/auth.json" 2>/dev/null \\
-      || rm -f "$CODEX_HOME/auth.json"
-  fi
-  [ -f "$CODEX_HOME/auth.json" ] && chmod 600 "$CODEX_HOME/auth.json"
-fi
-[ -f "$CODEX_HOME/config.toml" ] \\
-  || printf 'sandbox_mode = "danger-full-access"\\napproval_policy = "never"\\n' > "$CODEX_HOME/config.toml"
+{_code_review_generator().CODEX_LOGIN_SH}
 
 # Judges run only for a report that passed the plugin's own check (finish.py scores any other 0.0
 # without a call). The evidence judge opens run files, so the run must pick an agent backend.
@@ -421,8 +407,7 @@ keywords = ["run-analysis", "rubric", "rewardkit", "judge-grading", "ge-analyze"
 case = "{case["slug"]}"
 target = "{case["target"]}"
 target_ids = {_list(case["target_ids"])}
-reference_analysis = "{case["report"]}"
-keyed = {str(keyed).lower()}
+{f'reference_analysis = "{case["report"]}"' + chr(10) if case.get("report") else ""}keyed = {str(keyed).lower()}
 multi_step = {str(multi_step).lower()}
 difficulty = "hard"
 category = "run-analysis"
@@ -494,8 +479,8 @@ from `bundle.toml` and `cases/{case["slug"]}/`; never edit it by hand.
 - **Collect**: the report files the plugin records, then its own `prepare_check` and `check`
   from an untouched skill copy. A report that fails them scores 0.0 without a judge.
 - **Grader** (`tests/`, separate): a weighted sum of {weights}, from `rubric/criteria.toml`; each
-  hazard found subtracts its weight{" (hidden criteria shown only to the hazards judge)" if keyed else ""}.
-- **Solution**: recorded analysis {case["report"]} of the same target, replayed.
+  hazard found subtracts its weight{" (the hidden criteria are in the judges' shared workspace, for the hazards judge)" if keyed else ""}.
+- **Solution**: {f'recorded analysis {case["report"]} of the same target, replayed.' if case.get("report") else "none yet; snapshot a recorded analysis of this target with `snapshot.py --analysis`."}
 
     harbor run -y -p <task> -a oracle
     harbor run -y -p <task> -a codex -m <model> --ae CODEX_AUTH_JSON_PATH=$HOME/.codex/auth.json
@@ -558,15 +543,19 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
         "environment/order.json": json.dumps(order, indent=1) + "\n",
         "environment/collect_report.py": (HERE / "collect_report.py").read_text(),
         "environment/plugin.toml": (found.folder / "plugin.toml").read_text(),
-        "solution/solve.sh": solve_sh(bundle, found),
         **{f"tests/{rel}": text for rel, text in tests.items()},
     }
+    # The oracle replays a recorded analysis; until one is snapshotted the task has none.
+    replayed = (folder / REPORT).is_file()
+    if replayed:
+        files["solution/solve.sh"] = solve_sh(bundle, found)
     write_files(task, files)
     copy_skill(found, task / "environment" / "skills" / found.skill.name)
     shutil.copyfile(folder / POINTER, task / "environment" / POINTER)
     if (folder / LOCAL_INPUTS).is_dir():
         shutil.copytree(folder / LOCAL_INPUTS, task / "environment" / LOCAL_INPUTS)
-    shutil.copyfile(folder / REPORT, task / "solution" / REPORT)
+    if replayed:
+        shutil.copyfile(folder / REPORT, task / "solution" / REPORT)
     return task
 
 
@@ -582,14 +571,14 @@ def generate(args) -> list[Path]:
     for folder in sorted(p for p in args.cases.iterdir() if (p / "case.toml").is_file()):
         if args.only and folder.name not in args.only:
             continue
-        if not (folder / REPORT).is_file():
-            print(f"{folder.name}: skipped, no recorded report to replay; snapshot it with --analysis")
-            continue
         case = load_case(folder)
         task = write_task(case=case, rows=rows, bundle=bundle, shared=shared, found=found,
                           cases=args.cases, out=args.out)  # fmt: skip
         tasks.append(task)
-        print(f"{case['slug']}: replays analysis {case['report']}")
+        if (folder / REPORT).is_file():
+            print(f"{case['slug']}: replays analysis {case['report']}")
+        else:
+            print(f"{case['slug']}: no oracle yet; snapshot a recorded analysis with --analysis")
     return tasks
 
 

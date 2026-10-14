@@ -96,11 +96,15 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
     """Grade the trial and write the reward; returns the process exit code."""
     names = dimensions(tests / "rubric")
     check = artifacts / "check.json"
-    verdict = json.loads(check.read_text()) if check.is_file() else {"passed": False}
+    if not check.is_file():
+        # The collect hook always writes it, so its absence is an infrastructure fault: no
+        # reward, so Harbor records an error and runs the trial again.
+        print("finish: no check.json; the collect hook did not finish", file=sys.stderr)
+        return 1
+    verdict = json.loads(check.read_text())
     if not verdict.get("passed"):
-        reason = "no report was collected" if not check.is_file() else "the plugin's check failed"
         reward = {"reward": 0.0, "check": 0.0} | dict.fromkeys(names, 0.0)
-        _write(out, reward, {"check": {"score": 0.0, "criteria": [], "note": reason,
+        _write(out, reward, {"check": {"score": 0.0, "criteria": [], "note": "the plugin's check failed",
                                        "steps": verdict.get("steps", {})}})  # fmt: skip
         return 0
     workspace = workspace_for(artifacts, tests, work)

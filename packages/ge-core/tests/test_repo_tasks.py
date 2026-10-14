@@ -462,3 +462,13 @@ def test_a_pointer_whose_prefix_holds_nothing_is_refused() -> None:
     pointer = repo_tasks.StorePointer(manifest=DIGEST, prefix="missing/")
     with pytest.raises(ValueError, match="holds no file under 'missing/'"):
         repo_tasks.pointed_files("x.cas.toml", pointer, [LayerEntry("a", DIGEST, 1)])
+
+
+def test_a_pointer_with_no_name_is_refused() -> None:
+    """Review (eval cases): a pointer named just `.cas.toml` would put its files at the
+    folder's root path with a leading slash, so it names no folder and is refused."""
+    pointer = repo_tasks.StorePointer(manifest=DIGEST)
+    entries = [LayerEntry("run.json", DIGEST, 1)]
+    for path in (".cas.toml", "environment/.cas.toml"):
+        with pytest.raises(ValueError, match="names no folder"):
+            repo_tasks.pointed_files(path, pointer, entries)
