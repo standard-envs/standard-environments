@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import leaderboard_budget
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
@@ -24,6 +25,7 @@ from ge_api.db.tables import (
     RunGroupTaskRevision,
     Trial,
 )
+from ge_api.leaderboard_budget import ReadBudget, capacity_error
 from ge_api.schemas import (
     BenchmarkLeaderboardEvidence,
     BenchmarkLeaderboardPage,
@@ -49,7 +51,10 @@ class BenchmarkRevisionNotFound(LookupError):
 
 
 async def _snapshot_evidence(
-    session: AsyncSession, benchmark_id: UUID, groups: Sequence[RunGroup]
+    session: AsyncSession,
+    benchmark_id: UUID,
+    groups: Sequence[RunGroup],
+    budget: ReadBudget,
 ) -> tuple[
     dict[str, dict[str, str]],
     dict[UUID, dict[str, str]],
@@ -61,17 +66,21 @@ async def _snapshot_evidence(
     overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
     if groups:
         ids = [g.group_id for g in groups]
-        for slot in await session.scalars(
+        for record in await budget.read(
+            session,
             sa.select(RunGroupTask)
             .where(RunGroupTask.group_id.in_(ids))
-            .order_by(RunGroupTask.ordinal)
+            .order_by(RunGroupTask.ordinal),
         ):
+            slot: RunGroupTask = record[0]
             slots[slot.group_id].append(slot)
-        for revision in await session.scalars(
+        for record in await budget.read(
+            session,
             sa.select(RunGroupTaskRevision).where(
                 RunGroupTaskRevision.group_id.in_(ids)
-            )
+            ),
         ):
+            revision: RunGroupTaskRevision = record[0]
             overrides[revision.group_id][str(revision.task_id)] = (
                 revision.revision_digest
             )
@@ -84,9 +93,10 @@ async def _snapshot_evidence(
         )
         if proof == group.dataset_manifest_digest:
             known[proof] = base
-    retained = {
-        row.digest: row.members
-        for row in await session.scalars(
+    retained: dict[str, list[dict[str, str]]] = {
+        record[0].digest: record[0].members
+        for record in await budget.read(
+            session,
             sa.select(BenchmarkMembershipSnapshot).where(
                 BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
                 BenchmarkMembershipSnapshot.digest.in_(
@@ -96,27 +106,25 @@ async def _snapshot_evidence(
                         if g.benchmark_snapshot_digest
                     }
                 ),
-            )
+            ),
         )
     }
     return known, overrides, retained
 
 
 async def leaderboard_snapshots(
-    session: AsyncSession, benchmark: CustomBenchmark
+    session: AsyncSession, benchmark: CustomBenchmark, budget: ReadBudget
 ) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID]]:
     """Resolve full membership using snapshots or matching historical digests."""
-    members = (
-        (
-            await session.execute(
-                sa.select(CustomBenchmarkTask)
-                .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
-                .order_by(CustomBenchmarkTask.ordinal)
-            )
+    members: list[CustomBenchmarkTask] = [
+        record[0]
+        for record in await budget.read(
+            session,
+            sa.select(CustomBenchmarkTask)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal),
         )
-        .scalars()
-        .all()
-    )
+    ]
     current = {str(m.task_id): m.task_digest for m in members}
     current_id = snapshot_digest(current)
     snapshots = {current_id: current}
@@ -125,22 +133,27 @@ async def leaderboard_snapshots(
         [(m.ordinal, str(m.task_id), m.task_digest) for m in members],
     )
     known = {source: current}
-    groups = (
-        await session.scalars(
+    groups: list[RunGroup] = [
+        record[0]
+        for record in await budget.read(
+            session,
             sa.select(RunGroup)
             .where(
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
                 RunGroup.submitted_by == benchmark.owner_id,
             )
-            .order_by(RunGroup.created_at, RunGroup.group_id)
+            .order_by(RunGroup.created_at, RunGroup.group_id),
         )
-    ).all()
+    ]
+    if len(groups) * len(current) > leaderboard_budget.MAX_AGGREGATION_CELLS:
+        raise capacity_error()
     proven, overrides, retained = await _snapshot_evidence(
-        session, benchmark.benchmark_id, groups
+        session, benchmark.benchmark_id, groups, budget
     )
     known.update(proven)
     pools: dict[str, str] = {}
     unresolved = []
+    cells = 0
     for group in groups:
         if group.benchmark_snapshot_digest in retained:
             full = {
@@ -152,6 +165,9 @@ async def leaderboard_snapshots(
         else:
             unresolved.append(group.group_id)
             continue
+        cells += len(full)
+        if cells > leaderboard_budget.MAX_AGGREGATION_CELLS:
+            raise capacity_error()
         identity = snapshot_digest(full)
         snapshots[identity] = full
         pools[str(group.group_id)] = identity
@@ -239,8 +255,9 @@ async def benchmark_leaderboard(
     offset: int,
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within one revision for the benchmark owner."""
+    budget = ReadBudget()
     current, snapshots, pools, unresolved = await leaderboard_snapshots(
-        session, benchmark
+        session, benchmark, budget
     )
     chosen = current if revision is None else revision
     if chosen not in snapshots:
@@ -251,8 +268,6 @@ async def benchmark_leaderboard(
         rank_samples=True,
     )
     selected_pools = [pool for pool, identity in pools.items() if identity == chosen]
-    # Review: rank all configurations; return only the page plus incomplete rows.
-    # Caching or SQL rewrites need measured costs to justify their complexity.
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
         statement = (
@@ -260,9 +275,12 @@ async def benchmark_leaderboard(
             .join(Trial, Trial.trial_id == eligible.c.trial_id)
             .where(eligible.c.round_pool.in_(selected_pools))
         )
-        for record in (await session.execute(statement)).mappings():
+        for result in await budget.read(session, statement):
+            record = result._mapping
             if members.get(str(record["task_id"])) == record["task_digest"]:
                 grouped[record["config_digest"]].append(dict(record))
+    if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
+        raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
     ranked = sorted(
         (row for row in rows if row.mean_score is not None),

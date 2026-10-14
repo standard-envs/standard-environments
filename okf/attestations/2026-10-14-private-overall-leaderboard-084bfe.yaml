@@ -145,3 +145,10 @@
   status: pass
   method: "Read the historical snapshot sentence against _snapshot_evidence and leaderboard_snapshots after extraction; retained and legacy proof rules are unchanged. Other note sections were not reread."
   details: "Separate snapshot evidence collection from pool resolution."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:30:16Z"
+  kind: reread
+  status: pass
+  method: "Read private capacity limits against ReadBudget SQL preflight and guarded reads, snapshot/scoring cell checks and response serialization within admission. Regression tests exercise each limit and concurrent growth. Other note sections were not reread."
+  details: "Bound private leaderboard CPU, decoded input and output before allowing complete rankings."

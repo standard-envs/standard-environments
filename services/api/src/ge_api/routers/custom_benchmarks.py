@@ -9,10 +9,10 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
-from ge_api import leaderboard_admission
+from ge_api import leaderboard_admission, leaderboard_budget
 from ge_api.db.tables import CustomBenchmark
 from ge_api.deps import (
     ApiConfig,
@@ -22,6 +22,7 @@ from ge_api.deps import (
     DbSession,
     LiveRelays,
 )
+from ge_api.leaderboard_budget import LeaderboardCapacityExceeded, capacity_error
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     CustomBenchmarkOrder,
@@ -505,7 +506,10 @@ async def append_benchmark_tasks(
 @router.get(
     "/{benchmark_id}/leaderboard",
     response_model=BenchmarkLeaderboardPage,
-    responses={**_ERRORS, 503: {"description": "Leaderboard query deadline exceeded"}},
+    responses={
+        **_ERRORS,
+        503: {"description": "Leaderboard query deadline or capacity exceeded"},
+    },
 )
 async def read_benchmark_leaderboard(
     benchmark_id: UUID,
@@ -515,7 +519,7 @@ async def read_benchmark_leaderboard(
     revision: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> BenchmarkLeaderboardPage:
+) -> Response:
     """Compare complete rounds within one exact private benchmark revision."""
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
@@ -524,13 +528,19 @@ async def read_benchmark_leaderboard(
         async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
             async with leaderboard_admission.admission(slot):
                 row = await owned_detail(session, principal, benchmark_id)
-                return await benchmark_leaderboard(
+                page = await benchmark_leaderboard(
                     session,
                     row.benchmark,
                     revision=revision,
                     limit=min(limit, settings.max_page_size),
                     offset=offset,
                 )
+                content = page.model_dump_json().encode()
+                if len(content) > leaderboard_budget.MAX_RESPONSE_BYTES:
+                    raise capacity_error()
+                return Response(content=content, media_type="application/json")
+    except LeaderboardCapacityExceeded as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:

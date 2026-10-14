@@ -25301,7 +25301,7 @@
             "description": "A field names a value the benchmark cannot hold"
           },
           "503": {
-            "description": "Leaderboard query deadline exceeded"
+            "description": "Leaderboard query deadline or capacity exceeded"
           }
         },
         "summary": "Read Benchmark Leaderboard",

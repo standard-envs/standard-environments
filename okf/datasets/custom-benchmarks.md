@@ -11,6 +11,7 @@ tags:
 timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
@@ -650,7 +651,13 @@ member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
 Reads share public leaderboard admission: one request per principal, four per process,
 and a ten-second deadline including the queue and ownership read. A timeout returns
-503 with Retry-After: 1. Cross-launch sample ranking is opt-in; public leaderboard
+503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
+8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
+read statement. Snapshot reconstruction and scoring each allow at most 250,000
+membership cells. Serialization stays inside admission and responses cap at 8 MiB.
+Exceeding capacity returns 503 without Retry-After, never partial rankings; individual
+Run scores remain available. These limits apply to every private execution lane.
+Cross-launch sample ranking is opt-in; public leaderboard
 and Run scores queries do not compute that extra ordering window.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,

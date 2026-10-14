@@ -413,3 +413,23 @@ async def test_private_leaderboard_deadline_includes_ownership_and_queue(
     assert response.headers["retry-after"] == "1"
     if blocked:
         owned.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bound",
+    ["MAX_READ_ROWS", "MAX_READ_BYTES", "MAX_AGGREGATION_CELLS", "MAX_RESPONSE_BYTES"],
+)
+async def test_capacity_limits_refuse_instead_of_truncating(
+    client, session, users, monkeypatch, bound
+):
+    """Every synchronous workload boundary returns an explicit capacity failure."""
+    from ge_api import leaderboard_budget
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0])
+    monkeypatch.setattr(leaderboard_budget, bound, 0)
+    response = await _read(client, benchmark)
+    assert response.status_code == 503
+    assert "capacity" in response.json()["detail"]
+    assert "retry-after" not in response.headers
