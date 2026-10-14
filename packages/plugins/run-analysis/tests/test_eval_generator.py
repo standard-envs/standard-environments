@@ -484,6 +484,27 @@ def test_local_scoring_hands_the_collect_hook_the_same_order_as_a_task(tmp_path:
     assert order == generate.order_facts(facts, case)
 
 
+def test_a_report_of_another_comparison_is_not_this_cases_oracle() -> None:
+    """Review (Codex, PR 950): two comparisons share kind and have no group, round or
+    jobs; their sources and baseline decide whether one's report fits the other."""
+    from uuid import uuid4
+
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.services.analyses import AnalysisTargetSpec
+
+    snapshot = _snapshot_module()
+    sources, baseline = (uuid4(), uuid4()), uuid4()
+
+    def spec(analysis_ids=sources, baseline_id=baseline):
+        """A comparison target over *analysis_ids* against *baseline_id*."""
+        return AnalysisTargetSpec(kind=AnalysisTarget.COMPARISON, analysis_ids=analysis_ids,
+                                  baseline_analysis_id=baseline_id)  # fmt: skip
+
+    assert snapshot.same_target(spec(), spec())
+    assert not snapshot.same_target(spec(), spec(analysis_ids=(uuid4(),)))
+    assert not snapshot.same_target(spec(), spec(baseline_id=uuid4()))
+
+
 def test_a_snapshot_without_a_report_drops_the_earlier_oracle(tmp_path: Path) -> None:
     """Review (Codex, PR 950): re-snapshotting a case with no report removes the old
     report.tar.gz, so the task replays no stale analysis."""

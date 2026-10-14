@@ -105,6 +105,12 @@ def input_digest(found: Plugin, target: str, local: Path) -> str | None:
     return staged_input_digest(local / integrity.path, integrity.max_bytes)
 
 
+def same_target(a: AnalysisTargetSpec, b: AnalysisTargetSpec) -> bool:
+    """Whether two analyses read one target, a comparison's sources and baseline included."""
+    fields = ("kind", "group_id", "round_id", "job_ids", "analysis_ids", "baseline_analysis_id")
+    return all(getattr(a, name) == getattr(b, name) for name in fields)
+
+
 def clear_oracle(out: Path) -> None:
     """Drop an earlier snapshot's recorded report, so the case replays none."""
     (out / REPORT_ARCHIVE).unlink(missing_ok=True)
@@ -184,13 +190,7 @@ async def snapshot(target: StagingTarget, previous: str | None, report: str | No
     if recorded is not None:
         async with get_sessionmaker()() as session:
             theirs = (await staging_target(session, recorded)).spec
-        mine = target.spec
-        if (theirs.kind, theirs.group_id, theirs.round_id, theirs.job_ids) != (
-            mine.kind,
-            mine.group_id,
-            mine.round_id,
-            mine.job_ids,
-        ):
+        if not same_target(theirs, target.spec):
             raise SystemExit(f"analysis {report} analyzes another target; its report cannot be this case's")
         if recorded.manifest_digest is None:
             raise SystemExit(f"analysis {report} recorded no report")

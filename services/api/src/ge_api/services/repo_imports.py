@@ -395,9 +395,16 @@ async def _pointed(
     token: str,
     source: RepoSource,
     files: Sequence[TreeEntry],
+    reads: asyncio.Semaphore | None = None,
 ) -> dict[str, TreeEntry]:
     """The files the folder's `*.cas.toml` pointers name in the content store, by path;
     ValueError for a bad pointer, a missing manifest or a path git already holds."""
+
+    def blob(entry: TreeEntry) -> AsyncGenerator[bytes]:
+        """One pointer's bytes from GitHub."""
+        return github.blob(token, source.full_name, entry.sha)
+
+    reader = blob if reads is None else bounded(blob, reads)
     committed = {entry.path for entry in files}
     found: dict[str, TreeEntry] = {}
     for entry in files:
@@ -406,7 +413,7 @@ async def _pointed(
         if entry.size > MAX_MANIFEST_BYTES:
             raise ValueError(f"{entry.path} is over {MAX_MANIFEST_BYTES} bytes")
         raw = bytearray()
-        async with aclosing(github.blob(token, source.full_name, entry.sha)) as chunks:
+        async with aclosing(reader(entry)) as chunks:
             async for chunk in chunks:
                 raw += chunk
         pointer = parse_pointer(entry.path, bytes(raw))
@@ -477,7 +484,7 @@ async def import_task(
                 "links and submodules cannot be imported: " + ", ".join(listing.skipped)
             )
 
-        stored = await _pointed(storage, github, token, source, listing.files)
+        stored = await _pointed(storage, github, token, source, listing.files, reads)
         files = sorted([*listing.files, *stored.values()], key=lambda e: e.path)
 
         def read(entry: TreeEntry) -> AsyncGenerator[bytes]:

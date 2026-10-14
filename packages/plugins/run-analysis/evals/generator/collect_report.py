@@ -83,6 +83,10 @@ def collect(plugin_file: Path, skill: Path, inputs: Path, order: Path, out: Path
         verdict = {"passed": False, "steps": {"collect": {"exit": 1, "output": refused}}}
         (artifacts / "check.json").write_text(json.dumps(verdict, indent=2))
         return 0
+    # Review note (Codex, PR 950): no credential scan here. Harbor runs this hook with the
+    # container's env, not the agent's, so it holds no credential to look for, and handing
+    # it one would widen exposure; the app's scan (`plugin_exec._report_files`) checks the
+    # admin key a production run carries, which an eval run never has.
     for rel in files:
         (report / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(out / rel, report / rel, follow_symlinks=False)

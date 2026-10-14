@@ -3,6 +3,7 @@ benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -922,6 +923,48 @@ async def test_a_pointer_over_the_manifest_size_cap_is_refused_unread(
         "environment/inputs.cas.toml is over 16 bytes",
     )
     assert read and body not in read
+
+
+async def test_a_pointer_blob_is_read_under_the_shared_github_read_bound(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (Codex, PR 950): pointer blobs hold a slot of the worker's GitHub read
+    bound like every packed blob, so many pointer folders stay within it."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "run.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(staged)
+    body = f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n'.encode()
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_bytes(body)
+    repo.install()
+
+    slots = asyncio.Semaphore(8)
+    monkeypatch.setitem(repo_imports.import_task.__kwdefaults__, "reads", slots)
+    bounded_reads: list[str] = []
+    bounded = repo_imports.bounded
+
+    def recording_bounded(read, given):
+        """`bounded`, noting each path read under the worker's shared slots."""
+        inner = bounded(read, given)
+
+        def held(entry):
+            """Note *entry*, then read it under a slot."""
+            if given is slots:
+                bounded_reads.append(entry.path)
+            return inner(entry)
+
+        return held
+
+    monkeypatch.setattr(repo_imports, "bounded", recording_bounded)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert beta["state"] == "done", beta["reason"]
+    # Once to parse it, once to pack it: the pointer stays in the bundle.
+    assert bounded_reads.count("environment/inputs.cas.toml") == 2
 
 
 async def test_pointers_past_the_bundle_entry_cap_refuse_the_folder(
