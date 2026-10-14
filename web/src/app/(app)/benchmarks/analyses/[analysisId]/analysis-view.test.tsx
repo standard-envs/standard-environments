@@ -105,6 +105,7 @@ describe("AnalysisView", () => {
     expect(screen.getByRole("heading", { name: "Comparison analysis" })).toBeInTheDocument();
   });
 
+  // Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
   it("lets its launcher delete the analysis from the header and returns to the benchmark", async () => {
     const user = userEvent.setup();
     vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 1, clearedFollowups: 0 });

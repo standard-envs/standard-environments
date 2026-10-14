@@ -30,6 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
 it("says what goes and which follow-ups keep their report", () => {
   expect(deletionQuestion({ previewToken: "t", comparisons: 0, clearedFollowups: 0 })).toBe("Delete this analysis?");
   expect(deletionQuestion({ previewToken: "t", comparisons: 2, clearedFollowups: 1 }))

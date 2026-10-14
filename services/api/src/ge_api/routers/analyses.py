@@ -23,7 +23,7 @@ from ge_api.deps import (
     Storage,
     UploadSlot,
 )
-from ge_api.routers.settings import PluginRunFiles
+from ge_api.plugin_run_files import PluginRunFiles
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,

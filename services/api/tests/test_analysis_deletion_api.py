@@ -19,7 +19,7 @@ TREE = "sha256:" + "d" * 64
 @pytest.fixture
 def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
     """The bucket's named objects as a local folder, for the delete route."""
-    from ge_api.routers.settings import plugin_run_files
+    from ge_api.plugin_run_files import plugin_run_files
     from ge_core.gcp_batch.objects import LocalNamedObjectStore
 
     store = LocalNamedObjectStore(tmp_path / "bucket")

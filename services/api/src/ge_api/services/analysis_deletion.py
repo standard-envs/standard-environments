@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,13 +19,8 @@ from ge_api.services.plugin_runs import PluginRunRefused
 from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
 
-
-class RunFilesDeleter(Protocol):
-    """The part of the named store that removes a plugin run's result and traces."""
-
-    async def delete_prefix(self, prefix: str) -> int:
-        """Delete every object under *prefix*; how many went."""
-        ...
+if TYPE_CHECKING:
+    from ge_api.plugin_run_files import RunFiles
 
 
 @dataclass(frozen=True)
@@ -145,7 +140,7 @@ async def delete_analysis(
     root: Analysis,
     principal: Principal,
     preview_token: str,
-    run_files_store: RunFilesDeleter | None,
+    run_files_store: RunFiles | None,
 ) -> list[UUID]:
     """Delete the previewed set: rows first (flushed, not committed), then each run's
     named files, then commit; their report trees wait for the content-store sweep."""
@@ -189,7 +184,10 @@ async def delete_analysis(
         raise PluginRunRefused(
             "what this delete removes has changed; preview it again", code="stale"
         ) from exc
-    # A failed file delete rolls the rows back, so Delete again retries both.
+    # Review (PR 928), shown acceptable: a delete failing partway rolls the rows back
+    # but may already have removed some run traces; the report tree (CAS) is untouched
+    # until commit, and Delete again finishes what the user asked. Committing first
+    # instead would leave traces orphaned under an id no row names.
     if run_files_store is not None:
         for analysis_id in deleted:
             await run_files_store.delete_prefix(run_files(analysis_id))

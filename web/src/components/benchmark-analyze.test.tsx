@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
-import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
+import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, type Analysis } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -175,15 +175,25 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
 });
 
 
+/** A ready analysis as the analyses list reads it, overridden by *fields*. */
+function savedAnalysis(fields: Partial<Analysis>): Analysis {
+  return {
+    analysisId: FIRST, targetKind: "run_group", roundId: null, roundRevision: null, currentRevision: null, stale: false,
+    groupId: null, jobIds: [], status: "ready", agent: "codex", error: null, canCancel: false, canDelete: false,
+    tokens: null, fileCount: 3, producer: "run-analysis@0.4.1", model: null, author: "Ada", createdAt: "2026-10-13T12:00:00Z",
+    ...fields,
+  };
+}
+
+// Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
 it("offers a delete menu on each saved comparison its viewer may delete", async () => {
   const user = userEvent.setup();
-  const comparison = { analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", status: "ready", agent: "codex", producer: "run-analysis@0.4.1", createdAt: "2026-10-13T12:00:00Z", canDelete: true };
   const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
   vi.mocked(fetchAnalyses).mockImplementation(async (target) => [
-    { analysisId: (target as { groupId: string }).groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" },
-    comparison,
-  ] as never);
+    savedAnalysis({ analysisId: (target as { groupId: string }).groupId, groupId: (target as { groupId: string }).groupId }),
+    savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true }),
+  ]);
   mount();
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
   await user.click(await screen.findByText("Saved comparisons (1)"));
