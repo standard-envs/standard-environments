@@ -195,7 +195,7 @@ async def stored_chunks(
     storage: ObjectStorage, digest: str, size: int
 ) -> AsyncGenerator[bytes]:
     """A stored object's bytes, verified at the end and never held whole."""
-    reader = storage.open_reader(digest, expected_size=size)
+    reader = await asyncio.to_thread(storage.open_reader, digest, expected_size=size)
     try:
         while chunk := await asyncio.to_thread(reader.read, STREAM_CHUNK_BYTES):
             yield chunk

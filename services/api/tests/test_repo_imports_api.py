@@ -44,6 +44,7 @@ from ge_api.services.repo_imports import (
 )
 from ge_api.testing import as_user, write_bundle
 from ge_core.bundle import bundle_entries
+from ge_core.github_app import GithubApp
 
 REPO = "/repos/davidbzyk/Ollama"
 ADMIN = "dev-admin"
@@ -894,10 +895,23 @@ async def test_a_pointer_over_the_manifest_size_cap_is_refused_unread(
 ) -> None:
     """Review (PR 950): a pointer blob past `MAX_MANIFEST_BYTES` fails its folder by
     its declared size, before any byte of it is read from GitHub."""
+    body = f'manifest = "sha256:{"0" * 64}"\n'.encode()
     pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
-    pointer.write_text(f'manifest = "sha256:{"0" * 64}"\n')
+    pointer.write_bytes(body)
     repo.install()
     monkeypatch.setattr(repo_imports, "MAX_MANIFEST_BYTES", 16)
+    read: list[bytes] = []
+    blob = GithubApp.blob
+
+    async def recording_blob(self, *args, **kwargs):
+        """GitHub's blob stream, keeping each blob's bytes as it is read."""
+        held = bytearray()
+        async for chunk in blob(self, *args, **kwargs):
+            held += chunk
+            yield chunk
+        read.append(bytes(held))
+
+    monkeypatch.setattr(GithubApp, "blob", recording_blob)
     source_id = await _source(client)
     assert (await _import(client, source_id)).status_code == 202
 
@@ -907,6 +921,7 @@ async def test_a_pointer_over_the_manifest_size_cap_is_refused_unread(
         "failed",
         "environment/inputs.cas.toml is over 16 bytes",
     )
+    assert read and body not in read
 
 
 async def test_pointers_past_the_bundle_entry_cap_refuse_the_folder(
