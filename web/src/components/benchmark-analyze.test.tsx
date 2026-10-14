@@ -271,7 +271,7 @@ it.each([
       ...(deleted ? [] : [savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true })]),
     ];
   });
-  vi.mocked(previewAnalysisDeletion).mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+  vi.mocked(previewAnalysisDeletion).mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 });
   vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333", "55555555-5555-4555-8555-555555555555"]; });
   mount();
   await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import {
+  AnalysisLaunchError,
   deleteAnalysis,
   previewAnalysisDeletion,
   type Analysis,
@@ -54,6 +55,18 @@ export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis
     }
   }
 
+  /** Reconcile every deleted report, including dependent comparisons. */
+  async function gone(deleted: readonly string[]) {
+    onDeleted?.(deleted);
+    for (const id of deleted) {
+      queryClient.removeQueries({ queryKey: ["analyses", identity.userId, id] });
+      queryClient.removeQueries({ queryKey: ["analysis-metric-file", identity.userId, id] });
+    }
+    // Analyze reads reports and saved comparisons through its own query families.
+    await Promise.all(["analyses", "comparison-history", "analyze-metrics"].map((family) =>
+      queryClient.invalidateQueries({ queryKey: [family, identity.userId] })));
+  }
+
   /** Deletes the previewed set, drops the deleted ones' cached reads, then rereads every
       analysis list; *onDeleted* goes first so a page leaves before its read 404s. */
   async function confirm() {
@@ -61,15 +74,16 @@ export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis
     setBusy(true);
     try {
       const deleted = await deleteAnalysis(analysis.analysisId, preview.previewToken);
-      onDeleted?.(deleted);
-      for (const id of deleted) {
-        queryClient.removeQueries({ queryKey: ["analyses", identity.userId, id] });
-        queryClient.removeQueries({ queryKey: ["analysis-metric-file", identity.userId, id] });
-      }
-      // Analyze reads reports and saved comparisons through its own query families.
-      await Promise.all(["analyses", "comparison-history", "analyze-metrics"].map((family) =>
-        queryClient.invalidateQueries({ queryKey: [family, identity.userId] })));
+      await gone(deleted);
     } catch (failure) {
+      try {
+        await previewAnalysisDeletion(analysis.analysisId);
+      } catch (recheck) {
+        if (recheck instanceof AnalysisLaunchError && recheck.status === 404) {
+          await gone(preview.analysisIds);
+          return;
+        }
+      }
       setError(errorText(failure, "Delete failed"));
     } finally {
       setPreview(null);

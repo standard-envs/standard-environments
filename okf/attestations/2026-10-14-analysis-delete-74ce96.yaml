@@ -437,3 +437,73 @@
   status: pass
   method: "Read shared CAS storage and manual sweep rules against root/leaf overlap handling; root expansion preserves existing known-root and live-reference semantics."
   details: "Sweep expands every recorded root independently of whether its digest was already encountered as a leaf."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."

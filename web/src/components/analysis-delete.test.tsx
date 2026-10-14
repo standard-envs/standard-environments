@@ -32,10 +32,10 @@ afterEach(() => {
 
 // Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
 it("says what goes and which follow-ups keep their report", () => {
-  expect(deletionQuestion({ previewToken: "t", comparisons: 0, clearedFollowups: 0 })).toBe("Delete this analysis?");
-  expect(deletionQuestion({ previewToken: "t", comparisons: 2, clearedFollowups: 1 }))
+  expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 })).toBe("Delete this analysis?");
+  expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 2, clearedFollowups: 1 }))
     .toBe("Delete this analysis and the 2 comparisons built on it? 1 follow-up keeps its report.");
-  expect(deletionQuestion({ previewToken: "t", comparisons: 1, clearedFollowups: 3 }))
+  expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 1, clearedFollowups: 3 }))
     .toBe("Delete this analysis and the 1 comparison built on it? 3 follow-ups keep their report.");
 });
 
@@ -46,7 +46,7 @@ it("shows no menu for an analysis the viewer may not delete", () => {
 
 it("previews, then deletes on confirm and tells the caller", async () => {
   const user = userEvent.setup();
-  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 });
   const remove = vi.spyOn(analysesApi, "deleteAnalysis").mockResolvedValue([ID]);
   const onDeleted = vi.fn();
   mount(analysis(), onDeleted);
@@ -62,7 +62,7 @@ it("previews, then deletes on confirm and tells the caller", async () => {
 
 it("keeps the analysis when the viewer chooses Keep", async () => {
   const user = userEvent.setup();
-  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 });
   const remove = vi.spyOn(analysesApi, "deleteAnalysis");
   mount(analysis());
 
@@ -90,7 +90,7 @@ it("shows the server's refusal", async () => {
 
 it("shows a stale confirmation refusal without notifying the caller", async () => {
   const user = userEvent.setup();
-  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "old", comparisons: 0, clearedFollowups: 0 });
+  vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ analysisIds: [], previewToken: "old", comparisons: 0, clearedFollowups: 0 });
   const remove = vi.spyOn(analysesApi, "deleteAnalysis").mockRejectedValue(
     new analysesApi.AnalysisLaunchError("what this delete removes has changed; preview it again", "stale"),
   );
@@ -106,4 +106,31 @@ it("shows a stale confirmation refusal without notifying the caller", async () =
   expect(onDeleted).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "Delete analysis" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Actions for analysis/ })).toBeEnabled();
+});
+
+it.each([404, 403, 503])("reconciles a lost delete response only when re-preview is 404 (got %s)", async (status) => {
+  const user = userEvent.setup();
+  const ids = [ID, "22222222-2222-4222-8222-222222222222"];
+  const removeQueries = vi.spyOn(QueryClient.prototype, "removeQueries");
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  vi.spyOn(analysesApi, "previewAnalysisDeletion")
+    .mockResolvedValueOnce({ analysisIds: ids, previewToken: "t", comparisons: 1, clearedFollowups: 0 })
+    .mockRejectedValueOnce(Object.assign(new analysesApi.AnalysisLaunchError("re-preview failed", null), { status }));
+  vi.spyOn(analysesApi, "deleteAnalysis").mockRejectedValue(new TypeError("response lost"));
+  const onDeleted = vi.fn();
+  mount(analysis(), onDeleted);
+  await user.click(screen.getByRole("button", { name: /Actions for analysis/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
+  if (status === 404) {
+    await vi.waitFor(() => expect(onDeleted).toHaveBeenCalledWith(ids));
+    for (const id of ids) {
+      expect(removeQueries).toHaveBeenCalledWith({ queryKey: ["analyses", expect.anything(), id] });
+    }
+    expect(invalidate).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByRole("alert")).toHaveTextContent("response lost");
+    expect(onDeleted).not.toHaveBeenCalled();
+  }
 });

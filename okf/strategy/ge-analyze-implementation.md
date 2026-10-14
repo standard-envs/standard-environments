@@ -392,7 +392,9 @@ lists what goes and returns a token that digests that exact set. Deleting a save
 comparison clears the selected `comparison` URL parameter when the API reports
 that ID removed, including dependent comparisons; unrelated selections remain.
 Deleting from the detail page returns without that comparison parameter; its normal
-breadcrumb still selects the report while it exists. `POST
+breadcrumb still selects the report while it exists. After a failed confirmation,
+the menu re-previews: a 404 reconciles the full confirmed deletion set and refreshes
+analysis lists; other errors preserve the failure without removing rows. `POST
 /analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
 it changed. Confirmation admits at most two requests per API process before
 authentication or database access, reserving at least one configured pool slot

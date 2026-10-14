@@ -2593,8 +2593,9 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
-The worker has a custom `storage.objects.delete` grant restricted to CAS `plugin-runs/`
-for late-output cleanup; its `sha256/` permissions remain create/read only.
+The worker named-object client uses its impersonated credentials for late-output cleanup.
+The worker and API VM runtime each have a custom `storage.objects.delete` grant restricted
+to CAS `plugin-runs/`; these grants do not authorize deletion under `sha256/`.
 Claude errors-only terminal results retain newline-joined diagnostics through the
 same result-text projection as Task QA, before existing masking and tail limits.
 Claude terminal usage includes cache reads and writes in `input_tokens` and maps

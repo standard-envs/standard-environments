@@ -150,7 +150,7 @@ it("previews and confirms a delete on the analysis's own routes", async () => {
   const preview = await previewAnalysisDeletion(id);
   const deleted = await deleteAnalysis(id, preview.previewToken);
 
-  expect(preview).toEqual({ previewToken: "t", comparisons: 2, clearedFollowups: 1 });
+  expect(preview).toEqual({ analysisIds: [id], previewToken: "t", comparisons: 2, clearedFollowups: 1 });
   expect(deleted).toEqual([id]);
   expect(fetch.mock.calls[0][0]).toMatch(new RegExp(`/analyses/${id}/delete/preview$`));
   expect(fetch.mock.calls[0][1]).toMatchObject({ method: "POST" });
@@ -166,4 +166,10 @@ it("carries a refused delete's message and code", async () => {
   const refused = deleteAnalysis("8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10", "t");
 
   await expect(refused).rejects.toMatchObject({ code: "stale", message: "what this delete removes has changed; preview it again" });
+});
+
+
+it("preserves an absent analysis response status for deletion recovery", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: "not found" }), { status: 404 })));
+  await expect(previewAnalysisDeletion("8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10")).rejects.toMatchObject({ status: 404 });
 });

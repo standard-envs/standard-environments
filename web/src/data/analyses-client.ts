@@ -247,10 +247,10 @@ export async function fetchAnalysisLaunchOptions(
   return { plugin: wire.plugin, version: wire.version, targets: wire.targets, refusal: wire.refusal };
 }
 
-/** A refused launch, with the message and code the API gave. */
+/** A refused analysis action, retaining the API message, code and HTTP status. */
 export class AnalysisLaunchError extends Error {
   /** A refusal saying *message*, with the *code* a control maps to a repair. */
-  constructor(message: string, readonly code: string | null) {
+  constructor(message: string, readonly code: string | null, readonly status?: number) {
     super(message);
     this.name = "AnalysisLaunchError";
   }
@@ -275,12 +275,14 @@ export async function cancelAnalysis(analysisId: string): Promise<Analysis> {
 /** What deleting one analysis removes: it, the comparisons built on it, and how many
     follow-ups keep their report but lose the link to it. */
 export interface AnalysisDeletionPreview {
+  readonly analysisIds: readonly string[];
   readonly previewToken: string;
   readonly comparisons: number;
   readonly clearedFollowups: number;
 }
 
 const deletionPreviewSchema = z.object({
+  analysis_ids: z.array(z.string().uuid()),
   preview_token: z.string(),
   comparisons: z.number().int().nonnegative(),
   cleared_followups: z.number().int().nonnegative(),
@@ -289,7 +291,7 @@ const deletionPreviewSchema = z.object({
 /** Ask what deleting *analysisId* removes; refused for a queued one or another's. */
 export async function previewAnalysisDeletion(analysisId: string): Promise<AnalysisDeletionPreview> {
   const wire = deletionPreviewSchema.parse(await analysisPost(`/analyses/${encodeURIComponent(analysisId)}/delete/preview`));
-  return { previewToken: wire.preview_token, comparisons: wire.comparisons, clearedFollowups: wire.cleared_followups };
+  return { analysisIds: wire.analysis_ids, previewToken: wire.preview_token, comparisons: wire.comparisons, clearedFollowups: wire.cleared_followups };
 }
 
 /** Delete the previewed analysis and its comparisons; refused once that set has changed. */
@@ -303,9 +305,8 @@ async function analysisAction(path: string, body?: object): Promise<Analysis> {
   return analysisFromWire(analysisWireSchema.parse(await analysisPost(path, body)));
 }
 
-/** POST to an analyses route; a refusal throws `AnalysisLaunchError` with the API's code.
- * The legacy exported name is kept for compatibility: callers read message/code,
- * not the class name; delete failures use the generic errorText message formatter. */
+/** POST an analysis action, retaining the API message, code and status in
+ * AnalysisLaunchError; its existing exported name remains compatible. */
 async function analysisPost(path: string, body?: object): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
@@ -324,7 +325,7 @@ async function analysisPost(path: string, body?: object): Promise<unknown> {
     const code = typeof (detail as { code?: unknown } | undefined)?.code === "string"
       ? (detail as { code: string }).code
       : null;
-    throw new AnalysisLaunchError(message, code);
+    throw new AnalysisLaunchError(message, code, response.status);
   }
   return payload;
 }

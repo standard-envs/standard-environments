@@ -557,6 +557,7 @@ async def build_plugin_run_deps(
     if not (project and account and bucket and cas_project):
         return None
     from google.auth.transport.requests import AuthorizedSession
+    from google.cloud import storage as gcs_storage
 
     from ge_core.adapters.cloud_run_jobs import CloudRunJobs
     from ge_core.adapters.factory import gcp_worker_credentials
@@ -580,7 +581,11 @@ async def build_plugin_run_deps(
             credentials=credentials,
             worker_email=settings.gcpbatch.worker_service_account,
         ),
-        named=GcsNamedObjectStore(bucket, project=cas_project),
+        named=GcsNamedObjectStore(
+            bucket,
+            project=cas_project,
+            client=gcs_storage.Client(project=cas_project, credentials=credentials),
+        ),
         job_account=account,
         cas_bucket=bucket,
         cas_project=cas_project,

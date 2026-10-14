@@ -108,7 +108,7 @@ describe("AnalysisView", () => {
   // Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
   it("lets its launcher delete the analysis from the header and returns to the benchmark", async () => {
     const user = userEvent.setup();
-    vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 1, clearedFollowups: 0 });
+    vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 1, clearedFollowups: 0 });
     const remove = vi.spyOn(analysesApi, "deleteAnalysis").mockResolvedValue([ANALYSIS_ID]);
     renderView({ ...DETAIL, canDelete: true, customBenchmarkId: "private-benchmark" });
 
@@ -128,7 +128,7 @@ describe("AnalysisView", () => {
   ])("returns from a deleted comparison without selecting it ($href)", async ({ customBenchmarkId, datasetId, href }) => {
     const user = userEvent.setup();
     router.replace.mockClear();
-    vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+    vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 });
     vi.spyOn(analysesApi, "deleteAnalysis").mockResolvedValue([ANALYSIS_ID]);
     renderView({ ...DETAIL, targetKind: "comparison", roundId: null, roundRevision: null, currentRevision: null,
       roundNumber: null, configDigest: null, stale: false, customBenchmarkId, datasetId, canDelete: true,

@@ -1034,6 +1034,9 @@ files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).
 
+The worker named-object client uses `gcp_worker_credentials`, matching its Cloud Run
+and Secret Manager clients; CAS `plugin-runs/` cleanup needs its scoped delete grant.
+
 When deleting named plugin-run files, API deletion and late worker finish retain a
 valid report root from any bounded result document they observe. API deletion
 commits all observed roots using its current session before locking deletion rows,
