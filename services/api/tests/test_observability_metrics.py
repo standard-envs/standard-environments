@@ -343,3 +343,49 @@ async def test_cancelled_extraction_keeps_worker_alive_until_it_finishes(monkeyp
     with pytest.raises(asyncio.CancelledError):
         await task
     assert finished.is_set()
+
+
+def test_multistep_aggregate_overflow_is_unavailable(tmp_path):
+    """Finite source metrics cannot overflow into non-JSON projection values."""
+    for name in ("first", "second"):
+        agent = tmp_path / "steps" / name / "agent"
+        agent.mkdir(parents=True)
+        payload = document([{"source": "agent", "llm_call_count": (1 << 63) - 1}])
+        payload["final_metrics"] = {"total_cost_usd": 1e308}
+        (agent / "trajectory.json").write_text(json.dumps(payload))
+    result = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "codex"),
+        ["first", "second"],
+    )
+    for name in ("trace_cost_usd", "llm_calls"):
+        assert result["metrics"][name]["value"] is None
+        assert result["metrics"][name]["covered"] == 0
+        assert result["metrics"][name]["eligible"] == 2
+    json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("copied_only", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+def test_readable_zero_step_sources_keep_named_metrics(tmp_path, copied_only, missing):
+    """Empty and copied-only sources have zero counts; absent sources do not."""
+    for name, steps in (
+        (
+            "empty",
+            [{"source": "agent", "is_copied_context": True}] if copied_only else [],
+        ),
+        ("used", [{"source": "agent", "tool_calls": [{"function_name": "shell"}]}]),
+    ):
+        agent = tmp_path / "steps" / name / "agent"
+        agent.mkdir(parents=True)
+        (agent / "trajectory.json").write_text(json.dumps(document(steps)))
+    result = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "codex"),
+        ["empty", "used"] + (["missing"] if missing else []),
+    )
+    assert result["step_metrics"] == {
+        "empty": {"turns": 0, "tool_calls": 0},
+        "used": {"turns": 1, "tool_calls": 1},
+    }
+    assert result["metrics"]["steps"]["covered"] == 2
+    assert result["metrics"]["steps"]["eligible"] == (3 if missing else 2)
+    assert result["trace_status"] == ("unavailable" if missing else "available")

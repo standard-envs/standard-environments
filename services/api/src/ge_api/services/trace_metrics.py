@@ -33,12 +33,12 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
     trial_traces_visible_to,
 )
-from ge_core.harbor.trajectory_metrics import metric_number
+from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
-EXTRACTOR_VERSION = 3
+EXTRACTOR_VERSION = 4
 METRIC_SLOTS = asyncio.Semaphore(2)
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
@@ -122,7 +122,10 @@ def objects(value: Any) -> list[dict[str, Any]]:
 
 
 def compact_trajectory(
-    document: dict[str, Any], *, source_final_costs: list[Any] | None = None
+    document: dict[str, Any],
+    *,
+    source_final_costs: list[Any] | None = None,
+    readable_source_names: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Extract ordered agent-turn metrics and counts without transcript text."""
     steps = [
@@ -154,6 +157,8 @@ def compact_trajectory(
         else [mapping(document.get("final_metrics")).get("total_cost_usd")]
     )
     final_costs = [n for value in costs if (n := metric_number(value)) is not None]
+    final_cost = metric_sum(final_costs)
+    llm_total = metric_sum(llm, count=True) if covered == eligible else None
     result: dict[str, Any] = {
         "trace_status": "available" if covered == eligible else "unavailable",
         "metrics": {
@@ -168,15 +173,15 @@ def compact_trajectory(
                 eligible=eligible,
             ),
             "llm_calls": measurement(
-                sum(llm) if llm and covered == eligible else None,
+                llm_total,
                 "ATIF steps",
-                len(llm),
+                len(llm) if llm_total is not None else 0,
                 len(agents),
             ),
             "trace_cost_usd": measurement(
-                sum(final_costs) if final_costs else None,
+                final_cost,
                 "primary ATIF final_metrics.total_cost_usd",
-                len(final_costs),
+                len(final_costs) if final_cost is not None else 0,
                 eligible,
             ),
         },
@@ -194,7 +199,9 @@ def compact_trajectory(
             else None,
         },
     }
-    groups: dict[str, list[dict[str, Any]]] = {}
+    groups: dict[str, list[dict[str, Any]]] = {
+        name: [] for name in readable_source_names
+    }
     for step in steps:
         raw_name = mapping(step.get("extra")).get("trajectory_name")
         name = raw_name.removeprefix("steps/") if isinstance(raw_name, str) else "root"
@@ -239,6 +246,7 @@ def extract_metrics(
     """Use the same sealed and native transcript sources as the trajectory viewer."""
     source = read_trajectory_metrics_source(resolved, step_names=step_names)
     document = source.document if source is not None else None
+    readable_source_names = source.readable_source_names if source is not None else ()
     source_final_costs = (
         [mapping(final).get("total_cost_usd") for final in source.source_final_metrics]
         if source is not None
@@ -258,12 +266,15 @@ def extract_metrics(
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
             source_final_costs.clear()
+            readable_source_names = ("root",)
     return (
         json.loads(
             scrub(
                 json.dumps(
                     compact_trajectory(
-                        document, source_final_costs=source_final_costs or None
+                        document,
+                        source_final_costs=source_final_costs or None,
+                        readable_source_names=readable_source_names,
                     )
                 )
             )

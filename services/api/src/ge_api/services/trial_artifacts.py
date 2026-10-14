@@ -1352,10 +1352,12 @@ class TrajectoryMetricsSource:
 
     document: dict[str, Any]
     source_final_metrics: tuple[dict[str, Any] | None, ...]
+    readable_source_names: tuple[str, ...] = ()
 
 
 def _trajectory_metrics_source(
-    document: dict[str, Any] | None, sources: list[dict[str, Any] | None]
+    document: dict[str, Any] | None,
+    sources: list[tuple[str, dict[str, Any] | None]],
 ) -> TrajectoryMetricsSource | None:
     """Keep original final metrics separate from synthesized playback totals."""
     if document is None:
@@ -1366,7 +1368,12 @@ def _trajectory_metrics_source(
             source["final_metrics"]
             if source is not None and isinstance(source.get("final_metrics"), dict)
             else None
-            for source in sources
+            for _, source in sources
+        ),
+        tuple(
+            name.removeprefix("steps/")
+            for name, source in sources
+            if source is not None
         ),
     )
 
@@ -1413,7 +1420,7 @@ def read_trajectory_metrics_source(
         and resolved.tree is None
     ):
         document = read_trajectory_source(Path(resolved.trial_dir))
-        return _trajectory_metrics_source(document, [document])
+        return _trajectory_metrics_source(document, [("root", document)])
     root_only = len(entries) == 1 and entries[0].segments == ("agent",)
     raw = (
         read_live_control(resolved, "trajectory.json")
@@ -1423,7 +1430,7 @@ def read_trajectory_metrics_source(
     if raw is not None and stream_ref is not None:
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
-            return _trajectory_metrics_source(authoritative, [authoritative])
+            return _trajectory_metrics_source(authoritative, [("root", authoritative)])
     if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
         return None
     try:
@@ -1462,7 +1469,7 @@ def _read_bounded_trajectories(
                     pass
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     if len(documents) == 1 and entries[0].segments == ("agent",):
-        return _trajectory_metrics_source(documents[0][1], [documents[0][1]])
+        return _trajectory_metrics_source(documents[0][1], documents)
     if not _combined_growth_fits(
         documents, MAX_AUTHORITATIVE_BYTES - remaining, structure_remaining
     ):
@@ -1470,7 +1477,7 @@ def _read_bounded_trajectories(
     combined = combine_trajectories(documents)
     if combined is not None and _bounded_json_size(combined) is None:
         return None
-    return _trajectory_metrics_source(combined, [document for _, document in documents])
+    return _trajectory_metrics_source(combined, documents)
 
 
 def _trajectory_structure_budget(payload: bytes, remaining: int) -> int:

@@ -609,4 +609,6 @@ A typed metrics-source result carries the trajectory and original per-source fin
 metrics; the general artifact reader still returns only the trajectory document.
 The metrics layer extracts `final_metrics.total_cost_usd` from those source records,
 never from artifact-supplied extras or synthesized playback totals.
-Extractor version 3 invalidates projections cached under the previous cost rule.
+Readable source names retain measured zero turns and tool calls for empty or copied-only
+steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
+not an infinite measurement. Extractor version 4 invalidates older projections.

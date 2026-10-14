@@ -417,3 +417,37 @@ it("shows singleton-run quantization differences in the selector and resource ch
   expect(distribution.getAllByText(/model quantization: q4/).length).toBeGreaterThan(0);
   expect(distribution.getAllByText(/model quantization: q8/).length).toBeGreaterThan(0);
 });
+
+/** Every isolated measurement stays visible even when no line segment can represent it. */
+it.each([
+  { name: "single turn", values: [100], isolated: [1] },
+  { name: "gap-isolated zero", values: [10, 20, null, 0, null, 30, 40], isolated: [4] },
+])("shows token markers for $name while retaining point details", async ({ values, isolated }) => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const runs: ObservedRun[] = [{
+    id: "tokens", label: "Token model", date: "2026-10-12T12:00:00Z",
+    report: { schema: 1, extractor_version: 1, scope: "test", executions: [{
+      ...row("token-trial", 1), trace_status: "available",
+      trace_steps: values.map((value, i) => ({ turn: i + 1, input_tokens: value, output_tokens: null, cached_tokens: null, cost_usd: null })),
+    }] },
+  }];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="tokens" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  const chart = screen.getByRole("img", { name: "input_tokens by agent turn for selected runs" });
+  const points = [...chart.querySelectorAll("circle")];
+  expect(points).toHaveLength(values.filter((value) => value != null).length);
+  for (const turn of isolated) {
+    const point = within(chart).getByLabelText(new RegExp(`turn ${turn}: ${values[turn - 1]} tokens, 1 trials`));
+    expect(point).toHaveClass("opacity-100");
+    expect(point).not.toHaveClass("opacity-0");
+    expect(point).toHaveAttribute("tabindex", "0");
+    expect(point.querySelector("title")).toHaveTextContent(`Turn ${turn}: ${values[turn - 1]} tokens`);
+    expect(point.querySelector("title")).toHaveTextContent("1 measured trials");
+  }
+  for (const point of points.filter((point) => !isolated.some((turn) => point.getAttribute("aria-label")?.includes(`turn ${turn}:`)))) {
+    expect(point).toHaveClass("opacity-0", "hover:opacity-100", "focus:opacity-100");
+  }
+  expect(chart.querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(values.length === 1 ? 1 : 3);
+});

@@ -377,6 +377,8 @@ submission time. Differences across selected runs and mixed configurations show 
 than config ordinals. UUIDs remain technical identities, not chart labels. Run colors
 stay distinct within a selection and stable when that selection is reordered. Truncated configuration labels expose their
 full text on hover and keyboard focus; distribution labels use responsive HTML rows.
+Isolated token measurements remain visible; connected lines reveal markers on hover
+or keyboard focus, and missing measurements break the line.
 
 Metrics and GE Analyze are distinct subviews within Analyze. The former loads
 observations automatically; the latter explicitly launches per-run analysis and
