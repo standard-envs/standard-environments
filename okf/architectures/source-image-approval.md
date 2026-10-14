@@ -100,7 +100,8 @@ frozen reference. There is no mutable-tag fallback or source catalog lookup.
 `GE_RUNNER__SOURCE_IMAGE_MIRRORS` maps an upstream registry host to an owned
 repository prefix at admission, for individual and grouped Docker and GCP Batch
 runs. The mapping preserves aliases, repository paths and approved digests;
-invalid targets are refused. Both environment and verifier closures use the
+invalid targets and host keys are refused, and equivalent Docker Hub host keys
+must select the same prefix. Both environment and verifier closures use the
 frozen mapping. Existing jobs retain their original selections.
 Local Docker source builds retain operator credentials for configured mirror hosts
 in their isolated Docker configuration; task-provided hosts cannot extend that scope.

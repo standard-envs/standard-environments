@@ -128,10 +128,20 @@ def mirror_source_images(
     approved: dict[str, str], registries: dict[str, str]
 ) -> dict[str, str]:
     """Select operator-owned registry copies while preserving each approved digest."""
+    canonical = {}
+    for host, prefix in registries.items():
+        if "/" in host:
+            raise ImageSourceError("source mirror keys must be registry hosts")
+        probe = f"{host}/probe@sha256:{'0' * 64}"
+        image_digest(probe)
+        host = normalized_image(probe).partition("/")[0]
+        if host in canonical and canonical[host] != prefix:
+            raise ImageSourceError("conflicting mirrors for equivalent registry hosts")
+        canonical[host] = prefix
     selected = {}
     for alias, original in approved.items():
         host, _, path = normalized_image(original).partition("/")
-        prefix = registries.get(host)
+        prefix = canonical.get(host)
         selected[alias] = (
             f"{prefix.rstrip('/')}/{path}" if prefix is not None else original
         )

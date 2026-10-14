@@ -417,7 +417,8 @@ def test_frontend_alias_requires_remote_approval_without_losing_local_order(
 
 
 @pytest.mark.parametrize("host", ["docker.io", "index.docker.io"])
-def test_registry_mirror_preserves_approved_digest_and_alias(host):
+@pytest.mark.parametrize("key", ["docker.io", "index.docker.io"])
+def test_registry_mirror_preserves_approved_digest_and_alias(host, key):
     """Docker Hub namespaces resolve to our registry without changing content."""
     from ge_core.harbor.source_approval import mirror_source_images
 
@@ -426,7 +427,7 @@ def test_registry_mirror_preserves_approved_digest_and_alias(host):
         "base:1": host + "/library/node@sha256:" + "b" * 64,
         "tool:1": "ghcr.io/org/tool@sha256:" + "c" * 64,
     }
-    selected = mirror_source_images(original, {"docker.io": prefix})
+    selected = mirror_source_images(original, {key: prefix})
     assert selected == {
         "base:1": prefix + "/library/node@sha256:" + "b" * 64,
         "tool:1": original["tool:1"],
@@ -442,3 +443,28 @@ def test_registry_mirror_rejects_invalid_target(prefix):
 
     with pytest.raises(ImageSourceError):
         mirror_source_images({"base": BASE}, {"docker.io": prefix})
+
+
+@pytest.mark.parametrize(
+    "host", ["", "docker.io/library", "https://docker.io", "docker"]
+)
+def test_registry_mirror_rejects_invalid_host_key(host):
+    """Malformed host keys cannot silently bypass the selected mirror."""
+    from ge_core.harbor.source_approval import mirror_source_images
+
+    with pytest.raises(ImageSourceError):
+        mirror_source_images({"base": BASE}, {host: "mirror.example/cache"})
+
+
+def test_registry_mirror_refuses_conflicting_host_aliases():
+    """Equivalent registry keys cannot select different copies by dictionary order."""
+    from ge_core.harbor.source_approval import mirror_source_images
+
+    with pytest.raises(ImageSourceError, match="conflicting mirrors"):
+        mirror_source_images(
+            {"base": BASE},
+            {
+                "docker.io": "mirror.example/one",
+                "index.docker.io": "mirror.example/two",
+            },
+        )
