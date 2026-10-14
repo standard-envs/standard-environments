@@ -100,10 +100,10 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.plugin_runs import (
-    PLUGIN_CLIS,
     PluginPick,
     PluginRunRefused,
     load,
+    plugin_clis,
     plugin_settings,
     save_settings,
 )
@@ -916,7 +916,7 @@ def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRea
         credential_id=row.credential_id if row else None,
         agent_options=row.agent_options if row else {},
         picked_model=row.picked_model if row else None,
-        clis=list(PLUGIN_CLIS),
+        clis=list(plugin_clis(conversational=found.manifest.conversational)),
         updated_at=row.updated_at if row else None,
     )
 

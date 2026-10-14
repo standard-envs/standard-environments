@@ -40,6 +40,7 @@ import {
 } from "./run-skill-overlay";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { displayModelName } from "@/lib/self-hosted";
 
 /** What a live or pre-flight-held job is doing right now; one list for every wire. */
 const knownSandboxStageSchema = z.enum([
@@ -450,8 +451,8 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     /* Group by the human name, fall back to the id — a run whose task left
        its dataset still lands in a bucket rather than vanishing. */
     dataset: wire.dataset_name ?? wire.dataset_id,
-    agent: wire.agents.join(" + ") || null,
-    model: wire.models.join(" + ") || null,
+    agent: wire.agents.join(RUN_LIST_JOIN) || null,
+    model: wire.models.join(RUN_LIST_JOIN) || null,
     reasoningEfforts: wire.reasoning_efforts,
     modelQuantization: wire.model_quantization ?? undefined,
     modelSampling: wire.model_sampling ?? undefined,
@@ -589,4 +590,12 @@ export function fetchActiveRuns(
     offset: query.offset,
   };
   return runsPage(`/runs/active?${runQueryString(active)}`, signal);
+}
+
+/** How a run row joins several agents or models into one label. */
+const RUN_LIST_JOIN = " + ";
+
+/** A run's model label with each self-hosted member shown by its bare name. */
+export function displayRunModels(model: string | null | undefined): string | null {
+  return model ? model.split(RUN_LIST_JOIN).map((name) => displayModelName(name)).join(RUN_LIST_JOIN) : null;
 }

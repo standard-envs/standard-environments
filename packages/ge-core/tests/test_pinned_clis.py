@@ -435,8 +435,11 @@ def test_codex_runs_a_plugin_once_with_its_model_and_effort() -> None:
 
 
 def test_only_rows_with_run_instructions_run_plugins() -> None:
-    """Codex ships first; a CLI without a `run` table cannot run a plugin."""
-    assert [row.name for row in PINNED_CLIS if row.run is not None] == ["codex"]
+    """Only shipped adapters with run instructions may run a plugin."""
+    assert [row.name for row in PINNED_CLIS if row.run is not None] == [
+        "codex",
+        "claude-code",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -502,3 +505,18 @@ def test_verify_rejects_a_corrupt_companion(tmp_path: Path) -> None:
         pinned_clis.verify(
             [row], cache=tmp_path / "cache", fetch=_fetcher(archives, [])
         )
+
+
+def test_plugin_binary_prefers_base_only_for_one_shot(tmp_path, monkeypatch):
+    """One-shot fallback and conversation startup share the installed CLI directory."""
+    monkeypatch.setattr(pinned_clis, "CONVERSATION_CLI_DIR", tmp_path)
+    monkeypatch.setattr(pinned_clis.shutil, "which", lambda _: None)
+    assert pinned_clis.plugin_binary("claude-code") is None
+    pinned = tmp_path / "claude-code"
+    pinned.write_text("binary")
+    assert pinned_clis.plugin_binary("claude-code") == pinned
+    monkeypatch.setattr(pinned_clis.shutil, "which", lambda _: "/base/claude-code")
+    assert pinned_clis.plugin_binary("claude-code") == Path("/base/claude-code")
+    assert pinned_clis.plugin_binary("claude-code", conversational=True) == pinned
+    pinned.unlink()
+    assert pinned_clis.plugin_binary("claude-code", conversational=True) is None

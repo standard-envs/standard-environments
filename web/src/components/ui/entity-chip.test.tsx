@@ -1,6 +1,30 @@
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { paletteForEntity } from "./entity-chip";
+import { EntityChip, paletteForEntity } from "./entity-chip";
+
+describe("EntityChip model name", () => {
+  // The run header badge: `self_hosted_canonical_model` writes this id.
+  const stored = "self-hosted/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
+
+  it("shows a self-hosted model without its routing prefix, full id on hover", () => {
+    render(<EntityChip kind="model" value={stored} />);
+    const chip = screen.getByText("NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF");
+    expect(chip).toHaveAttribute("title", stored);
+    expect(chip.getAttribute("data-palette")).toBe(paletteForEntity("model", stored));
+  });
+
+  it("leaves other models and other kinds as stored", () => {
+    render(
+      <>
+        <EntityChip kind="model" value="openrouter/anthropic/claude-x" />
+        <EntityChip kind="agent" value="self-hosted/unsloth/x" />
+      </>,
+    );
+    expect(screen.getByText("openrouter/anthropic/claude-x")).not.toHaveAttribute("title");
+    expect(screen.getByText("self-hosted/unsloth/x")).toBeInTheDocument();
+  });
+});
 
 describe("EntityChip", () => {
   it("spreads a realistic roster across the palette", () => {

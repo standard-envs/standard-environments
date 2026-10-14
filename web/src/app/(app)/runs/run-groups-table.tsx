@@ -1,5 +1,6 @@
 "use client";
 
+import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
@@ -15,7 +16,7 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { useRunAgain } from "./use-run-again";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
-import { formatViewerTime } from "@/lib/utils";
+import { formatSeconds, formatViewerTime } from "@/lib/utils";
 import {
   OPERATOR_RUN_GROUP_RETRY_REASONS,
   cancelRunGroup,
@@ -415,7 +416,7 @@ function GroupRow({
             )}
             <div className="flex flex-wrap gap-2">
               {group.elapsedSeconds === null ? null : (
-                <span>{formatElapsed(group.elapsedSeconds)} elapsed</span>
+                <span>{formatSeconds(group.elapsedSeconds)} elapsed</span>
               )}
               {group.costUsd === null && group.retainedMetrics?.estimated_cost_usd == null && group.retainedMetrics?.known_cost_usd == null ? null : (
                 <span>{retainedCostLabel(group.costUsd, group.retainedMetrics)}{group.retainedMetrics ? "" : " retained cost"}</span>
@@ -495,7 +496,7 @@ function GroupRow({
                             key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}
                           >
                             {targetHarnessLabel(target)} ·{" "}
-                            {target.modelName ?? "runtime default"}
+                            {displayModelName(target.modelName) ?? "runtime default"}
                             {targetMetaLine(target) ? (
                               <span className="block text-[10.5px] text-faint">
                                 {targetMetaLine(target)}
@@ -866,7 +867,7 @@ function GroupRow({
               <span key={`${targetHarnessLabel(target)}:${target.modelName ?? ""}`}>
                 <span>{targetHarnessLabel(target)}</span>
                 <span className="block text-[10.5px] text-faint">
-                  {target.modelName ?? "runtime default"}
+                  {displayModelName(target.modelName) ?? "runtime default"}
                 </span>
                 {targetMetaLine(target) ? (
                   <span className="block text-[10.5px] text-faint">
@@ -984,12 +985,6 @@ function roundUpToCents(usd: string): string {
   if (cents === BigInt(0)) return "0";
   const text = cents.toString().padStart(3, "0");
   return `${text.slice(0, -2)}.${text.slice(-2)}`;
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds % 60 === 0) return `${seconds / 60}m`;
-  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
 /** Running children whose agent is actually executing (not placing, acquiring

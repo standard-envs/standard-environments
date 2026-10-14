@@ -225,6 +225,7 @@ describe("DatasetImports", () => {
 
     expect(screen.getByText("0 tasks · 0 failures")).toBeInTheDocument();
     expect(screen.getByText("0 B logical · 0 B unique · 0× dedup")).toBeInTheDocument();
+    expect(screen.getByText("0ms walk · 0ms upload")).toBeInTheDocument();
     expect(screen.getByText("replay verified")).toBeInTheDocument();
     expect(screen.getByText("curation_incomplete")).toBeInTheDocument();
     expect(

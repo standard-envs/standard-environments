@@ -18,6 +18,7 @@ from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
     split_continuation_kwargs,
 )
+from ge_core.harbor.harness_hosts import offered_setup_hosts, runner_route_hosts
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.launch_options import (
@@ -111,6 +112,7 @@ _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_docker_compose": [],
     "kwargs": {},
     "extra_allowed_hosts": [],
+    "stream": False,
 }
 _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
@@ -523,6 +525,46 @@ def _compaction_context_length(
     return length if applied and isinstance(length, int) else None
 
 
+def _without_runner_hosts(
+    harness: str, config: Mapping[str, Any], *, routed: bool
+) -> Mapping[str, Any]:
+    """The config without the allowlists `local_runner` derives for this agent; a host
+    it would not add stays, so the default checks leave the run unresolved."""
+    agent = config.get("agent")
+    environment = config.get("environment")
+    if not isinstance(agent, Mapping) or not isinstance(environment, Mapping):
+        return config
+    hosts = agent.get("extra_allowed_hosts")
+    setup = environment.get("extra_allowed_hosts", [])
+    if (
+        type(hosts) is not list
+        or not hosts
+        or any(type(host) is not str for host in hosts)
+    ):
+        return config
+    derived = runner_route_hosts(
+        harness, _text(agent.get("model_name")), hosts, routed=routed
+    )
+    # Runs ingested before setup hosts were recorded (2026-10-12) carry an empty list;
+    # a job with several agents shares one environment holding each agent's setup hosts.
+    if derived is None or not (
+        setup in ([], list(derived.setup))
+        or (
+            type(setup) is list
+            and all(type(host) is str for host in setup)
+            and set(derived.setup) <= set(setup) <= offered_setup_hosts()
+        )
+    ):
+        return config
+    return {
+        **config,
+        "agent": {k: v for k, v in agent.items() if k != "extra_allowed_hosts"},
+        "environment": {
+            k: v for k, v in environment.items() if k != "extra_allowed_hosts"
+        },
+    }
+
+
 def _safe_options(
     harness: str,
     config: Mapping[str, Any],
@@ -532,9 +574,11 @@ def _safe_options(
     agent_credential_provider: CredentialProvider | None,
     compaction_context_length: int | None = None,
     compaction_settings: Mapping[str, Any] | None = None,
+    agent_routed: bool | None = None,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
+    agent_routed = uses_gateway_route if agent_routed is None else agent_routed
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
         for name in config
@@ -545,19 +589,22 @@ def _safe_options(
             type(config[name]) is not type(default) or config[name] != default
         ):
             return None
+    config = _without_runner_hosts(harness, config, routed=agent_routed)
     environment_identity = _safe_environment(config.get("environment", {}))
     if environment_identity is None:
         return None
     agent_channel: GatewayChannel | None = None
     verifier_channel: GatewayChannel | None = None
-    if uses_gateway_route:
-        try:
+    # A regrade's agent ran under its source job's route, its grader under its own.
+    try:
+        if agent_routed:
             agent_channel = gateway_channel_for(harness)
+        if uses_gateway_route:
             verifier_channel = gateway_protocol_definition(
                 GatewayProtocol.OPENAI_COMPATIBLE
             )
-        except (KeyError, ValueError):
-            return None
+    except (KeyError, ValueError):
+        return None
     if "verifier" in config:
         verifier = config["verifier"]
         if not isinstance(verifier, Mapping):
@@ -841,9 +888,10 @@ def evaluation_config(
     uses_gateway_route: bool = False,
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
+    agent_uses_gateway_route: bool | None = None,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None. A
-    routed run passes what its job froze: parameters and each agent's compaction."""
+    routed run passes what its job froze; a regrade names its agent job's route."""
     if not isinstance(trial_payload, Mapping):
         return None
     if (
@@ -885,6 +933,7 @@ def evaluation_config(
         # `compact_at` is on a route's parameters only when it applied compaction.
         _compaction_context_length(model_parameters),
         compaction_settings,
+        agent_uses_gateway_route,
     )
     if safe_options is None:
         return None

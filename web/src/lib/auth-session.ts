@@ -43,7 +43,7 @@ export async function verifiedIdentity(session: WorkosSession): Promise<Identity
   const principal = principalSchema.parse(await response.json());
   return {
     userId: principal.user_id, role: principal.role,
-    // Empty until the user saves a profile name; the WorkOS session's names are not used.
+    // GE preserves saved names and fills missing ones from its verified WorkOS lookup.
     displayName: principal.display_name ?? "",
     canReview: principal.capabilities.includes("can_review"),
   };

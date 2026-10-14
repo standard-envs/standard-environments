@@ -6,6 +6,8 @@ status: draft
 tags: [observability, evaluation, benchmarks]
 sources:
   - resource: "web/src/components/benchmark-analyze.tsx"
+  - resource: "web/src/data/analysis-export.ts"
+  - resource: "web/src/data/run-observability.ts"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_metrics.py"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_compare.py"
 related:
@@ -220,6 +222,20 @@ metadata, and the results view can display it. No historical findings are invent
 This plugin change is local and requires the normal release before hosted analyses
 use it. The existing task/capability/master narrative structure is retained.
 
+Run-analysis 0.4.2 keeps the grader's answers out of suggestions. The task brief's
+"Keep the grader's answers out" section forbids any `change`, `expect` or
+`improvement` that names, lists or paraphrases what a hidden criterion checks;
+each suggestion must read the same for another task of the benchmark. A grader
+suggestion is allowed only when the grader scores a correct output wrong or two
+criteria check the same thing. The brief also forbids hand-made counts and asks the
+analyst to open every locator it cites. The suggestion rules are stated once, in
+`scripts/templates/SUGGESTION-RULES.md`: `ra_common.render` fills them into the task,
+group and master briefs, and `ra_compare.prepare` appends them to the comparison
+brief, so every brief carries the same text. Cause: four of six recorded 0.4.1 analyses of the
+Code Review Evals runs restated hidden criteria (the ge-x666 Compose rules, the
+ge-d07 fourth-row defect). These are prompt rules only; nothing refuses a leaking
+suggestion yet.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and
@@ -363,7 +379,9 @@ cache hit rate; input vs output). Overview groups them per task, Compare per run
 configuration. Values are means over executions that recorded the measurement, with
 n/N coverage. Agent time is Harbor's `agent_execution` phase, summed over
 `step_results` for multi-step tasks in both projections; it excludes setup and
-grading. Turns count model steps in readable primary traces.
+grading. Turns count model steps in readable primary traces. Durations read as milliseconds
+under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour (`formatDuration` in
+`web/src/lib/utils.ts`); a bar's tooltip keeps the exact seconds beside the clock value.
 
 ## Deleting an analysis
 
@@ -479,3 +497,94 @@ zero grades; an uncleared API exception means failed even if a reward is retaine
 Both projections keep the reward visible without counting that failed execution
 in scored aggregates. Shared cases cover admitted timeouts, legacy exceptions and
 raw retained artifacts that do not override the projected outcome.
+
+## CSV export and requested-target configuration
+
+Private (custom) benchmarks have an Export CSV action beside Refresh in the Metrics
+workspace; public dataset leaderboards have none. It exports the runs ticked in the
+run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
+`executions.csv`, `steps.csv`, `criteria.csv` and `manifest.json` (export time, run
+group ids, picker filter, `column_version` 1, and each file's columns and row count).
+It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
+saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
+`web/src/data/analysis-export.ts`; the requested-target columns come from
+`REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
+(a module with no data reads, so the export does not depend on the live reader);
+`verifier_environment_mode` is the trial's recorded value, since the task sets it.
+`round` is one-based, as the run history shows it; a criterion's `step` is its
+dimension's prefix only when that step was recorded.
+A row with no requested target (a job spanning several targets) fills every
+requested-target column from what its job and trial recorded instead: `harness` and
+`model` from the trial, the frozen job settings under their own names, and
+`harness_version`, `provider` and the judge columns from `agent_version`,
+`model_provider` and `judge`. A target without a model leaves `model` empty.
+`reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
+leaves out a `<step>/<key>` dimension only when that recorded step's own rewards hold
+`<key>`, since it is on that step's `steps.csv` row; any other name with a slash
+(`judge/quality`, or a root `security/quality` beside a step that recorded no `quality`)
+is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hide or relabel results (all lanes):
+
+- An unknown measurement is an empty cell, never 0, `null` or `undefined`.
+- `reward_dimension` beside `reward` names the dimension the trial read took the primary
+  reward from (`pick_reward`): `reward` when the verifier wrote one, otherwise the dimension
+  chosen in its place. It is empty only when the trial has no reward.
+- A text cell starting with `=`, `+`, `-` or `@` (after any leading whitespace), or with a
+  tab or carriage return, gets a leading single quote so spreadsheets do not run it as a
+  formula; numbers are written as is.
+- A failed job with no trial is one `executions.csv` row with status `failed` and its
+  `failure_reason`, with no `steps.csv` rows; a queued, running or cancelled job with
+  no trial has no row yet. Its `task_name` and `task_digest` come from the task read
+  (`GET /tasks/{id}`), since the job read carries neither; its `started_at`,
+  `finished_at` and `wall_seconds` come from the job read's own timestamps.
+- `verifier_seconds` is Harbor's whole-run verifier interval when it recorded one;
+  otherwise it is the sum of the step intervals, and empty unless every step recorded
+  one. `turns` is empty unless every step trace was read; a sum over some steps is not
+  the trial's. A multi-step trial with any step trace unread fills only
+  the steps that read; its trace stays unavailable, so no dashboard total counts it.
+- A job whose slots differ (several targets) leaves the slot fields its slots do not
+  share empty, since no trial says which slot it ran; `failure_reason` is only on
+  failed rows.
+- `cost_usd` is only a recorded cost. A catalog-rate estimate is `estimated_cost_usd`
+  with `estimate_coverage` and `pricing_basis`; the two are never merged.
+- Criterion text (private answer-key descriptions) is omitted unless the
+  "Include criterion text" box is ticked.
+- A grading failure with no attempt failure takes the first errored reward's cause as
+  `error_message` (`<dimension>: <error>`), and each criterion row carries its own `error`.
+- A criterion's `step` is set only when that recorded step's rewards hold the criterion's
+  key, the same proof a reward column uses; an errored criterion has no such key, so the
+  recorded step its prefix names is used. The trial read carries no scope for rewards or
+  errors, so a root dimension spelled `<step>/...` in a multi-step task cannot be told apart.
+- A step's status is `errored` when Harbor recorded an exception for it or the trial read
+  has an errored `<step>/<dimension>` reward for it (a step's `reward-errors.json`), else `scored`
+  when its verifier recorded at least one reward, else `ungraded` (`rewards: {}` too).
+- A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying
+  its top-level reward dimensions; its `step_count` is 1. If the trial failed, that row is
+  `errored` with the trial's recorded error as its `exception_type`.
+- `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
+  column version 1; `gateway_requests` and `gateway_failed_requests` come from
+  `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
+  (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
+
+`configurationKey` keys an indexed execution on its requested target
+(`requestedTarget`, `run-observability.ts`): the launch target's harness, version,
+model, provider, reasoning effort and judge, plus the job's frozen settings (lane,
+quantization, sampling, load settings). Verifier mode is not keyed: the task sets it, and
+it is read from the trial. What the agent reports back
+(`agent_name`, `reported_agent_version`, `resolved_model_name`) stays in
+`configuration` and in the export, but never splits a configuration, so a failed
+launch slot groups with the scored trials of the same target and the paired picker
+preselects the only configuration. A job whose slots span several targets cannot say
+which trial ran which, so it keeps the trial's own fields and no requested target.
+Saved `metrics.json` rows have no requested target and keep keying on recorded fields.
+
+A trial of a task that declares steps, even one, keeps its trajectories at
+`steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
+`MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
+tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
+records no steps, so the dashboard takes each saved row's steps from the live projection's
+row for the same trial (`withIndexedSteps`) before it loads traces; that live read is
+best-effort, and the trace cache key adds that live read's time when it supplied the steps,
+so a refresh with newer step records reloads the traces. A failed slot's `auth_route` is
+its launch target's credential route when one target is unambiguous. A harness that folds a
+whole run into one agent step (goose) is re-folded from its raw transcript only for a root
+trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.

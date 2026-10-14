@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
+import { buildExport } from "@/data/analysis-export";
+import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -20,7 +22,12 @@ vi.mock("@/data/run-groups-client", async (importOriginal) => ({
     attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
   })) })),
 }));
-vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
+vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/run-observability")>(),
+  fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
+vi.mock("@/data/analysis-export", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/analysis-export")>();
+  return { ...actual, buildExport: vi.fn(actual.buildExport) };
+});
 vi.mock("@/data/dataset-client", () => ({ fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
 vi.mock("@/data/analyses-client", () => ({
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),
@@ -46,6 +53,65 @@ afterEach(cleanup);
 function mount(kind: "custom" | "dataset" = "custom") {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
 }
+
+it("loads a saved report's multi-step traces with the steps the live projection recorded", async () => {
+  // The saved metrics.json rows (fetchAnalysisFile above) carry no steps, as ra_metrics writes them.
+  const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
+    output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
+  vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
+    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+});
+
+it("keeps showing a saved report when the live read that adds its steps fails", async () => {
+  vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
+  mount();
+  // The saved metrics.json still renders; only the step paths are missing.
+  expect(await screen.findByText(/1 matched tasks/)).toBeInTheDocument();
+});
+
+it("reloads a saved report's traces once Refresh fills in the steps an earlier live read could not", async () => {
+  const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
+    output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
+  /** The live projection with no executions, as the module mock starts. */
+  const empty = async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] });
+  vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(empty as never); });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
+    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+});
+
+it("reloads a saved report's traces when Refresh brings newer step records", async () => {
+  /** The live projection of FIRST's trial with the given step names. */
+  const live = (names: string[]) => async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
+    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {},
+    steps: names.map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
+      output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} })) }] });
+  vi.mocked(fetchRunObservability).mockImplementation(live(["security"]) as never);
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  vi.mocked(fetchRunObservability).mockImplementation(live(["security", "tests"]) as never);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST,
+      steps: [expect.objectContaining({ step_name: "security" }), expect.objectContaining({ step_name: "tests" })] })]) }), expect.anything()));
+});
 
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
   const user = userEvent.setup();
@@ -212,9 +278,102 @@ it("offers a delete menu on each saved comparison its viewer may delete", async 
   await waitFor(() => expect(screen.queryByText(/Saved comparisons/)).not.toBeInTheDocument());
 });
 
+it("exports only the ticked runs of a custom benchmark, adding criterion text only when asked", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // Hold the one-second revoke instead of racing a real timer; every other timer runs as usual.
+  const realSetTimeout = globalThis.setTimeout;
+  let revoke: (() => void) | undefined;
+  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === 1000 && String(handler).includes("revokeObjectURL")) { revoke = handler; return 0; }
+    return realSetTimeout(handler, delay, ...rest);
+  }) as unknown as typeof setTimeout);
+  onTestFinished(() => { timers.mockRestore(); });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  // The export's own reports, one per ticked run (the dashboard's loads would satisfy a fetch count).
+  expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST, SECOND], includeCriterionText: false }));
+  // The blob URL outlives click() so a browser that starts the download late still gets it.
+  expect(revoke).toBeDefined();
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  revoke!();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export");
+  expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "manifest.json"]);
+  await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
+  await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ includeCriterionText: true })));
+  click.mockRestore();
+});
+
+it("leaves an unticked run's id and report out of the export", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // Both runs are listed; only the first is ticked.
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  expect(await screen.findByRole("checkbox", { name: `Select ${SECOND}` })).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST] }));
+  expect(vi.mocked(buildExport).mock.lastCall![0]).toHaveLength(1);
+  click.mockRestore();
+});
+
+it("exports from the traces the dashboard already loaded when both read live data", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // No saved report, so the dashboard shows the same live indexed data the export reads.
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => []);
+  const user = userEvent.setup();
+  mount();
+  const exportButton = await screen.findByRole("button", { name: "Export CSV (2)" });
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledTimes(2));
+  await user.click(exportButton);
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(loadRunTraces).toHaveBeenCalledTimes(2);
+  click.mockRestore();
+});
+
+it("says why an export failed and lets the user try again", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.mocked(buildExport).mockImplementationOnce(() => { throw new Error("trace read failed"); });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("trace read failed");
+  expect(click).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeEnabled();
+  click.mockRestore();
+});
+
+it("offers no export on a public dataset leaderboard", async () => {
+  mount("dataset");
+  await screen.findByText(/1 matched tasks/);
+  expect(screen.queryByRole("button", { name: /Export CSV/ })).not.toBeInTheDocument();
+});
+
 it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
   vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);
   mount();
   expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
+});
+
+it("shows a run's agent time subtotal as a clock duration", async () => {
+  /** A saved metrics.json for run *id*: one scored execution with 965.9 s of agent time. */
+  const report = (id: string) => ({ content: JSON.stringify({ schema: 1, extractor_version: 1, scope: "agent time", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available", metrics: { agent_execution_seconds: { value: 965.9, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {} }] }) });
+  vi.mocked(fetchAnalysisFile).mockImplementation(async (id) => report(id) as never);
+  mount();
+  expect(await screen.findAllByText("Agent time: 16:06 (1/1 complete)")).not.toHaveLength(0);
+  expect(screen.queryByText(/Agent time: 965\.9/)).not.toBeInTheDocument();
 });

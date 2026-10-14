@@ -413,3 +413,39 @@ async def test_stop_after_launch_is_cancelled_by_poll(sessions, store, tmp_path)
     assert jobs.cancelled == [execution]
     assert await activities.launch(str(session_id), 1) == ""
     assert len(jobs.runs) == 1
+
+
+async def test_claude_subscription_launch_skips_unsupported_refresh(
+    sessions, store, tmp_path
+):
+    """Raw Anthropic tokens reach conversations without Codex refresh."""
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=token,
+    )
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        settings = await db.get(PluginSettings, "task-qa")
+        for picked in (row, settings):
+            picked.agent = "claude-code"
+            picked.model = "claude-sonnet-5-5"
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    await activities.launch(str(session_id), 1)
+    order = SessionOrder.model_validate_json(jobs.runs[0][0][SESSION_ORDER_ENV])
+    private = json.loads(secrets.versions[f"ge-task-qa-{session_id}-1"][0])
+    assert private["credential"] == token
+    assert order.cli == "claude-code" and order.credential.value == "signin"

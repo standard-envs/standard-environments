@@ -43,6 +43,15 @@ const PASS_GATE: GateResult = {
   passed: true,
 };
 
+describe("self-hosted runs", () => {
+  it("titles a self-hosted run's score chip with the bare model name", () => {
+    const pair = { ...REAL_PAIR, trials: REAL_PAIR.trials.map((t, i) => (i === 0 ? { ...t, model: "self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF" } : t)) };
+    renderLadder(pair, PASS_GATE);
+    expect(screen.getAllByTitle("NVIDIA-Nemotron-3.5-GGUF").length).toBeGreaterThan(0);
+    expect(screen.queryByTitle("self-hosted/unsloth/NVIDIA-Nemotron-3.5-GGUF")).not.toBeInTheDocument();
+  });
+});
+
 function renderLadder(
   taskTrials: TaskTrials,
   validityGate: GateResult | null,

@@ -82,6 +82,11 @@ made too freely is the easiest way into an account. Three facts bound the design
 
 ## Decision
 
+The profile-completion requirement also applies to key management and key-authenticated
+application requests. In OIDC deployments an incomplete account must first save its first
+name, last name and LinkedIn through Settings → Profile; `/identity/current` remains
+available for CLI identity lookup. This applies to existing keys as well as new ones.
+
 1. **Browser session only.** The Settings key routes refuse any request whose bearer carries
    the key prefix (403, `deps.require_session`), so a leaked key cannot make or revoke keys.
 2. **Every key expires.** A Settings key lasts 90 days unless the user picks 1 to 365;

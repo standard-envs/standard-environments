@@ -99,11 +99,14 @@ async def test_stalled_turn_observes_stop_or_watcher_failure(watcher_fails):
 
 
 @pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("session", ["new", "restored", "warm"])
+@pytest.mark.parametrize("terminal", ["completed", "interrupted"])
 async def test_run_session_publishes_rotation_on_idle_and_failure(
-    tmp_path, monkeypatch, failure
+    tmp_path, monkeypatch, failure, native, session, terminal
 ):
     """Rotations outside successful turns remain recoverable by worker cleanup."""
-    state = {"asked": False, "rotated": False}
+    state = {"asked": 0, "rotated": False}
     events, rotations = [], []
     credential = json.dumps(
         {"tokens": {"access_token": "old-access", "refresh_token": "old-refresh"}}
@@ -121,11 +124,11 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
 
         async def post(self, path):
             """Issue one turn, then refresh the credential during idle polling."""
-            if not state["asked"]:
-                state["asked"] = True
+            if state["asked"] < (2 if session == "warm" else 1):
+                state["asked"] += 1
                 return {
                     "command": "turn",
-                    "turn_id": "turn",
+                    "turn_id": str(state["asked"]),
                     "message": "question",
                     "context": {},
                 }
@@ -142,6 +145,7 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         def __init__(self, *args, **kwargs):
             """Create a fresh native thread with cumulative usage."""
             self.thread_id, self.usage = "thread", {}
+            self.home = Path(kwargs["cwd"])
 
         async def open(self, **kwargs):
             """Return a persistent native identity."""
@@ -149,10 +153,24 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
 
         async def turn(self, *args, **kwargs):
             """Fail after rotation, or complete before an idle rotation."""
-            if failure:
+            first_warm = session == "warm" and state["asked"] == 1
+            if failure and not first_warm:
                 state["rotated"] = True
                 raise RuntimeError("native process failed")
-            yield {"kind": "completed", "payload": {}}
+            if native or first_warm:
+                trace = self.home / ".codex/sessions/thread.jsonl"
+                trace.parent.mkdir(parents=True, exist_ok=True)
+                with trace.open("a") as stream:
+                    stream.write(
+                        '{"type":"response_item","payload":{"text":"answer"}}\n'
+                    )
+            else:
+                trace = self.home / ".codex/sessions/thread.jsonl"
+                if trace.exists():
+                    trace.rename(trace.with_name("relocated.jsonl"))
+                (self.home / "auth-change.json").write_text("rotated credential")
+                state["rotated"] = True
+            yield {"kind": terminal, "payload": {}}
 
         async def close(self):
             """The fake process owns no external resources."""
@@ -167,23 +185,38 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         runtime, "rotated_signin", lambda *args: refreshed if state["rotated"] else None
     )
     monkeypatch.setattr(runtime, "_converter", lambda *args: None)
+    storage = LocalFileStorage(tmp_path / "cas")
+    checkpoint_digest = None
+    if session == "restored":
+        previous = tmp_path / "previous"
+        trace = previous / ".codex/sessions/thread.jsonl"
+        trace.parent.mkdir(parents=True)
+        trace.write_text('{"type":"session_meta","payload":{"id":"thread"}}\n')
+        checkpoint_digest = (await storage.put_dir_layered(previous)).digest
     run = runtime.run_session(
-        order(),
+        order(
+            checkpoint_digest=checkpoint_digest,
+            thread_id="thread" if session == "restored" else None,
+        ),
         secret=json.dumps(
             {"credential": credential, "capability": "private-capability"}
         ),
-        storage=LocalFileStorage(tmp_path / "cas"),
+        storage=storage,
         work=tmp_path,
         binary=Path("codex"),
         on_rotation=rotated,
     )
-    if failure:
-        with pytest.raises(RuntimeError, match="native process failed"):
+    if failure or not native:
+        reason = "native process failed" if failure else "native transcript"
+        with pytest.raises(RuntimeError, match=reason):
             await run
         assert any(event[0] == "failed" for event in events)
+        assert sum(event[0] == terminal for event in events) == (
+            1 if session == "warm" else 0
+        )
     else:
         await run
-        assert any(event[0] == "completed" for event in events)
+        assert any(event[0] == terminal for event in events)
     assert rotations == [refreshed]
     assert events[-1][0] == "idle"
 
@@ -253,3 +286,212 @@ async def test_real_stdout_disconnect_records_failed_turn_and_checkpoint(
     assert all(client.is_closed for client in clients)
     assert not list(tmp_path.glob("ge-cli-*"))
     assert not list(tmp_path.glob("qa-*"))
+
+
+async def test_startup_failure_does_not_publish_an_unresumable_thread(tmp_path):
+    """A preallocated Claude UUID is not durable until a native transcript exists."""
+    events = []
+
+    async def event(kind, payload):
+        """Capture the checkpoint the next generation would try to resume."""
+        events.append((kind, payload))
+
+    home = tmp_path / "home"
+    home.mkdir()
+    await runtime._publish_checkpoint(
+        LocalFileStorage(tmp_path / "cas"),
+        home,
+        tmp_path,
+        order(cli="claude-code"),
+        SimpleNamespace(usage={}),
+        SimpleNamespace(event=event),
+        (),
+        thread_id="preallocated-but-not-created",
+    )
+    assert events == []
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("terminal", ["completed", "interrupted"])
+async def test_terminal_checkpoint_waits_for_native_write(
+    tmp_path, monkeypatch, cancel, terminal
+):
+    """A delayed native write can complete retention; cancellation publishes nothing."""
+    home = tmp_path / "home"
+    trace = home / ".claude/projects/session/thread.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("old transcript\n")
+    previous = runtime._native_digests(home, "claude-code", ())
+    sleeping, release = asyncio.Event(), asyncio.Event()
+    events, snapshots = [], []
+    original_checkpoint = runtime.checkpoint
+
+    async def pause(delay):
+        """Hold the retry boundary until native persistence or cancellation occurs."""
+        sleeping.set()
+        await release.wait()
+
+    async def checkpoint(*args):
+        """Count expensive retention calls while exercising real local CAS writes."""
+        snapshots.append(True)
+        return await original_checkpoint(*args)
+
+    async def event(kind, payload, turn_id=None):
+        """Capture the checkpoint published for the next runtime generation."""
+        events.append((kind, payload))
+
+    monkeypatch.setattr(runtime.asyncio, "sleep", pause)
+    monkeypatch.setattr(runtime, "checkpoint", checkpoint)
+    monkeypatch.setattr(runtime, "_converter", lambda *args: None)
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    async def stream(*args, **kwargs):
+        """Return the native terminal event whose retention contract is under test."""
+        return {"kind": terminal, "payload": {}}
+
+    async def watch(*args):
+        """Keep the interrupt watcher alive until the turn owns its cleanup."""
+        await asyncio.Future()
+
+    async def rotation():
+        """No credential changes occur in this persistence fixture."""
+
+    harness, broker = SimpleNamespace(usage={}), SimpleNamespace(event=event)
+
+    async def save(required):
+        """Preserve the real turn dispatcher and checkpoint publication boundary."""
+        await runtime._publish_checkpoint(
+            storage,
+            home,
+            tmp_path,
+            order(cli="claude-code"),
+            harness,
+            broker,
+            (),
+            thread_id="thread",
+            required=required,
+            previous=previous,
+        )
+
+    monkeypatch.setattr(runtime, "_stream_turn", stream)
+    monkeypatch.setattr(runtime, "_watch_interrupt", watch)
+    task = asyncio.create_task(
+        runtime._run_turn(
+            harness,
+            broker,
+            {"turn_id": "turn"},
+            effort=None,
+            timeout=1,
+            material=lambda: (),
+            refresh_material=lambda: (),
+            publish_rotation=rotation,
+            save_checkpoint=save,
+        )
+    )
+    try:
+        await asyncio.wait_for(sleeping.wait(), 1)
+        assert snapshots == []
+        if cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert events == snapshots == []
+            assert not list(tmp_path.glob("checkpoint-*"))
+        else:
+            trace.write_text("old transcript\nnew answer\n")
+            release.set()
+            await task
+            assert len(snapshots) == 1
+            assert [kind for kind, _ in events] == ["checkpoint", terminal]
+            restored = tmp_path / "restored"
+            await storage.materialise_dir(events[0][1]["digest"], restored)
+            assert "new answer" in (restored / trace.relative_to(home)).read_text()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def test_native_fingerprint_works_without_system_temp(tmp_path, monkeypatch):
+    """Fingerprinting uses owned session storage even when system temp is unusable."""
+    home = tmp_path / "session"
+    trace = home / ".claude/projects/session/thread.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("native transcript\n")
+    monkeypatch.setattr(
+        runtime.tempfile, "tempdir", str(tmp_path / "missing-system-temp")
+    )
+    assert len(runtime._native_digests(home, "claude-code", ())) == 1
+    assert list(home.iterdir()) == [home / ".claude"]
+
+
+async def test_native_fingerprint_cancellation_drains_worker(tmp_path, monkeypatch):
+    """Cancellation cannot leave fingerprint file work running during HOME cleanup."""
+    import threading
+
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    original = runtime._native_digests
+
+    def read(*args):
+        """Hold the filesystem worker until cancellation has reached its caller."""
+        entered.set()
+        assert release.wait(2)
+        try:
+            return original(*args)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(runtime, "_native_digests", read)
+    task = asyncio.create_task(
+        runtime._read_native_digests(tmp_path, "claude-code", ())
+    )
+    try:
+        assert await asyncio.to_thread(entered.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_recovery_checkpoint_failure_still_terminates_turn(fails):
+    """Storage failure cannot suppress the active turn's failed and idle events."""
+    events = []
+
+    async def close():
+        """The disconnected harness is already stopped."""
+
+    async def publish_rotation():
+        """No credential rotation occurred."""
+
+    async def save_checkpoint(thread_id):
+        """Reproduce an unavailable CAS after native process failure."""
+        if fails:
+            raise OSError("CAS unavailable")
+
+    async def event(kind, payload, turn_id=None):
+        """Capture the events that release the active turn and runtime."""
+        events.append((kind, payload, turn_id))
+
+    await runtime._recover_session(
+        SimpleNamespace(close=close, thread_id="native-thread"),
+        SimpleNamespace(event=event),
+        "active-turn",
+        publish_rotation,
+        save_checkpoint,
+    )
+    assert [(kind, turn_id) for kind, _, turn_id in events] == [
+        ("failed", "active-turn"),
+        ("idle", None),
+    ]
+    expected = "Runtime stopped before this turn finished."
+    if fails:
+        expected += " Evidence recovery failed."
+    assert events[0][1]["error"] == expected

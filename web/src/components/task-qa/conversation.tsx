@@ -414,6 +414,8 @@ export function Conversation({
               href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}
             >
               {artifact.format.toUpperCase()} trace {index + 1}
+              {artifact.atif_status === "failed" && " (ATIF conversion failed)"}
+              {artifact.atif_status === "unavailable" && " (ATIF unavailable)"}
             </a>
           ))}
         </footer>

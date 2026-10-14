@@ -1,5 +1,6 @@
 "use client";
 
+import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
@@ -36,7 +37,7 @@ import {
 import { useSpendLimit } from "@/data/spend-limit-hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
-import { formatViewerDate } from "@/lib/utils";
+import { formatSeconds, formatViewerDate } from "@/lib/utils";
 
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 import { frozenSuffix, judgesText, optionsText } from "./leaderboard-cells";
@@ -317,7 +318,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                   <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
                     <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
                     <td className="px-2 py-2">
-                      {row.configuration.modelProvider}/{row.configuration.modelName}
+                      {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
                       {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
                       {frozenSuffix(row.configuration)}
                     </td>
@@ -338,7 +339,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {retainedCostLabel(row.costUsd, row.retainedMetrics, "—")} · {costCoverage}
                     </td>
                     <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
-                      {row.runtimeSeconds === null ? "—" : `${Math.round(row.runtimeSeconds)}s`} · {runtimeCoverage}
+                      {formatSeconds(row.runtimeSeconds)} · {runtimeCoverage}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
                     <td className="whitespace-nowrap px-2 py-2">
@@ -600,7 +601,7 @@ function CompleteRoundAction({
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>
           <dd>
-            {configuration.modelProvider}/{configuration.modelName}
+            {configurationModelLabel(configuration.modelProvider, configuration.modelName)}
             {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
             {frozenSuffix(configuration)}
             {` · ${configuration.harness} ${configuration.harnessVersion} · ${configuration.reasoningEffort}`}
@@ -859,7 +860,7 @@ function IncompleteRoundProgress({
       />
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
       <p className="mt-1 text-faint">
-        {configuration.modelProvider}/{configuration.modelName}
+        {configurationModelLabel(configuration.modelProvider, configuration.modelName)}
         {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
         {frozenSuffix(configuration)}
         {` · ${configuration.harness} ${configuration.harnessVersion}`}

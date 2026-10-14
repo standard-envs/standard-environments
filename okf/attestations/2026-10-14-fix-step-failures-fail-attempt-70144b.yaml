@@ -1,0 +1,102 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:13:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new outcome-table row and step-failure paragraph against classify_step_failures in attempt_outcome.py and its four call sites (results.py, cli_run_artifacts.py, cli_run_import.py, attempt_outcome_backfill.py); read the pin lines in both Harbor notes against packages/ge-core/pyproject.toml and harbor-patches#31. The rest of each note was not re-read."
+  details: "A multi-step trial with a step exception other than an agent timeout is a failed attempt; Harbor pin 59a06495 lets antigravity-cli run every step."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:13:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new outcome-table row and step-failure paragraph against classify_step_failures in attempt_outcome.py and its four call sites (results.py, cli_run_artifacts.py, cli_run_import.py, attempt_outcome_backfill.py); read the pin lines in both Harbor notes against packages/ge-core/pyproject.toml and harbor-patches#31. The rest of each note was not re-read."
+  details: "A multi-step trial with a step exception other than an agent timeout is a failed attempt; Harbor pin 59a06495 lets antigravity-cli run every step."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:13:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new outcome-table row and step-failure paragraph against classify_step_failures in attempt_outcome.py and its four call sites (results.py, cli_run_artifacts.py, cli_run_import.py, attempt_outcome_backfill.py); read the pin lines in both Harbor notes against packages/ge-core/pyproject.toml and harbor-patches#31. The rest of each note was not re-read."
+  details: "A multi-step trial with a step exception other than an agent timeout is a failed attempt; Harbor pin 59a06495 lets antigravity-cli run every step."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:27Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against cli_run_import._status and cli_run_artifacts._completed_grade_attempt_failure, which now call classify_step_failures. The rest of the note was not re-read."
+  details: "Imported multi-step runs with a failed step are failed, as at live ingest."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (bbc54537 to 59a06495); searched both notes for harbor and rewardkit and found no claim about the pinned commit. Not otherwise read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revisions (bbc54537 to 59a06495); searched both notes for harbor and rewardkit and found no claim about the pinned commit. Not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:14:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because dataset-loading-pipeline.md, which it depends on, gained one sentence on CLI import status for failed steps; searched this note for import status, cli_run_import and step and found no claim the sentence changes. Not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:28:37Z"
+  kind: reread
+  status: pass
+  method: "Review fixes: read the step row's verifier-exception clause against STEP_VERIFIER_EXCEPTIONS and classify_step_failures. Nothing else re-read."
+  details: "A step's grader exception is a verifier failure, retryable only on a timeout."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:43:17Z"
+  kind: reread
+  status: pass
+  method: "Bot review round (2026-10-14): read the step row's split-run clause against classify_step_failures(agent_record=) and its callers in results.py, cli_run_artifacts.py and cli_run_import.py; attempt_outcome_backfill reads only the stored payload. Nothing else re-read."
+  details: "A split Batch run's agent-phase step failures fail the attempt."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:43:36Z"
+  kind: reread
+  status: pass
+  method: "Bot review round (2026-10-14): read the multi-step sentence against cli_run_import._status and cli_run_artifacts' grade admission, both now passing agent_record to classify_step_failures. Nothing else re-read."
+  details: "Import and grade admission read the agent-phase record's steps too."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T14:43:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because dataset-loading-pipeline.md changed (one sentence on CLI import of multi-step runs). Searched this note for classify_step_failures, step_results, agent_record and CLI import; none describes them. The note was not otherwise read."
+  details: "Dependency-only: upstream sentence on step failures in CLI import."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T15:14:19Z"
+  kind: reread
+  status: pass
+  method: "Bot review round 3 (2026-10-14): read the step row's cancellation clause against _step_failure (a 'cancel' type returns None, as cli_run_import._status reads the trial level). Nothing else re-read."
+  details: "A cancelled step keeps the run's cancellation."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T15:36:11Z"
+  kind: reread
+  status: pass
+  method: "Bot review (2026-10-14): read the multi-step sentence's cancellation clause against _cancelled and classify_step_failures (a trial-level cancellation returns None first). Nothing else re-read."
+  details: "Cancelled steps and cancelled runs are not step failures."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T15:49:30Z"
+  kind: reread
+  status: pass
+  method: "Codex round (2026-10-14): read the step row's grading-exception and several-steps clauses against _step_failure, classify_step_failures and retry_policy's two grading registries. Nothing else re-read."
+  details: "Step grader failures read retry_policy; several failed steps decide phase and retry together."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/step-failures-fail-attempt"
+  at: "2026-10-14T16:01:18Z"
+  kind: reread
+  status: pass
+  method: "Review (2026-10-14): read the step row's non-retryable agent clause against _agent_step_failure and retry_policy.NONRETRYABLE_AGENT_EXCEPTIONS. Nothing else re-read."
+  details: "A step's non-retryable agent exception is not retried."

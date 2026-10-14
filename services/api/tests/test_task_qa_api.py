@@ -907,3 +907,60 @@ async def test_stop_during_startup_retires_the_runtime_capability(client, sessio
     assert saved.json()["status"] == "idle"
     assert saved.json()["turns"][0]["status"] == "interrupted"
     assert (await client.post(path + "/next", headers=headers)).status_code == 401
+
+
+@pytest.mark.parametrize("restriction", ["off", "revoked"])
+async def test_claude_session_freezes_settings_and_preserves_existing_codex(
+    client, session, qa, restriction
+):
+    """A new harness pick leaves existing conversation threads unchanged."""
+    from test_plugin_runs_api import ANTHROPIC_KEY
+
+    old, context = qa
+    credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
+    saved = await client.put(
+        "/settings/plugins/task-qa",
+        json={
+            "launch": "admins",
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5-5",
+            "picked_model": "claude-sonnet-5-5",
+            "credential_id": credential,
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    created = await client.post(
+        "/task-qa/sessions", json={"context": context}, headers=as_user(ADMIN)
+    )
+    assert created.status_code == 201, created.text
+    new = await session.get(
+        TaskQaSession, UUID(created.json()["session_id"]), populate_existing=True
+    )
+    assert (new.agent, new.model, new.effort, str(new.credential_id)) == (
+        "claude-code",
+        "claude-sonnet-5-5",
+        "high",
+        credential,
+    )
+    original = await session.get(
+        TaskQaSession, UUID(old["session_id"]), populate_existing=True
+    )
+    assert original.agent == "codex"
+    await message(client, old)
+    path, headers = await runtime(session, old)
+    assert (await client.post(path + "/next", headers=headers)).status_code == 200
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import PluginSettings, UserCredential
+
+    if restriction == "off":
+        settings = await session.get(PluginSettings, "task-qa")
+        settings.launch = "off"
+    else:
+        frozen = await session.get(UserCredential, original.credential_id)
+        frozen.revoked_at = datetime.now(UTC)
+    await session.commit()
+    response = await client.post(path + "/next", headers=headers)
+    assert response.status_code == (403 if restriction == "off" else 409)

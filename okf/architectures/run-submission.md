@@ -1966,7 +1966,10 @@ See [Task QA](task-qa.md) for the separate conversation runtime.
 
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
-Analysis-only projections continue to exclude agent evidence.
+Analysis-only projections continue to exclude agent evidence. The run dashboard and CSV
+export read a trial with recorded steps one trajectory per step, through the trial
+artifacts route at `steps/<step>/agent/trajectory.json` (`trajectoryArtifactPaths`); a
+trial without recorded steps reads `agent/trajectory.json`.
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
@@ -2478,7 +2481,7 @@ ships the folder at `/app/packages/plugins`. A second plugin is a second folder.
 run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
 An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
-row carries run instructions (`pinned_clis.toml` `[cli.run]`, codex today) are offered, on
+row carries run instructions (`pinned_clis.toml` `[cli.run]`, Codex and Claude Code) are offered, on
 the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
 are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
@@ -2567,6 +2570,10 @@ only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds
 when the analysis was cancelled, then files the result and deletes the secret whatever
 happened.
 
+Before launch, workers refresh only the provider/kind pairs registered in
+`credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and
+passes through unchanged while its stored health remains runnable.
+
 In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
 the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
 sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
@@ -2575,6 +2582,11 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+Claude errors-only terminal results retain newline-joined diagnostics through the
+same result-text projection as Task QA, before existing masking and tail limits.
+Claude terminal usage includes cache reads and writes in `input_tokens` and maps
+read/write counts to `cached_input_tokens`/`cache_write_input_tokens`, using the
+same projection as Task QA. Native transcript counters stay unchanged.
 However the CLI ended (finished, failed, timed out or refused at the check or the report), the
 entrypoint writes `result.json` and only then keeps the run's traces under
 `plugin-runs/<analysis_id>/traces/` (`plugin_exec.store_traces`), whole and uncapped. A
@@ -2582,13 +2594,16 @@ container killed during that upload still leaves the result the run is filed fro
 - `cli/`: the CLI's stdout events, its stderr and the check's output;
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
-  each subagent; the sign-in file never matches. A file reached again by another hard link
+  each subagent. Claude Code uses `.claude/projects/**/*.jsonl`, including subagents.
+  Neither pattern includes sign-in files. A file reached again by another hard link
   is kept once.
 - `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
   agent writes from it. The row's `harbor_agent` names the agent and `harbor_logs` the place
-  in its logs folder it reads from (Codex: `sessions/run`). `plugin_exec.harbor_trajectory`
+  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`). `plugin_exec.harbor_trajectory`
   links the file there and calls the agent's `populate_context_post_run`, so no converter is
-  copied into this repo. A conversion that fails or writes nothing is logged and skipped.
+  copied into this repo. A conversion that fails or writes nothing keeps a sibling
+  `<path>.atif-status.json` receipt with the failure type, without exception text.
+  The native trace remains available; conversion failure never fails the plugin run.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
 holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
 and never through one of the run's own values. A private-key block is held until its END

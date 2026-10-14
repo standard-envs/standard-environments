@@ -303,7 +303,7 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
     assert listed.json()[1]["launch"] == "admins"
     assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
         "everyone",
-        ["codex"],
+        ["codex", "claude-code"],
     )
 
 
@@ -316,7 +316,7 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
     anthropic = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
     openrouter = await _credential(client, provider="openrouter", secret=OPENROUTER_KEY)
 
-    claude = await _save(client, anthropic, agent="claude-code", model="claude-5")
+    unsupported = await _save(client, anthropic, agent="agy", model="fixture")
     wrong_provider = await _save(client, anthropic)
     routed = await _save(client, openrouter)
     gateway = await client.put(
@@ -326,9 +326,9 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
     )
     listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
 
-    assert (claude.status_code, claude.json()["detail"]) == (
+    assert (unsupported.status_code, unsupported.json()["detail"]) == (
         422,
-        "claude-code cannot run plugins yet; choose codex",
+        "agy cannot run plugins yet; choose codex, claude-code",
     )
     for refused in (wrong_provider, routed):
         assert refused.status_code == 422, refused.text
@@ -1285,3 +1285,52 @@ async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
 
     assert (wild.status_code, wild.json()) == (200, [])
     assert (under.status_code, under.json()) == (200, [])
+
+
+@pytest.mark.parametrize("plugin_name", ["run-analysis", "task-qa"])
+async def test_claude_plugin_settings_use_its_own_credential(
+    client, session, users, plugin_name
+):
+    """Both plugin modes expose and retain the Claude Code model and Anthropic key."""
+    credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
+    saved = await client.put(
+        f"/settings/plugins/{plugin_name}",
+        json={
+            "launch": "admins",
+            "agent": "claude-code",
+            "model": "anthropic/claude-sonnet-5-5",
+            "picked_model": "claude-sonnet-5-5",
+            "credential_id": credential,
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["agent"] == "claude-code"
+    assert saved.json()["clis"] == ["codex", "claude-code"]
+    assert saved.json()["picked_model"] == "claude-sonnet-5-5"
+
+
+async def test_conversational_settings_refuse_missing_adapter(
+    client, session, users, monkeypatch
+):
+    """A one-shot CLI is not advertised or admitted as a conversation adapter."""
+    from ge_core.conversation import CONVERSATION_HARNESSES
+
+    monkeypatch.delitem(CONVERSATION_HARNESSES, "claude-code")
+    credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+    assert listed.json()[0]["clis"] == ["codex", "claude-code"]
+    assert listed.json()[1]["clis"] == ["codex"]
+    saved = await client.put(
+        "/settings/plugins/task-qa",
+        json={
+            "launch": "admins",
+            "agent": "claude-code",
+            "model": "fixture",
+            "credential_id": credential,
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 422
+    assert saved.json()["detail"] == "claude-code cannot run plugins yet; choose codex"

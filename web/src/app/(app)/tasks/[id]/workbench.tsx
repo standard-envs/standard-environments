@@ -40,6 +40,7 @@ import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
 import { fetchTrialTraces, fetchTrialVerifier } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
+import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -880,7 +881,7 @@ export function GatePanel({
         <Button
           variant="ghost"
           onClick={() => setReportOpen((open) => !open)}
-          title={`${qualityCheck.report?.criteria.length ?? 0} criteria · ${qualityCheck.report?.agent ?? "quality check"} · ${qualityCheck.report?.model ?? "unknown model"}`}
+          title={`${qualityCheck.report?.criteria.length ?? 0} criteria · ${qualityCheck.report?.agent ?? "quality check"} · ${displayModelName(qualityCheck.report?.model) ?? "unknown model"}`}
         >
           View task quality report
         </Button>
@@ -893,7 +894,7 @@ export function GatePanel({
         >
           <div className="mb-2 flex items-center justify-between gap-3">
             <strong>Task quality report</strong>
-            <span>{qualityCheck.report.agent} · {qualityCheck.report.model}</span>
+            <span>{qualityCheck.report.agent} · {displayModelName(qualityCheck.report.model)}</span>
           </div>
           <div className="space-y-2">
             {qualityCheck.report.criteria.map((criterion) => (

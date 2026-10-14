@@ -5,12 +5,20 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+/** Milliseconds under a second, seconds under a minute, then m:ss and, past an hour, h:mm:ss. */
 export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
+  if (Math.round(ms) < 1000) return `${Math.round(ms)}ms`;
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
-  const totalSeconds = Math.round(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  return `${minutes}m ${totalSeconds % 60}s`;
+  const total = Math.round(ms / 1000);
+  /** A clock field padded to two digits. */
+  const two = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(total / 3600), minutes = Math.floor(total / 60) % 60;
+  return hours ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
+}
+
+/** A measured duration in seconds as `formatDuration` shows it; a dash when none was recorded. */
+export function formatSeconds(seconds: number | null): string {
+  return seconds == null ? "—" : formatDuration(seconds * 1000);
 }
 
 export function formatUsd(usd: number | null): string {

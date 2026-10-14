@@ -112,6 +112,10 @@ class Identity(Base):
         nullable=False,
         index=True,
     )
+    #: Last attempted recovery, including empty or failed responses.
+    profile_lookup_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     created_at: Mapped[datetime] = created_at()
 
 

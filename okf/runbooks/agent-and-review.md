@@ -106,7 +106,9 @@ ge run --task <task-dir> --agent claude-code           # harbor run, then reads 
 
 ## Review and Gate Protocol
 
-Before a branch's first push (`CLAUDE.md`, Git rules 6 to 8):
+Before a branch's first push (`CLAUDE.md`, Git rules 6 to 8 and 10):
+
+A check runs only where it has something to judge (Git rule 10). A branch that changes only prompt, skill or brief text, docs, rules files or a version bump skips the headless review and the gate. Its owning suites and ruff still run. It is pushed with `--no-verify` when the hook would ask for a receipt, and its PR body names what was skipped. For every other branch:
 
 1. Start from a clean tree and run the headless `/compound-engineering:ce-code-review` command from Git rule 6 once on Sonnet 5.5. It writes `.review/<short-sha>.json`.
 2. `.githooks/pre-push` runs `scripts/review_receipt.py` and refuses the first push of a branch unless the receipt covers a commit in the push. An earlier Opus 5.5 receipt also counts. A branch whose changes since the merge base are all Markdown files needs no review, and the hook asks for no receipt.

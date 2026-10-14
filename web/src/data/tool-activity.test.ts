@@ -20,3 +20,14 @@ it.each([
 ])("names the program %s runs", (line, program) => {
   expect(shellProgram(line)).toBe(program);
 });
+
+it("counts tools and programs named like object properties", () => {
+  const calls = [
+    { function_name: "__proto__", arguments: {} }, { function_name: "toString", arguments: {} }, { function_name: "toString", arguments: {} },
+    { function_name: "shell", arguments: { command: "constructor --flag" } },
+    { function_name: "exec", arguments: { input: "tools.__proto__({}); tools.exec_command({cmd:\"toString x\"})" } },
+  ];
+  const { tools, commands } = toolUsage(calls);
+  expect([Object.hasOwn(tools, "__proto__") && tools["__proto__"], tools.toString, tools.shell, tools.exec_command]).toEqual([2, 2, 1, 1]);
+  expect([Object.hasOwn(commands, "constructor") && commands.constructor, commands.toString]).toEqual([1, 1]);
+});

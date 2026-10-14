@@ -159,6 +159,7 @@ async def _seed(
     store,  # noqa: ANN001
     *,
     kind: CredentialKind = CredentialKind.API_KEY,
+    provider: CredentialProvider = CredentialProvider.OPENAI,
     secret: str = OPENAI_KEY,
     status: AnalysisStatus = AnalysisStatus.QUEUED,
 ) -> UUID:
@@ -175,7 +176,7 @@ async def _seed(
             session,
             store,
             user_id=ADMIN,
-            provider=CredentialProvider.OPENAI,
+            provider=provider,
             kind=kind,
             secret=secret,
             salt=SALT,
@@ -1364,3 +1365,31 @@ async def test_finish_waits_for_a_stopping_execution_before_cleaning_deleted_fil
         str(analysis_id), Seen(state=ExecutionState.FAILED), launched
     )
     assert not await deps.named.exists(run_files(analysis_id) + "late.jsonl")
+
+
+async def test_claude_subscription_launch_skips_unsupported_refresh(
+    sessions, store, tmp_path
+):
+    """Raw Anthropic tokens reach one-shot jobs without Codex refresh."""
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    analysis_id = await _seed(
+        sessions,
+        store,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=token,
+    )
+    async with sessions() as db, db.begin():
+        analysis = await db.get(Analysis, analysis_id)
+        settings = await db.get(PluginSettings, "run-analysis")
+        for row in (analysis, settings):
+            row.agent = "claude-code"
+            row.model = "anthropic/claude-sonnet-5-5"
+            row.picked_model = "claude-sonnet-5-5"
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    assert launched.execution == EXECUTION
+    assert secrets.versions[f"ge-plugin-{analysis_id}"][0].decode() == token
+    order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
+    assert order.cli == "claude-code" and order.credential.value == "signin"

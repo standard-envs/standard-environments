@@ -1,10 +1,12 @@
+import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
-import type {
-  EvaluationConfiguration,
-  Run,
-  SelfHostedReasoning,
+import {
+  displayRunModels,
+  type EvaluationConfiguration,
+  type Run,
+  type SelfHostedReasoning,
 } from "@/data/runs-client";
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
@@ -55,10 +57,10 @@ function withQuant(model: string | null, quant: string | undefined): string | nu
 export function runModelLabel(run: Run): string {
   return targetLabel(
     run.evaluationConfigurations ?? [],
-    (configuration) => `${configuration.modelProvider}/${configuration.modelName}`,
+    (configuration) => configurationModelLabel(configuration.modelProvider, configuration.modelName),
     (configuration) =>
-      `${configuration.modelProvider}/${configuration.modelName}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
-    withQuant(run.model, run.modelQuantization),
+      `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
+    withQuant(displayRunModels(run.model), run.modelQuantization),
   ) ?? "—";
 }
 
@@ -130,11 +132,7 @@ function elapsedLabel(start: string | null, finish: string | null): string | nul
   if (!start || !finish) return null;
   const ms = Date.parse(finish) - Date.parse(start);
   if (!Number.isFinite(ms) || ms < 0) return null;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 3600) return formatDuration(ms);
-  const hours = Math.floor(seconds / 3600);
-  const days = Math.floor(hours / 24);
-  return `${days ? `${days}d ` : ""}${hours % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
+  return formatDuration(ms);
 }
 
 /** A count is complete only when every expected trajectory supplied that category.
@@ -169,6 +167,12 @@ function RunTokens({ metrics }: { metrics?: RetainedMetrics | null }) {
   );
 }
 
+/** Whether a run's Configuration cell says anything: a resolved configuration, a continuation or an overlay. */
+function hasConfigurationNote(run: Run): boolean {
+  const resolved = (run.evaluationConfigurationUnresolvedCount ?? 0) === 0 && Boolean(run.evaluationConfigurations?.length);
+  return resolved || Boolean(runContinuationLabel(run)) || Boolean(runSkillOverlayLabel(run));
+}
+
 /** Completed runs as a table; with `showVersion`, a Version column names each run's version. */
 export function CompletedRunsTable({
   runs,
@@ -182,6 +186,8 @@ export function CompletedRunsTable({
   /** Set for one task's runs across its versions: each row names the version it ran. */
   showVersion?: boolean;
 }) {
+  // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
+  const showConfiguration = runs.some(hasConfigurationNote);
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
@@ -190,7 +196,7 @@ export function CompletedRunsTable({
     "Model",
     "Harness",
     "Reasoning",
-    "Configuration",
+    ...(showConfiguration ? ["Configuration"] : []),
     "Best grade",
     "Trials",
     "Tokens",
@@ -248,7 +254,7 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2 text-muted">{runHarnessLabel(run)}</td>
                 <td className="px-3 py-2 text-muted">{runReasoningLabel(run)}</td>
-                <td className="px-3 py-2 text-muted">
+                {showConfiguration ? <td className="px-3 py-2 text-muted">
                   {(run.evaluationConfigurationUnresolvedCount ?? 0) > 0 ? (
                     <span aria-label="Evaluation configuration unresolved; not comparable">
                       Not comparable
@@ -262,7 +268,7 @@ export function CompletedRunsTable({
                     <div>{runContinuationLabel(run)}</div>
                   ) : null}
                   {runSkillOverlayLabel(run) ? <div>{runSkillOverlayLabel(run)}</div> : null}
-                </td>
+                </td> : null}
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2"><RunTokens metrics={run.retainedMetrics} /></td>

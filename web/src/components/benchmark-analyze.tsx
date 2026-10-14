@@ -6,15 +6,20 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
-import { fetchRunObservability } from "@/data/run-observability";
+import { buildExport } from "@/data/analysis-export";
+import { zipStore } from "@/data/zip";
+import { fetchRunObservability, withIndexedSteps } from "@/data/run-observability";
+import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
-import { configurationKey, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
+import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 import { AnalysisDeleteMenu } from "./analysis-delete";
+import { formatSeconds } from "@/lib/utils";
+import { displayModelName } from "@/lib/self-hosted";
 
 interface Candidate {
   id: string;
@@ -32,7 +37,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
     rows.push(...page.items.filter(hasAnalyzableSlots).map((g) => ({
       id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
-      label: g.targets.map((t) => `${t.modelName ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
+      label: g.targets.map((t) => `${displayModelName(t.modelName) ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
       date: g.createdAt,
       configuration: { targets: g.targets, environment: g.environment, skillOverlay: g.skillOverlay, taskSetDigest: g.taskSetDigest },
     })));
@@ -62,11 +67,18 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
         ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
     },
   }) : null;
-  const metrics = saved ?? (target.kind === "run_group" ? await client.fetchQuery({
-    queryKey: ["indexed-observability", userId, target.groupId], staleTime: 300_000,
-    queryFn: ({ signal }) => fetchRunObservability(target.groupId, signal),
-  }) : null);
-  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? ready!.analysisId : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
+  /** The run group's live projection (the cached query the export reads too); null for a dataset target. */
+  const live = () => (target.kind === "run_group" ? client.fetchQuery(indexedObservability(userId, target.groupId)) : Promise.resolve(null));
+  // A saved row records no steps; the live projection supplies them so multi-step traces load.
+  // That is best-effort: a failed live read leaves the saved report as it was.
+  const needsSteps = saved?.executions.some((e) => e.trial_id && !e.steps);
+  const indexed = !saved ? await live()
+    : needsSteps ? await live().catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
+  const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
+  // The trace cache keys on the revision: the live read's time joins a saved report's id whenever
+  // the live projection supplied its steps, so newer step records reload the traces.
+  const liveAt = client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt;
+  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? (indexed ? `${ready!.analysisId}:${liveAt}` : ready!.analysisId) : liveAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */
@@ -74,16 +86,18 @@ function value(n: number | null): string {
   return n == null ? "Unknown" : n.toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 
-/** Show a subtotal and how many executions supplied complete measurements. */
+/** Show a subtotal and how many executions supplied complete measurements; a time
+    subtotal reads as a duration. */
 function total(executions: readonly ExecutionMetrics[], key: string): string {
   const m = metricSummary(executions, key);
-  return `${value(m.value)} (${m.covered}/${m.eligible} complete)`;
+  const shown = key === "agent_execution_seconds" && m.value != null ? formatSeconds(m.value) : value(m.value);
+  return `${shown} (${m.covered}/${m.eligible} complete)`;
 }
 
 /** Name the recorded configuration while retaining its full fields in the disclosure. */
 function configurationLabel(key: string): string {
   const c = JSON.parse(key) as Record<string, unknown>;
-  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"} · ${c.environment ?? "unknown environment"}`;
+  return `${configurationName(c)} · ${c.execution_lane ?? c.environment ?? "unknown environment"}`;
 }
 
 /** Deterministic task comparisons and usage, split by harness and model. */
@@ -107,7 +121,7 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
         <div>Mean scored reward: {value(scoredMean(own))}</div>
         <div>Full marks: {own.filter((e) => e.outcome === "scored" && e.reward != null && e.reward >= 1).length}/{own.filter((e) => e.outcome === "scored" && e.reward != null).length} scored attempts</div>
         <div>Execution failures: {own.filter((e) => e.outcome === "failed").length}/{own.length}</div>
-        {([ ["cost_usd", "Reported cost subtotal ($)"], ["input_tokens", "Input tokens (includes cache)"], ["cached_tokens", "Cached tokens"], ["output_tokens", "Output tokens"], ["agent_execution_seconds", "Agent time (s)"], ["tool_calls", "Tool calls"], ["llm_calls", "LLM calls"], ["repeated_tool_calls", "Repeated calls (heuristic)"] ] as const).map(([key, label]) => <div key={key}>{label}: {total(own, key)}</div>)}
+        {([ ["cost_usd", "Reported cost subtotal ($)"], ["input_tokens", "Input tokens (includes cache)"], ["cached_tokens", "Cached tokens"], ["output_tokens", "Output tokens"], ["agent_execution_seconds", "Agent time"], ["tool_calls", "Tool calls"], ["llm_calls", "LLM calls"], ["repeated_tool_calls", "Repeated calls (heuristic)"] ] as const).map(([key, label]) => <div key={key}>{label}: {total(own, key)}</div>)}
       </div>
       <p className="text-xs text-muted">Coverage counts executions with complete measurements. Reported costs can be harness estimates; they do not establish self-hosted infrastructure spend.</p>
       {baseline && (baseModels.length === 1 || baseModels.includes(baselineConfiguration)) ? <>
@@ -206,6 +220,42 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
       </> : !isPending && !error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}
     </article>;
   })}</div>;
+}
+
+/** The dashboard's query for a run group's live indexed metrics; the export reads the same cache entry. */
+function indexedObservability(userId: string | null, groupId: string) {
+  return { queryKey: ["indexed-observability", userId, groupId], staleTime: 300_000,
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal) };
+}
+
+/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
+function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter: string; userId: string | null }) {
+  const client = useQueryClient();
+  const [includeText, setIncludeText] = useState(false);
+  const exporter = useMutation({
+    mutationFn: async () => {
+      const ids = chosen.flatMap((c) => c.target.kind === "run_group" ? [c.target.groupId] : []);
+      const reports = await Promise.all(ids.map(async (id) => {
+        const report = await client.fetchQuery(indexedObservability(userId, id));
+        // The revision the dashboard keys this live report by, so both read one trace load.
+        const revision = client.getQueryState(indexedObservability(userId, id).queryKey)?.dataUpdatedAt;
+        return client.fetchQuery(runTracesQuery(userId, id, revision, report));
+      }));
+      const now = new Date();
+      const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter, includeCriterionText: includeText }), now);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/zip" }));
+      link.download = `analysis-export-${now.toISOString().replace(/\D/g, "").slice(0, 14)}.zip`;
+      link.click();
+      // Some browsers start the download after click() returns; revoking at once can cancel it.
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    },
+  });
+  return <>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
+    <Button disabled={!chosen.length || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length})`}</Button>
+    {exporter.error ? <span role="alert" className="text-sm text-err">{exporter.error.message}</span> : null}
+  </>;
 }
 
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
@@ -308,6 +358,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       <input aria-label="Filter runs by model, harness or date" placeholder="Filter model, harness or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
       {workspace === "analysis" ? <><Button disabled={!chosen.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${chosen.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
+      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
       <Button variant="ghost" onClick={() => { void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
