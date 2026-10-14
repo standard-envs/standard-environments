@@ -51,3 +51,10 @@
   status: pass
   method: "Re-read the three edited rules (reward provenance by the step's own rewards map, failed-row job timestamps, failed single-step row status) against analysis-export.ts isTrialReward/recordedStep and the synthetic step row, run-observability.ts jobSchema and the failed-slot return, ge_core harbor/reward_dimensions.collect_reward_dimensions and JobSubmissionRead.started_at/finished_at. The rest of the section was re-read at the previous record and not changed since."
   details: "Reward provenance by recorded step rewards; failed-row times; failed single-step row errored."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T07:47:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the three edited rules (observed configuration columns for rows with no requested target, grading-error message and criterion error, criterion step proof) against analysis-export.ts (asCell, OBSERVED, observedSetting, the criterion step and error columns), run-observability.ts (findings.weaknesses, criterion_results error) and observability.ts criterion schema, plus the trial wire schema's reward and criterion error fields. The rest of the section was re-read at the previous record and not changed since."
+  details: "Observed configuration fallback; grading errors kept; criterion step proof."

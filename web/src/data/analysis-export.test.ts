@@ -110,12 +110,43 @@ it("executions.csv has one row per execution, a failed launch slot included, wit
 });
 
 it("a requested target without a model leaves model empty; only a row with no target falls back to what was observed", () => {
+  /** The executions.csv column named `name`. */
   const column = (name: string) => EXECUTION_COLUMNS.find((c) => c.name === name)!;
   /** A scored row whose agent reported codex on `observed`, with the given requested target. */
   const row = (requested?: Record<string, unknown>) => ({ execution_id: "e", trial_id: "t", task_id: "k", task_name: null, capability: null, harness: "codex",
     model: "observed", outcome: "scored", reward: 1, trace_status: "unavailable", configuration: {}, metrics: {}, tools: {}, findings: {}, requested }) as ExecutionMetrics;
   expect([column("harness").read(row({ harness: "codex" })), column("model").read(row({ harness: "codex" }))]).toEqual(["codex", null]);
   expect([column("harness").read(row()), column("model").read(row())]).toEqual(["codex", "observed"]);
+});
+
+it("a row with no requested target exports the settings its job and trial recorded", () => {
+  /** The executions.csv column named `name`. */
+  const column = (name: string) => EXECUTION_COLUMNS.find((c) => c.name === name)!;
+  // A job spanning several targets has no requested target; its frozen job settings and the trial's own fields are on configuration.
+  const row = { execution_id: "e", trial_id: "t", task_id: "k", task_name: null, capability: null, harness: "codex", model: "observed", outcome: "scored", reward: 1,
+    trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], configuration: { execution_lane: "gcpbatch", model_quantization: "Q4_K_M", reasoning_effort: "high",
+      agent_version: "0.162.1", model_provider: "openai", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null } } } as ExecutionMetrics;
+  expect(["execution_lane", "model_quantization", "reasoning_effort", "harness_version", "provider", "judge_backend", "judge_model"].map((name) => column(name).read(row)))
+    .toEqual(["gcpbatch", "Q4_K_M", "high", "0.162.1", "openai", "claude-code", "claude-haiku-5-5"]);
+});
+
+it("keeps a grading error's cause: on its criterion row, and as the execution's message", async () => {
+  // The trial read returns status and error on each reward and criterion result (trialWireSchema).
+  const rewards = [{ dimension: "recall", value: null, status: "errored", error: "judge timed out" }];
+  const criterion_results = [{ dimension: "recall", criterion_id: "k1", criterion_name: "k1", score: null, weight: 1, passed: null, raw: null, reasoning: null,
+    description: null, status: "errored", error: "judge timed out", attempts: 2, kind: "agent", judge_agent: "claude-code", judge_model: "claude-haiku-5-5" }];
+  const { executions, criteria } = await exported(false, { rewards, criterion_results });
+  expect(executions.find((r) => r.trial_id)!.error_message).toBe("recall: judge timed out");
+  expect(criteria[0]).toMatchObject({ status: "errored", error: "judge timed out" });
+});
+
+it("a root criterion whose prefix names a step stays unassigned unless that step recorded its key", async () => {
+  /** A scored criterion on dimension `dimension`. */
+  const criterion = (dimension: string) => ({ dimension, criterion_id: dimension, criterion_name: dimension, score: 1, weight: 1, passed: true, raw: "yes", reasoning: null,
+    description: null, status: "scored", error: null, attempts: null, kind: "agent", judge_agent: "claude-code", judge_model: "claude-haiku-5-5" });
+  // Harbor keeps root dimensions verbatim (reward_details.merge_reward_detail_document); the fixture's security step recorded only reward and findings.
+  const { criteria } = await exported(false, { criterion_results: [criterion("security/quality"), criterion("security/findings")] });
+  expect(criteria.map((c) => [c.dimension, c.step])).toEqual([["security/quality", ""], ["security/findings", "security"]]);
 });
 
 it("names the dimension the primary reward came from beside it", async () => {
@@ -128,6 +159,7 @@ it("names the dimension the primary reward came from beside it", async () => {
 
 it("round is one-based, as the run history shows it (sampleOrdinal + 1)", () => {
   const round = EXECUTION_COLUMNS.find((c) => c.name === "round")!;
+  /** A scored row with the given lineage. */
   const row = (lineage?: Record<string, unknown>) => ({ execution_id: "e", trial_id: "t", task_id: "k", task_name: null, capability: null, harness: null, model: null,
     outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, lineage }) as ExecutionMetrics;
   expect([round.read(row({ sample_ordinal: 0 })), round.read(row({ sample_ordinal: 2 })), round.read(row())]).toEqual([1, 3, null]);

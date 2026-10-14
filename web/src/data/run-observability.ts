@@ -199,7 +199,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
         rewards: Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),
         steps: payload.steps,
         criterion_results: trial.criterion_results.map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, weight: c.weight, score: c.score, status: c.status,
-          kind: c.kind, judge_agent: c.judge_agent, judge_model: c.judge_model, attempts: c.attempts, description: c.description })),
+          kind: c.kind, judge_agent: c.judge_agent, judge_model: c.judge_model, attempts: c.attempts, description: c.description, error: c.error })),
         detail: { credential_source: trial.credential_source, reported_agent: trial.agent_name, reported_agent_version: trial.reported_agent_version,
           resolved_model: trial.resolved_model_name, estimated_cost_usd: retained?.estimated_cost_usd ?? null,
           estimate_coverage: retained?.estimated_cost_usd != null ? `${retained.estimated_trajectories}/${retained.total_trajectories}` : null,
@@ -217,7 +217,9 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
           wall_seconds: measured(seconds != null && seconds >= 0 ? seconds : null, "trial timestamps"),
           agent_execution_seconds: agentSeconds(trial.harbor_payload),
         },
-        findings: { error_type: trial.attempt_failure?.code ?? trial.exception_type, weaknesses: trial.attempt_failure?.message ? [trial.attempt_failure.message] : [] },
+        findings: { error_type: trial.attempt_failure?.code ?? trial.exception_type, weaknesses: trial.attempt_failure?.message ? [trial.attempt_failure.message]
+          // A grading failure with no attempt failure still names its cause: the first errored reward's.
+          : trial.rewards.flatMap((r) => (r.status === "errored" && r.error ? [`${r.dimension}: ${r.error}`] : [])).slice(0, 1) },
       };
     });
   })).flat();

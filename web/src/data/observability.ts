@@ -40,7 +40,7 @@ export const metricsReportSchema = z.object({
     criterion_results: z.array(z.object({
       dimension: z.string(), criterion_id: z.string(), weight: z.number().nullable(), score: z.number().nullable(), status: z.string(),
       kind: z.string().nullable(), judge_agent: z.string().nullable(), judge_model: z.string().nullable(), attempts: z.number().nullable(),
-      description: z.string().nullable(),
+      description: z.string().nullable(), error: z.string().nullable().optional(),
     })).optional(),
     /** Fields shown beside the measurements that no dashboard metric carries. */
     detail: z.object({

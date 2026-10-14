@@ -77,6 +77,7 @@ it("keeps showing a saved report when the live read that adds its steps fails", 
 it("reloads a saved report's traces once Refresh fills in the steps an earlier live read could not", async () => {
   const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
     output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
+  /** The live projection with no executions, as the module mock starts. */
   const empty = async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] });
   vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
   onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(empty as never); });

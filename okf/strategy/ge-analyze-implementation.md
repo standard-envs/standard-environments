@@ -470,8 +470,11 @@ saved `metrics.json`, which is blind to multi-step trials. Columns are data rows
 `verifier_environment_mode` is the trial's recorded value, since the task sets it.
 `round` is one-based, as the run history shows it; a criterion's `step` is its
 dimension's prefix only when that step was recorded.
-`harness` and `model` show the observed values only on a row with no requested target
-(a job spanning several targets); a target without a model leaves `model` empty.
+A row with no requested target (a job spanning several targets) fills every
+requested-target column from what its job and trial recorded instead: `harness` and
+`model` from the trial, the frozen job settings under their own names, and
+`harness_version`, `provider` and the judge columns from `agent_version`,
+`model_provider` and `judge`. A target without a model leaves `model` empty.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
 leaves out a `<step>/<key>` dimension only when that recorded step's own rewards hold
 `<key>`, since it is on that step's `steps.csv` row; any other name with a slash
@@ -500,6 +503,10 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
   with `estimate_coverage` and `pricing_basis`; the two are never merged.
 - Criterion text (private answer-key descriptions) is omitted unless the
   "Include criterion text" box is ticked.
+- A grading failure with no attempt failure takes the first errored reward's cause as
+  `error_message` (`<dimension>: <error>`), and each criterion row carries its own `error`.
+- A criterion's `step` is set only when that recorded step's rewards hold the criterion's
+  key, the same proof a reward column uses.
 - A step's status is `errored` when Harbor recorded an exception for it, else `scored`
   when its verifier recorded at least one reward, else `ungraded` (`rewards: {}` too).
 - A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying

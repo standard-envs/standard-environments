@@ -19,13 +19,29 @@ function iso(value: string | null | undefined): string | null {
 /** A complete measurement of the execution; a partial sum stays unknown, as in the dashboard. */
 const metric = (key: string) => (e: ExecutionMetrics) => completeValue(e, key);
 
-/** A requested-target field: text and numbers as they are, settings objects as JSON, absent as unknown. */
-const requested = (key: string) => (e: ExecutionMetrics): Cell => {
-  const value = e.requested?.[key];
+/** A configuration value as a cell: text and numbers as they are, settings objects as JSON, absent as unknown. */
+function asCell(value: unknown): Cell {
   if (typeof value === "string" || typeof value === "number") return value;
   if (value != null && typeof value === "object") return JSON.stringify(value);
   return null;
+}
+
+/** A requested-target field, as a cell. */
+const requested = (key: string) => (e: ExecutionMetrics): Cell => asCell(e.requested?.[key]);
+
+/** The judge a trial recorded, as configuration carries it. */
+const judgeOf = (e: ExecutionMetrics) => e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined;
+
+/** A requested-target field's observed counterpart, where the recorded name differs. */
+const OBSERVED: Record<string, (e: ExecutionMetrics) => unknown> = {
+  harness: (e) => e.harness, model: (e) => e.model, harness_version: (e) => e.configuration?.agent_version, provider: (e) => e.configuration?.model_provider,
+  judge_backend: (e) => judgeOf(e)?.backend, judge_model: (e) => judgeOf(e)?.model, judge_effort: (e) => judgeOf(e)?.effort,
 };
+
+/** A field recorded under its own name: the job's frozen settings and the trial's reasoning effort. */
+function observedSetting(name: string): (e: ExecutionMetrics) => unknown {
+  return (e) => e.configuration?.[name];
+}
 
 /** The columns shared by every file, naming the run, job, trial and task of a row. */
 const IDENTITY: Column<ExecutionMetrics>[] = [
@@ -51,9 +67,8 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "error_message", read: (e) => e.findings.weaknesses?.[0] },
   { name: "failure_reason", read: (e) => e.detail?.failure_reason },
   // The requested target, one column per field the configuration key reads, so a new field needs no edit here.
-  // Harness and model fall back to the observed values only for a row with no requested target at all.
-  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: name === "harness" ? (e) => (e.requested ? requested(name)(e) : e.harness)
-    : name === "model" ? (e) => (e.requested ? requested(name)(e) : e.model) : requested(name) })),
+  // A row with no requested target (a job spanning several targets) shows what its job and trial recorded.
+  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: (e) => (e.requested ? requested(name)(e) : asCell((OBSERVED[name] ?? observedSetting(name))(e))) })),
   { name: "auth_route", read: (e) => e.detail?.credential_source },
   { name: "reported_agent", read: (e) => e.detail?.reported_agent },
   { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },
@@ -107,12 +122,14 @@ export const STEP_COLUMNS: Column<StepRow>[] = [
 interface CriterionContext { e: ExecutionMetrics; c: CriterionRow }
 export const CRITERION_COLUMNS: Column<CriterionContext>[] = [
   ...IDENTITY.map((c): Column<CriterionContext> => ({ name: c.name, read: ({ e }) => c.read(e) })),
-  { name: "step", read: ({ e, c }) => recordedStep(e, c.dimension)?.step_name ?? null },
+  // The same proof as a reward: the step must have recorded the criterion's key.
+  { name: "step", read: ({ e, c }) => (isTrialReward(e, c.dimension) ? null : recordedStep(e, c.dimension)?.step_name) },
   { name: "dimension", read: ({ c }) => c.dimension },
   { name: "criterion_id", read: ({ c }) => c.criterion_id },
   { name: "weight", read: ({ c }) => c.weight },
   { name: "value", read: ({ c }) => c.score },
   { name: "status", read: ({ c }) => c.status },
+  { name: "error", read: ({ c }) => c.error },
   { name: "kind", read: ({ c }) => c.kind },
   { name: "judge_agent", read: ({ c }) => c.judge_agent },
   { name: "judge_model", read: ({ c }) => c.judge_model },
