@@ -1568,7 +1568,7 @@ def _attachment(
     """The download as an attachment; the trial's bucket client closes when the
     body ends, fails or is abandoned."""
 
-    if download.kind == "agent-trajectory":
+    if download.deadline:
         return _TrajectoryDownloadResponse(download, resolved)
 
     async def body() -> AsyncIterator[str | bytes]:

@@ -1063,7 +1063,7 @@ export function useWorkspace(
   const recordedTrialId = liveReference ? liveTranscript.recordedTrialId : trialId;
   const transcript = useQuery({
     queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId);
       // A queued trial has no transcript yet; that is absence, not an error.
       if (recorded === null) return null;
@@ -1079,7 +1079,7 @@ export function useWorkspace(
       ) {
         return recorded;
       }
-      const source = await fetchRecordedTrajectory(recordedTrialId as string);
+      const source = await fetchRecordedTrajectory(recordedTrialId as string, signal);
       if (source === null) return recorded;
       const projected = transcriptFromAtif(
         recorded.trialId,
@@ -1516,7 +1516,7 @@ export function useLiveTranscript(
         if (isLiveTrialReference(forId)) return;
         void (async () => {
           try {
-            const source = await fetchRecordedTrajectory(forId);
+            const source = await fetchRecordedTrajectory(forId, controller.signal);
             if (!active || source === null) return;
             publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
           } catch {

@@ -247,6 +247,8 @@ class ArtifactDownload:
     media_type: str
     filename: str
     chunks: Iterator[str | bytes]
+    #: True only for the combined multi-step trace, whose parse holds a process slot.
+    deadline: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1311,6 +1313,9 @@ def _fold_stream(
 ) -> tuple[Any, list[dict[str, Any]]] | None:
     """Fold a raw transcript line by line (181); None when the file changed.
     Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
+    # The steps are the response and its one stored row, so they stay whole: a 42 MB
+    # fold measured +94 MB RSS, the source stops at MAX_SOURCE_BYTES, and page views
+    # fold under PROJECTION_SLOTS. Bounding it would cut messages again.
     steps: list[dict[str, Any]] = []
     batch: list[str] = []
     with opened.reader() as source:
@@ -1751,6 +1756,7 @@ def _open_trajectory_download(
             media_type="application/json",
             filename=download_filename(resolved.trial_id, name),
             chunks=chunks,
+            deadline=True,
         )
     finally:
         if not transferred:

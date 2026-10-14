@@ -2139,6 +2139,16 @@ describe("useWorkspace with a live trial", () => {
     );
   });
 
+  it("passes the query's cancel signal to the recorded-trajectory read", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(() => new Promise(() => {}));
+    const fetchRecorded = vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue(null);
+    const { Wrapper } = wrapper();
+    renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(fetchRecorded).toHaveBeenCalledWith(trialId, expect.any(AbortSignal)));
+  });
+
   it("shows the recorded version once a live reference's trial is ingested (code review 64bb60d71)", async () => {
     const reference = "0f5d7f5e-2d2b-4a8e-9d7c-6c1f4b3a2e10:or_clarify_032__Ab3dE";
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -3529,7 +3539,7 @@ describe("useWorkspace with a live trial", () => {
       expect(mounted.result.current.transcript?.status).toBe("complete"),
     );
     // The recorded transcript lives under the ingested UUID, not the live ref.
-    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL);
+    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL, expect.any(AbortSignal));
     await waitFor(() =>
       expect(mounted.result.current.transcript?.steps).toEqual(
         expect.arrayContaining([
@@ -3586,7 +3596,7 @@ describe("useWorkspace with a live trial", () => {
     await waitFor(() =>
       expect(mounted.result.current.transcript?.status).toBe("complete"),
     );
-    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL);
+    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL, expect.any(AbortSignal));
     const recorded = () =>
       mounted.result.current.transcript?.steps.some(
         (step) => step.detail === "recorded transcript text",
@@ -3612,6 +3622,31 @@ describe("useWorkspace with a live trial", () => {
     await waitFor(() => expect(recorded()).toBe(true));
     expect(mounted.result.current.transcript?.status).toBe("complete");
     mounted.unmount();
+  });
+
+  it("cancels the recorded-trajectory read when the view unmounts", async () => {
+    const fetchRecorded = vi
+      .spyOn(streamApi, "fetchRecordedTrajectory")
+      .mockReturnValue(new Promise(() => {}));
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: { stream_ref: liveRef, trial_name: "pi-0", agent_name: "pi", state: "running", last_step_id: 0 },
+        });
+        await onEvent({
+          type: "complete",
+          data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(fetchRecorded).toHaveBeenCalled());
+    const signal = fetchRecorded.mock.calls[0][1];
+    expect(signal?.aborted).toBe(false);
+    mounted.unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   it("shows the live preview, not a failed /trials lookup, when complete has no trial id yet (Codex P2, PR 415)", async () => {

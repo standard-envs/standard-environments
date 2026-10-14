@@ -149,7 +149,7 @@ same structural budget before nested parsing. A malformed direct download ends
 mid-stream. Safe individual steps remain available when only their
 combined projection exceeds its limits. JSON whitespace can change on download.
 Two separate process-wide download slots, for the combined multi-step download only,
-remain held from before parsing until the trajectory iterator closes. HTTP downloads have a 60-second response deadline,
+remain held from before parsing until the trajectory iterator closes. That combined download alone has a 60-second response deadline (a direct one streams to the end),
 including blocked sends; completion, disconnect and timeout release the document
 and bucket client. Closing waits for an in-flight chunk before releasing its slot.
 The shared client contract preserves cached-token subtotals and their coverage.

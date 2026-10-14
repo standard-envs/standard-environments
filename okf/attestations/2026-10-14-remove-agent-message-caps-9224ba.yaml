@@ -110,3 +110,10 @@
   status: pass
   method: "Re-read the trajectory download paragraph and the goose sentence of the No agent message is cut bullet against _scrubbed_json_tokens (JSON grammar, credential_key_name), _sealed_metadata and goose_projection.PENDING_JOIN_PARTS, with the grammar, collision, sealed-metadata, fold-batch and goose join tests (red before, green after)."
   details: "The goose projector joins deltas instead of writing a long turn out as steps; the streamed download ends on malformed JSON; the fold's shape check streams the sealed trajectory instead of reading it whole."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/remove-agent-message-caps"
+  at: "2026-10-14T16:03:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory download paragraph against routers/trials.py _attachment (ArtifactDownload.deadline set only by _open_trajectory_download) and the recorded-trajectory reads in web/src/data/hooks.ts, with test_direct_trajectory_download_is_never_cut_by_the_deadline and the two hook signal tests (red before, green after)."
+  details: "Only the combined multi-step download keeps the 60-second response deadline; direct downloads stream to the end."

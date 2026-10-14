@@ -684,6 +684,47 @@ async def test_trajectory_download_deadline_closes_blocked_response(
         download.chunks.close()
 
 
+async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
+    tmp_path, monkeypatch
+):
+    """A slow client still receives a direct step trace whole: only the combined
+    download, which holds a process slot, has a response deadline."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import trials
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    document = {"steps": [{"message": "m" * 2000}] * 20}
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr(trials, "_TRAJECTORY_DOWNLOAD_SECONDS", 0.01, raising=False)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1000)
+    monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", AsyncMock())
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    response = trials._attachment(download, resolved)
+    body: list[bytes] = []
+
+    async def receive():
+        """Stay connected."""
+        await asyncio.Event().wait()
+
+    async def send(message):
+        """A slow client: each body chunk takes longer than the deadline."""
+        if message["type"] == "http.response.body":
+            await asyncio.sleep(0.02)
+            body.append(message.get("body", b""))
+
+    await asyncio.wait_for(
+        response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send),
+        timeout=5,
+    )
+    assert json.loads(b"".join(body)) == document
+
+
 async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
     """Cancellation cannot release admission while a worker still owns the document."""
     import asyncio
