@@ -13,7 +13,8 @@ vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: () => <span>Ana
 const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
-vi.mock("@/data/run-groups-client", () => ({
+vi.mock("@/data/run-groups-client", async (importOriginal) => ({
+  hasAnalyzableSlots: (await importOriginal<typeof import("@/data/run-groups-client")>()).hasAnalyzableSlots,
   fetchRunGroups: vi.fn(async () => ({ total: 3, items: [[FIRST, progress(6, 0)], [SECOND, progress(4, 2)], [CANCELLED, progress(0, 6)]].map(([id, counts]) => ({
     groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
   })) })),
