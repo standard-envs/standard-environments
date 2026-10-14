@@ -9,6 +9,8 @@ const FAILED_TASK = "66666666-6666-4666-8666-666666666666";
 const TRIAL = "22222222-2222-4222-8222-222222222222";
 const JOB = "33333333-3333-4333-8333-333333333333";
 const FAILED_JOB = "55555555-5555-4555-8555-555555555555";
+/** The task read's `digest` (TaskRead: Harbor's content digest, what trials join on). */
+const FAILED_TASK_DIGEST = `sha256:${"b".repeat(64)}`;
 
 // Shapes follow the recorded run-group, lineage, job and trial responses of run 5418ee09 (2026-10-13, scratch
 // groups-ge.json, lineage-5418.json, trial-or.json); only the answer-key text and ids are replaced.
@@ -57,7 +59,7 @@ function serve(override: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(
     path.includes(`/jobs/${FAILED_JOB}`) ? { trial_ids: [], status: "failed", environment: "gcpbatch" }
       : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", environment: "gcpbatch" }
-        : path.includes("/tasks/") ? { org: "code-review-team", name: "vo-t02" } : { ...trial, ...override },
+        : path.includes("/tasks/") ? { org: "code-review-team", name: "vo-t02", digest: FAILED_TASK_DIGEST } : { ...trial, ...override },
   ), { status: 200 })));
 }
 
@@ -91,6 +93,8 @@ it("executions.csv has one row per execution, a failed launch slot included, wit
   const { executions, report } = await exported();
   expect(executions.map((r) => [r.job_id, r.status])).toEqual([[FAILED_JOB, "failed"], [JOB, "scored"]]);
   const [failed, scored] = executions;
+  // A failed slot has no trial, so its task digest comes from the task read, like its name.
+  expect(failed.task_digest).toBe(FAILED_TASK_DIGEST);
   expect(failed).toMatchObject({ trial_id: "", task_name: "code-review-team/vo-t02", failure_reason: "placement_no_capacity", harness: "codex", harness_version: "0.162.1",
     model: "openrouter/anthropic/claude-haiku-5.5", provider: "openai", reasoning_effort: "provider_default", judge_backend: "claude-code", judge_model: "claude-haiku-5-5", execution_lane: "gcpbatch", reward: "" });
   for (const column of ["harness", "harness_version", "model", "provider", "reasoning_effort", "judge_backend", "judge_model", "judge_effort", "execution_lane"]) expect(failed[column], column).toBe(scored[column]);

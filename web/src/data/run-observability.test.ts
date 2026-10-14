@@ -459,3 +459,17 @@ it("unwraps Codex code-mode exec into its tools and shell programs", async () =>
   expect(result.tools).toEqual({ exec: 4 });
   expect(result.metrics.tool_calls.value).toBe(4);
 });
+
+it("gives saved metrics rows the steps the live projection recorded, so step traces load", async () => {
+  const { withIndexedSteps } = await import("./run-observability");
+  /** A recorded Harbor step result with no timings. */
+  const step = (step_name: string) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null, output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} });
+  /** An execution row; ra_metrics's saved metrics.json carries no `steps`. */
+  const row = (trial_id: string, steps?: ReturnType<typeof step>[]) => ({ execution_id: trial_id, trial_id, task_id: TASK, task_name: null, capability: null, harness: "codex", model: null,
+    outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, ...(steps ? { steps } : {}) });
+  const saved = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "saved", executions: [row(TRIAL), row("other")] });
+  const indexed = metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "live", executions: [row(TRIAL, [step("security"), step("tests")])] });
+  const merged = withIndexedSteps(saved, indexed);
+  expect(merged.executions.map((e) => e.steps?.map((s) => s.step_name) ?? null)).toEqual([["security", "tests"], null]);
+  expect(merged.scope).toBe("saved");
+});

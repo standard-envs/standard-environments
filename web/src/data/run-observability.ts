@@ -41,18 +41,24 @@ const configurationFields = ["agent_name", "reasoning_effort", "agent_version", 
 const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
-const taskSchema = z.object({ org: z.string(), name: z.string() });
+const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
 /** Name executions no trial named from their task read, once per task; a refused or deleted task stays unnamed. */
 async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal): Promise<void> {
-  const unnamed = [...new Set(executions.flatMap((e) => !e.task_name && e.task_id ? [e.task_id] : []))];
+  // A failed slot has no trial, so its task digest comes from the same read as its name.
+  const unnamed = [...new Set(executions.flatMap((e) => (!e.task_name || (!e.trial_id && !e.configuration?.task_digest)) && e.task_id ? [e.task_id] : []))];
   // A failed task read only costs a label: the row keeps its task UUID, which shows the name is
   // missing, while scores, costs and timings stay intact. Failing the whole Analyze load over
   // one label would hide every measurement, so any non-abort error falls back here.
   const names = new Map((await boundedMap(unnamed, async (id) => {
-    try { const task = taskSchema.parse(await read(`/tasks/${id}`, signal)); return [id, `${task.org}/${task.name}`] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
+    try { const task = taskSchema.parse(await read(`/tasks/${id}`, signal)); return [id, task] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
   })));
-  for (const e of executions) if (!e.task_name && e.task_id) e.task_name = names.get(e.task_id) ?? null;
+  for (const e of executions) {
+    const task = e.task_id ? names.get(e.task_id) : null;
+    if (!task) continue;
+    if (!e.task_name) e.task_name = `${task.org}/${task.name}`;
+    if (task.digest && !e.trial_id && !e.configuration?.task_digest) e.configuration = { ...e.configuration, task_digest: task.digest };
+  }
 }
 const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), reward_dimension: z.string().nullable().optional(),
   harbor_payload: z.unknown().optional() });
@@ -234,6 +240,13 @@ function trajectoryArtifactPaths(entry: Pick<ExecutionMetrics, "steps">): { step
 /** Add `extra`'s counts into `into`. */
 function addCounts(into: Record<string, number>, extra: Record<string, number>) {
   for (const [name, count] of Object.entries(extra)) into[name] = (into[name] ?? 0) + count;
+}
+
+/** A saved report with each row's missing `steps` taken from the live projection's row for that
+ *  trial, so multi-step trace paths resolve; ra_metrics's metrics.json records no steps. */
+export function withIndexedSteps(saved: MetricsReport, indexed: MetricsReport): MetricsReport {
+  const steps = new Map(indexed.executions.flatMap((e) => (e.trial_id && e.steps?.length ? [[e.trial_id, e.steps] as const] : [])));
+  return { ...saved, executions: saved.executions.map((e) => (e.steps || !e.trial_id || !steps.has(e.trial_id) ? e : { ...e, steps: steps.get(e.trial_id) })) };
 }
 
 /** Enrich primary traces automatically; retain indexed usage and expose trace totals separately. */

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
-import { loadRunTraces } from "@/data/run-observability";
+import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -51,6 +51,20 @@ afterEach(cleanup);
 function mount(kind: "custom" | "dataset" = "custom") {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
 }
+
+it("loads a saved report's multi-step traces with the steps the live projection recorded", async () => {
+  // The saved metrics.json rows (fetchAnalysisFile above) carry no steps, as ra_metrics writes them.
+  const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
+    output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
+  vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
+    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+});
 
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
   const user = userEvent.setup();

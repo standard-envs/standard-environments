@@ -485,7 +485,8 @@ is the trial's own. Rules that hide or relabel results (all lanes):
   formula; numbers are written as is.
 - A failed job with no trial is one `executions.csv` row with status `failed` and its
   `failure_reason`, with no `steps.csv` rows; a queued, running or cancelled job with
-  no trial has no row yet.
+  no trial has no row yet. Its `task_name` and `task_digest` come from the task read
+  (`GET /tasks/{id}`), since the job read carries neither.
 - `turns` and `verifier_seconds` are empty unless every step recorded them; a sum over
   some steps is not the trial's. A multi-step trial with any step trace unread fills only
   the steps that read; its trace stays unavailable, so no dashboard total counts it.
@@ -520,6 +521,8 @@ Saved `metrics.json` rows have no requested target and keep keying on recorded f
 A trial of a task that declares steps, even one, keeps its trajectories at
 `steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
 `MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
-tool calls fill for them in the dashboard and `steps.csv`. A harness that folds a whole
+tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
+records no steps, so the dashboard takes each saved row's steps from the live projection's
+row for the same trial (`withIndexedSteps`) before it loads traces. A harness that folds a whole
 run into one agent step (goose) is re-folded from its raw transcript only for a root
 trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.

@@ -8,7 +8,7 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability } from "@/data/run-observability";
+import { fetchRunObservability, withIndexedSteps } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
@@ -64,7 +64,11 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
         ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
     },
   }) : null;
-  const metrics = saved ?? (target.kind === "run_group" ? await client.fetchQuery(indexedObservability(userId, target.groupId)) : null);
+  const live = () => (target.kind === "run_group" ? client.fetchQuery(indexedObservability(userId, target.groupId)) : Promise.resolve(null));
+  // A saved row records no steps; the live projection supplies them so multi-step traces load.
+  const needsSteps = saved?.executions.some((e) => e.trial_id && !e.steps);
+  const indexed = !saved || needsSteps ? await live() : null;
+  const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
   return { newest: analyses[0], ready, metrics, metricsRevision: saved ? ready!.analysisId : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
