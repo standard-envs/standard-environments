@@ -215,3 +215,10 @@
   status: pass
   method: "Read the full note against archive HEAD routing, shared repository unpacking and CLI lstat filtering; reviewed focused regression output and mypy results."
   details: "HEAD header parity; repository-root removal before source path limits; reject nonregular local files before reads."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:47:30Z"
+  kind: reread
+  status: pass
+  method: "Read archive_tree and tree_sizes against the note and six new budget/fallback/cache tests; inspected 31 passing tests and two isolated guard-removal failures."
+  details: "Added evidence for independent archive metadata limits and cache refusal."

@@ -378,3 +378,88 @@ def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
     )
     with pytest.raises(ValueError, match="source path is invalid"):
         source_identity.custom_agent_source_sha256(binding)
+
+
+def oversized_metadata_archive(monkeypatch, budget):
+    """Build tiny archives that independently exceed one metadata guard."""
+    import io
+    import tarfile
+
+    from ge_api.services import harness_upstream
+
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        if budget == "members":
+            for index in range(3):
+                member = tarfile.TarInfo(f"root/folder-{index}")
+                member.type = tarfile.DIRTYPE
+                archive.addfile(member)
+            monkeypatch.setattr(harness_upstream, "MAX_FILES", 1)
+        else:
+            for index in range(2):
+                member = tarfile.TarInfo(f"root/file-{index}.py")
+                member.size = 3
+                archive.addfile(member, io.BytesIO(b"abc"))
+            monkeypatch.setattr(harness_upstream, "MAX_UNPACKED", 4)
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("budget", ["members", "expanded"])
+def test_archive_tree_rejects_metadata_budget(monkeypatch, budget):
+    """Archive metadata rejects member and cumulative byte excess independently."""
+    from ge_api.services import harness_upstream
+
+    data = oversized_metadata_archive(monkeypatch, budget)
+    message = "file count" if budget == "members" else "expanded"
+    with pytest.raises(harness_upstream.SourceBudgetExceeded, match=message):
+        harness_upstream.archive_tree(data)
+
+
+@pytest.mark.parametrize("budget", ["members", "expanded"])
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_archive_tree_budget_fallback_never_caches_rejected_metadata(
+    monkeypatch, budget, truncated
+):
+    """Only successful fallback metadata can enter the immutable tree cache."""
+    from ge_api.services import harness_upstream
+
+    data = oversized_metadata_archive(monkeypatch, budget)
+    key = ("example/budget", "d" * 40)
+    requests = []
+    harness_upstream._TREES.clear()
+
+    def answer(request):
+        """Return an oversized archive followed by independent GitHub metadata."""
+        requests.append(request.url.host)
+        if request.url.host == "codeload.github.com":
+            return httpx.Response(200, content=data)
+        assert key not in harness_upstream._TREES
+        return httpx.Response(
+            200,
+            json={
+                "truncated": truncated,
+                "tree": [
+                    {
+                        "path": "fallback.py",
+                        "type": "blob",
+                        "mode": "100644",
+                        "size": 1,
+                    },
+                ],
+            },
+        )
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            if truncated:
+                with pytest.raises(ValueError, match="incomplete"):
+                    await harness_upstream.tree_sizes(client, *key)
+                assert key not in harness_upstream._TREES
+            else:
+                assert await harness_upstream.tree_sizes(client, *key) == {
+                    "fallback.py": 1
+                }
+                assert harness_upstream._TREES[key] == {"fallback.py": 1}
+        assert requests == ["codeload.github.com", "api.github.com"]
+    finally:
+        harness_upstream._TREES.clear()
