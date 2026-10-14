@@ -74,6 +74,23 @@ it("keeps showing a saved report when the live read that adds its steps fails", 
   expect(await screen.findByText(/1 matched tasks/)).toBeInTheDocument();
 });
 
+it("reloads a saved report's traces once Refresh fills in the steps an earlier live read could not", async () => {
+  const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
+    output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
+  const empty = async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] });
+  vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(empty as never); });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
+    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+});
+
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
   const user = userEvent.setup();
   mount();

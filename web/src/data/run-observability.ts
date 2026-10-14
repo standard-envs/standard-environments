@@ -168,7 +168,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       requested: single ? requestedTarget(group, row, frozenConfiguration) : undefined,
       lineage: { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
         sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber) },
-      detail: { ...NO_DETAIL, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
+      // The launch target's credential route, when one target is unambiguous; a trial row reads its own.
+      detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
     if (!job.trial_ids.length) return job.status === "failed" ? [base] : [];

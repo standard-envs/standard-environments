@@ -479,7 +479,8 @@ is the trial's own. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
 - `reward_dimension` beside `reward` names the dimension the trial read took the primary
-  reward from when the verifier wrote no literal `reward`; it is empty otherwise.
+  reward from (`pick_reward`): `reward` when the verifier wrote one, otherwise the dimension
+  chosen in its place. It is empty only when the trial has no reward.
 - A text cell starting with `=`, `+`, `-` or `@` (after any leading whitespace), or with a
   tab or carriage return, gets a leading single quote so spreadsheets do not run it as a
   formula; numbers are written as is.
@@ -523,6 +524,8 @@ A trial of a task that declares steps, even one, keeps its trajectories at
 `MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
 tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
 records no steps, so the dashboard takes each saved row's steps from the live projection's
-row for the same trial (`withIndexedSteps`) before it loads traces. A harness that folds a whole
+row for the same trial (`withIndexedSteps`) before it loads traces; that live read is
+best-effort, and the trace cache key records whether it supplied the steps. A failed slot's
+`auth_route` is its launch target's credential route when one target is unambiguous. A harness that folds a whole
 run into one agent step (goose) is re-folded from its raw transcript only for a root
 trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.

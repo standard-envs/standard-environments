@@ -16,7 +16,7 @@ const FAILED_TASK_DIGEST = `sha256:${"b".repeat(64)}`;
 // groups-ge.json, lineage-5418.json, trial-or.json); only the answer-key text and ids are replaced.
 vi.mock("./run-groups-client", () => ({
   fetchRunGroup: vi.fn(async () => ({ environment: "gcpbatch", targets: [{ harness: "codex", harnessVersion: "0.162.1", modelName: "openrouter/anthropic/claude-haiku-5.5",
-    modelProvider: "openai", reasoningEffort: "provider_default", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null } }] })),
+    modelProvider: "openai", reasoningEffort: "provider_default", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null }, credentialSource: "platform" }] })),
   fetchRunGroupLineage: vi.fn(async () => ({ nextCursor: null, items: [
     { jobId: FAILED_JOB, taskId: FAILED_TASK, taskOrdinal: 0, targetOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: "placement_no_capacity", reasonCode: null },
     { jobId: JOB, taskId: TASK, taskOrdinal: 1, targetOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null },
@@ -95,6 +95,8 @@ it("executions.csv has one row per execution, a failed launch slot included, wit
   const [failed, scored] = executions;
   // A failed slot has no trial, so its task digest comes from the task read, like its name.
   expect(failed.task_digest).toBe(FAILED_TASK_DIGEST);
+  // Its auth route is the launch target's (run_groups sets it from the job's credential source).
+  expect([failed.auth_route, scored.auth_route]).toEqual(["platform", "platform"]);
   expect(failed).toMatchObject({ trial_id: "", task_name: "code-review-team/vo-t02", failure_reason: "placement_no_capacity", harness: "codex", harness_version: "0.162.1",
     model: "openrouter/anthropic/claude-haiku-5.5", provider: "openai", reasoning_effort: "provider_default", judge_backend: "claude-code", judge_model: "claude-haiku-5-5", execution_lane: "gcpbatch", reward: "" });
   for (const column of ["harness", "harness_version", "model", "provider", "reasoning_effort", "judge_backend", "judge_model", "judge_effort", "execution_lane"]) expect(failed[column], column).toBe(scored[column]);

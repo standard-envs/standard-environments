@@ -72,7 +72,8 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
   const indexed = !saved ? await live()
     : needsSteps ? await live().catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
   const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
-  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? ready!.analysisId : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
+  // The trace cache keys on the revision, so a report whose steps were filled in later reloads its traces.
+  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? `${ready!.analysisId}${indexed ? ":steps" : ""}` : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */
