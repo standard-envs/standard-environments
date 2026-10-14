@@ -149,3 +149,19 @@ def test_unpack_does_not_require_temporary_disk(monkeypatch):
     data = pack({"main.py": b"print(1)"})
     monkeypatch.setattr(tempfile, "TemporaryFile", refuse_disk)
     assert unpack(data) == {"main.py": b"print(1)"}
+
+
+def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
+    """Individually small metadata fields cannot reset the cumulative tar budget."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 20)
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for index in range(3):
+            entry = tarfile.TarInfo(f"source{index}.py")
+            entry.pax_headers = {"comment": "x" * 8000}
+            archive.addfile(entry, io.BytesIO(b""))
+    with pytest.raises(ValueError, match="metadata"):
+        unpack(data.getvalue())

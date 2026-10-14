@@ -18,6 +18,14 @@ import { SourceCode } from "@/components/source-code";
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
 
+/** Describe each source view without implying that an adapter is the original. */
+function sourceDescription(privateVersion: boolean, view: string, installedSource: boolean) {
+  if (privateVersion) return "Your saved source version.";
+  if (view !== "original") return "Harbor integration source.";
+  if (installedSource) return "Installed Harbor implementation.";
+  return "Original implementation from upstream.";
+}
+
 /** Repository-style tree and file browser; integration details remain secondary. */
 export function HarnessSource({
   name,
@@ -104,13 +112,7 @@ export function HarnessSource({
             {version.data?.name ?? harness?.name ?? name}
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-muted">
-            {privateVersion
-              ? "Your saved source version."
-              : view === "original"
-                ? installedSource
-                  ? "Installed Harbor implementation."
-                  : "Original implementation from upstream."
-                : "Harbor integration source."}
+            {sourceDescription(privateVersion, view, installedSource)}
           </p>
         </div>
         <div className="flex flex-wrap gap-3 text-sm">

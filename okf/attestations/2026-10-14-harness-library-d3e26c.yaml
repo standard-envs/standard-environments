@@ -129,3 +129,9 @@
   kind: reread
   status: pass
   method: "Read the source-library note against streaming archive parsing, public metadata limits, route-specific admission and source-link resolution. Verified 53 related Python tests and 9 source UI tests, including red-before/green-after regressions."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T19:50:26Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI adapter download and extraction paths against the note. Verified refusal of preexisting symlink destinations, complete source and executable modes; 30 CLI/package tests passed including cumulative metadata limits."

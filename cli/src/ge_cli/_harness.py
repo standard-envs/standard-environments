@@ -225,20 +225,13 @@ def pull_adapter(
             "Source cloned; no adapter available. Use ge harness init for a starter"
         )
     integration = response.json()
-    for path in integration["paths"]:
-        response = client.get(
-            f"{login.url}/harnesses/{source}/file",
-            params={
-                "view": "adapter",
-                "revision": integration["revision"],
-                "path": path,
-            },
-            headers=login.headers,
-        )
-        response.raise_for_status()
-        target = destination / ".ge-adapter" / safe_path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(response.content)
+    download_archive(
+        client,
+        login,
+        f"{login.url}/harnesses/{source}/archive",
+        destination / ".ge-adapter",
+        {"view": "adapter", "revision": integration["revision"]},
+    )
 
 
 def pull_catalog(

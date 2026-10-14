@@ -4,7 +4,7 @@ import httpx
 from typer.testing import CliRunner
 
 from ge_cli import _harness, _push
-from ge_core.harness_package import unpack
+from ge_core.harness_package import SourceFiles, pack, unpack
 
 
 def test_init_preserves_existing_project_and_requires_implementation(tmp_path):
@@ -157,7 +157,15 @@ def test_github_pull_checks_out_displayed_commit(tmp_path, monkeypatch):
 def test_pull_adapter_includes_support_files(tmp_path, monkeypatch):
     """Adapter downloads include support modules as well as the entrypoint."""
     revision = "a" * 40
-    files = {"adapter.py": b"import support", "support.py": b"VALUE = 1"}
+    files = SourceFiles()
+    files.update(
+        {
+            "adapter.py": b"import support",
+            "support.py": b"VALUE = 1",
+            "run.sh": b"#!/bin/sh\n",
+        }
+    )
+    files.executables.add("run.sh")
 
     def request(request):
         """Serve source identities and require the adapter's immutable revision."""
@@ -176,7 +184,9 @@ def test_pull_adapter_includes_support_files(tmp_path, monkeypatch):
                 },
             )
         assert request.url.params["revision"] == revision
-        return httpx.Response(200, content=files[request.url.params["path"]])
+        assert request.url.path.endswith("/archive")
+        assert request.url.params["view"] == "adapter"
+        return httpx.Response(200, content=pack(files))
 
     monkeypatch.setattr(
         _push, "load_login", lambda: _push.Login("https://ge.test", "fixture")
@@ -192,3 +202,35 @@ def test_pull_adapter_includes_support_files(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     for path, data in files.items():
         assert (destination / ".ge-adapter" / path).read_bytes() == data
+    assert (destination / ".ge-adapter" / "run.sh").stat().st_mode & 0o111
+
+
+def test_adapter_pull_refuses_existing_symlink(tmp_path):
+    """An upstream symlink cannot redirect adapter files outside the clone."""
+    import pytest
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    destination = tmp_path / "clone"
+    destination.mkdir()
+    (destination / ".ge-adapter").symlink_to(outside, target_is_directory=True)
+    files = {"adapter.py": b"source"}
+
+    def answer(request):
+        """Serve both transports to expose unsafe destination handling."""
+        if request.url.path.endswith("/tree"):
+            return httpx.Response(
+                200, json={"paths": list(files), "revision": "a" * 40}
+            )
+        if request.url.path.endswith("/archive"):
+            return httpx.Response(200, content=pack(files))
+        return httpx.Response(200, content=b"source")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(answer)) as client,
+        pytest.raises((OSError, ValueError)),
+    ):
+        _harness.pull_adapter(
+            client, _push.Login("https://ge.test", "fixture"), "native", destination
+        )
+    assert not (outside / "adapter.py").exists()
