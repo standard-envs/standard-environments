@@ -505,7 +505,8 @@ is the trial's own. Rules that hide or relabel results (all lanes):
 `configurationKey` keys an indexed execution on its requested target
 (`requestedTarget`, `run-observability.ts`): the launch target's harness, version,
 model, provider, reasoning effort and judge, plus the job's frozen settings (lane,
-quantization, sampling, load settings, verifier mode). What the agent reports back
+quantization, sampling, load settings). Verifier mode is not keyed: the task sets it, and
+it is read from the trial. What the agent reports back
 (`agent_name`, `reported_agent_version`, `resolved_model_name`) stays in
 `configuration` and in the export, but never splits a configuration, so a failed
 launch slot groups with the scored trials of the same target and the paired picker
