@@ -50,12 +50,16 @@ def test_extractor_refuses_too_many_distinct_tools():
         )
 
 
-def test_encoded_projection_byte_limit_counts_escaped_text():
-    """Small character counts can still exceed the encoded document budget."""
-    with pytest.raises(TraceProjectionLimitExceeded):
-        trace_metrics.compact_trajectory(
-            {"steps": [], "agent": {"model_name": "😀" * 100_000}}
-        )
+@pytest.mark.parametrize("characters", [100_000, 300_000])
+def test_encoded_projection_byte_limit_counts_utf8_text(characters):
+    """Admission counts actual UTF-8 bytes rather than JSON's optional ASCII escapes."""
+    document = {"steps": [], "agent": {"model_name": "😀" * characters}}
+    if characters * 4 > trace_metrics.MAX_TRACE_PROJECTION_BYTES:
+        with pytest.raises(TraceProjectionLimitExceeded):
+            trace_metrics.compact_trajectory(document)
+    else:
+        result = trace_metrics.compact_trajectory(document)
+        assert result["trace_metadata"]["model"] == document["agent"]["model_name"]
 
 
 @pytest.mark.parametrize(

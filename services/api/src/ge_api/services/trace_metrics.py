@@ -55,10 +55,13 @@ def check_projection_limits(document: dict[str, Any]) -> None:
             for key in values:
                 bounded_key(str(key))
     size = 0
-    for chunk in json.JSONEncoder().iterencode(document):
-        size += len(chunk.encode("utf-8"))
-        if size > MAX_TRACE_PROJECTION_BYTES:
-            raise TraceProjectionLimitExceeded("projection_limit")
+    try:
+        for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(document):
+            size += len(chunk.encode("utf-8"))
+            if size > MAX_TRACE_PROJECTION_BYTES:
+                raise TraceProjectionLimitExceeded("projection_limit")
+    except UnicodeEncodeError as error:
+        raise TraceProjectionLimitExceeded("projection_limit") from error
 
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
