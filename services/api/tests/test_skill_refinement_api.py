@@ -659,6 +659,20 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
             reason="Reviewed results",
             expected_active_id=previous.refinement_id if previous else None,
         )
+        recorded_result = proposal.result
+        proposal.result = {
+            **recorded_result,
+            "group_ids": recorded_result["group_ids"][:1],
+        }
+        with pytest.raises(HTTPException, match="Launch the reviewed"):
+            await service.decide(session, principal, stored, decision)
+        proposal.result = recorded_result
+        if previous:
+            original_target = stored.target
+            stored.target = {**original_target, "expected_active_id": None}
+            with pytest.raises(HTTPException, match="baseline is no longer"):
+                await service.decide(session, principal, stored, decision)
+            stored.target = original_target
         for field in [
             "running_count",
             "queued_count",
