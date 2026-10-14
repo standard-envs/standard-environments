@@ -5,3 +5,10 @@
   status: pass
   method: "Read the full note and checked the changed Apply, Send and conflict-refresh behavior against Conversation, EvidencePicker and their regression tests; runtime and deployment claims were not revalidated."
   details: "Evidence saves serialize and disable Send through history refresh; rejected actions refresh durable state."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-selection"
+  at: "2026-10-14T16:14:03Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the changed conversation paragraph against context events, history merge ordering, Apply and Send refresh paths and delayed-response regressions; runtime and deployment claims were not revalidated."
+  details: "Streamed context applies immediately and later history evidence revisions survive newer streamed text."

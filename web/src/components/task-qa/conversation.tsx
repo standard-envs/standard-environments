@@ -48,7 +48,10 @@ export function Conversation({
         signal,
       );
       const current = client.getQueryData<QaSession>(queryKey);
-      return current && current.cursor > saved.cursor ? current : saved;
+      if (!current || current.cursor <= saved.cursor) return saved;
+      return saved.context_revision > current.context_revision
+        ? { ...current, context: saved.context, context_revision: saved.context_revision }
+        : current;
     },
   });
   const row = query.data;
@@ -120,7 +123,19 @@ export function Conversation({
                       : {}),
                   },
             );
-            return { ...current, turns, cursor: event.sequence };
+            return {
+              ...current,
+              turns,
+              cursor: event.sequence,
+              ...(event.kind === "context" &&
+              typeof event.payload.revision === "number" &&
+              event.payload.revision > current.context_revision
+                ? {
+                    context: event.payload.context as QaContext,
+                    context_revision: event.payload.revision,
+                  }
+                : {}),
+            };
           },
         );
         if (event.kind === "started") setActivity("");

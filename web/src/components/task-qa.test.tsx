@@ -355,6 +355,7 @@ it.each([
 });
 
 it("blocks duplicate evidence saves and sending until the saved revision is loaded", async () => {
+  /** A delayed save excludes duplicate Apply and Send until history catches up. */
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   let finish!: () => void;
@@ -381,6 +382,7 @@ it("blocks duplicate evidence saves and sending until the saved revision is load
 });
 
 it("refreshes evidence after a rejected save so Apply does not stay stuck on an old revision", async () => {
+  /** A conflict reloads the saved revision before the next explicit Apply. */
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   let conflict = true;
@@ -407,6 +409,7 @@ it("refreshes evidence after a rejected save so Apply does not stay stuck on an 
 });
 
 it("refreshes a stale evidence revision when sending is rejected", async () => {
+  /** A rejected question refreshes evidence even without a working event stream. */
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) => {
@@ -424,4 +427,46 @@ it("refreshes a stale evidence revision when sending is rejected", async () => {
   await user.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByRole("alert");
   await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2));
+});
+
+it("keeps newer evidence from history even when streamed text advances its cursor", async () => {
+  /** A delayed history response must update evidence without rewinding streamed text. */
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Reading selected evidence…");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: (value: qa.QaSession) => void;
+  const history = new Promise<qa.QaSession>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions/session" ? history : previous(path, ...args),
+  );
+  const refresh = queryClient.invalidateQueries({ queryKey: ["task-qa", "admin", "session"] });
+  act(() => notify({ sequence: 5, kind: "text", turn_id: "turn", payload: { text: "New streamed answer" } }));
+  await act(async () => {
+    finish({ ...row, context_revision: 2, context: { ...context, task_ids: ["unrunnable"] }, cursor: 4 });
+    await refresh;
+  });
+  expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2);
+  expect(await screen.findByText("New streamed answer")).toBeInTheDocument();
+  expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.cursor).toBe(5);
+});
+
+it("applies streamed evidence revisions before a history refresh completes", async () => {
+  /** Context events carry the selection that their cursor already acknowledges. */
+  row = { ...row, turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText(/^Evidence ·/);
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: (value: qa.QaSession) => void;
+  const history = new Promise<qa.QaSession>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions/session" ? history : previous(path, ...args),
+  );
+  act(() => notify({ sequence: 4, kind: "context", turn_id: null, payload: { revision: 2, context: { ...context, task_ids: ["unrunnable"] } } }));
+  expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2);
+  await act(async () => { finish(row); });
+  expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context.task_ids).toEqual(["unrunnable"]);
 });
