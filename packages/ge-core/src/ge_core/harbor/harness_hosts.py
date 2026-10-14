@@ -133,10 +133,20 @@ def provider_hosts(providers: frozenset[str]) -> list[str]:
     return hosts
 
 
-@cache
 def harness_hosts(harness: str) -> HarnessHosts | None:
-    """*harness*'s setup and sign-in hosts (None if not offered), memoized as it parses
-    pinned source; a host naming a provider endpoint never reaches setup."""
+    """*harness*'s setup and sign-in hosts; None if GE does not offer it. Names come
+    from untrusted results, so only offered harnesses reach the memo."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    if harness not in PINNED_HARNESS_PROVIDER_SUPPORT:
+        return None
+    return _offered_harness_hosts(harness)
+
+
+@cache
+def _offered_harness_hosts(harness: str) -> HarnessHosts:
+    """An offered harness's hosts, memoized as it parses pinned source; a host naming
+    a provider endpoint never reaches setup."""
     from harbor.agents.model_connection import PROVIDERS
 
     from ge_core.harbor.custom_agents import custom_agent_binding
@@ -145,9 +155,7 @@ def harness_hosts(harness: str) -> HarnessHosts | None:
         _module_source,
     )
 
-    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
-    if support is None:
-        return None
+    support = PINNED_HARNESS_PROVIDER_SUPPORT[harness]
     binding = custom_agent_binding(harness)
     module = binding.import_path.partition(":")[0] if binding else support.module
     source = _custom_source(module) if binding else _module_source(module)
@@ -213,6 +221,8 @@ def runner_route_hosts(
     if not routed:
         plain = run_hosts(harness, model_name)
         return plain if plain is not None and plain.inference == tuple(hosts) else None
+    # The endpoint is read from the list it checks: Harbor's own process writes the
+    # trial config outside the agent's container, so a run cannot swap that host.
     endpoints = [host for host in hosts if host not in row.inference]
     if len(endpoints) != 1:
         return None

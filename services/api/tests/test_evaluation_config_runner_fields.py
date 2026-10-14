@@ -1,9 +1,5 @@
-"""Runner-owned trial config fields keep a run comparable (leaderboards since 10-11).
-
-Fixtures are real trial configs ingested 2026-10-14, read from Cloud SQL with every
-secret already redacted at ingest: trials ceaf5588 (claude-code, own sign-in),
-3c1d5ae3 (antigravity-cli, own sign-in) and 9936ea3f (claude-code, self-hosted route).
-"""
+"""Runner-owned trial config fields keep a run comparable; fixtures are real trial
+configs as ingest stored them, secrets already redacted."""
 
 import json
 from copy import deepcopy
@@ -222,7 +218,7 @@ def test_each_harness_source_is_read_once_per_process(monkeypatch) -> None:
     pinned code, so its source is parsed once, not per trial."""
     from ge_core.harbor import harness_hosts as hosts_module
 
-    hosts_module.harness_hosts.cache_clear()
+    hosts_module._offered_harness_hosts.cache_clear()
     reads: list[str] = []
     original = hosts_module._source_hosts
 
@@ -237,3 +233,39 @@ def test_each_harness_source_is_read_once_per_process(monkeypatch) -> None:
         assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
 
     assert len(reads) == 1
+
+
+def test_unoffered_harness_names_do_not_grow_the_host_memo() -> None:
+    """Agent names come from untrusted results; only offered harnesses are memoized."""
+    from ge_core.harbor import harness_hosts as hosts_module
+
+    hosts_module.harness_hosts("claude-code")
+    before = hosts_module._offered_harness_hosts.cache_info().currsize
+    for index in range(50):
+        assert hosts_module.harness_hosts(f"made-up-{index}") is None
+
+    assert hosts_module._offered_harness_hosts.cache_info().currsize == before
+
+
+def test_a_setup_host_that_is_not_text_leaves_the_run_unresolved() -> None:
+    """A malformed setup list is a refusal to compare, never an ingest error."""
+    payload = _payload("claude_code_byo_oauth")
+    payload["config"]["environment"]["extra_allowed_hosts"].append({})
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
+
+
+def test_a_routed_regrade_of_an_unrouted_run_judges_the_agent_unrouted() -> None:
+    """The agent's channel follows the job it ran in, the grader's the regrade job."""
+    payload = _payload("claude_code_byo_oauth")
+    regrade = {
+        "judge_env": _CLAUDE_JUDGE,
+        "credential_source": CredentialSource.BYO_OAUTH,
+        "judge_credential_source": CredentialSource.BYO_OAUTH,
+        "judge_credential_provider": CredentialProvider.ANTHROPIC,
+        "agent_credential_provider": CredentialProvider.ANTHROPIC,
+        "uses_gateway_route": True,
+    }
+
+    assert evaluation_config(payload, **regrade, agent_uses_gateway_route=False)
+    assert evaluation_config(payload, **regrade, agent_uses_gateway_route=True) is None

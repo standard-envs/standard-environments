@@ -551,6 +551,7 @@ def _without_runner_hosts(
         setup in ([], list(derived.setup))
         or (
             type(setup) is list
+            and all(type(host) is str for host in setup)
             and set(derived.setup) <= set(setup) <= offered_setup_hosts()
         )
     ):
