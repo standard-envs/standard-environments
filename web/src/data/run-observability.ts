@@ -46,6 +46,15 @@ const frozenJobSchema = z.object({
   model_load_settings: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
   model_parallel_slots: z.number().int().nullable().optional(),
 });
+type Target = RunGroup["targets"][number];
+/** The launch target's requested fields, by the name the key and the export use. */
+const TARGET_FIELDS: Record<string, (target: Target) => unknown> = {
+  harness: (t) => t.harness, harness_version: (t) => t.harnessVersion, model: (t) => t.modelName, provider: (t) => t.modelProvider,
+  reasoning_effort: (t) => t.reasoningEffort, judge_backend: (t) => t.judge?.backend, judge_model: (t) => t.judge?.model, judge_effort: (t) => t.judge?.effort,
+};
+/** Every field a requested target can carry, in export order: the target's, the job's frozen settings, then the verifier mode. */
+export const REQUESTED_FIELDS: readonly string[] = [...Object.keys(TARGET_FIELDS),
+  ...Object.keys(frozenJobSchema.shape).map((key) => (key === "environment" ? "execution_lane" : key)), "verifier_environment_mode"];
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string() });
@@ -112,8 +121,10 @@ function payloadDetail(payload: unknown) {
     output_tokens: step.agent_result?.n_output_tokens ?? null, cost_usd: step.agent_result?.cost_usd ?? null,
     agent_seconds: phaseSeconds(step.agent_execution), verifier_seconds: phaseSeconds(step.verifier), rewards: step.verifier_result?.rewards ?? {},
   }));
+  const verifier = phaseTotal(data?.verifier, results.map((step) => step.verifier));
   return { steps, setup_seconds: phaseSeconds(data?.environment_setup), agent_setup_seconds: phaseSeconds(data?.agent_setup),
-    verifier_seconds: phaseTotal(data?.verifier, results.map((step) => step.verifier)).value,
+    // A sum over only some steps is not the trial's verifier time, so it stays unknown.
+    verifier_seconds: verifier.covered === verifier.eligible ? verifier.value : null,
     gateway_requests: data?._ge_gateway_usage?.requests ?? null, gateway_failed_requests: data?._ge_gateway_usage?.failed_requests ?? null };
 }
 
@@ -121,8 +132,7 @@ function payloadDetail(payload: unknown) {
 export function requestedTarget(group: Pick<RunGroup, "targets">, row: Pick<RunGroupAttemptExecution, "targetOrdinal">, frozen: Record<string, unknown>): Record<string, unknown> | undefined {
   const target = group.targets[row.targetOrdinal];
   if (!target) return undefined;
-  const fields = { harness: target.harness, harness_version: target.harnessVersion, model: target.modelName, provider: target.modelProvider,
-    reasoning_effort: target.reasoningEffort, judge_backend: target.judge?.backend, judge_model: target.judge?.model, judge_effort: target.judge?.effort, ...frozen };
+  const fields = { ...Object.fromEntries(Object.entries(TARGET_FIELDS).map(([name, read]) => [name, read(target)])), ...frozen };
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null));
 }
 
@@ -152,6 +162,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));
     // A job whose slots span several targets cannot say which trial ran which target, so it reads the trial's own fields.
     const single = new Set(slots.map((slot) => slot.targetOrdinal)).size === 1;
+    /** A slot field every slot of this job shares; null when they differ, since no trial says which slot it ran. */
+    const agreed = <V>(pick: (slot: typeof row) => V) => (new Set(slots.map(pick)).size === 1 ? pick(row) : null);
     const target = single ? group.targets[row.targetOrdinal] : undefined;
     const promoted = { agent_version: target?.harnessVersion, judge: target?.judge, reasoning_effort: target?.reasoningEffort, model_provider: target?.modelProvider };
     const frozenConfiguration = Object.fromEntries(Object.entries(frozenJobSchema.parse(job)).filter(([, value]) => value != null).map(([key, value]) => [key === "environment" ? "execution_lane" : key, value]));
@@ -162,8 +174,9 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
       requested: single ? requestedTarget(group, row, { ...frozenConfiguration, verifier_environment_mode: job.verifier_environment_mode }) : undefined,
-      lineage: { run_group_id: groupId, job_id: row.jobId, task_ordinal: row.taskOrdinal, target_ordinal: row.targetOrdinal, sample_ordinal: row.sampleOrdinal, attempt_number: row.attemptNumber },
-      detail: { ...NO_DETAIL, failure_reason: row.failureReason ?? row.reasonCode ?? null },
+      lineage: { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
+        sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber) },
+      detail: { ...NO_DETAIL, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
     if (!job.trial_ids.length) return job.status === "failed" ? [base] : [];
@@ -191,7 +204,8 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
           resolved_model: trial.resolved_model_name, estimated_cost_usd: retained?.estimated_cost_usd ?? null,
           estimate_coverage: retained?.estimated_cost_usd != null ? `${retained.estimated_trajectories}/${retained.total_trajectories}` : null,
           pricing_basis: retained?.pricing_basis ?? null, setup_seconds: payload.setup_seconds, agent_setup_seconds: payload.agent_setup_seconds,
-          verifier_seconds: payload.verifier_seconds, gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests, failure_reason: base.detail!.failure_reason },
+          verifier_seconds: payload.verifier_seconds, gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests,
+          failure_reason: failed ? base.detail!.failure_reason : null },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
@@ -253,6 +267,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
       const costs = parts.flatMap((p) => p.trajectory.final_metrics?.total_cost_usd != null ? [p.trajectory.final_metrics.total_cost_usd] : []);
       const tools: Record<string, number> = {}, inner: Record<string, number> = {}, commands: Record<string, number> = {};
       for (const p of parts) { addCounts(tools, Object.fromEntries(p.derived.tools.map((t) => [t.name, t.calls]))); addCounts(inner, p.usage.tools); addCounts(commands, p.usage.commands); }
+      /** The total of `values`. */
       const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
       const metrics = { ...entry.metrics,
         trace_cost_usd: { value: costs.length ? sum(costs) : null, source: "primary ATIF final_metrics.total_cost_usd", covered: costs.length, eligible: paths.length },
@@ -267,7 +282,8 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
         trace_metadata: { schema_version: first.schema_version, agent: first.agent.name,
           version: first.agent.version ?? null, model: first.agent.model_name ?? null },
         trace_status: "available" as const, metrics, tools, inner_tools: inner, commands,
-        ...(entry.steps ? { steps: entry.steps.map((s) => { const part = parts.find((p) => p.step === s.step_name); return part ? { ...s, turns: part.modelSteps.length, tool_calls: part.derived.summary.toolCallCount } : s; }) } : {}),
+        // A one-step trial reads the root trajectory (step null), which is that step's.
+        ...(entry.steps ? { steps: entry.steps.map((s) => { const part = parts.find((p) => p.step === s.step_name || (p.step === null && entry.steps!.length === 1)); return part ? { ...s, turns: part.modelSteps.length, tool_calls: part.derived.summary.toolCallCount } : s; }) } : {}),
       };
     } catch (error) { if (signal?.aborted) throw error; unreadable++; return entry; }
   });

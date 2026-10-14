@@ -82,6 +82,7 @@ async function exported(includeCriterionText = false, override: Record<string, u
   serve(override);
   const report = await fetchRunObservability(GROUP, new AbortController().signal);
   const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "haiku", includeCriterionText });
+  /** The named CSV file's rows, keyed by its header. */
   const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
   return { report, files, executions: table("executions.csv"), steps: table("steps.csv"), criteria: table("criteria.csv"), manifest: JSON.parse(files.find((f) => f.name === "manifest.json")!.content) };
 }

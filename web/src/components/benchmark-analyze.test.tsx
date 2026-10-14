@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
-import { fetchRunObservability } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -22,7 +21,8 @@ vi.mock("@/data/run-groups-client", async (importOriginal) => ({
     attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
   })) })),
 }));
-vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
+vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/run-observability")>(),
+  fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
 vi.mock("@/data/analysis-export", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/analysis-export")>();
   return { ...actual, buildExport: vi.fn(actual.buildExport) };
@@ -189,12 +189,29 @@ it("exports only the ticked runs of a custom benchmark, adding criterion text on
   await screen.findByText(/1 matched tasks/);
   await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(fetchRunObservability).mock.calls.map(([id]) => id).sort()).toEqual([FIRST, SECOND]);
+  // The export's own reports, one per ticked run (the dashboard's loads would satisfy a fetch count).
+  expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST, SECOND], includeCriterionText: false }));
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:export");
   expect(vi.mocked(buildExport).mock.results[0].value.map((f: { name: string }) => f.name)).toEqual(["executions.csv", "steps.csv", "criteria.csv", "manifest.json"]);
   await user.click(screen.getByRole("checkbox", { name: "Include criterion text" }));
   await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
   await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ includeCriterionText: true })));
+  click.mockRestore();
+});
+
+it("says why an export failed and lets the user try again", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.mocked(buildExport).mockImplementationOnce(() => { throw new Error("trace read failed"); });
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks/);
+  await user.click(screen.getByRole("button", { name: "Export CSV (2)" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("trace read failed");
+  expect(click).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeEnabled();
   click.mockRestore();
 });
 

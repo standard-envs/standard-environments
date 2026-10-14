@@ -117,6 +117,11 @@ function canonicalConfiguration(value: unknown): unknown {
   return value;
 }
 
+/** "model · harness@version · effort" for a configuration key's fields; the requested version first, then what the agent reported. */
+export function configurationName(c: Record<string, unknown>): string {
+  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"}`;
+}
+
 /** Key on the requested target so a failed launch slot and its scored trials share one configuration; saved rows without it keep their recorded fields. */
 export function configurationKey(e: ExecutionMetrics): string {
   if (e.requested) return JSON.stringify(canonicalConfiguration(e.requested));

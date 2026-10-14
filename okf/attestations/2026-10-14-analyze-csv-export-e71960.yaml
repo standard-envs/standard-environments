@@ -23,3 +23,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for configurationKey, configuration and trajectory references; did not re-read them in full. They are named only because observability.ts and trial-stream.ts changed (an optional requested key and an optional artifact path argument); no statement in them changes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T03:21:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CSV export section against analysis-export.ts and run-observability.ts after the review round."
+  details: "Export section: REQUESTED_FIELDS drives the requested-target columns; per-step reward keys only on steps.csv; only failed jobs with no trial get a row; turns and verifier_seconds empty unless every step recorded them; multi-slot jobs leave unshared slot fields empty."

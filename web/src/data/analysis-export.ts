@@ -1,4 +1,5 @@
 import { completeValue, type ExecutionMetrics, type MetricsReport } from "./observability";
+import { REQUESTED_FIELDS } from "./run-observability";
 
 /** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
 export const EXPORT_COLUMN_VERSION = 1;
@@ -44,22 +45,9 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "error_type", read: (e) => e.findings.error_type },
   { name: "error_message", read: (e) => e.findings.weaknesses?.[0] },
   { name: "failure_reason", read: (e) => e.detail?.failure_reason },
-  { name: "harness", read: (e) => requested("harness")(e) ?? e.harness },
-  { name: "harness_version", read: requested("harness_version") },
-  { name: "model", read: (e) => requested("model")(e) ?? e.model },
-  { name: "provider", read: requested("provider") },
-  { name: "reasoning_effort", read: requested("reasoning_effort") },
-  { name: "judge_backend", read: requested("judge_backend") },
-  { name: "judge_model", read: requested("judge_model") },
-  { name: "judge_effort", read: requested("judge_effort") },
-  { name: "execution_lane", read: requested("execution_lane") },
-  { name: "verifier_environment_mode", read: requested("verifier_environment_mode") },
-  { name: "model_quantization", read: requested("model_quantization") },
-  { name: "judge_model_quantization", read: requested("judge_model_quantization") },
-  { name: "model_sampling", read: requested("model_sampling") },
-  { name: "judge_model_sampling", read: requested("judge_model_sampling") },
-  { name: "model_load_settings", read: requested("model_load_settings") },
-  { name: "model_parallel_slots", read: requested("model_parallel_slots") },
+  // The requested target, one column per field the configuration key reads, so a new field needs no edit here.
+  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: name === "harness" ? (e) => requested(name)(e) ?? e.harness
+    : name === "model" ? (e) => requested(name)(e) ?? e.model : requested(name) })),
   { name: "auth_route", read: (e) => e.detail?.credential_source },
   { name: "reported_agent", read: (e) => e.detail?.reported_agent },
   { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },
@@ -80,7 +68,8 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "agent_setup_seconds", read: (e) => e.detail?.agent_setup_seconds },
   { name: "agent_seconds", read: metric("agent_execution_seconds") },
   { name: "verifier_seconds", read: (e) => e.detail?.verifier_seconds },
-  { name: "turns", read: (e) => e.trace_steps?.length },
+  // Turns only when every step's trace was read; a partial count is not the trial's.
+  { name: "turns", read: (e) => (completeValue(e, "steps") != null ? e.trace_steps?.length : null) },
   { name: "tool_calls", read: metric("tool_calls") },
   { name: "llm_calls", read: metric("llm_calls") },
   { name: "gateway_requests", read: (e) => e.detail?.gateway_requests },

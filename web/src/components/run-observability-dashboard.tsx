@@ -6,7 +6,7 @@ import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { useState } from "react";
 import Link from "next/link";
-import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { cacheHitRate, completeValue, configurationKey, configurationName, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
 import { ResourcePanels } from "./observability-resources";
 
@@ -83,8 +83,7 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
 
 /** Name configurations while retaining their full measured fields in the selector disclosure. */
 function pairedConfigurationLabel(key: string): string {
-  const configuration = JSON.parse(key) as Record<string, unknown>;
-  return `${configuration.model ?? "Unresolved model"} · ${configuration.harness ?? "Unknown harness"}@${configuration.harness_version ?? configuration.reported_agent_version ?? configuration.agent_version ?? "unknown version"} · ${configuration.reasoning_effort ?? "unknown effort"}`;
+  return configurationName(JSON.parse(key) as Record<string, unknown>);
 }
 
 /** Pair immutable tasks only within explicitly identified run configurations. */

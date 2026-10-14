@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
-import { configurationKey, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
+import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 
 interface Candidate {
@@ -63,10 +63,7 @@ async function report(target: AnalysisTarget, signal: AbortSignal, client: Query
         ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
     },
   }) : null;
-  const metrics = saved ?? (target.kind === "run_group" ? await client.fetchQuery({
-    queryKey: ["indexed-observability", userId, target.groupId], staleTime: 300_000,
-    queryFn: ({ signal }) => fetchRunObservability(target.groupId, signal),
-  }) : null);
+  const metrics = saved ?? (target.kind === "run_group" ? await client.fetchQuery(indexedObservability(userId, target.groupId)) : null);
   return { newest: analyses[0], ready, metrics, metricsRevision: saved ? ready!.analysisId : client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
@@ -84,7 +81,7 @@ function total(executions: readonly ExecutionMetrics[], key: string): string {
 /** Name the recorded configuration while retaining its full fields in the disclosure. */
 function configurationLabel(key: string): string {
   const c = JSON.parse(key) as Record<string, unknown>;
-  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"} · ${c.execution_lane ?? c.environment ?? "unknown environment"}`;
+  return `${configurationName(c)} · ${c.execution_lane ?? c.environment ?? "unknown environment"}`;
 }
 
 /** Deterministic task comparisons and usage, split by harness and model. */
@@ -210,15 +207,19 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
 }
 
 /** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
+/** The dashboard's query for a run group's live indexed metrics; the export reads the same cache entry. */
+function indexedObservability(userId: string | null, groupId: string) {
+  return { queryKey: ["indexed-observability", userId, groupId], staleTime: 300_000,
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal) };
+}
+
 function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter: string; userId: string | null }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
   const exporter = useMutation({
     mutationFn: async () => {
       const ids = chosen.flatMap((c) => c.target.kind === "run_group" ? [c.target.groupId] : []);
-      const reports = await Promise.all(ids.map(async (id) => loadRunTraces(await client.fetchQuery({
-        queryKey: ["indexed-observability", userId, id], staleTime: 300_000, queryFn: ({ signal }) => fetchRunObservability(id, signal),
-      }))));
+      const reports = await Promise.all(ids.map(async (id) => loadRunTraces(await client.fetchQuery(indexedObservability(userId, id)))));
       const now = new Date();
       const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter, includeCriterionText: includeText }), now);
       const link = document.createElement("a");

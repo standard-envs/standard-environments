@@ -464,14 +464,23 @@ run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 group ids, picker filter, `column_version` 1, and each file's columns and row count).
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
 saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
-`web/src/data/analysis-export.ts`; `reward.<key>` columns are the sorted union of
-reward keys found. Rules that hide or relabel results (all lanes):
+`web/src/data/analysis-export.ts`; the requested-target columns come from
+`REQUESTED_FIELDS` in `run-observability.ts`, the list the configuration key reads.
+`reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
+leaves out the per-step `<step>/<key>` dimensions, which are on that step's `steps.csv`
+row. Rules that hide or relabel results (all lanes):
 
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
 - A text cell starting with `=`, `+`, `-`, `@`, tab or carriage return gets a leading
   single quote so spreadsheets do not run it as a formula; numbers are written as is.
-- A launch slot with no trial is an `executions.csv` row with status `failed` and
-  its `failure_reason`; it has no `steps.csv` rows.
+- A failed job with no trial is one `executions.csv` row with status `failed` and its
+  `failure_reason`, with no `steps.csv` rows; a queued, running or cancelled job with
+  no trial has no row yet.
+- `turns` and `verifier_seconds` are empty unless every step recorded them; a sum over
+  some steps is not the trial's.
+- A job whose slots differ (several targets) leaves the slot fields its slots do not
+  share empty, since no trial says which slot it ran; `failure_reason` is only on
+  failed rows.
 - `cost_usd` is only a recorded cost. A catalog-rate estimate is `estimated_cost_usd`
   with `estimate_coverage` and `pricing_basis`; the two are never merged.
 - Criterion text (private answer-key descriptions) is omitted unless the
