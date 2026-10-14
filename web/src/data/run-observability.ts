@@ -53,7 +53,7 @@ const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(),
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
-/** Name executions no trial named from their task read, once per task; a refused or deleted task stays unnamed. */
+/** Resolve missing execution names through the injected task lookup; unavailable tasks stay unnamed. */
 async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal, read: (id: string) => Promise<unknown>): Promise<void> {
   // A failed slot has no trial, so its task digest comes from the same read as its name.
   const unnamed = [...new Set(executions.flatMap((e) => (!e.task_name || (!e.trial_id && !e.configuration?.task_digest)) && e.task_id ? [e.task_id] : []))];
@@ -147,7 +147,7 @@ const NO_DETAIL: Detail = { credential_source: null, reported_agent: null, repor
   estimate_coverage: null, pricing_basis: null, setup_seconds: null, agent_setup_seconds: null, verifier_seconds: null,
   gateway_requests: null, gateway_failed_requests: null, failure_reason: null, reward_dimension: null };
 
-/** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
+/** Load an authorized run-group or round snapshot and enrich its indexed executions with warm traces. */
 export async function fetchRunObservability(groupId: string, signal: AbortSignal, kind: "run_group" | "round" = "run_group"): Promise<MetricsReport> {
   const snapshot = z.object({ group: z.unknown().nullable(), lineage: z.array(lineageWireSchema),
     projections: z.record(z.string(), z.unknown()).default({}),
@@ -295,7 +295,7 @@ export function withIndexedSteps(saved: MetricsReport, indexed: MetricsReport): 
   return { ...saved, executions: saved.executions.map((e) => (e.steps || !e.trial_id || !steps.has(e.trial_id) ? e : { ...e, steps: steps.get(e.trial_id) })) };
 }
 
-/** Enrich primary traces automatically; retain indexed usage and expose trace totals separately. */
+/** Batch cold trace reads, coalesce progress, and publish the complete report without replacing indexed usage. */
 export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal, progress?: (report: MetricsReport) => void): Promise<MetricsReport> {
   const current = new Map<string, ExecutionMetrics>();
   let timer: ReturnType<typeof setTimeout> | undefined;

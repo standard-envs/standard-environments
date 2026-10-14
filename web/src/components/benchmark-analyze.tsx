@@ -55,7 +55,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** Select hosted run-analysis reports; uploads remain in the existing report history. */
+/** Load live metrics or saved analysis; explicit size refusals never use stale fallback. */
 async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, metricsOnly = false) {
   if (metricsOnly && (target.kind === "run_group" || target.kind === "round")) {
     const query = indexedObservability(userId, target);
@@ -225,7 +225,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
   })}</div>;
 }
 
-/** The dashboard's query for a run group's live indexed metrics; the export reads the same cache entry. */
+/** Key authorized run-group or round snapshots by user and target for shared chart/export reads. */
 function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>) {
   const kind = target.kind, groupId = kind === "run_group" ? target.groupId : target.roundId;
   return { queryKey: ["indexed-observability", userId, groupId, kind], staleTime: 300_000,

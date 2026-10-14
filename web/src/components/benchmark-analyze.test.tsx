@@ -51,11 +51,14 @@ afterEach(cleanup);
 
 /** Mount the real comparison view with isolated query state. */
 function mount(kind: "custom" | "dataset" = "custom") {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
 }
 
-/** Public leaderboard fields must survive configuration formatting and run filtering. */
-it("labels and filters public rounds by their recorded model, harness version and reasoning effort", async () => {
+/** Public round selection must load its snapshot and render its recorded metrics. */
+it("labels, filters and loads public rounds by their recorded configuration", async () => {
   const roundId = "33333333-3333-4333-8333-333333333333";
   vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValueOnce({
     items: [{
@@ -67,8 +70,17 @@ it("labels and filters public rounds by their recorded model, harness version an
     }],
     total: 1, limit: 200, offset: 0, taskCount: 6, nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0,
   });
+  const original = vi.mocked(fetchRunObservability).getMockImplementation()!;
+  vi.mocked(fetchRunObservability).mockImplementation(async (id, signal, kind) => {
+    const indexed = await original(id, signal, kind);
+    return id === roundId ? { ...indexed, executions: indexed.executions.map((entry) => ({
+      ...entry, harness: "round-harness", model: "round-model", reward: .73,
+      configuration: { agent_version: "2.3.4", reasoning_effort: "medium" },
+    })) } : indexed;
+  });
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(original); });
   const user = userEvent.setup();
-  mount("dataset");
+  const view = mount("dataset");
   const label = "round-model · round-harness@2.3.4 · medium · Round 7";
   expect(await screen.findByText(label)).toBeInTheDocument();
   await user.click(screen.getByText(/Choose runs and baseline/));
@@ -80,6 +92,16 @@ it("labels and filters public rounds by their recorded model, harness version an
     expect(screen.getByRole("checkbox", { name: `Select ${roundId}` })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: `Select ${FIRST}` })).not.toBeInTheDocument();
   }
+  await user.click(screen.getByRole("checkbox", { name: `Select ${roundId}` }));
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
+  // Next rerenders search-param consumers after navigation; the history-only mock needs that signal.
+  view.rerender(<BenchmarkAnalyze source={{ kind: "dataset", id: FIRST }} hasPrompts />);
+  await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledWith(
+    roundId, expect.any(AbortSignal), "round",
+  ));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Inspect run" }), roundId);
+  await waitFor(() => expect(screen.getAllByText("0.73").some((node) => node.closest("details") === null)).toBe(true));
+  expect(screen.getAllByText("0.73").find((node) => node.closest("details") === null)).toBeVisible();
 });
 
 it("loads a saved report's multi-step traces with the steps the live projection recorded", async () => {
