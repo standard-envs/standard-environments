@@ -438,6 +438,7 @@ async def test_delete_retains_run_attribution_and_usage(client, session, users) 
         "failed",
     )
     assert (audit.input_tokens, audit.output_tokens) == (12, 34)
+    assert audit.agent == "codex"
     with pytest.raises(sa.exc.DBAPIError, match="immutable"):
         async with session.begin_nested():
             await session.execute(

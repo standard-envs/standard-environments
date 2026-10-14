@@ -226,6 +226,7 @@ class DeletedAnalysisRun(Base):
     submitted_by: Mapped[str | None] = mapped_column(sa.Text)
     credential_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    agent: Mapped[str | None] = mapped_column(sa.Text)
     input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)

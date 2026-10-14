@@ -1074,7 +1074,7 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   reclaimed the same way: the analysis delete records it in `deleted_analysis_trees`
   (no `digest_check`, so it never counts as live), and the default-store pass traces its
   leaves. A separate `deleted_analysis_runs` record retains the deleting actor,
-  launcher, credential UUID, status and known token counts, independently of content
+  launcher, credential UUID, agent, status and known token counts, independently of content
   reclamation. It retains deployment and execution for worker shutdown recovery;
   audit fields cannot be updated or deleted, while a late launch may fill an absent
   execution handle once. Unknown usage remains null. Each repeat delete renews the root's `deleted_at` from the database clock.

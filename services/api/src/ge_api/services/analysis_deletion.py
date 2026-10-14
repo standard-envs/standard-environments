@@ -217,6 +217,7 @@ async def delete_analysis(
                     submitted_by=row.submitted_by,
                     credential_id=row.credential_id,
                     status=row.status,
+                    agent=row.agent,
                     input_tokens=row.input_tokens,
                     cached_input_tokens=row.cached_input_tokens,
                     output_tokens=row.output_tokens,
@@ -234,10 +235,8 @@ async def delete_analysis(
         raise PluginRunRefused(
             "what this delete removes has changed; preview it again", code="stale"
         ) from exc
-    # A delete failing partway keeps the rows; observed result roots are durable.
-    # Unobserved in-flight publications remain unknown CAS objects, not swept.
-    # Manual cleanup has no global publication barrier.
-    # A second read cannot make result publication and prefix removal atomic.
+    # Failed file deletion keeps rows and known roots; manual cleanup leaves unknown
+    # in-flight CAS objects alone because publication and removal are not atomic.
     if run_files_store is not None:
         for analysis_id in deleted:
             await run_files_store.delete_prefix(run_files(analysis_id))

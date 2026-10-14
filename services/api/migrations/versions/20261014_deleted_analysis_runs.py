@@ -18,6 +18,7 @@ def upgrade() -> None:
         sa.Column("submitted_by", sa.Text()),
         sa.Column("credential_id", sa.Uuid()),
         sa.Column("status", sa.Text(), nullable=False),
+        sa.Column("agent", sa.Text()),
         sa.Column("input_tokens", sa.BigInteger()),
         sa.Column("cached_input_tokens", sa.BigInteger()),
         sa.Column("output_tokens", sa.BigInteger()),

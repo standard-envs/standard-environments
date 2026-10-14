@@ -406,8 +406,9 @@ it changed. Deletion rules:
   (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
   instead (see "Follow-up references survive source deletion" below).
 - Deletion retains `deleted_analysis_runs`: the deleting actor, launcher, credential
-  UUID, status and known token counts at deletion, plus deployment and execution
-  for shutdown recovery. These fields contain no credential values or report
+  UUID, agent, status and known token counts at deletion, plus deployment and
+  execution for shutdown recovery. The agent also identifies the sign-in format
+  when finish publishes a credential rotation before removing the run secret. These fields contain no credential values or report
   content; unknown usage remains null, not a claim of zero spend. Audit fields are
   immutable; a late launch may fill a previously absent execution handle once.
 - Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted

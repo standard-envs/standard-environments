@@ -202,3 +202,63 @@ async def test_deleted_finish_keeps_late_report_tree_for_manual_cleanup(
     async with sessions() as session:
         assert await session.get(DeletedAnalysisTree, digest) is not None
     assert not await deps.named.exists(result_name(analysis_id))
+
+
+@pytest.mark.parametrize("credential_change", [None, "revoked", "replaced"])
+async def test_deleted_run_preserves_a_refreshed_sign_in(
+    sessions, store, tmp_path, credential_change
+):
+    """Deleted runs keep rotations without overwriting changed credentials."""
+    import json
+    from datetime import UTC, datetime
+
+    from test_cli_model_listing import _codex_auth
+
+    from ge_api.db.tables import DeletedAnalysisRun, UserCredential
+    from ge_core.models.credential import CredentialKind
+
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, jobs, secrets)
+    activities = PluginRunActivities(deps)
+    launched = await activities.launch(str(analysis_id), "cas:x/y")
+    secrets.versions[f"ge-plugin-{analysis_id}"].append(
+        _codex_auth("rt-rotated-by-cli").encode()
+    )
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, analysis_id)
+        credential_id = row.credential_id
+        session.add(
+            DeletedAnalysisRun(
+                analysis_id=analysis_id,
+                deleted_by=LAUNCHER,
+                status="cancelled",
+                agent=row.agent,
+                execution=row.execution,
+                deployment=row.deployment,
+            )
+        )
+        await session.delete(row)
+        credential = await session.get(UserCredential, credential_id)
+        if credential_change == "revoked":
+            credential.revoked_at = datetime.now(UTC)
+        elif credential_change == "replaced":
+            credential.secret_ref = await store.put(_codex_auth("rt-manually-replaced"))
+        expected_ref = credential.secret_ref
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+    async with sessions() as session:
+        credential = await session.get(UserCredential, credential_id)
+        if credential_change:
+            assert credential.secret_ref == expected_ref
+        else:
+            assert credential.secret_ref != launched.secret_ref
+            stored = json.loads(await store.get(credential.secret_ref))
+            assert stored["tokens"]["refresh_token"] == "rt-rotated-by-cli"
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]

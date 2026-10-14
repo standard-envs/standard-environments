@@ -511,6 +511,8 @@ class PluginRunActivities:
                         Analysis.analysis_id == UUID(analysis_id)
                     )
                 )
+            if launched is not None and launched.secret_version:
+                await _publish_rotation(deps, analysis_id, launched)
             result = await read_plugin_result(deps.named, UUID(analysis_id))
             if kept is None:
                 # Deleted while it ran: drop anything the run uploaded after the delete.
@@ -519,8 +521,6 @@ class PluginRunActivities:
                         await remember_deleted_analysis_trees(session, {result.report})
                 await deps.named.delete_prefix(run_files(UUID(analysis_id)))
                 return
-            if launched is not None and launched.secret_version:
-                await _publish_rotation(deps, analysis_id, launched)
             async with deps.sessions() as session, session.begin():
                 await file_plugin_result(
                     session,
@@ -635,7 +635,13 @@ async def _publish_rotation(
         return
     async with deps.sessions() as session:
         agent = await session.scalar(
-            sa.select(Analysis.agent).where(Analysis.analysis_id == UUID(analysis_id))
+            sa.select(Analysis.agent)
+            .where(Analysis.analysis_id == UUID(analysis_id))
+            .union_all(
+                sa.select(DeletedAnalysisRun.agent).where(
+                    DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                )
+            )
         )
     row = listing_row(agent or "")
     # The trusted entrypoint checked it; the store checks it again before keeping it.
