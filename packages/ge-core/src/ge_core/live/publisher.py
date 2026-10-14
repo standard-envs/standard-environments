@@ -78,6 +78,8 @@ class LiveTrialPublisher:
         self._raw_tailer = raw_tailer or RawTextNativeTailer()
         self._verifier_tailer = verifier_tailer or RawTextNativeTailer()
         self._retry_trials: set[Path] = set()
+        # Trials whose stream file cannot take the waiting message: held paused.
+        self._full_trials: set[Path] = set()
 
     @property
     def active_tail_count(self) -> int:
@@ -208,7 +210,10 @@ class LiveTrialPublisher:
         )
         if previous is not None and previous.state in _TERMINAL_STATES:
             self.evict(trial)
+            self._full_trials.discard(trial)
             return previous
+        if trial in self._full_trials and previous is not None:
+            return previous  # the stream file only grows, so a retry cannot fit
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
         self._retry_trials.discard(trial)
@@ -293,6 +298,7 @@ class LiveTrialPublisher:
                         ),
                     )
                 except LiveStreamFull as exc:
+                    self._full_trials.add(trial)
                     raise TailLimitError(LIVE_PAUSED) from exc
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,

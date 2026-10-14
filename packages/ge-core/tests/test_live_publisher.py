@@ -8,6 +8,7 @@ import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from unittest.mock import ANY
 from uuid import uuid4
 
@@ -1790,6 +1791,36 @@ def test_a_full_live_stream_file_pauses_the_view_instead_of_failing(
     assert paused.state is LiveStreamState.DEGRADED
     assert paused.detail == "live view paused; full text when the run ends"
     assert [s["message"] for s in read_steps(trial)] == ["first"]
+
+
+def test_a_full_live_stream_stays_paused_without_retailing_each_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full stream file can never take the waiting message, so later ticks keep the
+    paused notice instead of re-reading and re-projecting it."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    written = (trial / ".ge-live" / "steps.jsonl").stat().st_size
+    monkeypatch.setattr(live_trajectory_module, "_MAX_TRAJECTORY_BYTES", written + 100)
+    with native.open("a") as stream:
+        stream.write(_message("user", "y" * 500, timestamp="t2") + "\n")
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    tails: list[Path] = []
+    real_tail = publisher._tail
+
+    def counting_tail(trial: Path, **kwargs: Any) -> Any:
+        """Record each tail, then tail."""
+        tails.append(trial)
+        return real_tail(trial, **kwargs)
+
+    monkeypatch.setattr(publisher, "_tail", counting_tail)
+    again = publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    assert again.detail == "live view paused; full text when the run ends"
+    assert tails == []
 
 
 def test_a_three_mib_step_is_appended_and_read_back_whole(tmp_path: Path) -> None:

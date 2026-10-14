@@ -339,6 +339,23 @@ def test_universal_whole_blocks_append_without_rejoining_the_turn() -> None:
     assert peak < 100_000
 
 
+def test_a_progress_line_keeps_its_last_state_without_listing_every_update() -> None:
+    """Only the text after the last carriage return is kept, and only it is built."""
+    import tracemalloc
+
+    line = "\r".join(f"{i}%" for i in range(200_000)) + "\rdone"
+    projector = shaped(HARNESS_SHAPES["kimi-code"])()
+    tracemalloc.start()
+    try:
+        projector.feed_line(line)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 2 * len(line)  # the ANSI strip copies the line once
+    [step] = projector.feed([], finalize=True).steps
+    assert step["message"] == "done"
+
+
 def test_universal_prose_lines_are_joined_as_they_arrive(monkeypatch) -> None:
     """A long prose run joins in batches with its line breaks kept, one whole step."""
     monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)

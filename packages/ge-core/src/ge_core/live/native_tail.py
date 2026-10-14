@@ -1101,8 +1101,22 @@ def _read_checkpoint(descriptor: int, offset: int) -> str:
 
 
 def _final_record_complete(tail: bytes) -> bool:
-    """Complete JSON, or text that can never be a JSON record in flight (a banner)."""
-    return not tail.lstrip().startswith(b"{") or _is_complete_json(tail)
+    """Complete JSON, or text that can never be a JSON record in flight (a banner).
+    A record without its closing brace yet is not parsed, so growth costs no reparse."""
+    first = _edge_byte(tail, range(len(tail)))
+    if first != ord("{"):
+        return True
+    return _edge_byte(tail, range(len(tail) - 1, -1, -1)) == ord("}") and (
+        _is_complete_json(tail)
+    )
+
+
+def _edge_byte(data: bytes | bytearray, positions: range) -> int | None:
+    """The first non-whitespace byte along *positions*, without copying *data*."""
+    for index in positions:
+        if data[index] not in b" \t\r\n":
+            return data[index]
+    return None
 
 
 def _is_complete_json(record: bytes) -> bool:

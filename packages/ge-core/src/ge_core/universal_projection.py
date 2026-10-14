@@ -458,7 +458,7 @@ class UniversalProjector:
             return steps
         line = _ANSI.sub("", line)
         if "\r" in line:
-            line = line.split("\r")[-1]  # a progress line: keep its final state
+            line = line.rpartition("\r")[2]  # a progress line: keep its final state
         event = self._parse(line)
         if event is None:
             self._consume_prose(line, steps)

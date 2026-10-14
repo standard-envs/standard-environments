@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import ANY
 
 import pytest
@@ -1363,6 +1364,28 @@ def test_a_long_line_grows_its_carry_in_place_and_splits_once() -> None:
     lines, after = native_tail_module._complete_lines(carry, b'"}\n{"next"')
     assert [bytes(line)[-3:] for line in lines] == [b'x"}']
     assert after == b'{"next"'
+
+
+def test_an_unterminated_record_is_not_parsed_until_it_can_be_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A JSON record still arriving has no closing brace yet, so it is not reparsed
+    from byte zero each poll; one ending in `}` is checked once."""
+    parses: list[int] = []
+    real_loads = native_tail_module.json.loads
+
+    def counting_loads(text: Any, **kwargs: Any) -> Any:
+        """Record each parse, then parse."""
+        parses.append(len(text))
+        return real_loads(text, **kwargs)
+
+    monkeypatch.setattr(native_tail_module.json, "loads", counting_loads)
+    growing = bytearray(b'  {"type":"response_item","payload":"' + b"x" * 4096)
+    assert native_tail_module._final_record_complete(growing) is False
+    assert parses == []
+    assert native_tail_module._final_record_complete(bytearray(b'{"a": 1}\n')) is True
+    assert native_tail_module._final_record_complete(bytearray(b"banner text")) is True
+    assert len(parses) == 1
 
 
 def test_the_event_budget_scans_only_the_new_chunk() -> None:
