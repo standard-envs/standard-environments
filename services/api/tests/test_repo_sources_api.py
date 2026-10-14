@@ -338,6 +338,27 @@ async def test_several_manifests_in_the_tree_are_each_an_eval_set(
     assert body["sets"][0]["manifest"]["generate"]["output"] == "build/tasks"
 
 
+async def test_discovery_lists_only_set_paths_an_import_can_name(
+    client, session, users, api_app
+) -> None:
+    """Review (PR 945): a `ge.toml` path the import and link routes refuse (a `..`, or
+    over the columns' 255 characters) is not listed as a set."""
+    await session.commit()
+    long_path = "x" * 250 + "/ge.toml"
+    api_app.state.github_app = github_app(
+        {
+            TREE_ROUTE: (200, tree_with("ok/ge.toml", "a..b/ge.toml", long_path)),
+            "GET /repos/davidbzyk/Ollama/contents/ok/ge.toml": (200, b"schema = 2\n"),
+        }
+    )
+    await _connect(client)
+    source_id = (await _add(client)).json()["source_id"]
+
+    body = await _manifest(client, source_id)
+
+    assert [item["path"] for item in body["sets"]] == ["ok/ge.toml"]
+
+
 async def test_several_sets_none_usable_read_as_the_first_ones_status(
     client, session, users, api_app
 ) -> None:

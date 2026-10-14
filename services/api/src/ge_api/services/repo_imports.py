@@ -59,7 +59,13 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
-from ge_core.repo_tasks import bounded, folder_files, packed, task_folders, under
+from ge_core.repo_tasks import (
+    at_or_under,
+    bounded,
+    folder_files,
+    packed,
+    task_folders,
+)
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
 from ge_core.storage_stream import TooLarge
 
@@ -140,7 +146,7 @@ async def name_import(
     matches = [
         path
         for path, root in roots.items()
-        if folders and all(under(root, f) for f in folders)
+        if folders and all(at_or_under(root, f) for f in folders)
     ]
     if len(matches) == 1:
         imported.manifest_path = matches[0]

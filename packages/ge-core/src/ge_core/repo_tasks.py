@@ -65,6 +65,12 @@ def under(root: str, path: str) -> bool:
     return root == "." or path.startswith(f"{root}/")
 
 
+def at_or_under(root: str, path: str) -> bool:
+    """Whether a repository *path* is the tasks folder *root* or lies below it, as the
+    folders `task_folders` reads do."""
+    return path == PurePosixPath(root.strip("/") or ".").as_posix() or under(root, path)
+
+
 def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
     inside another task's folder belongs to that task."""

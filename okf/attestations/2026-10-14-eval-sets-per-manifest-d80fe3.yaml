@@ -91,3 +91,17 @@
   status: pass
   method: "PR 945 review round 2: re-read the Prompts-tab naming sentence against open_repo and name_import, the start-reread sentence against useStartImport's onSettled, and the picker sentence against useFreeRepoSets' unread/retry and the Tasks page alert; tests test_opening_an_older_import_names_that_import_alone, 'keeps watching an import whose start names a link from before eval sets' and 'names a repository whose eval sets could not be read, with a Retry' each fail before and pass after"
   details: "The Prompts tab names only its own import; a start rereads the sources; unread repositories are named in the picker"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:49:37Z"
+  kind: reread
+  status: pass
+  method: "PR 945 round 3: re-read the discovery sentence against eval_sets' nameable_manifest_path filter and the legacy-naming paragraph against name_import's at_or_under; tests test_discovery_lists_only_set_paths_an_import_can_name and test_an_import_of_a_task_at_the_sets_own_folder_is_named each fail before and pass after"
+  details: "Discovery lists only nameable paths; a task at a set's own folder names its import"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:49:37Z"
+  kind: reread
+  status: pass
+  method: "PR 945 round 3: re-read the discovery sentence against eval_sets' nameable_manifest_path filter and the legacy-naming paragraph against name_import's at_or_under; tests test_discovery_lists_only_set_paths_an_import_can_name and test_an_import_of_a_task_at_the_sets_own_folder_is_named each fail before and pass after"
+  details: "Discovery lists only nameable paths; a task at a set's own folder names its import"

@@ -119,7 +119,7 @@ from ge_core.models.trial import (
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
-from ge_core.repo_manifest import relative_repo_path
+from ge_core.repo_manifest import MAX_MANIFEST_PATH, relative_repo_path
 from ge_core.retry_policy import SystemErrorKind
 from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
@@ -897,7 +897,9 @@ class RepoSourceCreate(BaseModel):
     installation_id: int = Field(gt=0)
     github_repo_id: int = Field(gt=0)
     #: None keeps a re-added source's stored path; a new source gets `ge.toml`.
-    manifest_path: str | None = Field(default=None, min_length=1, max_length=255)
+    manifest_path: str | None = Field(
+        default=None, min_length=1, max_length=MAX_MANIFEST_PATH
+    )
 
     @field_validator("manifest_path")
     @classmethod
@@ -997,7 +999,9 @@ class RepoSourceRead(BaseModel):
 class RepoImportCreate(BaseModel):
     """Which eval set to import; it may be left out when the repository has one."""
 
-    manifest_path: str | None = Field(default=None, min_length=1, max_length=255)
+    manifest_path: str | None = Field(
+        default=None, min_length=1, max_length=MAX_MANIFEST_PATH
+    )
 
     @field_validator("manifest_path")
     @classmethod

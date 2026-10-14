@@ -33,6 +33,7 @@ from ge_core.repo_manifest import (
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
     RepoManifest,
+    nameable_manifest_path,
     parse_manifest,
 )
 
@@ -330,6 +331,8 @@ async def eval_sets(
             for entry in tree
             if entry.kind == "blob"
             and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
+            # A path no import or link could name is no set to offer.
+            and nameable_manifest_path(entry.path)
         )
     )
     if not paths:

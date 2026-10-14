@@ -25,6 +25,8 @@ DEFAULT_TASKS_ROOT = "evals"
 DEFAULT_GATE_EVIDENCE = "gate.json"
 #: A manifest larger than this is refused unread.
 MAX_MANIFEST_BYTES = 64 * 1024
+#: The longest manifest path the `manifest_path` columns' CHECK and request models take.
+MAX_MANIFEST_PATH = 255
 
 
 class ManifestInvalid(ValueError):
@@ -43,6 +45,15 @@ def relative_repo_path(value: str) -> str:
     ):
         raise ValueError("must be a relative path inside the repository")
     return value
+
+
+def nameable_manifest_path(value: str) -> bool:
+    """Whether *value* is a manifest path imports and links can name and store."""
+    try:
+        relative_repo_path(value)
+    except ValueError:
+        return False
+    return len(value) <= MAX_MANIFEST_PATH
 
 
 class Generate(BaseModel):

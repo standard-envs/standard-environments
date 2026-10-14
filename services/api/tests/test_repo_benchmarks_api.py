@@ -210,6 +210,45 @@ async def test_an_import_from_before_a_path_change_keeps_no_set(
     assert named is None
 
 
+async def test_an_import_of_a_task_at_the_sets_own_folder_is_named(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): a task folder at a set's tasks folder itself, which
+    `task_folders` reads, names an older import after that set."""
+    two_sets(repo)
+    source_id = await _source(client)
+    older = RepoImport(
+        source_id=UUID(source_id),
+        commit_sha="b" * 40,
+        gate_evidence="gate.json",
+        state="failed",
+        created_at=datetime.now(UTC),
+    )
+    session.add(older)
+    await session.flush()
+    session.add(
+        RepoImportTask(
+            import_id=older.import_id,
+            path="packages/plugins/alpha/evals",
+            tree_sha="t1",
+            state="failed",
+        )
+    )
+    await session.commit()
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.import_id == older.import_id)
+        .execution_options(populate_existing=True)
+    )
+    assert named == SET_A
+
+
 async def test_an_import_under_two_nested_sets_stays_unnamed(
     client, session, users, repo
 ) -> None:
