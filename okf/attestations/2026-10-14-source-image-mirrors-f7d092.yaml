@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read the mirror admission and local credential paragraphs against source_approval.mirror_source_images, factory.build_job_runner, LocalHarborRunner._render_config and SourceDockerEnvironment.start. Empty targets are refused and only configured mirror hosts retain Docker credentials. Other source approval sections were not re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/source-image-mirrors"
+  at: "2026-10-14T20:03:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Per-task source builds section against source_approval.mirror_source_images, sandbox admission, factory.build_job_runner and the Batch registry host scope. Replaced prior direct-Docker-Hub decisions with the configured mirror contract while retaining the separate BuildKit bootstrap exception. Other runbook sections were not re-read."
