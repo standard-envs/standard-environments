@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/hide-empty-configuration"
+  at: "2026-10-14T03:24:02Z"
+  kind: reread
+  status: pass
+  method: "Read the completed-runs paragraph against completed-runs-table.tsx (hasConfigurationNote, showConfiguration) and its new test."
+  details: "Completed-runs view: the Configuration column is left out when no listed run has a resolved configuration, a continuation or a skill overlay."
