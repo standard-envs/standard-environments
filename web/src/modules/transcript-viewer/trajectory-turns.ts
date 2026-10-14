@@ -86,6 +86,7 @@ export function segmentTimeline(
   const segments: TimelineSegment[] = [];
   let parts: SegmentPart[] = [];
   let count = 0;
+  /** Close the open segment, if it holds any part, and start an empty one. */
   const closeSegment = () => {
     if (parts.length === 0) return;
     const first = parts[0]!;
@@ -99,6 +100,7 @@ export function segmentTimeline(
     let groups: RowGroup[] = [];
     let continued = false;
     count += prelude.length;
+    /** Add this turn's rows so far as a part; later rows start a continued part. */
     const closePart = () => {
       parts.push({ turn, prelude, groups, continued });
       prelude = [];

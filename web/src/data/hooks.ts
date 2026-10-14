@@ -1748,6 +1748,7 @@ function transcriptFromAtifView(
   liveProjectionStructured: boolean,
   context?: TranscriptContext,
 ): Transcript {
+  /** A result's text as shown, prefixed with its call id when one is known. */
   const visibleText = (value: string, sourceCallId?: string) =>
     sourceCallId ? `[${sourceCallId}] ${value}` : value;
   const model = trajectory.agent.model_name ?? "unknown";
