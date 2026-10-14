@@ -13,7 +13,10 @@ from ge_api.services.harness_sources import (
 
 def test_native_original_is_not_the_harbor_wrapper():
     """Codex source points to Codex; a closed implementation is not relabelled."""
-    assert source_location("codex", "original")[0] == "https://github.com/openai/codex"
+    assert (
+        source_location("codex", "original").repository
+        == "https://github.com/openai/codex"
+    )
     with pytest.raises(LookupError, match="Original implementation"):
         source_location("claude-code", "original")
 
@@ -124,9 +127,12 @@ def test_every_upgraded_harbor_entry_has_a_source_inventory_decision():
     native = {name.value for name in AgentFactory._AGENT_MAP}
     assert native == set(ORIGINAL_REPOSITORIES) | HARBOR_IMPLEMENTATIONS
     assert (
-        source_location("pi", "original")[0] == "https://github.com/earendil-works/pi"
+        source_location("pi", "original").repository
+        == "https://github.com/earendil-works/pi"
     )
-    assert source_location("eve", "original")[0] == "https://github.com/vercel/eve"
+    assert (
+        source_location("eve", "original").repository == "https://github.com/vercel/eve"
+    )
 
 
 def test_library_keeps_every_factory_harness_even_without_original_source():
@@ -138,7 +144,7 @@ def test_library_keeps_every_factory_harness_even_without_original_source():
     catalog = {item.id: item for item in list_agent_catalog().items}
     for name in AgentFactory._AGENT_MAP:
         assert name.value in catalog
-        assert source_location(name.value, "adapter")[0] == "harbor-package"
+        assert source_location(name.value, "adapter").kind == "harbor"
     assert "your chosen harness" in catalog["acp"].description
 
 
@@ -326,7 +332,7 @@ async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
         path: files("ge_core").joinpath(path).read_bytes()
         for path in custom_agent_source_paths(binding)
     }
-    revision = source_location("archipelago-singleshot", "adapter")[1]
+    revision = source_location("archipelago-singleshot", "adapter").revision
     loop_thread = threading.get_ident()
     reads = []
     original_read = Path.read_bytes
@@ -339,7 +345,11 @@ async def test_packaged_source_reads_run_off_loop(monkeypatch, operation):
     monkeypatch.setattr(Path, "read_bytes", read)
     async with httpx.AsyncClient() as client:
         if operation == "tree":
-            await source_tree(client, "archipelago-singleshot", "adapter")
+            tree = await source_tree(client, "archipelago-singleshot", "adapter")
+            assert tree.kind == "ge"
+            assert tree.repository == "ge-package"
+            assert tree.revision == revision
+            assert set(tree.paths) == set(expected)
         elif operation == "file":
             await source_file(
                 client,
@@ -373,7 +383,7 @@ def test_adapter_browser_and_hash_share_canonical_source_paths(monkeypatch):
     paths = source_identity.custom_agent_source_paths(binding)
     assert paths[: len(binding.direct_source_paths)] == binding.direct_source_paths
     assert len(paths) == len(set(paths))
-    assert source_location(binding.name, "adapter")[2] == list(paths)
+    assert source_location(binding.name, "adapter").paths == list(paths)
     monkeypatch.setattr(
         source_identity, "custom_agent_source_paths", lambda _: ("missing.py",)
     )
@@ -481,3 +491,24 @@ async def test_archive_tree_budget_fallback_never_caches_rejected_metadata(
 def test_exact_commit_predicate(revision, expected):
     """Tree, file and archive routes share the same full lowercase commit rule."""
     assert is_exact_commit(revision) is expected
+
+
+@pytest.mark.parametrize(
+    "name,view,kind,repository",
+    [
+        ("codex", "original", "github", "https://github.com/openai/codex"),
+        ("terminus-2", "original", "harbor", "Installed Harbor source"),
+        ("archipelago-singleshot", "adapter", "ge", "ge-package"),
+    ],
+)
+def test_source_location_names_lane_and_repository(name, view, kind, repository):
+    """Source lane selection is separate from its displayed repository identity."""
+    location = source_location(name, view)
+    assert location.kind == kind
+    assert location.repository == repository
+    assert isinstance(location.paths, list)
+    if kind == "ge":
+        assert location.revision.startswith("sha256:")
+        assert location.paths
+    else:
+        assert location.revision is None

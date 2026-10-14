@@ -227,15 +227,14 @@ async def source_archive(
 ) -> Response:
     """Download the displayed source revision, separately from its Harbor adapter."""
     try:
-        location, current_revision, roots = await source_thread(
-            source_location, name, view
-        )
-        if location == "harbor-package":
+        location = await source_thread(source_location, name, view)
+        current_revision = location.revision
+        if location.kind == "harbor":
             current_revision, contents = await source_thread(installed_harbor_source)
-        elif location == "ge-package":
-            contents = await source_thread(package_source_files, roots)
+        elif location.kind == "ge":
+            contents = await source_thread(package_source_files, location.paths)
         else:
-            repo = repository_name(location)
+            repo = repository_name(location.repository)
             if not is_exact_commit(revision):
                 raise ValueError("Source downloads require an exact commit")
             return RedirectResponse(

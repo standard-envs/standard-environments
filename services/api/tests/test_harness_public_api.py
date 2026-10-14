@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from ge_api.routers import harnesses
-from ge_api.services.harness_sources import SourceTree
+from ge_api.services.harness_sources import SourceLocation, SourceTree
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_api.testing import as_user
 
@@ -69,6 +69,7 @@ async def test_public_installed_tree_and_file_use_real_source_service(client):
     assert tree.status_code == 200, tree.text
     body = tree.json()
     assert body["kind"] == "harbor"
+    assert body["repository"] == "Installed Harbor source"
     assert body["view"] == "original"
     path = "src/harbor/agents/terminus_2/terminus_2.py"
     response = await client.get(
@@ -209,7 +210,7 @@ async def test_public_archive_head_redirect_and_auth(client):
     assert denied.status_code == 401
 
 
-@pytest.mark.parametrize("location", ["harbor-package", "ge-package"])
+@pytest.mark.parametrize("location", ["harbor", "ge"])
 async def test_public_installed_archive_head_matches_get_headers(
     client, monkeypatch, location
 ):
@@ -220,7 +221,16 @@ async def test_public_installed_archive_head_matches_get_headers(
     monkeypatch.setattr(
         harnesses,
         "source_location",
-        Mock(return_value=(location, REVISION, ("main.py",))),
+        Mock(
+            return_value=SourceLocation(
+                kind=location,
+                repository="Installed Harbor source"
+                if location == "harbor"
+                else "ge-package",
+                revision=REVISION,
+                paths=["main.py"],
+            )
+        ),
     )
     monkeypatch.setattr(
         harnesses, "installed_harbor_source", Mock(return_value=(REVISION, files))

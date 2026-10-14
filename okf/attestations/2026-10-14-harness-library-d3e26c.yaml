@@ -271,3 +271,10 @@
   status: pass
   method: "Read the source-library note against the shared commit predicate, three route errors, actual CLI revision query and non-UTF-8 import regression; inspected 76 backend and 17 CLI passing tests, isolated CLI mutation failure, mypy and comment-free TypeScript AST/ESLint evidence."
   details: "Centralize commit validation; prove existing malformed filename 422 handling and requested CLI revision; document remaining PR-added callbacks."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:44:54Z"
+  kind: reread
+  status: pass
+  method: "Read the source location record and all tree/file/archive consumers against the note; inspected three-lane identity assertions, preserved response metadata, 68 passing source/public API tests, Ruff and scoped mypy."
+  details: "Replace positional URL/package discriminators with a typed source location; preserve wire metadata and revision behavior."

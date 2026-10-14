@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -32,6 +33,16 @@ from ge_core.harness_package import safe_path
 def is_exact_commit(revision: str) -> bool:
     """Accept only a full lowercase Git commit identifier."""
     return re.fullmatch(r"[0-9a-f]{40}", revision) is not None
+
+
+@dataclass(frozen=True)
+class SourceLocation:
+    """A source lane and its repository identity, revision and declared paths."""
+
+    kind: Literal["github", "harbor", "ge"]
+    repository: str
+    revision: str | None
+    paths: list[str]
 
 
 class SourceTree(BaseModel):
@@ -77,18 +88,17 @@ def installed_harbor_source() -> tuple[str, dict[str, bytes]]:
     return "sha256:" + digest.hexdigest(), result
 
 
-def source_location(
-    name: str, view: Literal["original", "adapter"]
-) -> tuple[str, str | None, list[str]]:
+def source_location(name: str, view: Literal["original", "adapter"]) -> SourceLocation:
     """Resolve the catalog's upstream or the actual maintained Harbor adapter."""
     item = catalog_item(name)
     binding = custom_agent_binding(name)
     if view == "adapter" and binding:
         # GE adapters are shipped as package resources, independently of the upstream.
-        return (
-            "ge-package",
-            "sha256:" + custom_agent_source_sha256(binding),
-            list(custom_agent_source_paths(binding)),
+        return SourceLocation(
+            kind="ge",
+            repository="ge-package",
+            revision="sha256:" + custom_agent_source_sha256(binding),
+            paths=list(custom_agent_source_paths(binding)),
         )
     if item.origin == "harbor_native":
         if view == "original" and name not in HARBOR_IMPLEMENTATIONS:
@@ -98,7 +108,12 @@ def source_location(
                     "Original implementation source is not available here. "
                     + source_description(name)
                 )
-            return "https://github.com/" + repository, None, []
+            return SourceLocation(
+                kind="github",
+                repository="https://github.com/" + repository,
+                revision=None,
+                paths=[],
+            )
         from importlib import import_module
 
         from harbor.agents.factory import AgentFactory
@@ -107,7 +122,12 @@ def source_location(
         module, class_name = AgentFactory._AGENT_MAP[AgentName(name)].split(":")
         implementation = getattr(import_module(module), class_name).__module__
         path = "src/" + implementation.replace(".", "/")
-        return "harbor-package", None, [path + ".py", path]
+        return SourceLocation(
+            kind="harbor",
+            repository="Installed Harbor source",
+            revision=None,
+            paths=[path + ".py", path],
+        )
     if view == "adapter":
         raise LookupError("No Harbor adapter is available for this harness yet")
     if urlsplit(item.upstream_url).hostname != "github.com":
@@ -116,7 +136,12 @@ def source_location(
             "and installed packages. "
             f"Browse the upstream source at {item.upstream_url}"
         )
-    return item.upstream_url, item.upstream_revision or None, item.source_paths
+    return SourceLocation(
+        kind="github",
+        repository=item.upstream_url,
+        revision=item.upstream_revision or None,
+        paths=item.source_paths,
+    )
 
 
 def package_source_files(paths: list[str]) -> dict[str, bytes]:
@@ -135,8 +160,9 @@ async def source_tree(
     requested_revision: str | None = None,
 ) -> SourceTree:
     """Resolve one commit, then list its real files; refresh never mutates a run pin."""
-    url, revision, roots = await source_thread(source_location, name, view)
-    if url == "harbor-package":
+    location = await source_thread(source_location, name, view)
+    revision = location.revision
+    if location.kind == "harbor":
         installed_revision, contents = await source_thread(installed_harbor_source)
         if requested_revision and requested_revision != installed_revision:
             raise ValueError(
@@ -145,31 +171,34 @@ async def source_tree(
         paths = sorted(contents)
         return SourceTree(
             kind="harbor",
-            repository="Installed Harbor source",
+            repository=location.repository,
             revision=installed_revision,
             paths=paths,
             sizes={path: len(content) for path, content in contents.items()},
             entrypoints=[
                 path
                 for path in paths
-                if any(path == root or path.startswith(root + "/") for root in roots)
+                if any(
+                    path == root or path.startswith(root + "/")
+                    for root in location.paths
+                )
             ],
             view=view,
         )
-    if url == "ge-package":
+    if location.kind == "ge":
         if requested_revision and requested_revision != revision:
             raise ValueError("The installed adapter changed; reload its source tree")
-        contents = await source_thread(package_source_files, roots)
+        contents = await source_thread(package_source_files, location.paths)
         return SourceTree(
             sizes={path: len(content) for path, content in contents.items()},
             kind="ge",
-            repository=url,
+            repository=location.repository,
             revision=revision or "",
-            paths=roots,
-            entrypoints=roots[:1],
+            paths=location.paths,
+            entrypoints=location.paths[:1],
             view=view,
         )
-    repo = repository_name(url)
+    repo = repository_name(location.repository)
     if requested_revision and not is_exact_commit(requested_revision):
         raise ValueError("Source revision must be an exact commit")
     revision = requested_revision or (None if refresh else revision)
@@ -181,12 +210,13 @@ async def source_tree(
         path
         for path in paths
         if any(
-            path == root or path.startswith(root.rstrip("/") + "/") for root in roots
+            path == root or path.startswith(root.rstrip("/") + "/")
+            for root in location.paths
         )
     ]
     return SourceTree(
         sizes=sizes,
-        repository=url,
+        repository=location.repository,
         revision=revision,
         paths=paths,
         entrypoints=entrypoints,
@@ -203,8 +233,8 @@ async def source_file(
 ) -> bytes:
     """Read one revision, keeping local reads inside declared package paths."""
     path = safe_path(path)
-    url, current_revision, roots = await source_thread(source_location, name, view)
-    if url == "harbor-package":
+    location = await source_thread(source_location, name, view)
+    if location.kind == "harbor":
         current_revision, contents = await source_thread(installed_harbor_source)
         if revision != current_revision:
             raise ValueError(
@@ -213,14 +243,14 @@ async def source_file(
         if path not in contents:
             raise LookupError("Harbor source file not found")
         return contents[path]
-    if url == "ge-package":
-        if revision != current_revision:
+    if location.kind == "ge":
+        if revision != location.revision:
             raise ValueError("The installed adapter changed; reload its source tree")
-        if path not in roots:
+        if path not in location.paths:
             raise LookupError("Adapter file not found")
         contents = await source_thread(package_source_files, [path])
         return contents[path]
     if not is_exact_commit(revision):
         raise ValueError("File reads require an exact commit")
-    repo = repository_name(url)
+    repo = repository_name(location.repository)
     return await harness_upstream.file_bytes(client, repo, revision, path)
