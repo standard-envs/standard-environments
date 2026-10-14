@@ -71,6 +71,20 @@ def archive_tree(data: bytes) -> dict[str, int]:
     return sizes
 
 
+def metadata_tree(data: bytes) -> dict[str, int]:
+    """Decode bounded GitHub tree metadata and validate every retained file path."""
+    tree = json.loads(data)
+    if tree.get("truncated"):
+        raise ValueError("Upstream file tree is incomplete; open its repository")
+    if len(tree["tree"]) > MAX_TREE_ENTRIES:
+        raise SourceBudgetExceeded("Source exceeds the browsing entry count limit")
+    return {
+        safe_path(row["path"]): row.get("size", 0)
+        for row in tree["tree"]
+        if row["type"] == "blob" and row["mode"] in {"100644", "100755"}
+    }
+
+
 async def tree_sizes(
     client: httpx.AsyncClient, repo: str, revision: str
 ) -> dict[str, int]:
@@ -86,27 +100,14 @@ async def tree_sizes(
             client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
         )
         sizes = await asyncio.to_thread(archive_tree, data)
-    except SourceBudgetExceeded as exc:
+    except SourceBudgetExceeded:
         # Large media-heavy repos need only their metadata, not their full archive.
         data = await read_bounded(
             client,
             f"https://api.github.com/repos/{repo}/git/trees/{revision}?recursive=1",
             16 * 1024 * 1024,
         )
-        tree = json.loads(data)
-        if tree.get("truncated"):
-            raise ValueError(
-                "Upstream file tree is incomplete; open its repository"
-            ) from exc
-        if len(tree["tree"]) > MAX_TREE_ENTRIES:
-            raise SourceBudgetExceeded(
-                "Source exceeds the browsing entry count limit"
-            ) from exc
-        sizes = {
-            safe_path(row["path"]): row.get("size", 0)
-            for row in tree["tree"]
-            if row["type"] == "blob" and row["mode"] in {"100644", "100755"}
-        }
+        sizes = await asyncio.to_thread(metadata_tree, data)
     _TREES[key] = sizes
     while _TREES and (
         len(_TREES) > 64

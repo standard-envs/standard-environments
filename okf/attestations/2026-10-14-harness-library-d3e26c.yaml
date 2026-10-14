@@ -148,3 +148,9 @@
   kind: reread
   status: pass
   method: "Read the source-library archive download description against the API bridge allowlist and its authentication and unsafe-redirect regressions; 55 transport tests passed after a red-before and green-after regression."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:12:06Z"
+  kind: reread
+  status: pass
+  method: "Read source API coverage and worker-thread boundaries against the note: 18 public route tests and 21 source/ingest tests passed, including two thread-boundary regressions failing before their fixes. Archive parsing, scanning and packing already use worker threads; metadata cache mutation remains on the event loop."

@@ -33,7 +33,7 @@ async def ingest(
 ) -> HarnessVersion:
     """Store source once, then index the exact bytes under the caller's ownership."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
-    metadata = manifest(files)
+    metadata = await asyncio.to_thread(manifest, files)
     await asyncio.to_thread(scan_source, files)
     archive = await asyncio.to_thread(pack, files)
     stored = await storage.put_bytes(archive, content_type="application/gzip")

@@ -251,3 +251,43 @@ def test_external_source_provider_has_an_actionable_unavailable_message(name):
         LookupError, match="Browse the upstream source at https://huggingface.co/"
     ):
         source_location(name, "original")
+
+
+async def test_fallback_tree_parsing_runs_off_the_event_loop(monkeypatch):
+    """Fallback JSON decoding and path validation do not occupy the API loop."""
+    import threading
+
+    from ge_api.services import harness_upstream
+
+    loop_thread = threading.get_ident()
+    parsing_threads = []
+    original_loads = harness_upstream.json.loads
+    original_safe_path = harness_upstream.safe_path
+
+    def decode(data):
+        """Record where potentially large JSON payloads are decoded."""
+        parsing_threads.append(threading.get_ident())
+        return original_loads(data)
+
+    def validate(path):
+        """Record the thread for per-entry metadata validation."""
+        parsing_threads.append(threading.get_ident())
+        return original_safe_path(path)
+
+    async def read(client, url, limit):
+        """Force the bounded metadata fallback without external requests."""
+        if "codeload" in url:
+            raise harness_upstream.SourceBudgetExceeded("archive budget")
+        return b'{"tree":[{"path":"main.py","type":"blob","mode":"100644","size":9}]}'
+
+    harness_upstream._TREES.clear()
+    monkeypatch.setattr(harness_upstream, "read_bounded", read)
+    monkeypatch.setattr(harness_upstream.json, "loads", decode)
+    monkeypatch.setattr(harness_upstream, "safe_path", validate)
+    async with httpx.AsyncClient() as client:
+        assert await harness_upstream.tree_sizes(
+            client, "example/thread", "a" * 40
+        ) == {"main.py": 9}
+    assert len(parsing_threads) == 2
+    assert all(thread != loop_thread for thread in parsing_threads)
+    harness_upstream._TREES.clear()
