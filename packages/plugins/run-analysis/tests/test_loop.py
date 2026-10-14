@@ -97,10 +97,8 @@ def test_the_task_brief_keeps_the_graders_answers_out_of_suggestions(api, out, c
     assert ra_plan.main(["--out", str(out), "--json"]) == 0
     capsys.readouterr()
     task = " ".join("".join(p.read_text() for p in (out / "briefs").glob("tasks-*.md")).split())
-    assert "## Keep the grader's answers out" in task
-    assert "would read the same for another task in this benchmark" in task
+    assert "## Keep the grader's answers out " + " ".join(ra_common.suggestion_rules().split()) in task
     assert "Do not count anything yourself" in task
-    assert "two criteria checking the same thing" in task
 
 
 def test_finish_writes_each_suggestion_and_verdict_to_recommendations(api, out, tmp_path, capsys):

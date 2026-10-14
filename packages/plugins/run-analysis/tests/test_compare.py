@@ -72,7 +72,7 @@ def test_comparison_fetch_and_final_check(tmp_path):
 
 
 def test_the_comparison_brief_keeps_the_graders_answers_out_of_prompt_changes(tmp_path):
-    """The comparison brief proposes prompt changes too, so it carries the task brief's rule."""
+    """The comparison brief proposes prompt changes too, so it carries the one shared rule."""
     inputs, out = tmp_path / "inputs", tmp_path / "out"
     inputs.mkdir()
     snapshot = {
@@ -82,8 +82,7 @@ def test_the_comparison_brief_keeps_the_graders_answers_out_of_prompt_changes(tm
     (inputs / "comparison.json").write_text(json.dumps(snapshot))
     assert ra_fetch.main(["--comparison", "id", "--recorded", str(inputs), "--out", str(out), "--json"]) == 0
     brief = " ".join((out / "briefs" / "comparison.md").read_text().split())
-    assert "never what a task's grader expects" in brief
-    assert "two criteria check the same thing" in brief
+    assert " ".join(ra_common.suggestion_rules().split()) in brief
 
 
 def test_draft_lineage_pairs_preserve_the_changed_revisions():

@@ -228,9 +228,10 @@ Run-analysis 0.4.2 keeps the grader's answers out of suggestions. The task brief
 each suggestion must read the same for another task of the benchmark. A grader
 suggestion is allowed only when the grader scores a correct output wrong or two
 criteria check the same thing. The brief also forbids hand-made counts and asks the
-analyst to open every locator it cites. The group and master briefs carry the same
-rules for their improvements, and so does the comparison brief that
-`ra_compare.prepare` writes for the `comparison` target. Cause: four of six recorded 0.4.1 analyses of the
+analyst to open every locator it cites. The suggestion rules are stated once, in
+`scripts/templates/SUGGESTION-RULES.md`: `ra_common.render` fills them into the task,
+group and master briefs, and `ra_compare.prepare` appends them to the comparison
+brief, so every brief carries the same text. Cause: four of six recorded 0.4.1 analyses of the
 Code Review Evals runs restated hidden criteria (the ge-x666 Compose rules, the
 ge-d07 fourth-row defect). These are prompt rules only; nothing refuses a leaking
 suggestion yet.
