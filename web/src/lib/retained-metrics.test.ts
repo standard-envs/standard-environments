@@ -39,7 +39,7 @@ it("keeps task inspector totals unknown or partial rather than imputing zero", (
 
 it("identifies a recorded job aggregate without inventing complete token usage", () => {
   const recorded = retainedMetricsSchema.parse({ ...partial, known_cost_usd: 1.5, cost_usd_covered_trajectories: 8, estimated_cost_usd: null, recorded_cost_scope: "job" });
-  expect(retainedCostLabel(1.5, recorded)).toBe("$1.50 recorded · aggregate");
+  expect(retainedCostLabel(1.5, recorded)).toBe("$1.50");
   expect(retainedTokenLabel(null, recorded, "prompt")).toBe("4,747,516 · partial (6/8 trajectories)");
 });
 
@@ -47,9 +47,9 @@ it("identifies a recorded job aggregate without inventing complete token usage",
 /** Recorded receipts retain currency authority while token inventory stays partial. */
 it("keeps recorded aggregate money ahead of incomplete inventory", () => {
   const recorded = retainedMetricsSchema.parse({ ...partial, known_cost_usd: 0.7, cost_usd_covered_trajectories: 8, recorded_cost_scope: "job", missing_trajectory_inventory: true });
-  expect(retainedCostLabel(0.7, recorded)).toBe("$0.70 recorded · aggregate");
+  expect(retainedCostLabel(0.7, recorded)).toBe("$0.70");
   expect(retainedTokenLabel(null, recorded, "prompt")).toBe("4,747,516 · partial (6/8 trajectories + unreported usage)");
-  expect(retainedRunCostsLabel([{ costUsd: 0.7, retainedMetrics: recorded }])).toBe("$0.70 recorded");
+  expect(retainedRunCostsLabel([{ costUsd: 0.7, retainedMetrics: recorded }])).toBe("$0.70");
   expect(retainedRunCostsLabel([{ costUsd: 0.7, retainedMetrics: recorded }, { costUsd: null }])).toBe("$0.70 recorded · partial (1/2 runs)");
 });
 
@@ -97,6 +97,6 @@ it("uses retained evidence instead of an unproven job amount", () => {
 
 /** Explicit aggregate scope and complete measurement preserve genuine free runs. */
 it("preserves authoritative recorded zero ahead of estimates", () => {
-  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, cost_usd_covered_trajectories: 8 } }])).toBe("$0.00 recorded");
-  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, recorded_cost_scope: "job", missing_trajectory_inventory: true } }])).toBe("$0.00 recorded");
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, cost_usd_covered_trajectories: 8 } }])).toBe("$0.00");
+  expect(retainedRunCostsLabel([{ costUsd: 0, retainedMetrics: { ...partial, recorded_cost_scope: "job", missing_trajectory_inventory: true } }])).toBe("$0.00");
 });

@@ -3,7 +3,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { fetchRunObservability } from "@/data/run-observability";
@@ -11,7 +11,7 @@ import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunGroups, type BenchmarkSource } from "@/data/run-groups-client";
+import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
 import { configurationKey, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 
@@ -29,7 +29,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
   let offset = 0;
   for (;;) {
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
-    rows.push(...page.items.map((g) => ({
+    rows.push(...page.items.filter(hasAnalyzableSlots).map((g) => ({
       id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
       label: g.targets.map((t) => `${t.modelName ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
       date: g.createdAt,
@@ -218,9 +218,20 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["analyze-candidates", identity.userId, source], queryFn: ({ signal }) => candidates(source, signal) });
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
-  const baseline = params.get("baseline") ?? selected[0];
+  const available = (list.data ?? []).filter((c) => selected.includes(c.id));
+  // A requested baseline the run list left out (a fully cancelled group) falls back to the first remaining run.
+  const requestedBaseline = params.get("baseline") ?? selected[0];
+  const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id ?? requestedBaseline;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
-  const chosen = (list.data ?? []).filter((c) => selected.includes(c.id)).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  const chosen = available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  useEffect(() => {
+    // Write a fallback baseline back as select() would, dropping the replaced run's configuration.
+    if (!list.data || !params.has("baseline") || params.get("baseline") === baseline) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("baseline", baseline);
+    url.searchParams.delete("baseline_configuration");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [list.data, params, baseline]);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId),

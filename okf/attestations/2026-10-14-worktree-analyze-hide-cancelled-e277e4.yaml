@@ -1,0 +1,35 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-hide-cancelled"
+  at: "2026-10-14T00:10:01Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against hasAnalyzableSlots in run-groups-client.ts, the candidates() filter in benchmark-analyze.tsx and the guard in run-groups-table.tsx; tests 'leaves out a run group whose every slot was cancelled' and 'offers no Analyze on an opened group whose every slot was cancelled' fail without the change. Rest of each note not re-read."
+  details: "Analyze tab and Runs view no longer offer run groups whose every slot was cancelled (hasAnalyzableSlots)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-hide-cancelled"
+  at: "2026-10-14T00:10:01Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against hasAnalyzableSlots in run-groups-client.ts, the candidates() filter in benchmark-analyze.tsx and the guard in run-groups-table.tsx; tests 'leaves out a run group whose every slot was cancelled' and 'offers no Analyze on an opened group whose every slot was cancelled' fail without the change. Rest of each note not re-read."
+  details: "Analyze tab and Runs view no longer offer run groups whose every slot was cancelled (hasAnalyzableSlots)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-hide-cancelled"
+  at: "2026-10-14T00:10:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for GE analyze, AnalyzeControl and hasAnalyzableSlots; none describes when the Runs view offers analysis (custom-benchmarks.md and ge-analyze-implementation.md carry the rule). Not re-read otherwise."
+  details: "run-groups-client.ts gains hasAnalyzableSlots; run-groups-table.tsx hides GE analyze on fully cancelled groups."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-hide-cancelled"
+  at: "2026-10-14T00:10:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for GE analyze, AnalyzeControl and hasAnalyzableSlots; none describes when the Runs view offers analysis (custom-benchmarks.md and ge-analyze-implementation.md carry the rule). Not re-read otherwise."
+  details: "run-groups-client.ts gains hasAnalyzableSlots; run-groups-table.tsx hides GE analyze on fully cancelled groups."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/analyze-hide-cancelled"
+  at: "2026-10-14T00:10:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for GE analyze, AnalyzeControl and hasAnalyzableSlots; none describes when the Runs view offers analysis (custom-benchmarks.md and ge-analyze-implementation.md carry the rule). Not re-read otherwise."
+  details: "run-groups-client.ts gains hasAnalyzableSlots; run-groups-table.tsx hides GE analyze on fully cancelled groups."

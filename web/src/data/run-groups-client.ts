@@ -430,6 +430,16 @@ export interface RunGroup {
   } | null;
 }
 
+/** False only when every slot was cancelled, no retained trial completed and no slot was retried. */
+export function hasAnalyzableSlots(group: Pick<RunGroup, "progress" | "attempts" | "children">): boolean {
+  const p = group.progress;
+  // `progress` folds each task's current executions into one status (cancelled outranks succeeded),
+  // so completed trials and retried slots, whose earlier attempts stay in the lineage, are read separately.
+  const retried = group.children.some((child) => child.currentJobId !== null && child.currentJobId !== child.jobId);
+  return retried || group.attempts.completeCount > 0 || p.cancelledCount === 0
+    || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
+}
+
 export interface RunGroupPage {
   readonly items: readonly RunGroup[];
   readonly total: number;

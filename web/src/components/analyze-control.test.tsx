@@ -160,6 +160,29 @@ it("keeps the last report one click away after a newer launch failed or was canc
   expect(await screen.findByRole("button", { name: "GE analyze" })).toBeEnabled();
 });
 
+it("keeps existing reports and a queued analysis's Cancel when new launches are not offered", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([
+    analysis({ analysisId: "a54bc2f5-1ef9-40e1-a624-c28103fb2c87", status: "queued" }),
+    analysis({ analysisId: "179903d5-2ce0-48b3-a5c6-ba039bd1941c" }),
+  ]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} launchable={false} />);
+
+  expect(await screen.findByRole("link", { name: "View analysis" })).toHaveAttribute(
+    "href",
+    "/benchmarks/analyses/179903d5-2ce0-48b3-a5c6-ba039bd1941c",
+  );
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  await expect(screen.findByRole("button", { name: "GE analyze" }, { timeout: 300 })).rejects.toThrow();
+});
+
+it("offers no launch on a group with nothing to analyze, but still links its earlier report", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([analysis({ analysisId: "179903d5-2ce0-48b3-a5c6-ba039bd1941c" })]);
+  renderWith(<AnalyzeControl target={{ kind: "run_group", groupId: GROUP_ID }} launchable={false} />);
+
+  expect(await screen.findByRole("link", { name: "View analysis" })).toBeInTheDocument();
+  await expect(screen.findByRole("button", { name: "GE analyze" }, { timeout: 300 })).rejects.toThrow();
+});
+
 it("gives the next analysis its own Cancel after an earlier one was cancelled", async () => {
   const user = userEvent.setup();
   const first = analysis({ analysisId: "a54bc2f5-1ef9-40e1-a624-c28103fb2c87", status: "queued" });

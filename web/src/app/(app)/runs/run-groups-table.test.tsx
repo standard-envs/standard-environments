@@ -1927,6 +1927,35 @@ it.each([
   else expect(analyze).toBeDisabled();
 });
 
+it("offers no Analyze on an opened group whose every slot was cancelled before it ran", async () => {
+  analysisLaunchable();
+  namesAre({});
+  const base = groupWire();
+  const cancelled = groupWire({
+    children: base.children.map((child) => ({ ...child, status: "cancelled" })),
+    progress: { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 0, failed_count: 0, cancelled_count: 3 },
+    attempts: { complete_count: 0, scored_count: 0, void_count: 0, unscored_count: 0, total_count: 3 },
+  });
+  const json = (body: unknown) =>
+    Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+      if (url.endsWith("/retry-state")) return json({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 });
+      if (url.includes("/analyses")) return json([]);
+      return Promise.resolve(pageResponse(cancelled));
+    }),
+  );
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  await screen.findByText("execution lineage");
+  // The control loads its launch options asynchronously, so wait long enough for it to have appeared.
+  await expect(screen.findByRole("button", { name: "GE analyze" }, { timeout: 500 })).rejects.toThrow();
+});
+
 it("runs a finished group again under one key, and offers no Run again while it runs", async () => {
   const finished = groupWire();
   const done = {
