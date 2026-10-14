@@ -27,8 +27,6 @@ from ge_core.harbor.source_identity import (
 from ge_core.harness_package import repository_name as repository_name
 from ge_core.harness_package import safe_path
 
-MAX_FILE = 1024 * 1024
-
 
 class SourceTree(BaseModel):
     """A repository tree and the commit every file read must use."""

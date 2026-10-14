@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HarnessSource } from "./source";
 
@@ -49,4 +50,20 @@ it("does not offer Harbor as an unavailable original project", async () => {
   expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Fork" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Copy clone command" })).not.toBeInTheDocument();
+});
+
+it("reports clipboard denial and lets the user retry copying", async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValueOnce(new Error("Clipboard access denied"))
+    .mockResolvedValueOnce(undefined);
+  renderSource("github");
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy. Try again or use Raw / download.");
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Copied" })).toHaveLength(2);
+  expect(writeText).toHaveBeenNthCalledWith(1, "print(42)\n");
+  expect(writeText).toHaveBeenNthCalledWith(2, "print(42)\n");
 });

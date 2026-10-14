@@ -59,6 +59,22 @@ class Harness(BaseAgent):
 '''
 
 
+def git_ignored(root: Path, path: Path, *, directory: bool = False) -> bool:
+    """Apply ancestor ignore rules before entering a directory or publishing a file."""
+    excluded = False
+    for parent in dict.fromkeys([root, *reversed(path.parent.parents), path.parent]):
+        if not parent.is_relative_to(root):
+            continue
+        ignore = parent / ".gitignore"
+        if ignore.is_file():
+            spec = pathspec.GitIgnoreSpec.from_lines(ignore.read_text().splitlines())
+            relative = path.relative_to(parent).as_posix() + ("/" if directory else "")
+            match = spec.check_file(relative)
+            if match.include is not None:
+                excluded = match.include
+    return excluded
+
+
 def local_files(root: Path) -> SourceFiles:
     """Collect publishable files without symlinks or local environment files."""
     root = root.resolve()
@@ -70,7 +86,9 @@ def local_files(root: Path) -> SourceFiles:
         directories[:] = [
             name
             for name in directories
-            if name not in ignored and not (current / name).is_symlink()
+            if name not in ignored
+            and not (current / name).is_symlink()
+            and not git_ignored(root, current / name, directory=True)
         ]
         for name in filenames:
             file = current / name
@@ -81,19 +99,7 @@ def local_files(root: Path) -> SourceFiles:
             ):
                 continue
             relative = safe_path(file.relative_to(root).as_posix())
-            excluded = False
-            for parent in [root, *reversed(file.parent.parents), file.parent]:
-                if not parent.is_relative_to(root):
-                    continue
-                ignore = parent / ".gitignore"
-                if ignore.is_file():
-                    spec = pathspec.GitIgnoreSpec.from_lines(
-                        ignore.read_text().splitlines()
-                    )
-                    match = spec.check_file(file.relative_to(parent).as_posix())
-                    if match.include is not None:
-                        excluded = match.include
-            if excluded:
+            if git_ignored(root, file):
                 continue
             total += file.stat().st_size
             if total > MAX_UNPACKED or len(files) >= MAX_FILES:

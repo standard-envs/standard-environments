@@ -234,3 +234,19 @@ def test_adapter_pull_refuses_existing_symlink(tmp_path):
             client, _push.Login("https://ge.test", "fixture"), "native", destination
         )
     assert not (outside / "adapter.py").exists()
+
+
+def test_nested_ignore_cannot_reinclude_an_excluded_directory(tmp_path):
+    """Nested negation cannot publish files beneath a parent excluded by Git."""
+    (tmp_path / ".gitignore").write_text("secrets/\n*.txt\n")
+    secret = tmp_path / "secrets"
+    secret.mkdir()
+    (secret / ".gitignore").write_text("!*.txt\n")
+    (secret / "token.txt").write_text("private")
+    visible = tmp_path / "visible"
+    visible.mkdir()
+    (visible / ".gitignore").write_text("!public.txt\n")
+    (visible / "public.txt").write_text("public")
+    files = _harness.local_files(tmp_path)
+    assert "secrets/token.txt" not in files
+    assert files["visible/public.txt"] == b"public"

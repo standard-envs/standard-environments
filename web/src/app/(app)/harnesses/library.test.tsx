@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HarnessLibrary } from "./library";
 
 vi.mock("@/lib/identity", () => ({
@@ -30,19 +30,21 @@ vi.mock("@/data/agent-catalog-hooks", () => ({
   }),
 }));
 vi.mock("@/data/repo-sources-client", () => ({
-  fetchRepoSources: async () => [],
+  fetchRepoSources: async () => [{ source_id: "source-one", full_name: "owner/harness" }],
 }));
-vi.mock("@/data/harness-client", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/data/harness-client")>(),
-  harnessRequest: async () => [
-    {
-      version_id: "version-one",
-      name: "my-codex",
-      digest: "sha256:abc",
-      created_at: "2026-10-14T12:00:00Z",
-    },
-  ],
-}));
+
+const savedVersion = {
+  version_id: "version-one",
+  name: "my-codex",
+  digest: "sha256:abc",
+  parent: null,
+  entrypoint: null,
+  created_at: "2026-10-14T12:00:00Z",
+};
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([savedVersion])));
+});
+afterEach(() => vi.unstubAllGlobals());
 
 /** Render a fresh cache so private and catalog states stay independent. */
 function renderLibrary() {
@@ -83,4 +85,84 @@ it("makes uploaded private versions browsable and downloadable", async () => {
     screen.getByRole("link", { name: "Download version" }),
   ).toHaveAttribute("href", "/api/ge/harnesses/versions/version-one/archive");
   expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
+});
+
+/** Hold a mutation response so loading and cache refresh are observable. */
+function mutationResponse() {
+  let complete!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { complete = resolve; });
+  let saved = false;
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const result = await response;
+      saved = result.ok;
+      return result;
+    }
+    return Response.json(saved ? [savedVersion] : []);
+  });
+  vi.stubGlobal("fetch", fetch);
+  return { fetch, complete };
+}
+
+it("imports the selected connected repository revision and refreshes saved versions", async () => {
+  const user = userEvent.setup();
+  const request = mutationResponse();
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("option", { name: "owner/harness" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
+  await user.type(screen.getByRole("textbox", { name: "Repository revision" }), "release/v2");
+  await user.click(screen.getByRole("button", { name: "Import version" }));
+  expect(request.fetch).toHaveBeenCalledWith("/api/ge/harnesses/imports", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_id: "source-one", ref: "release/v2" }),
+  });
+  expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
+  expect(screen.getByLabelText("Uploading…")).toBeDisabled();
+  await act(async () => request.complete(Response.json(savedVersion)));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute("href", "/harnesses/versions/version-one");
+  expect(screen.getByRole("button", { name: "Import version" })).toBeEnabled();
+  expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
+});
+
+it("uploads archive bytes and refreshes the private version list", async () => {
+  const user = userEvent.setup();
+  const request = mutationResponse();
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  const file = new File([new Uint8Array([31, 139, 8])], "harness.tar.gz", { type: "application/gzip" });
+  await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
+  expect(request.fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions", {
+    method: "POST",
+    body: file,
+    headers: { "Content-Type": "application/gzip" },
+  });
+  expect(screen.getByLabelText("Uploading…")).toBeDisabled();
+  await act(async () => request.complete(Response.json(savedVersion)));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Download version" })).toHaveAttribute("href", "/api/ge/harnesses/versions/version-one/archive");
+  expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
+});
+
+it.each(["import", "upload"])("recovers from a refused %s and allows retry", async (operation) => {
+  const user = userEvent.setup();
+  const request = mutationResponse();
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("option", { name: "owner/harness" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
+  const file = new File(["archive"], "harness.tar.gz", { type: "application/gzip" });
+  if (operation === "import") await user.click(screen.getByRole("button", { name: "Import version" }));
+  else await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
+  await act(async () => request.complete(Response.json({ detail: "Source validation failed" }, { status: 422 })));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Source validation failed");
+  expect(screen.getByRole("button", { name: "Import version" })).toBeEnabled();
+  expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
+  expect(screen.queryByRole("link", { name: "my-codex" })).not.toBeInTheDocument();
+  request.fetch.mockImplementation(async (_url: string, init?: RequestInit) => Response.json(init?.method === "POST" ? savedVersion : [savedVersion]));
+  if (operation === "import") await user.click(screen.getByRole("button", { name: "Import version" }));
+  else await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 });

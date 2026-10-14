@@ -54,6 +54,7 @@ export function HarnessSource({
   const [refresh, setRefresh] = useState(false);
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const tree = useQuery({
     queryKey: [
       "harness-source",
@@ -98,8 +99,14 @@ export function HarnessSource({
     : null;
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
+    setCopied(false);
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      setCopyError("Could not copy. Try again or use Raw / download.");
+    }
   }
   return (
     <div className="mx-auto max-w-[1500px] space-y-5 p-6">
@@ -215,6 +222,7 @@ export function HarnessSource({
           )}
         </p>
       )}
+      {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
       {version.error && <p role="alert">{version.error.message}</p>}
       {tree.error && (
         <p
@@ -278,6 +286,7 @@ export function HarnessSource({
                 onSelectFile={(entry) => {
                   setSelected(entry.path);
                   setCopied(false);
+                  setCopyError(null);
                   if (!privateVersion)
                     window.history.replaceState(
                       null,
