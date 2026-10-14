@@ -67,6 +67,8 @@ const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optio
 const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
 const num = z.number().finite().nullish().catch(null);
 const stepSchema = z.object({
+  // Admission refuses blank or repeated declared step names (declared_step_names, is_step_name), so the
+  // ingest's `step[1]` / `@step[1]` fallback namespaces never name a step of an admitted task.
   step_name: z.string().catch(""), agent_execution: phaseSchema, verifier: phaseSchema,
   agent_result: z.object({ n_input_tokens: num, n_cache_tokens: num, n_output_tokens: num, cost_usd: num }).nullish().catch(null),
   verifier_result: z.object({ rewards: z.record(z.string(), z.number()).nullish().catch(null) }).nullish().catch(null),

@@ -493,8 +493,10 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
   no trial has no row yet. Its `task_name` and `task_digest` come from the task read
   (`GET /tasks/{id}`), since the job read carries neither; its `started_at`,
   `finished_at` and `wall_seconds` come from the job read's own timestamps.
-- `turns` and `verifier_seconds` are empty unless every step recorded them; a sum over
-  some steps is not the trial's. A multi-step trial with any step trace unread fills only
+- `verifier_seconds` is Harbor's whole-run verifier interval when it recorded one;
+  otherwise it is the sum of the step intervals, and empty unless every step recorded
+  one. `turns` is empty unless every step trace was read; a sum over some steps is not
+  the trial's. A multi-step trial with any step trace unread fills only
   the steps that read; its trace stays unavailable, so no dashboard total counts it.
 - A job whose slots differ (several targets) leaves the slot fields its slots do not
   share empty, since no trial says which slot it ran; `failure_reason` is only on

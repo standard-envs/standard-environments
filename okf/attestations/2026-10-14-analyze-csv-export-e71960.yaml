@@ -107,3 +107,10 @@
   status: unknown
   method: "Dependency-only: Named only because run-submission.md changed: one sentence added to 'Where run files live' about the dashboard and export reading per-step trajectories. Searched each note for 'trajectory' (no matches); none states how the browser reads trial trajectories. The notes were not otherwise read."
   details: "Dependency-only: per-step trajectory read sentence in run-submission.md."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-csv-export"
+  at: "2026-10-14T09:17:56Z"
+  kind: reread
+  status: pass
+  method: "Final re-read of the whole 'CSV export and requested-target configuration' section at this head. Read against analysis-export.ts, run-observability.ts (phaseTotal whole-run-first verifier time, step status, null-prototype counters), tool-activity.ts toolUsage after 996e6d3 (null-prototype counters, own-entry SHELL_TOOLS and CODE_MODE_TOOLS lookups), and ge_core declared_step_names and is_step_name. Edited the verifier_seconds and turns rule to match phaseTotal. Not read: the run-analysis plugin."
+  details: "Final record for the export section, covering the tool-count fix and the verifier time wording."
