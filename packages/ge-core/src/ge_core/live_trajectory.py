@@ -20,10 +20,8 @@ LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _MAX_META_BYTES = 64 * 1024
 _MAX_CURSOR_BYTES = 8 * 1024
-# The live stream file's budget, the one bound left on live messages: every publish
-# re-reads the file under lock. Measured 2026-10-14 with 20 KB steps: 99 ms and
-# 2.2 GiB peak RSS at 64 MiB, 296 ms and 4.4 GiB at 257 MiB. A step or batch is
-# never cut or refused on its own size; the view pauses when the file is full.
+# Every publish re-reads the stream file: 99 ms and 2.2 GiB peak RSS at 64 MiB
+# (2026-10-14, 20 KB steps). No step is cut; the view pauses when the file is full.
 _MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
 MAX_LIVE_STREAM_BYTES = _MAX_TRAJECTORY_BYTES
 _MAX_LIVE_OUTPUT_ENTRIES = 4096

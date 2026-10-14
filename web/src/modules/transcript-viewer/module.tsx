@@ -115,18 +115,14 @@ function SpeechIcon() {
   );
 }
 
-/**
- * The text a mounted row shows, with credential-shaped spans masked.
- * Masking changes characters, never the length, and runs only when a row's
- * body mounts, so a collapsed row costs nothing.
- */
+/** The text a mounted row shows, credential-shaped spans masked.
+ * Masking keeps the length and runs only when a body mounts. */
 function useRedacted(text: string): string {
   return useMemo(() => redactSecrets(text), [text]);
 }
 
-// Measured in Chrome on a dev build: markdown mounts in 0.4 s at 50 KB, 2.8 s at
-// 200 KB and 22 s at 500 KB (it grows faster than linearly); the same text in a
-// plain box mounts in 0.4 s at 5 MB. Longer prose keeps every character.
+// Markdown mounts in 22 s at 500 KB vs 0.4 s at 5 MB as plain text (Chrome, dev
+// build); longer prose is shown whole as plain text.
 const PROSE_MARKDOWN_MAX_CHARS = 64 * 1024;
 
 /** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long. */

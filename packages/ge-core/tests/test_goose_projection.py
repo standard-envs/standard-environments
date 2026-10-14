@@ -118,23 +118,19 @@ def test_consecutive_thinking_and_text_deltas_fold_into_one_message() -> None:
     assert flushed[0]["message"] == "Hmm, let me think.\n\nDone."
 
 
-def test_a_long_turn_is_written_out_in_steps_with_nothing_cut(monkeypatch) -> None:
-    """Deltas past the flush size become consecutive steps whose text joins whole."""
+def test_a_long_turn_joins_its_deltas_and_stays_one_step(monkeypatch) -> None:
+    """Deltas are joined in batches as they arrive; the turn is one step, whole."""
     from ge_core import goose_projection
 
-    monkeypatch.setattr(goose_projection, "PENDING_FLUSH_CHARS", 10)
+    monkeypatch.setattr(goose_projection, "PENDING_JOIN_PARTS", 3)
     projector = IncrementalGooseProjector()
-    deltas = [f"part{index:02d}-" for index in range(9)]
-    steps = []
+    deltas = [f"part{index:02d}-" for index in range(10)]
     for delta in deltas:
         line = _message("m1", "assistant", [{"type": "text", "text": delta}])
-        steps.extend(projector.feed_line(line))
-    assert len(steps) == 4
-    assert projector.pending_chars < 10
-    final = projector.feed([], finalize=True).steps
-    messages = [step["message"] for step in steps + final]
-    assert "".join(messages) == "".join(deltas)
-    assert [step["step_id"] for step in steps + final] == [1, 2, 3, 4, 5]
+        assert projector.feed_line(line) == []
+    assert len(projector.pending_text) == 4
+    steps = projector.feed([], finalize=True).steps
+    assert [step["message"] for step in steps] == ["".join(deltas)]
 
 
 def test_a_new_message_id_flushes_the_previous_turn() -> None:

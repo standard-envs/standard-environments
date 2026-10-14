@@ -101,6 +101,7 @@ class IncrementalCodexExecProjector:
         )
 
     def _consume_item(self, item: dict[str, Any], steps: list[dict[str, Any]]) -> None:
+        """Project one codex exec item into steps, its text and output whole."""
         kind = item.get("type")
         item_id = item.get("id")
         call_id = item_id if isinstance(item_id, str) else f"item-{self.next_step_id}"

@@ -860,6 +860,35 @@ describe("long messages", () => {
     expect(document.body.textContent).toContain("redacted:anthropic-api-key");
   });
 
+  it("masks an expanded setup payload, an opened reasoning row and a tool input", async () => {
+    renderViewer(transcriptWith([
+      step({ id: "u", kind: "setup", name: "User request", detail: "Context collapsed", payload: `key ${secret}` }),
+      step({ id: "r", kind: "reasoning", name: "thinking", detail: `try ${secret}` }),
+      step({ id: "t", kind: "tool", name: "shell", detail: "env", input: `KEY=${secret}`, result: "ok" }),
+    ]));
+    await userEvent.click(screen.getByRole("button", { name: "+ context" }));
+    await userEvent.click(screen.getByRole("button", { name: /thinking/ }));
+    await userEvent.click(screen.getByRole("button", { name: /shell/ }));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent?.match(/redacted:anthropic-api-key/g)).toHaveLength(3);
+  });
+
+  it("masks the promoted final answer", () => {
+    renderViewer(transcriptWith([step({ id: "t", kind: "tool", name: "read" })], { finalAnswer: `done ${secret}` }));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).toContain("redacted:anthropic-api-key");
+  });
+
+  it("shows prose over 64 KiB whole and masked in a plain scrolling box", () => {
+    const detail = `${"p".repeat(70_000)} ${secret} tail`;
+    renderViewer(transcriptWith([step({ id: "m", kind: "think", name: "Agent", detail })]));
+    const box = Array.from(document.querySelectorAll("pre")).find((pre) => pre.textContent?.includes("tail"));
+    expect(box).toBeDefined();
+    expect(box!.textContent).not.toContain(secret);
+    expect(box!.textContent).toContain("«redacted:anthropic-api-key»");
+    expect(box!.textContent!.length).toBeGreaterThan(70_000);
+  });
+
   it("renders 3,000 rows and every collapsed row mounts only its label", () => {
     const rows = Array.from({ length: 3_000 }, (_, i) =>
       step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, input: `{"p":${i}}`, result: "body ".repeat(1000) }),

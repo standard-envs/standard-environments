@@ -103,3 +103,10 @@
   status: pass
   method: "Re-read the trajectory download paragraph and the No agent message is cut bullet against open_artifact_download, _scrubbed_json_file_chunks, _open_trajectory_download and goose_projection.PENDING_FLUSH_CHARS, with test_direct_trajectory_download_streams_past_parse_limits and test_a_long_turn_is_written_out_in_steps_with_nothing_cut (both red before, green after)."
   details: "Direct step and original-root downloads stream with no size limit or slot; the two download slots cover the combined multi-step download only; a goose turn past 4 MiB of pending text is written out as consecutive steps."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/remove-agent-message-caps"
+  at: "2026-10-14T15:52:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory download paragraph and the goose sentence of the No agent message is cut bullet against _scrubbed_json_tokens (JSON grammar, credential_key_name), _sealed_metadata and goose_projection.PENDING_JOIN_PARTS, with the grammar, collision, sealed-metadata, fold-batch and goose join tests (red before, green after)."
+  details: "The goose projector joins deltas instead of writing a long turn out as steps; the streamed download ends on malformed JSON; the fold's shape check streams the sealed trajectory instead of reading it whole."

@@ -334,6 +334,7 @@ def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
 def test_a_huge_mcp_result_is_published_whole_and_advances_the_fenced_cursor(
     tmp_path: Path,
 ) -> None:
+    """A huge MCP result is published whole and the fenced cursor moves past it."""
     trial, native = _native_trial(tmp_path)
     call = _event(
         "response_item",

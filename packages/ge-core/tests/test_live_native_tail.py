@@ -400,6 +400,7 @@ def test_world_writable_native_directory_uses_descriptor_and_file_authority(
 def test_native_tailer_enforces_the_active_tail_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The tailer follows at most MAX_ACTIVE_TAILS trials at once."""
     first_trial, first_native = _native_trial(tmp_path, "first__trial")
     first_native.write_text(_message("user", "long") + "\n")
     monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
@@ -838,6 +839,7 @@ def test_native_hardlink_added_during_read_is_refused(
 def test_native_source_over_the_stream_budget_pauses_and_traversal_is_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A source past the stream budget pauses its live view; traversal stays bounded."""
     trial, native = _native_trial(tmp_path)
     native.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)

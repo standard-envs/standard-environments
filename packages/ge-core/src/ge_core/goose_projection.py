@@ -18,9 +18,9 @@ logger = logging.getLogger(__name__)
 
 _FALLBACK_RESULT = "[no output recorded]"
 
-#: A pending turn's text past this is written out as a step and the turn continues
-#: in the next one; measured worker RSS for one turn: 5 MB +14 MiB, 25 MB +359 MiB.
-PENDING_FLUSH_CHARS = 4 * 1024 * 1024
+#: Deltas joined into one string at a time: 25 MB of 8-character deltas measured
+#: 172 MiB held separately (worker RSS +359 MiB) and 24 MiB joined.
+PENDING_JOIN_PARTS = 4096
 
 
 class GooseProjector:
@@ -59,7 +59,8 @@ class IncrementalGooseProjector:
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_tool_results: dict[str, str] = {}
         self.pending_timestamp: str | None = None
-        self.pending_chars = 0
+        #: Deltas appended to each pending list since its last join, by list id.
+        self.loose_parts: dict[int, int] = {}
         self.saw_content = False
 
     @property
@@ -130,14 +131,6 @@ class IncrementalGooseProjector:
                     self._append_pending(self.pending_text, block.get("text"))
                 elif block_type == "toolRequest":
                     self._consume_tool_request(block)
-            if (
-                self.pending_chars >= PENDING_FLUSH_CHARS
-                and not self.pending_tool_calls
-            ):
-                # Goose streams a turn as many small deltas; held to the turn's end
-                # they cost about 14x their size. The turn continues in the next step.
-                self._flush_pending(steps)
-                self.pending_id = msg_id
         elif role == "user":
             for block in content:
                 if isinstance(block, dict) and block.get("type") == "toolResponse":
@@ -175,7 +168,11 @@ class IncrementalGooseProjector:
         if not isinstance(value, str) or not value:
             return
         parts.append(value)
-        self.pending_chars += len(value)
+        loose = self.loose_parts.get(id(parts), 0) + 1
+        if loose >= PENDING_JOIN_PARTS:
+            parts[-loose:] = ["".join(parts[-loose:])]
+            loose = 0
+        self.loose_parts[id(parts)] = loose
         self.saw_content = True
 
     def _note_timestamp(self, created: Any) -> None:
@@ -225,7 +222,7 @@ class IncrementalGooseProjector:
         self.pending_tool_calls.clear()
         self.pending_tool_results.clear()
         self.pending_timestamp = None
-        self.pending_chars = 0
+        self.loose_parts.clear()
         self.saw_content = False
 
     def _emit(
