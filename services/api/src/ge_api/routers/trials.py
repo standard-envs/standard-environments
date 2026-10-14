@@ -1423,7 +1423,7 @@ async def download_trial_artifact(
 @router.get(
     "/{trial_id}/artifacts/{name:path}",
     response_model=TrialArtifactContent,
-    summary="One trace, whole and scrubbed",
+    summary="One trace, scrubbed: whole, or its tail with `truncated` set",
 )
 async def get_trial_artifact(
     principal: CurrentUser,
@@ -1434,10 +1434,12 @@ async def get_trial_artifact(
     trial_id: UUID,
     name: str,
 ) -> TrialArtifactContent:
-    """One named trace as scrubbed text, whole.
+    """One named trace as scrubbed text, or its tail when it is larger than one read.
 
     `name` is matched against the closed catalog the listing route returns, so
-    a name we did not compute never reaches the filesystem.
+    a name we did not compute never reaches the filesystem. A larger trace
+    serves its tail with `truncated` set; readers fetch it whole from `/download`,
+    which streams, so no request holds a whole file in memory.
     """
     resolved = await _resolve_trial_artifacts(
         session,

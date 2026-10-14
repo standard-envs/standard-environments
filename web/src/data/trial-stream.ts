@@ -803,7 +803,11 @@ export async function fetchTrialTraces(
   return z.array(artifactSchema).parse(payload).map(toTrace);
 }
 
-/** One trace, bounded and scrubbed by the server. `null` when it is gone. */
+/** Agent messages, which are always shown whole; other kinds keep the server's preview. */
+const AGENT_MESSAGE_KINDS = new Set(["agent-transcript", "agent-trajectory"]);
+
+/** One trace, scrubbed by the server; an agent trace past one JSON read is read
+ *  whole through the streaming download. `null` when it is gone. */
 export async function fetchTrialTrace(
   trialId: string,
   name: string,
@@ -818,6 +822,10 @@ export async function fetchTrialTrace(
   );
   if (payload === null) return null;
   const wire = artifactContentSchema.parse(payload);
+  if (wire.truncated && AGENT_MESSAGE_KINDS.has(wire.kind)) {
+    const whole = await fetchTrialTraceDownload(trialId, name, signal);
+    return { ...toTrace(wire), truncated: false, text: await whole.blob.text() };
+  }
   return { ...toTrace(wire), text: wire.text };
 }
 

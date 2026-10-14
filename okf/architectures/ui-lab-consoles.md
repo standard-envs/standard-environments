@@ -134,9 +134,12 @@ combined aliases are unavailable; individual step artifacts remain downloadable.
 All trajectory downloads, including direct step and original-root paths, scrub
 complete JSON values before serialization, preserving
 credential and sensitive-key context across output chunks. A trace artifact
-(`GET /trials/{id}/artifacts/{name}`) is served whole and scrubbed on both local and
-stored-artifact lanes, and the terminal stream event carries the whole trajectory;
-only a retained task output keeps its 4 MiB head. Before parsing,
+(`GET /trials/{id}/artifacts/{name}`) is scrubbed on both local and stored-artifact
+lanes and returns at most its last 4 MiB with `truncated` set, so no request holds a whole
+file; `fetchTrialTrace` then reads an agent transcript or trajectory whole from the
+streaming `/download` route, so every view shows it uncut (2026-10-14). A retained task
+output keeps its 4 MiB head as a preview. The terminal stream event carries the whole
+trajectory. Before parsing,
 retained combination caps containers and member separators at 100,000 across
 all sources and nesting at 64 levels. Two process-local admission slots bound
 concurrent retained parsing and combination. Encoded observations consume the

@@ -97,8 +97,8 @@ logger = logging.getLogger(__name__)
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
-#: The preview window of a retained task output and of an oversized grading
-#: report. Agent traces are served whole and never use it.
+#: The preview window one JSON read returns, so no request holds a whole file.
+#: A trace past it is read whole through the streaming `/download` route.
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 
 #: A file larger than this is not a trace we are willing to stat, open, and
@@ -1176,8 +1176,14 @@ def read_artifact(
         document = read_sealed_trajectory(resolved)
         if document is None:
             return None
-        text = "".join(_scrubbed_json_chunks(document))
-        size = len(text.encode("utf-8"))
+        # A preview window: only the last MAX_ARTIFACT_BYTES stay resident. The web
+        # reads a cut trace whole through the streaming `/download` route.
+        tail = b""
+        size = 0
+        for chunk in _scrubbed_json_chunks(document):
+            encoded = chunk.encode("utf-8")
+            size += len(encoded)
+            tail = (tail + encoded)[-MAX_ARTIFACT_BYTES:]
         if max_bytes is not None and size > max_bytes:
             return None
         return TrialArtifactContent(
@@ -1186,8 +1192,8 @@ def read_artifact(
             media_type="application/json",
             size_bytes=size,
             modified_at=None,
-            truncated=False,
-            text=text,
+            truncated=size > MAX_ARTIFACT_BYTES,
+            text=tail.decode("utf-8", errors="ignore"),
         )
     entry = _servable_entry(resolved, name)
     if entry is None:
@@ -1211,7 +1217,7 @@ def read_artifact(
                 payload = opened.read_exact()
                 truncated = opened.size > MAX_ARTIFACT_BYTES
             else:
-                payload, truncated = opened.read_exact(), False
+                payload, truncated = opened.read_tail()
         except OSError:
             return None
     if payload is None:

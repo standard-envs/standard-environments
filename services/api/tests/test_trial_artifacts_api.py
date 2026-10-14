@@ -581,16 +581,16 @@ async def test_fetch_scrubs_every_byte_it_serves(
     assert "[redacted:" in body["text"]
 
 
-async def test_oversized_transcript_is_served_whole(
+async def test_oversized_transcript_serves_its_tail_and_says_so(
     client, session, users, tmp_path
 ) -> None:
-    """A transcript past 4 MiB is not cut: the envelope carries every byte."""
+    """Refusing the biggest transcripts would hide exactly the longest runs."""
     task = await _task(session, name="oversized", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     transcript = (
         Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / f"{AGENT}.txt"
     )
-    transcript.write_bytes(b"THE-HEAD" + b"x" * MAX_ARTIFACT_BYTES + b"THE-TAIL\n")
+    transcript.write_bytes(b"x" * MAX_ARTIFACT_BYTES + b"THE-TAIL\n")
 
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt",
@@ -599,37 +599,10 @@ async def test_oversized_transcript_is_served_whole(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["truncated"] is False
-    assert body["size_bytes"] == MAX_ARTIFACT_BYTES + 17
-    assert body["text"].startswith("THE-HEAD")
+    assert body["truncated"] is True
+    assert body["size_bytes"] == MAX_ARTIFACT_BYTES + 9
     assert body["text"].endswith("THE-TAIL\n")
-    assert len(body["text"]) == MAX_ARTIFACT_BYTES + 17
-
-
-async def test_a_25_mb_transcript_is_served_whole_with_no_truncated_flag(
-    client, session, users, tmp_path
-) -> None:
-    """25 MB with a marker every megabyte: every marker, in order, and the file's
-    own length; `truncated` is false."""
-    task = await _task(session, name="twentyfive", visibility=TaskVisibility.PRIVATE)
-    trial = await _run(session, tmp_path, task=task)
-    transcript = (
-        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / f"{AGENT}.txt"
-    )
-    megabyte = 1024 * 1024
-    body = "".join(f"MARK-{i:02d}\n" + "z" * (megabyte - 9) + "\n" for i in range(25))
-    transcript.write_text(body)
-
-    response = await client.get(
-        f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt",
-        headers=as_user(RUNNER),
-    )
-
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload["truncated"] is False
-    assert payload["text"] == body
-    assert payload["size_bytes"] == len(body.encode())
+    assert len(body["text"]) <= MAX_ARTIFACT_BYTES
 
 
 #: Names outside the closed catalog. `..` segments are asserted at the service
@@ -785,11 +758,11 @@ async def test_download_serves_the_whole_file_as_a_scrubbed_attachment(
     assert recorded.json() == json.loads(trajectory.read_bytes())
 
 
-async def test_download_and_the_json_route_both_serve_the_whole_file(
+async def test_download_is_whole_where_the_json_route_serves_a_tail(
     client, session, users, tmp_path
 ) -> None:
-    """Both routes serve every byte; a secret straddling a read boundary is
-    masked in each."""
+    """The 4 MiB tail bound is a property of the JSON envelope, not of the
+    artifact; a secret straddling a read boundary is still masked."""
     task = await _task(session, name="wholefile", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     transcript = (
@@ -823,8 +796,8 @@ async def test_download_and_the_json_route_both_serve_the_whole_file(
     assert len(downloaded.content) == on_disk - len(LEAKED) + len(
         "[redacted:openai-api-key]"
     )
-    assert envelope.json()["truncated"] is False
-    assert envelope.json()["text"] == downloaded.text
+    assert envelope.json()["truncated"] is True
+    assert "THE-HEAD" not in envelope.json()["text"]
 
 
 async def test_download_refuses_a_name_outside_the_catalog(

@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: searched for MAX_READ_BYTES, live_relay, 256 KiB, 64 MiB and batch object; the relay paragraph describes MAX_READ_BYTES as per-read pacing, which still holds. The rest was not read."
   details: "Live tail carries messages whole (S1-S8); relay batch object bound now equals the 64 MiB stream bound."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T05:24:13Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (stored-file tail sentence; trace artifact paragraph) against trial_artifacts.read_artifact (MAX_ARTIFACT_BYTES tail restored), routers/trials.py download_trial_artifact (StreamingResponse) and web trial-stream.ts fetchTrialTrace (agent kinds read whole from /download). The rest of each note was not re-read."
+  details: "Controller fix (2026-10-14): JSON trace reads keep the 4 MiB tail so no request holds a whole file; the web reads a cut agent trace whole through the streaming download."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T05:24:13Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (stored-file tail sentence; trace artifact paragraph) against trial_artifacts.read_artifact (MAX_ARTIFACT_BYTES tail restored), routers/trials.py download_trial_artifact (StreamingResponse) and web trial-stream.ts fetchTrialTrace (agent kinds read whole from /download). The rest of each note was not re-read."
+  details: "Controller fix (2026-10-14): JSON trace reads keep the 4 MiB tail so no request holds a whole file; the web reads a cut agent trace whole through the streaming download."

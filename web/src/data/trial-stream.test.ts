@@ -697,6 +697,29 @@ describe("trial traces", () => {
     expect(fetchMock.mock.calls[0]?.[1]).toEqual({ method: "GET" });
   });
 
+  it("reads a trace past one JSON read whole through the streaming download", async () => {
+    // The JSON read returns its last MAX_ARTIFACT_BYTES with truncated set (trial_artifacts.read_artifact).
+    const whole = "x".repeat(10) + "the start of the transcript" + "y".repeat(10);
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}/artifacts/agent/goose.txt`]: {
+          name: "agent/goose.txt", kind: "agent-transcript", media_type: "text/plain",
+          size_bytes: whole.length, modified_at: null, truncated: true, text: "y".repeat(10),
+        },
+        [`/trials/${TRIAL}/artifacts/agent/goose.txt/download`]: new Response(whole, { status: 200 }),
+        [`/trials/${TRIAL}/artifacts/verifier/output.txt`]: {
+          name: "verifier/output.txt", kind: "output-file", media_type: "text/plain",
+          size_bytes: 99, modified_at: null, truncated: true, text: "head",
+        },
+      }),
+    );
+
+    await expect(fetchTrialTrace(TRIAL, "agent/goose.txt")).resolves.toMatchObject({ text: whole, truncated: false });
+    // A retained output is not an agent message: its head stays a preview.
+    await expect(fetchTrialTrace(TRIAL, "verifier/output.txt")).resolves.toMatchObject({ text: "head", truncated: true });
+  });
+
   it("treats a 404 as no traces rather than as a failure", async () => {
     vi.stubGlobal("fetch", routed({}));
 
