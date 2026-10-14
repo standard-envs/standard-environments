@@ -35,6 +35,10 @@ async def test_profile_lookup_is_scoped_to_the_configured_provider():
     assert first.first_name == "Alice"
     assert len(calls) == 1
     assert calls[0].headers["Authorization"] == "Bearer secret"
+    assert calls[0].method == "GET"
+    assert (
+        str(calls[0].url) == "https://api.workos.com/user_management/users/user_alice"
+    )
 
 
 @pytest.mark.parametrize(

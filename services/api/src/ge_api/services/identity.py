@@ -37,6 +37,9 @@ class DatabasePrincipalRepository:
         self, provider: str, subject: str, *, email: str | None = None
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
+        # Keep transaction ownership visible: claim recovery with account writes,
+        # commit before HTTP, and reopen only to persist a returned profile.
+        # A recovery helper owning a transaction would add a checkout to this path.
         lookup_due = False
         lookup_email = None
         async with self._sessions() as session, session.begin():
