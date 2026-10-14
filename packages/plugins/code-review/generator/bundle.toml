@@ -24,9 +24,8 @@ rewardkit_wheel = "harbor_rewardkit-0.1.8-py3-none-any.whl"
 # weeks older than the build.
 exclude_newer = "2026-09-24"
 
-# agy for the grader's judge, one build per image architecture, so the image builds on an x86
-# Batch VM and an arm64 local Docker alike. GitHub release assets; each digest is the release
-# metadata's, checked against the download on 2026-10-14.
+# agy for the grader's judge, one GitHub release build per image architecture; each digest is
+# the release metadata's, checked against the download on 2026-10-14.
 [images.agy]
 version = "1.2.14"
 

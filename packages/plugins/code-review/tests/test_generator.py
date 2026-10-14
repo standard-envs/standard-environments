@@ -8,6 +8,7 @@ repository whose history holds the base and head commits, and the shipped skills
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -275,8 +276,8 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path):
 def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
     tmp_path, monkeypatch, machine, build
 ):
-    """2026-10-14, trial 9936ea3f: the validator image installed the x64 agy on an arm64
-    docker lane and `agy --version` died under emulation, so no step was graded."""
+    """The installer picks the build pinned for the image's machine, so an arm64 image never
+    gets the x64 agy."""
     import hashlib
     import io
     import platform
@@ -336,3 +337,38 @@ def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_p
 
     with pytest.raises(SystemExit, match="digest"):
         exec(compile(gen.install_agy_py(row), "install_agy", "exec"))
+
+
+@pytest.mark.parametrize(
+    ("machine", "release"),
+    [("x86_64", "linux_x64"), ("amd64", "linux_x64"), ("aarch64", "linux_arm64")],
+)
+def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
+    monkeypatch, machine, release
+):
+    """The real bundle pins, not a fixture: each machine fetches its own arch's release asset."""
+    import platform
+    import urllib.request
+
+    agy = BUNDLE["images"]["agy"]
+    fetched: list[str] = []
+
+    def urlopen(url, timeout):
+        """Record the asked URL and stop before any download."""
+        fetched.append(url)
+        raise ConnectionAbortedError
+
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    script = _load("generate_agy_pins", GENERATOR / "generate.py").install_agy_py(agy)
+    with pytest.raises(ConnectionAbortedError):
+        exec(compile(script, "install_agy", "exec"))
+
+    version = agy["version"]
+    assert fetched == [
+        "https://github.com/google-antigravity/antigravity-cli/releases/download/"
+        f"{version}/agy_cli_{release}.tar.gz"
+    ]
+    digests = [build["digest"] for build in agy["builds"].values()]
+    assert len(set(digests)) == len(digests)
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests)
