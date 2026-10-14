@@ -5,8 +5,6 @@ import {
   fetchTrialAnalysis,
   TrialStreamError,
   fetchRecordedTrajectory,
-  PROJECTED_TRANSCRIPT_MAX_BYTES,
-  WHOLE_TRAJECTORY_MAX_BYTES,
   fetchTrialOutput,
   fetchTrialOutputDownload,
   fetchTrialTrace,
@@ -929,8 +927,8 @@ describe("trial traces", () => {
           media_type: "application/json",
           size_bytes: 5_200_000,
           modified_at: "2026-09-05T00:00:00Z",
-          truncated: true,
-          text: '…,{"step_id":1,"source":"agent","message":"the whole raw log"}]}',
+          truncated: false,
+          text: '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},"steps":[{"step_id":1,"source":"agent","message":"the whole raw log"}]}',
         },
         [`/trials/${TRIAL}/artifacts/projected-transcript`]: {
           schema_version: "ATIF-v1.7-preview",
@@ -951,8 +949,7 @@ describe("trial traces", () => {
     expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
       "folded turn",
     );
-    // Devin (PR 359): above the artifact cap the server's fold is the only copy of
-    // the sealed metadata the browser can reach, so it must arrive with the steps.
+    // Sealed metadata (cost, session) stays authoritative beside the fold's steps.
     expect(source?.kind === "trajectory" && source.trajectory.final_metrics?.total_cost_usd).toBe(0.42);
     expect(source?.kind === "trajectory" && source.trajectory.session_id).toBe("sealed-session");
     expect(fetchMock).not.toHaveBeenCalledWith(
@@ -961,192 +958,14 @@ describe("trial traces", () => {
     );
   });
 
-  it("refuses an oversize projected transcript before parsing it (PR 243)", async () => {
-    const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
-      if (path === `/trials/${TRIAL}`) {
-        return new Response(JSON.stringify({ harbor_payload: null }), { status: 200 });
-      }
-      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
-        return new Response(
-          JSON.stringify({
-            name: "agent/trajectory.json",
-            kind: "agent-trajectory",
-            media_type: "application/json",
-            size_bytes: 5_200_000,
-            modified_at: "2026-09-05T00:00:00Z",
-            truncated: true,
-            text: "…tail…",
-          }),
-          { status: 200 },
-        );
-      }
-      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
-        return new Response('{"schema_version":"ATIF-v1.7-preview","agent":{"name":"goose"},"steps":[]}', {
-          status: 200,
-          headers: { "content-length": String(PROJECTED_TRANSCRIPT_MAX_BYTES + 1) },
-        });
-      }
-      return new Response("null", { status: 404 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await fetchRecordedTrajectory(TRIAL);
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/download"),
-      expect.anything(),
-    );
-  });
-
-  it("falls back to the download route when a streamed projection exceeds the byte limit", async () => {
-    // No Content-Length; three-byte characters make the UTF-16 length a poor proxy.
-    const chunk = "€".repeat(1_024);
-    const chunkCount = Math.ceil(PROJECTED_TRANSCRIPT_MAX_BYTES / (3 * 1_024)) + 16;
-    let sent = 0;
-    const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
-      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
-      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
-        return Response.json({
-          name: "agent/trajectory.json",
-          kind: "agent-trajectory",
-          media_type: "application/json",
-          size_bytes: 5_200_000,
-          modified_at: "2026-09-05T00:00:00Z",
-          truncated: true,
-          text: "…tail…",
-        });
-      }
-      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
-        const body = new ReadableStream<Uint8Array>({
-          pull(controller) {
-            if (sent >= chunkCount) return controller.close();
-            sent += 1;
-            controller.enqueue(encoder.encode(chunk));
-          },
-        });
-        return new Response(body, { status: 200 });
-      }
-      return new Response("null", { status: 404 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await fetchRecordedTrajectory(TRIAL);
-
-    // The reader stopped at the limit instead of draining the whole body.
-    expect(sent).toBeLessThan(chunkCount);
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/download"),
-      expect.anything(),
-    );
-  });
-
-  it("falls through to the download route when the projection request fails", async () => {
-    const trajectory = {
-      schema_version: "ATIF-v1.7",
-      agent: { name: "goose" },
-      steps: [{ step_id: 1, source: "agent", message: "downloaded" }],
-    };
-    const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
-      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
-      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
-        return Response.json({
-          name: "agent/trajectory.json",
-          kind: "agent-trajectory",
-          media_type: "application/json",
-          size_bytes: 5_200_000,
-          modified_at: "2026-09-05T00:00:00Z",
-          truncated: true,
-          text: "…tail…",
-        });
-      }
-      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
-        throw new TypeError("network read failed");
-      }
-      if (path.endsWith("/download")) {
-        return new Response(JSON.stringify(trajectory), { status: 200 });
-      }
-      return new Response("null", { status: 404 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const result = await fetchRecordedTrajectory(TRIAL);
-
-    expect(result).toEqual({ kind: "trajectory", trajectory });
-  });
-
-  it("loads a truncated trajectory envelope through the whole-file route", async () => {
-    const trajectory = {
-      schema_version: "ATIF-v1.7",
-      agent: { name: "codex" },
-      steps: [{ step_id: 1, source: "agent", message: "the whole file" }],
-    };
-    const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
-      const payloads: Record<string, unknown> = {
-        [`/trials/${TRIAL}`]: { harbor_payload: null },
-        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
-          name: "agent/trajectory.json",
-          kind: "agent-trajectory",
-          media_type: "application/json",
-          size_bytes: 9_000_000,
-          modified_at: "2026-08-27T02:20:00Z",
-          truncated: true,
-          text: '…,{"step_id":41,"source":"agent","message":"the tail"}]}',
-        },
-      };
-      if (path.endsWith("/download")) {
-        return new Response(JSON.stringify(trajectory), { status: 200 });
-      }
-      if (!(path in payloads)) return new Response("null", { status: 404 });
-      return new Response(JSON.stringify(payloads[path]), { status: 200 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const source = await fetchRecordedTrajectory(TRIAL);
-
-    expect(source?.kind).toBe("trajectory");
-    expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
-      "the whole file",
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/artifacts/agent/trajectory.json/download"),
-      expect.objectContaining({ method: "GET" }),
-    );
-  });
-
-  it("keeps the retained tail, without downloading, above the render cap", async () => {
-    const fetchMock = vi.fn(async (url: string) => {
-      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
-      const payloads: Record<string, unknown> = {
-        [`/trials/${TRIAL}`]: { harbor_payload: null },
-        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
-          name: "agent/trajectory.json",
-          kind: "agent-trajectory",
-          media_type: "application/json",
-          size_bytes: WHOLE_TRAJECTORY_MAX_BYTES + 1,
-          modified_at: "2026-09-03T23:58:00Z",
-          truncated: true,
-          text: '…"message":"the tail"}]}',
-        },
-      };
-      if (!(path in payloads)) return new Response("null", { status: 404 });
-      return new Response(JSON.stringify(payloads[path]), { status: 200 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const source = await fetchRecordedTrajectory(TRIAL);
-
-    expect(source?.kind).toBe("truncated");
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      expect.stringContaining("/download"),
-      expect.anything(),
-    );
-  });
-
-  it("keeps the retained tail when the whole-file route is unavailable", async () => {
+  it("reads a 20 MiB trajectory whole: every step arrives and no tail notice stands in", async () => {
+    const steps = Array.from({ length: 40 }, (_, i) => ({
+      step_id: i + 1,
+      source: "agent",
+      message: `step ${i} ${"y".repeat(512 * 1024)}`,
+    }));
+    const text = JSON.stringify({ schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps });
+    expect(text.length).toBeGreaterThan(20 * 1024 * 1024);
     vi.stubGlobal(
       "fetch",
       routed({
@@ -1155,21 +974,49 @@ describe("trial traces", () => {
           name: "agent/trajectory.json",
           kind: "agent-trajectory",
           media_type: "application/json",
-          size_bytes: 9_000_000,
-          modified_at: "2026-08-27T02:20:00Z",
-          truncated: true,
-          text: "the retained tail",
+          size_bytes: text.length,
+          modified_at: "2026-09-03T23:58:00Z",
+          text,
         },
       }),
     );
 
     const source = await fetchRecordedTrajectory(TRIAL);
 
-    expect(source).toEqual({
-      kind: "truncated",
-      sizeBytes: 9_000_000,
-      text: "the retained tail",
+    expect(source?.kind).toBe("trajectory");
+    expect(source?.trajectory.steps).toHaveLength(40);
+    expect(source?.trajectory.steps[39]?.message).toBe(steps[39]?.message);
+  });
+
+  it("reads a projected transcript of any size, never refusing it", async () => {
+    const message = "z".repeat(9 * 1024 * 1024);
+    const fetchMock = vi.fn(async (url: string) => {
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
+      if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
+        return Response.json({
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 30_000_000,
+          modified_at: null,
+          text: '{"schema_version":"ATIF-v1.2","agent":{"name":"goose"},"steps":[{"step_id":1,"source":"agent","message":"raw"}]}',
+        });
+      }
+      if (path === `/trials/${TRIAL}/artifacts/projected-transcript`) {
+        return Response.json({
+          schema_version: "ATIF-v1.7-preview",
+          agent: { name: "goose" },
+          steps: [{ step_id: 1, source: "agent", message }],
+        });
+      }
+      return new Response("null", { status: 404 });
     });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL);
+
+    expect(source?.trajectory.steps[0]?.message).toBe(message);
   });
 
   it("names a download the way the API's Content-Disposition does", async () => {
@@ -1300,13 +1147,13 @@ describe("trial traces", () => {
   });
 });
 
-it.each(["detail", "artifact", "projection", "download", "refold"])("aborts a pending %s trajectory read without starting a fallback", async (stage) => {
+it.each(["detail", "artifact", "projection", "refold"])("aborts a pending %s trajectory read without starting a fallback", async (stage) => {
   const controller = new AbortController();
   const pending: { reject?: (reason: unknown) => void } = {};
   const trajectory = { schema_version: "ATIF-v1.7", agent: { name: "goose" }, steps: [{ step_id: 1, source: "agent" }] };
   const fetcher = vi.fn((url: string, init?: RequestInit): Promise<Response> => {
     const path = url.split("/artifacts/")[1];
-    const current = !path ? "detail" : path.endsWith("download") ? "download" : path === "projected-transcript" ? "projection" : "artifact";
+    const current = !path ? "detail" : path === "projected-transcript" ? "projection" : "artifact";
     if (current === (stage === "refold" ? "projection" : stage)) return new Promise((_resolve, reject) => {
       pending.reject = reject;
       init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
@@ -1315,7 +1162,7 @@ it.each(["detail", "artifact", "projection", "download", "refold"])("aborts a pe
     return Promise.resolve(new Response(JSON.stringify(current === "detail" ? {
       harbor_payload: stage === "refold" ? { trajectory } : null,
     } : { name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
-      size_bytes: 5000000, modified_at: null, truncated: true, text: "tail" }), { status: 200 }));
+      size_bytes: 5000000, modified_at: null, text: JSON.stringify(trajectory) }), { status: 200 }));
   });
   vi.stubGlobal("fetch", fetcher);
   const result = fetchRecordedTrajectory("trial", controller.signal).catch((error) => error);

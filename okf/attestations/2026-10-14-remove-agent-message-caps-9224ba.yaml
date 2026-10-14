@@ -1,0 +1,56 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs (stored-file tail sentence, console section 4, transcript download paragraph, threat-model console row and TM-15) against trial_artifacts.read_artifact, routers/trials.py, hooks.ts and transcript-viewer/module.tsx. The rest of each note was not re-read."
+  details: "No agent message is cut (2026-10-14): trace reads whole; console masks on mount; row, step and size caps removed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs (stored-file tail sentence, console section 4, transcript download paragraph, threat-model console row and TM-15) against trial_artifacts.read_artifact, routers/trials.py, hooks.ts and transcript-viewer/module.tsx. The rest of each note was not re-read."
+  details: "No agent message is cut (2026-10-14): trace reads whole; console masks on mount; row, step and size caps removed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs (stored-file tail sentence, console section 4, transcript download paragraph, threat-model console row and TM-15) against trial_artifacts.read_artifact, routers/trials.py, hooks.ts and transcript-viewer/module.tsx. The rest of each note was not re-read."
+  details: "No agent message is cut (2026-10-14): trace reads whole; console masks on mount; row, step and size caps removed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for artifacts/, read_artifact, MAX_ARTIFACT_BYTES, tail and projected-transcript; the note describes Temporal workflows, none of it trace reads. The rest was not read."
+  details: "Named only because dataset-loading-pipeline.md changed (trace reads whole)."

@@ -97,11 +97,8 @@ logger = logging.getLogger(__name__)
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
-#: What one fetch may return. A long run's transcript is larger than this
-#: (210 KiB after four minutes of antigravity, so hours are plausible), which
-#: is why an oversized file serves its **tail**: the end of a transcript is the
-#: part a reader opened it for, and refusing outright would make exactly the
-#: longest runs the ones with no visible trace.
+#: The preview window of a retained task output and of an oversized grading
+#: report. Agent traces are served whole and never use it.
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 
 #: A file larger than this is not a trace we are willing to stat, open, and
@@ -111,10 +108,6 @@ MAX_SOURCE_BYTES = 512 * 1024 * 1024
 #: A CLI import's snapshot budget (`store_cli_trial_artifacts`).
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES = 2 * 1024**3
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
-
-#: Largest raw transcript this API will fully read and re-fold (181). Above
-#: this, a retained trial keeps its existing tail-and-download-link view.
-MAX_PROJECTABLE_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
 MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
@@ -188,7 +181,7 @@ class TrialArtifactRead(BaseModel):
 
 
 class TrialArtifactContent(TrialArtifactRead):
-    """Scrubbed text: trace tail or retained-output head when truncated."""
+    """Scrubbed text: a trace whole, a retained output's head when truncated."""
 
     text: str
 
@@ -1183,12 +1176,8 @@ def read_artifact(
         document = read_sealed_trajectory(resolved)
         if document is None:
             return None
-        tail = b""
-        size = 0
-        for chunk in _scrubbed_json_chunks(document):
-            encoded = chunk.encode("utf-8")
-            size += len(encoded)
-            tail = (tail + encoded)[-MAX_ARTIFACT_BYTES:]
+        text = "".join(_scrubbed_json_chunks(document))
+        size = len(text.encode("utf-8"))
         if max_bytes is not None and size > max_bytes:
             return None
         return TrialArtifactContent(
@@ -1197,8 +1186,8 @@ def read_artifact(
             media_type="application/json",
             size_bytes=size,
             modified_at=None,
-            truncated=size > MAX_ARTIFACT_BYTES,
-            text=tail.decode("utf-8", errors="ignore"),
+            truncated=False,
+            text=text,
         )
     entry = _servable_entry(resolved, name)
     if entry is None:
@@ -1222,7 +1211,7 @@ def read_artifact(
                 payload = opened.read_exact()
                 truncated = opened.size > MAX_ARTIFACT_BYTES
             else:
-                payload, truncated = opened.read_tail()
+                payload, truncated = opened.read_exact(), False
         except OSError:
             return None
     if payload is None:
@@ -1276,41 +1265,57 @@ def project_oversized_transcript(
     if opened is None:
         return None
     with opened:
-        if opened.size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return None
         sealed = _single_agent_step_trajectory(trial_dir, tree)
         if sealed is None:
             return None
         try:
-            payload = opened.read_exact()
-        except OSError:
-            return None
-    if payload is None:
+            folded = _fold_stream(projector, opened)
+        except (OSError, TailLimitError, ValueError, RecursionError):
+            return None  # an unprojectable log keeps the tail-and-download view
+    if folded is None:
         return None
-    try:
-        text = payload.decode("utf-8")  # strict: altered evidence is no evidence
-    except UnicodeDecodeError:
-        return None
-    # JSONL delimits on "\n" only; U+2028/2029 inside a JSON string is data.
-    lines = [line for line in text.split("\n") if line]
-    try:
-        projection = projector.feed(lines, finalize=True)
-    except (TailLimitError, ValueError, RecursionError):
-        return None  # an unprojectable log keeps the tail-and-download view
-    if not projection.steps:
-        return None  # nothing recognized: the bounded tail beats an empty fold
+    projection, steps = folded
+    if not steps:
+        return None  # nothing recognized: the raw transcript beats an empty fold
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
     session_id = sealed.get("session_id")
     final_metrics = sealed.get("final_metrics")
     return ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
-        steps=[_scrub_step(step) for step in projection.steps],
+        steps=[_scrub_step(step) for step in steps],
         session_id=scrub(session_id) if isinstance(session_id, str) else None,
         final_metrics=(
             _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
         ),
     )
+
+
+#: Lines fed to a projector per call; only the batch is resident, not the file.
+_FOLD_BATCH_LINES = 256
+
+
+def _fold_stream(
+    projector: Any, opened: _Opened
+) -> tuple[Any, list[dict[str, Any]]] | None:
+    """Fold a raw transcript line by line (181); None when the file changed.
+    Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
+    steps: list[dict[str, Any]] = []
+    batch: list[str] = []
+    with opened.reader() as source:
+        for raw in source:
+            line = raw.decode("utf-8").rstrip("\n")
+            if not line:
+                continue
+            batch.append(line)
+            if len(batch) >= _FOLD_BATCH_LINES:
+                steps.extend(projector.feed(batch).steps)
+                batch = []
+    if not opened.unchanged():
+        return None
+    projection = projector.feed(batch, finalize=True)
+    steps.extend(projection.steps)
+    return projection, steps
 
 
 def _trajectory_entry(trial_dir: PurePath, tree: StoredTree | None) -> _Entry:
@@ -1522,8 +1527,6 @@ def _single_agent_step_trajectory(
     if opened is None:
         return None
     with opened:
-        if opened.size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return None  # fail closed: the shape cannot be established cheaply
         try:
             payload = opened.read_exact()
         except OSError:
@@ -1546,67 +1549,6 @@ def _single_agent_step_trajectory(
     # Only the two small fields the fold ships; the multi-megabyte step is dropped
     # here so it is not resident while the raw transcript is read and projected.
     return {key: document.get(key) for key in ("session_id", "final_metrics")}
-
-
-#: A terminal SSE fallback never ships one string past this (PR 243).
-MAX_FALLBACK_STEP_CHARS = 64_000
-#: Nor the whole serialized document past this; steps are elided to fit.
-MAX_FALLBACK_TOTAL_CHARS = 1_000_000
-
-
-def bound_trajectory(trajectory: dict[str, Any]) -> dict[str, Any]:
-    """Bound every string, then the whole document, of a sealed trajectory so the
-    SSE terminal event stays small when no projection is available (PR 243)."""
-    bounded = _bound_value(trajectory)
-    steps = bounded.get("steps")
-    if not isinstance(steps, list):
-        steps = []
-    keep = len(steps)
-    while (
-        _serialized_length({**bounded, "steps": _elide(steps, keep)})
-        > MAX_FALLBACK_TOTAL_CHARS
-    ):
-        if keep == 0:
-            return {**bounded, "steps": _elide(steps, 0)[:1]}
-        keep = keep // 2
-    return {**bounded, "steps": _elide(steps, keep)}
-
-
-def _elide(steps: list[Any], keep: int) -> list[Any]:
-    if keep >= len(steps):
-        return steps
-    head = steps[: max(keep - 1, 0)]
-    hidden = len(steps) - len(head)
-    marker = {
-        "step_id": (head[-1].get("step_id", 0) + 1)
-        if head and isinstance(head[-1], dict)
-        else 1,
-        "source": "system",
-        "message": f"… {hidden:,} more steps not shown; download the trace for them",
-    }
-    return [*head, marker]
-
-
-def _serialized_length(document: dict[str, Any]) -> int:
-    return len(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
-
-
-def _bound_value(value: Any) -> Any:
-    if isinstance(value, str):
-        return _cut_text(value) if len(value) > MAX_FALLBACK_STEP_CHARS else value
-    if isinstance(value, dict):
-        return {key: _bound_value(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_bound_value(item) for item in value]
-    return value
-
-
-def _cut_text(text: str) -> str:
-    hidden = len(text) - MAX_FALLBACK_STEP_CHARS
-    return (
-        f"{text[:MAX_FALLBACK_STEP_CHARS]}\n… {hidden:,} more characters not shown; "
-        "download the trace for the rest."
-    )
 
 
 def download_filename(trial_id: UUID, name: str) -> str:

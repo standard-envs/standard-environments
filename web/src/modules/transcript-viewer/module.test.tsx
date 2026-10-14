@@ -803,3 +803,69 @@ describe("per-step metadata", () => {
     expect(screen.queryByText(/↓/)).not.toBeInTheDocument();
   });
 });
+
+describe("long messages", () => {
+  const secret = `sk-ant-api03-${"Q".repeat(40)}`;
+
+  it("shows the whole user request, 121,527 bytes, when its context is expanded", async () => {
+    const request = `${"r".repeat(121_000)} tail-of-request`;
+    renderViewer(transcriptWith([
+      step({ id: "u", kind: "setup", name: "User request", detail: "Context collapsed", payload: request }),
+    ]));
+    expect(screen.queryByText(/tail-of-request/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "+ context" }));
+
+    expect(document.getElementById("tv-u-payload")?.textContent).toBe(request);
+    expect(screen.queryByText(/omitted/)).not.toBeInTheDocument();
+  });
+
+  it("shows the whole tool result when the row is expanded, masking only credentials", async () => {
+    const result = `${"o".repeat(95_521)} ${secret} end`;
+    renderViewer(transcriptWith([
+      step({ id: "t", kind: "tool", name: "shell", detail: "ls", input: "ls -la", result }),
+    ]));
+
+    await userEvent.click(screen.getByRole("button", { name: /shell/ }));
+
+    const shown = Array.from(document.querySelectorAll("pre")).at(-1)?.textContent ?? "";
+    expect(shown).toContain("end");
+    expect(shown).not.toContain(secret);
+    expect(shown).toContain("«redacted:anthropic-api-key»");
+    expect(shown.length).toBeGreaterThan(95_521);
+  });
+
+  it("does not mask a collapsed row's body", () => {
+    const result = `x ${secret}`;
+    renderViewer(transcriptWith([
+      step({ id: "t", kind: "tool", name: "shell", detail: "ls", input: "ls", result }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).not.toContain("redacted:");
+  });
+
+  it("masks agent prose when it mounts", () => {
+    renderViewer(transcriptWith([
+      step({ id: "m", kind: "think", name: "Agent", detail: `used ${secret}` }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).toContain("redacted:anthropic-api-key");
+  });
+
+  it("masks raw agent output when it mounts", () => {
+    renderViewer(transcriptWith([
+      step({ id: "o", kind: "output", name: "agent", detail: `export KEY=${secret}`, payload: `export KEY=${secret}` }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).toContain("redacted:anthropic-api-key");
+  });
+
+  it("renders 3,000 rows and every collapsed row mounts only its label", () => {
+    const rows = Array.from({ length: 3_000 }, (_, i) =>
+      step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, input: `{"p":${i}}`, result: "body ".repeat(1000) }),
+    );
+    renderViewer(transcriptWith(rows));
+    expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(3_000);
+    expect(document.querySelectorAll("pre")).toHaveLength(0);
+  });
+});

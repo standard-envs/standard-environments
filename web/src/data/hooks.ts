@@ -40,7 +40,6 @@ import {
   mergeSteps,
   parseObservation,
   redactArtifact,
-  redactSecrets,
 } from "@/lib/atif";
 import {
   type CardPick,
@@ -1082,7 +1081,6 @@ export function useWorkspace(
       }
       const source = await fetchRecordedTrajectory(recordedTrialId as string);
       if (source === null) return recorded;
-      if (source.kind === "truncated") return truncatedTranscript(recorded, source);
       const projected = transcriptFromAtif(
         recorded.trialId,
         source.trajectory,
@@ -1380,9 +1378,6 @@ interface LiveTranscriptSnapshot extends LiveTranscriptResult {
   readonly key: string;
 }
 
-const LIVE_STEP_PREVIEW_BYTES = 16 * 1024;
-const livePreviewEncoder = new TextEncoder();
-
 /** Keep recorded CLI versions and retained usage when playback replaces the transcript. */
 function withRecordedVersion(
   live: Transcript | undefined,
@@ -1523,17 +1518,6 @@ export function useLiveTranscript(
           try {
             const source = await fetchRecordedTrajectory(forId);
             if (!active || source === null) return;
-            if (source.kind === "truncated") {
-              // Too large to seal live, still retained: the tail plus its
-              // download notice, as the ingested path renders it (Codex P2, PR 415 r5).
-              publish(
-                notice(
-                  truncatedTranscript(transcriptFromPreview(trialId, state, [], "complete"), source),
-                  "recorded",
-                ),
-              );
-              return;
-            }
             publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
           } catch {
             // the completed preview already stands
@@ -1631,40 +1615,6 @@ export function useLiveTranscript(
  * a trial *error*"). The transcript's own `status` still carries the trial's
  * real outcome; this row only explains why the timeline stops where it does.
  */
-/**
- * A trajectory too large to parse still has a timeline (140.C3).
- *
- * The tail goes into the terminal pane and the notice says where the rest is;
- * before this the same trial rendered as "No transcript yet", which is the one
- * thing it demonstrably was not.
- */
-function truncatedTranscript(
-  recorded: Transcript,
-  source: { readonly text: string; readonly sizeBytes: number },
-): Transcript {
-  const megabytes = (source.sizeBytes / (1024 * 1024)).toFixed(1);
-  return withNotice(
-    {
-      ...recorded,
-      steps: [
-        {
-          id: "trajectory-tail",
-          kind: "output",
-          name: "agent/trajectory.json",
-          // Bounded before redaction, like every other step (181): the
-          // server's own 4 MiB tail is still too large for an unbounded
-          // multi-pass regex scrub to run on the main thread.
-          detail: redactSecrets(boundedStepText(source.text)),
-          durationMs: 0,
-        },
-      ],
-    },
-    "truncated",
-    "Trajectory truncated",
-    `${megabytes} MB on disk; this is the last 4 MiB. Files above the render cap are never loaded whole; download the full ATIF for the rest.`,
-  );
-}
-
 function withNotice(
   transcript: Transcript,
   id: string,
@@ -1701,7 +1651,6 @@ function transcriptFromPreview(
     status,
     state?.estimated_cost_usd,
     tier !== null && tier !== "raw",
-    true,
     { liveTier: tier, phase: livePhase(steps, status) },
   );
 }
@@ -1774,7 +1723,6 @@ export function transcriptFromAtif(
     status,
     estimatedCost,
     false,
-    false,
     context,
   );
 }
@@ -1792,55 +1740,16 @@ export function withTranscriptContext(
   };
 }
 
-/** Cap on one step's text before redaction and render. A goose run recorded a
- * single 21.7-million-character step (2026-09-03) and froze the tab. */
-export const MAX_STEP_CHARS = 200_000;
-
-/** Tool calls of one ATIF step that expand into rows; the rest are counted. */
-export const MAX_CALL_ROWS = 512;
-/** Rows of one trajectory that mount at all: the newest, behind one count of
- * the earlier ones (Codex, PR 420 r6). */
-export const MAX_TRANSCRIPT_ROWS = 2048;
-
-function boundedRows(rows: TranscriptStep[]): TranscriptStep[] {
-  if (rows.length <= MAX_TRANSCRIPT_ROWS) return rows;
-  const kept = rows.slice(rows.length - MAX_TRANSCRIPT_ROWS);
-  const dropped = rows.length - kept.length;
-  const first = kept[0];
-  return [
-    {
-      id: "rows-omitted",
-      kind: "think",
-      name: "Agent",
-      detail: `… ${dropped.toLocaleString()} earlier rows are not shown; download the trace for the rest.`,
-      durationMs: 0,
-      ...(first?.stepId !== undefined ? { stepId: first.stepId } : {}),
-    },
-    ...kept,
-  ];
-}
-
-export function boundedStepText(text: string): string {
-  if (text.length <= MAX_STEP_CHARS) return text;
-  const hidden = text.length - MAX_STEP_CHARS;
-  return `${text.slice(0, MAX_STEP_CHARS)}\n… ${hidden.toLocaleString()} more characters not shown; download the trace for the rest.`;
-}
-
 function transcriptFromAtifView(
   trialId: string,
   trajectory: AtifTrajectory,
   status: "running" | "complete" | "error",
   estimatedCost: number | null | undefined,
   liveProjectionStructured: boolean,
-  boundLivePreview: boolean,
   context?: TranscriptContext,
 ): Transcript {
-  const visibleText = (value: string, label: string, sourceCallId?: string) =>
-    boundLivePreview
-      ? boundedLivePreview(value, label, sourceCallId)
-      : sourceCallId
-        ? `[${sourceCallId}] ${value}`
-        : value;
+  const visibleText = (value: string, sourceCallId?: string) =>
+    sourceCallId ? `[${sourceCallId}] ${value}` : value;
   const model = trajectory.agent.model_name ?? "unknown";
   const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
   const atifCost = trajectory.final_metrics?.total_cost_usd ?? null;
@@ -1896,8 +1805,8 @@ function transcriptFromAtifView(
     if (step.source === "system" && step.extra?.channel === "stdout") {
       // The verifier's own output streams inline (the tail marks it so);
       // only its phase announcement is context.
-      const text = step.message ? redactSecrets(boundedStepText(step.message)) : "";
-      const preview = visibleText(text, "Verifier output");
+      const text = step.message ? step.message : "";
+      const preview = visibleText(text);
       converted.push({
         id,
         kind: "output",
@@ -1918,7 +1827,7 @@ function transcriptFromAtifView(
         durationMs,
         ...base,
         ...(step.message
-          ? { payload: visibleText(redactSecrets(boundedStepText(step.message)), "Context") }
+          ? { payload: visibleText(step.message) }
           : {}),
       });
       return;
@@ -1927,8 +1836,8 @@ function transcriptFromAtifView(
       // The whole chunk, both times: `detail` is the inline text, `payload`
       // is what a step-row renderer expands. Redaction is applied here as it
       // is everywhere else on this path.
-      const text = step.message ? redactSecrets(boundedStepText(step.message)) : "";
-      const preview = visibleText(text, "Raw output");
+      const text = step.message ? step.message : "";
+      const preview = visibleText(text);
       converted.push({
         id,
         kind: "output",
@@ -1965,7 +1874,7 @@ function transcriptFromAtifView(
         id: `${id}:reasoning`,
         kind: "reasoning",
         name: "thinking",
-        detail: visibleText(redactSecrets(boundedStepText(reasoning)), "Reasoning"),
+        detail: visibleText(reasoning),
         ...base,
         ...(message ? { durationMs: 0 } : claim()),
       });
@@ -1976,7 +1885,7 @@ function transcriptFromAtifView(
         id: `${id}:message`,
         kind: final ? "final" : "think",
         name: final ? "Final answer" : "Agent",
-        detail: visibleText(redactSecrets(boundedStepText(message)), "Assistant narration"),
+        detail: visibleText(message),
         ...base,
         ...claim(),
       });
@@ -1984,8 +1893,7 @@ function transcriptFromAtifView(
     const observations = parseObservation(step.observation);
     const used = new Set<number>();
     const calls = step.tool_calls ?? [];
-    // Results indexed once per step: matching stays linear in a call-heavy
-    // step, and calls plus unmatched results share MAX_CALL_ROWS rows.
+    // Results indexed once per step: matching stays linear in a call-heavy step.
     const keyed = new Map<string, number[]>();
     const unkeyed: number[] = [];
     observations.forEach((result, i) => {
@@ -1995,8 +1903,7 @@ function transcriptFromAtifView(
         keyed.set(result.source_call_id, queue);
       } else unkeyed.push(i);
     });
-    const omitted = new Set(calls.slice(MAX_CALL_ROWS).map((call) => call.tool_call_id));
-    calls.slice(0, MAX_CALL_ROWS).forEach((call, callIndex) => {
+    calls.forEach((call, callIndex) => {
       let pick = keyed.get(call.tool_call_id)?.shift() ?? -1;
       // A lone call may claim an unkeyed result; one keyed to another call is
       // evidence of its own and stays a separate row.
@@ -2004,40 +1911,30 @@ function transcriptFromAtifView(
       if (pick >= 0) used.add(pick);
       const result = pick >= 0 ? observations[pick] : undefined;
       const argumentsRedacted = redactArtifact(call.arguments ?? {});
-      const input = visibleText(prettyArguments(argumentsRedacted), "Tool input");
+      const input = visibleText(prettyArguments(argumentsRedacted));
       const resultText =
         result !== undefined
           ? visibleText(
-              redactSecrets(boundedStepText(result.content)),
-              "Tool result",
+              result.content,
               result.source_call_id || undefined,
             )
           : undefined;
       converted.push({
         id: `${id}:call:${callIndex}`,
         kind: "tool",
-        name: visibleText(call.function_name, "Tool name"),
+        name: visibleText(call.function_name),
         detail: summarizeArguments(argumentsRedacted),
         input,
         ...(resultText !== undefined ? { result: resultText } : {}),
         failed: result !== undefined && resultFailed(result.content),
-        payload: [input, resultText].filter(Boolean).join("\n\n"),
         ...base,
         ...claim(),
       });
     });
-    let rowsLeft = MAX_CALL_ROWS - Math.min(calls.length, MAX_CALL_ROWS);
-    let resultsOmitted = 0;
     observations.forEach((result, i) => {
-      if (used.has(i) || omitted.has(result.source_call_id)) return;
-      if (rowsLeft <= 0) {
-        resultsOmitted += 1;
-        return;
-      }
-      rowsLeft -= 1;
+      if (used.has(i)) return;
       const text = visibleText(
-        redactSecrets(boundedStepText(result.content)),
-        "Tool result",
+        result.content,
         result.source_call_id || undefined,
       );
       converted.push({
@@ -2047,25 +1944,10 @@ function transcriptFromAtifView(
         detail: result.source_call_id || "",
         result: text,
         failed: resultFailed(result.content),
-        payload: text,
         ...base,
         ...claim(), // an observation-only step's first row carries its metrics
       });
     });
-    if (omitted.size > 0 || resultsOmitted > 0) {
-      const parts = [
-        omitted.size > 0 ? `${omitted.size.toLocaleString()} more tool calls` : "",
-        resultsOmitted > 0 ? `${resultsOmitted.toLocaleString()} more tool results` : "",
-      ].filter(Boolean);
-      converted.push({
-        id: `${id}:calls-omitted`,
-        kind: "think",
-        name: "Agent",
-        detail: `… ${parts.join(" and ")} in this step are not shown; download the trace for the rest.`,
-        durationMs: 0,
-        ...base,
-      });
-    }
   });
   return {
     trialId,
@@ -2095,7 +1977,7 @@ function transcriptFromAtifView(
       cache: trajectory.final_metrics?.total_cached_tokens ?? null,
       output: trajectory.final_metrics?.total_completion_tokens ?? null,
     },
-    steps: boundedRows(converted),
+    steps: converted,
     ...(context?.lane !== undefined ? { lane: context.lane } : {}),
     ...(context?.phase !== undefined ? { phase: context.phase } : {}),
     ...(context?.liveTier !== undefined ? { liveTier: raw ? "raw" : context.liveTier } : {}),
@@ -2106,8 +1988,7 @@ function transcriptFromAtifView(
     ...(status === "complete" && !raw && lastMessage
       ? {
           finalAnswer: visibleText(
-            redactSecrets(lastMessage),
-            "Final answer",
+            lastMessage,
           ),
         }
       : {}),
@@ -2212,18 +2093,6 @@ function firstLine(value: unknown): string {
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
-
-function boundedLivePreview(
-  value: string,
-  label: string,
-  sourceCallId?: string,
-): string {
-  const bytes = livePreviewEncoder.encode(value).byteLength;
-  const prefix = sourceCallId ? `[${sourceCallId}] ` : "";
-  if (bytes <= LIVE_STEP_PREVIEW_BYTES) return `${prefix}${value}`;
-  return `${prefix}[${label} omitted from preview: ${bytes} bytes; download raw agent output for full retained evidence.]`;
-}
-
 
 /* ── the credential vault (SPEC §5.3c, §8.4j) ─────────────────────────── */
 

@@ -286,10 +286,10 @@ def test_stored_artifact_step_inventory_stops_at_overflow(tmp_path):
 
 
 @pytest.mark.parametrize("stored", [False, True])
-async def test_combined_preview_tail_is_bounded_in_utf8_bytes(
+async def test_combined_trajectory_read_is_whole_and_sized_in_utf8_bytes(
     tmp_path, monkeypatch, stored
 ):
-    """Multibyte messages obey the same byte cap as ordinary artifact previews."""
+    """Multibyte messages arrive whole, and `size_bytes` counts UTF-8 bytes."""
     from ge_api.services import trial_artifacts
 
     root = tmp_path / "source"
@@ -314,13 +314,13 @@ async def test_combined_preview_tail_is_bounded_in_utf8_bytes(
         )
     monkeypatch.setattr(trial_artifacts, "MAX_ARTIFACT_BYTES", 1001)
     preview = read_artifact(resolved, "agent/trajectory.json")
-    assert preview is not None and preview.truncated
+    assert preview is not None and not preview.truncated
     download = open_artifact_download(resolved, "agent/trajectory.json")
     assert download is not None
     encoded = "".join(download.chunks).encode("utf-8")
     assert preview.size_bytes == len(encoded)
-    assert len(preview.text.encode("utf-8")) <= 1001
-    assert preview.text == encoded[-1001:].decode("utf-8", errors="ignore")
+    assert preview.text == encoded.decode("utf-8")
+    assert "🐬" * 200 in preview.text
 
 
 def test_combined_expansion_is_refused_before_rewriting(tmp_path, monkeypatch):

@@ -109,7 +109,6 @@ from ge_api.services.trial_artifacts import (
     TrialFileContent,
     TrialFileListing,
     TrialOutputMemberContent,
-    bound_trajectory,
     list_artifacts,
     list_grading_reports,
     list_run_files,
@@ -185,10 +184,10 @@ async def _analysis_read(
 
 
 def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
-    """The sealed document bounded, or its structured re-fold (181) when it is one
+    """The sealed document, or its structured re-fold (181) when it is one
     oversized agent step."""
     if projected is None:
-        return bound_trajectory(trajectory)
+        return trajectory
     folded = projected.model_dump(mode="json")
     # Top-level metadata stays authoritative; empty sealed agent fields defer to fold
     agent = trajectory.get("agent")
@@ -197,14 +196,12 @@ def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
         for key, value in (agent if isinstance(agent, dict) else {}).items()
         if value not in (None, {}, "")
     }
-    return bound_trajectory(
-        {
-            **trajectory,
-            "schema_version": folded["schema_version"],
-            "agent": {**folded["agent"], **sealed_agent},
-            "steps": folded["steps"],
-        }
-    )
+    return {
+        **trajectory,
+        "schema_version": folded["schema_version"],
+        "agent": {**folded["agent"], **sealed_agent},
+        "steps": folded["steps"],
+    }
 
 
 async def _authoritative_or_projected_trajectory(
@@ -1426,7 +1423,7 @@ async def download_trial_artifact(
 @router.get(
     "/{trial_id}/artifacts/{name:path}",
     response_model=TrialArtifactContent,
-    summary="One trace, bounded and scrubbed",
+    summary="One trace, whole and scrubbed",
 )
 async def get_trial_artifact(
     principal: CurrentUser,
@@ -1437,13 +1434,10 @@ async def get_trial_artifact(
     trial_id: UUID,
     name: str,
 ) -> TrialArtifactContent:
-    """One named trace as scrubbed text.
+    """One named trace as scrubbed text, whole.
 
     `name` is matched against the closed catalog the listing route returns, so
-    a name we did not compute never reaches the filesystem. Oversized files
-    serve their **tail** with `truncated` set: the end of an agent transcript
-    is what a reader opened it for, and refusing would hide exactly the longest
-    runs.
+    a name we did not compute never reaches the filesystem.
     """
     resolved = await _resolve_trial_artifacts(
         session,

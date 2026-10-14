@@ -2,10 +2,11 @@
 
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
+import { redactSecrets } from "@/lib/atif";
 import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { cn, formatDuration } from "@/lib/utils";
@@ -112,6 +113,38 @@ function SpeechIcon() {
       />
     </svg>
   );
+}
+
+/**
+ * The text a mounted row shows, with credential-shaped spans masked.
+ * Masking changes characters, never the length, and runs only when a row's
+ * body mounts, so a collapsed row costs nothing.
+ */
+function useRedacted(text: string): string {
+  return useMemo(() => redactSecrets(text), [text]);
+}
+
+// Measured in Chrome on a dev build: markdown mounts in 0.4 s at 50 KB, 2.8 s at
+// 200 KB and 22 s at 500 KB (it grows faster than linearly); the same text in a
+// plain box mounts in 0.4 s at 5 MB. Longer prose keeps every character.
+const PROSE_MARKDOWN_MAX_CHARS = 64 * 1024;
+
+/** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long. */
+const ProseText = memo(function ProseText({ text }: { text: string }) {
+  const shown = useRedacted(text);
+  if (shown.length <= PROSE_MARKDOWN_MAX_CHARS) return <Markdown>{shown}</Markdown>;
+  return (
+    <pre className="max-h-[40em] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.6]">
+      {shown}
+    </pre>
+  );
+});
+
+/** Lines in *text* without allocating a line array. */
+function countLines(text: string): number {
+  let lines = 1;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) lines += 1;
+  return lines;
 }
 
 /** A content key for the visible rows: a redelivered step that changed without
@@ -384,7 +417,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             <span className="font-mono text-[12px]">Final answer</span>
           </div>
           <div className="mt-1 pl-[23px] text-muted">
-            <Markdown>{transcript.finalAnswer!}</Markdown>
+            <ProseText text={transcript.finalAnswer!} />
           </div>
         </div>
       ) : null}
@@ -555,7 +588,7 @@ function Prose({
       </div>
       {step.detail ? (
         <div className="mt-1 max-w-[74ch] pl-[23px] text-muted">
-          <Markdown>{step.detail}</Markdown>
+          <ProseText text={step.detail} />
         </div>
       ) : null}
       {step.payload ? (
@@ -610,7 +643,7 @@ function ReasoningRow({
           id={`${instanceId}-${step.id}-payload`}
           className="mt-1 max-w-[74ch] border-l-2 border-border pl-2.5 text-[12.5px] text-muted"
         >
-          <Markdown>{step.detail}</Markdown>
+          <ProseText text={step.detail} />
         </div>
       ) : null}
     </div>
@@ -634,7 +667,7 @@ function ToolRow({
   const expandable = Boolean(step.input || step.result || step.payload);
   const dense = config.density === "dense";
   const payloadId = `${instanceId}-${step.id}-payload`;
-  const resultLines = step.result ? step.result.split("\n").length : 0;
+  const resultLines = step.result ? countLines(step.result) : 0;
   const status =
     step.result === undefined
       ? step.input === undefined && step.payload
@@ -686,31 +719,71 @@ function ToolRow({
       {open && expandable ? (
         <div id={payloadId} className="pl-[38px] pr-3 pb-2">
           {step.input ? (
-            <pre className="mb-1.5 max-h-[12.5em] overflow-auto whitespace-pre-wrap break-words rounded-[6px] border border-border-soft bg-panel px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.5] text-muted">
-              {step.input}
-            </pre>
+            <ToolText
+              text={step.input}
+              className="mb-1.5 max-h-[12.5em] rounded-[6px] border border-border-soft bg-panel px-2.5 py-1.5 leading-[1.5] text-muted"
+            />
           ) : null}
           {step.result !== undefined ? (
-            <pre
+            <ToolText
+              text={step.result}
               className={cn(
-                "whitespace-pre-wrap break-words border-l-2 px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.5]",
+                "max-h-[40em] border-l-2 px-2.5 py-1.5 leading-[1.5]",
                 step.failed ? "border-err bg-err-dim text-text" : "border-border text-muted",
               )}
-            >
-              <span className={cn("block font-mono text-[10.5px] uppercase tracking-wide", step.failed ? "text-err" : "text-faint")}>
-                {step.failed ? "result · failed" : "result"}
-              </span>
-              {step.result}
-            </pre>
+              label={
+                <span className={cn("block font-mono text-[10.5px] uppercase tracking-wide", step.failed ? "text-err" : "text-faint")}>
+                  {step.failed ? "result · failed" : "result"}
+                </span>
+              }
+            />
           ) : null}
           {!step.input && step.result === undefined && step.payload ? (
-            <pre className="whitespace-pre-wrap break-words rounded-[6px] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted">
-              {step.payload}
-            </pre>
+            <ToolText
+              text={step.payload}
+              className="max-h-[40em] rounded-[6px] border border-border bg-panel px-3 py-2.5 leading-[1.7] text-muted"
+            />
           ) : null}
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** One expanded tool body in a fixed-height scrolling box, masked on mount. */
+function ToolText({
+  text,
+  className,
+  label,
+}: {
+  text: string;
+  className: string;
+  label?: React.ReactNode;
+}) {
+  const shown = useRedacted(text);
+  return (
+    <pre
+      className={cn(
+        "overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px]",
+        className,
+      )}
+    >
+      {label}
+      {shown}
+    </pre>
+  );
+}
+
+/** A raw output chunk, masked when it mounts. */
+function RawChunk({ id, label, text }: { id: string; label: string; text: string }) {
+  return (
+    <pre
+      id={id}
+      aria-label={label}
+      className="inline whitespace-pre-wrap break-words font-mono"
+    >
+      {useRedacted(text)}
+    </pre>
   );
 }
 
@@ -737,14 +810,12 @@ function OutputBlock({
         <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.55] text-muted">
           {steps.map((step) => (
             // Inline, so a chunk cut mid-word by a poll continues on the same line.
-            <pre
+            <RawChunk
               key={step.id}
               id={`${instanceId}-${step.id}-output`}
-              aria-label="raw agent output"
-              className="inline whitespace-pre-wrap break-words font-mono"
-            >
-              {step.payload ?? step.detail}
-            </pre>
+              label="raw agent output"
+              text={step.payload ?? step.detail}
+            />
           ))}
         </div>
         <Meta step={{ ...last, durationMs }} config={config} />
@@ -780,9 +851,9 @@ function Payload({ instanceId, step }: { instanceId: string; step: TranscriptSte
   return (
     <pre
       id={`${instanceId}-${step.id}-payload`}
-      className="mt-1 overflow-x-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
+      className="mt-1 max-h-[40em] overflow-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
     >
-      {step.payload}
+      {useRedacted(step.payload ?? "")}
     </pre>
   );
 }

@@ -432,15 +432,11 @@ async def test_terminal_stream_keeps_authoritative_metadata_when_projecting(
     assert "goose is ready" in response.text
 
 
-async def test_terminal_stream_bounds_the_raw_fallback_in_aggregate(
-    client, session, users, stream_task, tmp_path, monkeypatch
+async def test_terminal_stream_carries_the_whole_raw_fallback(
+    client, session, users, stream_task, tmp_path
 ) -> None:
-    """Thousands of individually small steps, or a huge `agent.extra`, must not
-    add up to an unbounded terminal event (PR 243, Codex + CodeRabbit)."""
-    import ge_api.services.trial_artifacts as trial_artifacts_module
-
-    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 20_000)
-    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
+    """Thousands of steps and a large `agent.extra` all reach the terminal event:
+    no step is elided and no string is cut."""
     job, trial = await _stream_job(session, stream_task, tmp_path)
     stream_ref = make_stream_ref(job.job_id, trial.name)
     steps = [
@@ -477,24 +473,17 @@ async def test_terminal_stream_bounds_the_raw_fallback_in_aggregate(
     assert response.status_code == 200, response.text
     lines = response.text.splitlines()
     complete = lines[lines.index("event: complete") + 1]
-    assert len(complete) < 25_000
     assert "STEP-1 " in complete
-    assert "STEP-2000 " not in complete
-    assert "more steps not shown" in complete
-    assert "EXTRA-eeee" in complete and "e" * 5_000 not in complete
-    assert "METRIC-mmm" in complete and "m" * 5_000 not in complete
+    assert "STEP-2000 " in complete
+    assert "not shown" not in complete
+    assert "EXTRA-" + "e" * 5_000 in complete
+    assert "METRIC-" + "m" * 5_000 in complete
 
 
-async def test_projected_terminal_document_is_bounded_in_aggregate(
-    client, session, users, stream_task, tmp_path, monkeypatch
+async def test_projected_terminal_document_carries_every_turn(
+    client, session, users, stream_task, tmp_path
 ) -> None:
-    """Many individually bounded projected turns, plus sealed metadata, still
-    cannot make a multi-megabyte terminal event (PR 243, Codex/Greptile/Macroscope)."""
-    import ge_api.services.trial_artifacts as trial_artifacts_module
-
-    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
-    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_TOTAL_CHARS", 30_000)
-    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 500)
+    """Every projected turn and the sealed metadata reach the terminal event."""
     job, trial = await _stream_job(session, stream_task, tmp_path)
     (trial / "agent").mkdir(parents=True)
     turns = [
@@ -546,11 +535,10 @@ async def test_projected_terminal_document_is_bounded_in_aggregate(
     assert response.status_code == 200, response.text
     lines = response.text.splitlines()
     complete = lines[lines.index("event: complete") + 1]
-    assert len(complete) < 40_000
     assert "TURN-1 " in complete
-    assert "TURN-500 " not in complete
-    assert "more steps not shown" in complete
-    assert "EXTRA-eeee" in complete and "e" * 5_000 not in complete
+    assert "TURN-500 " in complete
+    assert "not shown" not in complete
+    assert "EXTRA-" + "e" * 5_000 in complete
 
 
 async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_ones(
@@ -612,23 +600,16 @@ async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_on
     assert document["steps"][0]["message"] == "folded hello"
 
 
-async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
-    client, session, users, stream_task, tmp_path, monkeypatch
+async def test_terminal_stream_carries_the_whole_sealed_document_when_projection_fails(
+    client, session, users, stream_task, tmp_path
 ) -> None:
-    """No projection (unprojectable transcript) must still never ship an
-    unbounded single-line document over the SSE terminal event (PR 243)."""
-    import ge_api.services.trial_artifacts as trial_artifacts_module
-    from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
-
-    monkeypatch.setattr(trial_artifacts_module, "MAX_ARTIFACT_BYTES", 10)
-    monkeypatch.setattr(trial_artifacts_module, "MAX_FALLBACK_STEP_CHARS", 1_000)
+    """No projection (an unrecognized transcript): the sealed document's long
+    message and nested argument both reach the terminal event whole."""
     job, trial = await _stream_job(session, stream_task, tmp_path)
     (trial / "agent").mkdir(parents=True)
     (trial / "agent" / "goose.txt").write_text(
         '{"type":"message","message":{"id":"g","role":"assistant","created":1,'
-        '"content":[{"type":"text","text":"'
-        + "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1)
-        + '"}]}}\n'
+        '"content":[{"type":"text","text":"' + "x" * 300_000 + '"}]}}\n'
     )
     huge = "RAW-" + "z" * 50_000
     nested = "ARG-" + "y" * 50_000
@@ -678,11 +659,9 @@ async def test_terminal_stream_bounds_the_raw_fallback_when_projection_fails(
 
     assert response.status_code == 200, response.text
     assert "event: complete" in response.text
-    assert huge not in response.text
-    assert nested not in response.text
-    assert "RAW-zzz" in response.text
-    assert "ARG-yyy" in response.text
-    assert "more characters not shown" in response.text
+    assert huge in response.text
+    assert nested in response.text
+    assert "not shown" not in response.text
 
 
 async def test_stream_forwards_verifier_phase_and_judge_attempt_steps(

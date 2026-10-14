@@ -18,7 +18,8 @@ import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
 import { readTaskGradingType } from "@/lib/task-toml";
 import { fetchTaskFile } from "@/data/dataset-client";
 
-const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
+// No bound by default: a step is never cut or refused; tests pass a small one.
+const DEFAULT_MAX_FRAME_BYTES = Number.MAX_SAFE_INTEGER;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
 const encoder = new TextEncoder();
 
@@ -720,7 +721,8 @@ const artifactSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
   // Null for a stored tree's file: a layer manifest records no modification time.
   modified_at: z.string().nullable().default(null),
-  truncated: z.boolean(),
+  // Only an output file's retained head is ever cut; a trace is served whole.
+  truncated: z.boolean().default(false),
   members: z.array(artifactMemberSchema).optional(),
 });
 
@@ -1024,11 +1026,11 @@ export function fetchRunFolderDownload(
   );
 }
 
-/** What the sealed trajectory read produced: a document, or a tail too big to
- *  parse (which is still evidence, and used to render as nothing at all). */
-export type RecordedTrajectory =
-  | { readonly kind: "trajectory"; readonly trajectory: AtifTrajectory }
-  | { readonly kind: "truncated"; readonly text: string; readonly sizeBytes: number };
+/** What the sealed trajectory read produced: the whole document. */
+export type RecordedTrajectory = {
+  readonly kind: "trajectory";
+  readonly trajectory: AtifTrajectory;
+};
 
 /**
  * The recorded ATIF trajectory of an ingested trial.
@@ -1047,50 +1049,7 @@ export type RecordedTrajectory =
  * the principal's requirement, "even if it doesnt grade it should show the
  * trajectory if it completed".
  */
-/** Largest trajectory the page will download whole; a 24.7 MB single-step file
- * froze the tab (2026-09-03). Above this the retained tail is shown instead. */
-export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
-
-/** The re-folded transcript for a retained trial's oversize single-step
- *  document (181), or `null` when this trial is not eligible for it. */
-/** A projected transcript is kilobytes by construction; anything larger is
- *  refused before it can reach the main thread (PR 243, Macroscope). */
-export const PROJECTED_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
-const PROJECTED_TRANSCRIPT_MAX_STEPS = 10_000;
-
-/** Read a body up to `maxBytes` of UTF-8, cancelling the stream past it;
- *  null means the body was too large (Content-Length is advisory only). */
-export async function readBoundedText(
-  response: Response,
-  maxBytes: number,
-): Promise<string | null> {
-  if (!response.body) {
-    const whole = await response.arrayBuffer();
-    return whole.byteLength > maxBytes ? null : new TextDecoder().decode(whole);
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const joined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(joined);
-}
-
-/** Read the bounded projected transcript, preserving caller cancellation. */
+/** Read the projected transcript whole, preserving caller cancellation. */
 async function fetchProjectedTranscript(
   trialId: string,
   signal?: AbortSignal,
@@ -1103,21 +1062,14 @@ async function fetchProjectedTranscript(
   if (!response.ok) {
     throw new Error(`Trial traces request failed with HTTP ${response.status}`);
   }
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > PROJECTED_TRANSCRIPT_MAX_BYTES) return null;
-  const text = await readBoundedText(response, PROJECTED_TRANSCRIPT_MAX_BYTES);
-  if (text === null) return null;
   let payload: unknown;
   try {
-    payload = JSON.parse(text) as unknown;
+    payload = (await response.json()) as unknown;
   } catch {
     return null;
   }
   const parsed = trajectorySchema.safeParse(payload);
-  if (!parsed.success || parsed.data.steps.length > PROJECTED_TRANSCRIPT_MAX_STEPS) {
-    return null;
-  }
-  return parsed.data;
+  return parsed.success ? parsed.data : null;
 }
 
 /** Read retained trajectory evidence without falling back after cancellation; a step artifact skips the root-only embedded and projected reads. */
@@ -1135,29 +1087,6 @@ export async function fetchRecordedTrajectory(
   if (embedded) return { kind: "trajectory", trajectory: withMetrics(await refolded(trialId, embedded, signal)) };
   const artifact = await fetchTrialTrace(trialId, artifactPath, signal);
   if (artifact === null) return null;
-  if (artifact.truncated && root) {
-    // Harbor's goose ATIF folds a whole run into one oversize agent step
-    // (181); re-derive the folded steps from the raw transcript before
-    // falling back to downloading or tailing the unreadable document.
-    const projected = await fetchProjectedTranscript(trialId, signal).catch(
-      () => { signal?.throwIfAborted(); return null; },
-    );
-    if (projected) return { kind: "trajectory", trajectory: withMetrics(projected) };
-  }
-  if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
-    try {
-      const full = await fetchTrialTraceDownload(trialId, artifactPath, signal);
-      const trajectory = parseRecordedTrajectoryText(await full.blob.text());
-      if (trajectory) return { kind: "trajectory", trajectory: withMetrics(trajectory) };
-    } catch {
-      signal?.throwIfAborted();
-      // The retained tail still explains that evidence exists when download fails.
-    }
-    return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
-  }
-  if (artifact.truncated) {
-    return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
-  }
   const trajectory = parseRecordedTrajectoryText(artifact.text);
   return trajectory
     ? { kind: "trajectory", trajectory: withMetrics(root ? await refolded(trialId, trajectory, signal) : trajectory) }

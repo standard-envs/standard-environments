@@ -291,6 +291,48 @@ async def test_oversize_single_step_goose_trial_projects_structured(
     assert all("{" not in (step["message"] or "") for step in body["steps"])
 
 
+async def test_a_40_mib_raw_transcript_is_folded_with_every_step(
+    client, session, users, tmp_path
+) -> None:
+    """The fold streams the transcript line by line, so no size refuses it: 220
+    assistant messages of 200 KB each (over 40 MiB) all come back, in order."""
+    task = await _task(session, name="goose-forty-mib")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    lines = [
+        json.dumps(
+            {
+                "type": "message",
+                "message": {
+                    "id": f"g{i}",
+                    "role": "assistant",
+                    "created": i,
+                    "content": [{"type": "text", "text": f"TURN-{i} " + "t" * 200_000}],
+                },
+            }
+        )
+        for i in range(1, 221)
+    ]
+    _goose_txt(trial).write_text("\n".join(lines) + "\n")
+    assert _goose_txt(trial).stat().st_size > 40 * 1024 * 1024
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    messages = [step["message"] or "" for step in response.json()["steps"]]
+    turns = [m for m in messages if m.startswith("TURN-")]
+    assert len(turns) == 220
+    assert turns[219].startswith("TURN-220 ") and len(turns[219]) == 200_009
+
+
 async def test_a_single_step_goose_trajectory_under_the_cap_still_projects(
     client, session, users, tmp_path
 ) -> None:
@@ -604,18 +646,13 @@ def _trajectory_json(trial: Trial) -> Path:
     return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "trajectory.json"
 
 
-async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
-    client, session, users, tmp_path, monkeypatch
+async def test_a_multi_step_trajectory_of_any_size_is_not_eligible(
+    client, session, users, tmp_path
 ) -> None:
-    """Above the projectable cap the shape cannot be established cheaply, so the
-    trial is not eligible at all (PR 243, Codex: fail closed, no marker heuristic)."""
+    """The shape is read from the document itself, at any size: three steps are
+    not goose's one oversized step, so there is nothing to re-fold."""
     import json
 
-    import ge_api.services.trial_artifacts as module
-
-    monkeypatch.setattr(
-        module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
-    )
     task = await _task(session, name="goose-multistep-huge")
     trial = await _run(
         session,
@@ -667,16 +704,10 @@ async def test_a_deeply_nested_trajectory_is_not_eligible_rather_than_a_500(
     assert response.status_code == 404, response.text
 
 
-async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
-    client, session, users, tmp_path, monkeypatch
+async def test_a_single_step_trajectory_above_four_mebibytes_is_re_folded(
+    client, session, users, tmp_path
 ) -> None:
-    """Even a genuine one-step trajectory above the cap fails closed: the old
-    marker count let a crafted document pass without parsing (PR 243, Codex)."""
-    import ge_api.services.trial_artifacts as module
-
-    monkeypatch.setattr(
-        module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
-    )
+    """A genuine one-step trajectory is re-folded whatever its size."""
     task = await _task(session, name="goose-single-huge")
     trial = await _run(
         session,
@@ -691,7 +722,8 @@ async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
         headers=as_user(RUNNER),
     )
 
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["steps"]
 
 
 async def test_the_first_view_stores_the_projection_and_later_views_read_it(

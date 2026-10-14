@@ -504,9 +504,10 @@ has no modification time, so the files listing sends `modified_at: null` for it
 (`web/src/data/trial-stream.ts` accepts null). A stored file whose bytes fail their digest
 reads as unavailable (`_CorruptStoredFile`, an `OSError` every reader already treats as
 a miss), so the rest of the listing still answers; a store fault while reading one is
-`LaneOutputUnavailable`, which the app answers 503. A tail preview is one ranged read of
-the last `MAX_ARTIFACT_BYTES` (`ObjectStorage.read_range`, unverified like the sniffing
-`head`); a download still reads the whole object through the verifying reader.
+`LaneOutputUnavailable`, which the app answers 503. An agent trace is read whole through the
+verifying reader (2026-10-14: no tail, no `truncated` flag on traces); only an oversized
+`reward-details.json` keeps a tail window of `MAX_ARTIFACT_BYTES`, one ranged read
+(`ObjectStorage.read_range`, unverified like the sniffing `head`).
 `run_outputs.py` gained a sibling selector, `trial_subtree`
 (457): the same job/trial prefix match with no size cap, for the worker to rebuild
 one trial's *full* evidence into a local-lane regrade wrapper

@@ -20,15 +20,11 @@ import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
 import { MODULE_REGISTRY } from "@/modules/registry";
 import {
-  MAX_STEP_CHARS,
-  boundedStepText,
   queryKeys,
   transcriptFromAtif,
   useAgentRoster,
   useDatasetLeaderboard,
   useForkComparison,
-  MAX_CALL_ROWS,
-  MAX_TRANSCRIPT_ROWS,
   useLiveTranscript,
   usePickerRoster,
   usePlatformRun,
@@ -2510,10 +2506,13 @@ describe("useWorkspace with a live trial", () => {
     );
     const rendered = JSON.stringify(transcript);
 
-    expect(rendered).not.toContain(secret);
+    // Arguments are masked as data here; message and result text is masked
+    // when a viewer row mounts (module.test.tsx), so the raw text arrives whole.
+    expect(transcript.steps[1]?.input).not.toContain(secret);
     expect(rendered).not.toContain("short-opaque-value");
     expect(rendered).toContain("redacted:anthropic-api-key");
     expect(rendered).toContain("redacted:keyed-secret");
+    expect(transcript.steps[0]?.detail).toBe(`exporting ${secret}`);
   });
 
   /**
@@ -3008,64 +3007,35 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
-  it("keeps at most MAX_TRANSCRIPT_ROWS rows of a trajectory, newest last, and says how many earlier rows it dropped (Codex, PR 420 r6)", () => {
-    const n = MAX_TRANSCRIPT_ROWS + 500;
-    const transcript = transcriptFromAtif(
-      liveRef,
-      {
-        schema_version: "ATIF-v1.7",
-        agent: { name: "claude-code" },
-        steps: Array.from({ length: n }, (_, i) => ({
-          step_id: i + 1,
-          source: "agent",
-          tool_calls: [{ tool_call_id: `c${i}`, function_name: "read", arguments: { path: `/${i}` } }],
-          observation: { results: [{ source_call_id: `c${i}`, content: `r${i}` }] },
-        })),
-      },
-      "complete",
-    );
-
-    expect(transcript.steps).toHaveLength(MAX_TRANSCRIPT_ROWS + 1);
-    expect(transcript.steps[0]?.kind).toBe("think");
-    expect(transcript.steps[0]?.detail).toContain("500 earlier rows");
-    expect(transcript.steps[1]?.stepId).toBe(501);
-    expect(transcript.steps.at(-1)?.result).toContain(`r${n - 1}`);
-  });
-
-  it("expands at most MAX_CALL_ROWS calls of one step and says how many it left out (Codex, PR 420 r3)", () => {
-    const n = MAX_CALL_ROWS + 40;
+  it("keeps every row of a 3,000-row trajectory, the first request included", () => {
+    const n = 3_000;
     const transcript = transcriptFromAtif(
       liveRef,
       {
         schema_version: "ATIF-v1.7",
         agent: { name: "claude-code" },
         steps: [
-          {
-            step_id: 1,
-            source: "agent",
-            tool_calls: Array.from({ length: n }, (_, i) => ({
-              tool_call_id: `c${i}`,
-              function_name: "read",
-              arguments: { path: `/${i}` },
-            })),
-            observation: {
-              results: Array.from({ length: n }, (_, i) => ({ source_call_id: `c${i}`, content: `r${i}` })),
-            },
-          },
+          { step_id: 1, source: "user", message: "the request" },
+          ...Array.from({ length: n }, (_, i) => ({
+            step_id: i + 2,
+            source: "agent" as const,
+            tool_calls: [{ tool_call_id: `c${i}`, function_name: "read", arguments: { path: `/${i}` } }],
+            observation: { results: [{ source_call_id: `c${i}`, content: `r${i}` }] },
+          })),
         ],
       },
       "complete",
     );
 
-    const tools = transcript.steps.filter((s) => s.kind === "tool");
-    expect(tools).toHaveLength(MAX_CALL_ROWS);
-    expect(tools[MAX_CALL_ROWS - 1]?.result).toContain(`r${MAX_CALL_ROWS - 1}`);
-    expect(transcript.steps.at(-1)?.detail).toContain("40 more tool calls");
+    expect(transcript.steps).toHaveLength(n + 1);
+    expect(transcript.steps[0]?.name).toBe("User request");
+    expect(transcript.steps.at(-1)?.result).toContain(`r${n - 1}`);
+    expect(JSON.stringify(transcript.steps)).not.toContain("not shown");
   });
 
-  it("expands unmatched results against the same row budget as calls (Codex, PR 420 r4)", () => {
-    const calls = 300;
-    const loose = MAX_CALL_ROWS;
+  it("expands every call and every unmatched result of one step", () => {
+    const calls = 700;
+    const loose = 600;
     const transcript = transcriptFromAtif(
       liveRef,
       {
@@ -3093,9 +3063,10 @@ describe("useWorkspace with a live trial", () => {
     );
 
     const tools = transcript.steps.filter((s) => s.kind === "tool");
-    expect(tools).toHaveLength(MAX_CALL_ROWS);
-    expect(tools[calls]?.result).toContain("loose0");
-    expect(transcript.steps.at(-1)?.detail).toContain(`${loose - (MAX_CALL_ROWS - calls)} more tool results`);
+    expect(tools).toHaveLength(calls + loose);
+    expect(tools[calls - 1]?.result).toContain(`r${calls - 1}`);
+    expect(tools.at(-1)?.result).toContain(`loose${loose - 1}`);
+    expect(JSON.stringify(transcript.steps)).not.toContain("not shown");
   });
 
   it("streams verifier stdout inline as output, its phase announcement as context (Codex, PR 420 r3)", () => {
@@ -3255,7 +3226,7 @@ describe("useWorkspace with a live trial", () => {
       expect.objectContaining({ kind: "tool", name: "run_terminal_command", detail: "pwd" }),
     ]);
     expect(transcript.steps[1]?.result).toContain("x".repeat(40_000));
-    expect(transcript.steps[1]?.payload).not.toContain("omitted from preview");
+    expect(JSON.stringify(transcript.steps)).not.toContain("omitted from preview");
   });
 
   it("retains every redacted caller-visible field in an authoritative trajectory", () => {
@@ -3358,7 +3329,7 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps[0]?.kind).toBe("output");
   });
 
-  it("redacts the promoted final answer like every other text path", () => {
+  it("hands the promoted final answer to the viewer whole, to be masked when it mounts", () => {
     const secret = `sk-ant-api03-${"W".repeat(40)}`;
     const transcript = transcriptFromAtif(
       liveRef,
@@ -3377,8 +3348,7 @@ describe("useWorkspace with a live trial", () => {
       "complete",
     );
 
-    expect(transcript.finalAnswer).not.toContain(secret);
-    expect(transcript.finalAnswer).toContain("redacted:anthropic-api-key");
+    expect(transcript.finalAnswer).toBe(`done, used ${secret}`);
   });
 
   it("keeps step rows once a trajectory shows any structure", () => {
@@ -3404,7 +3374,7 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
   });
 
-  it("redacts raw output as thoroughly as structured steps", () => {
+  it("hands raw output to the viewer whole, which masks it when it mounts", () => {
     const secret = `sk-ant-api03-${"Q".repeat(40)}`;
     const transcript = transcriptFromAtif(
       liveRef,
@@ -3416,7 +3386,7 @@ describe("useWorkspace with a live trial", () => {
       "running",
     );
 
-    expect(JSON.stringify(transcript)).not.toContain(secret);
+    expect(transcript.steps[0]?.detail).toBe(`export KEY=${secret}`);
     expect(transcript.steps[0]?.kind).toBe("output");
   });
 
@@ -3644,48 +3614,6 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
-  it("shows the retained trajectory tail when the recorded document is truncated (Codex P2, PR 415 r5)", async () => {
-    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
-      kind: "truncated",
-      text: "retained tail text",
-      sizeBytes: 70 * 1024 * 1024,
-    });
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, onEvent) => {
-        await onEvent({
-          type: "state",
-          data: {
-            stream_ref: liveRef,
-            trial_name: "goose-0",
-            agent_name: "goose",
-            state: "running",
-            last_step_id: 0,
-          },
-        });
-        await onEvent({
-          type: "complete",
-          data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null },
-        });
-      },
-    );
-    const { Wrapper } = wrapper();
-    const mounted = renderHook(
-      () => useLiveTranscript(liveRef, "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-
-    await waitFor(() =>
-      expect(mounted.result.current.transcript?.steps).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ name: "agent/trajectory.json", detail: expect.stringContaining("retained tail text") }),
-          expect.objectContaining({ kind: "setup", name: "Trajectory truncated" }),
-        ]),
-      ),
-    );
-    expect(mounted.result.current.transcript?.status).toBe("complete");
-    mounted.unmount();
-  });
-
   it("shows the live preview, not a failed /trials lookup, when complete has no trial id yet (Codex P2, PR 415)", async () => {
     const fetchRecorded = vi
       .spyOn(streamApi, "fetchRecordedTrajectory")
@@ -3884,37 +3812,49 @@ describe("invalidation", () => {
   });
 });
 
-describe("boundedStepText", () => {
-  it("passes ordinary step text through untouched", () => {
-    expect(boundedStepText("hello")).toBe("hello");
-  });
+describe("a huge single step", () => {
+  const liveRef = "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0";
 
-  it("clamps a runaway step before redaction and render", () => {
-    const huge = "x".repeat(MAX_STEP_CHARS + 5_000);
-    const out = boundedStepText(huge);
-    expect(out.length).toBeLessThan(MAX_STEP_CHARS + 200);
-    expect(out).toContain("5,000 more characters not shown");
-  });
-
-  it("never hands a 5 MB single-step trajectory to the renderer whole (181)", () => {
-    /* Regression for the exact shape Harbor's goose ATIF produces: one
-       oversize agent step. A 21.7 MB version of this froze the tab
-       (2026-09-03) before this cap existed. */
-    const fiveMegabytes = "x".repeat(5 * 1024 * 1024);
+  it("reaches the renderer whole: a 25 MB goose-shaped step is not cut (181)", () => {
+    const text = "x".repeat(25 * 1024 * 1024);
     const transcript = transcriptFromAtif(
       "36af7554-ad7d-4141-b9bb-d31b12933aa0",
       {
         schema_version: "ATIF-v1.2",
         agent: { name: "goose" },
-        steps: [{ step_id: 1, source: "agent", message: fiveMegabytes }],
+        steps: [{ step_id: 1, source: "agent", message: text }],
       },
       "complete",
     );
 
     expect(transcript.steps).toHaveLength(1);
-    const rendered = transcript.steps[0]?.detail ?? "";
-    expect(rendered.length).toBeLessThan(MAX_STEP_CHARS + 200);
-    expect(rendered).toContain("more characters not shown");
+    expect(transcript.steps[0]?.detail).toBe(text);
+  });
+
+  it("carries the 121,527-byte user request and 95,521-byte tool result of the live example whole", () => {
+    const request = "r".repeat(121_527);
+    const result = "o".repeat(95_521);
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "goose" },
+        steps: [
+          { step_id: 1, source: "user", message: request },
+          {
+            step_id: 2,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "c1", function_name: "shell", arguments: { command: "ls" } }],
+            observation: { results: [{ source_call_id: "c1", content: result }] },
+          },
+        ],
+      },
+      "running",
+    );
+
+    expect(transcript.steps[0]?.payload).toBe(request);
+    expect(transcript.steps[1]?.result).toBe(`[c1] ${result}`);
+    expect(JSON.stringify(transcript.steps)).not.toContain("omitted from");
   });
 });
 
