@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the content-store sweep passage in run-submission.md and the GE Analyze sections around the new one against content_store_sweep.py, analysis_deletion.py, routers/analyses.py and analysis-delete.tsx."
+  details: "run-submission: the sweep reclaims deleted analyses' report roots from deleted_analysis_trees and refuses --delete while an analysis is queued. ge-analyze-implementation: new 'Deleting an analysis' section with the approved rules."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the content-store sweep passage in run-submission.md and the GE Analyze sections around the new one against content_store_sweep.py, analysis_deletion.py, routers/analyses.py and analysis-delete.tsx."
+  details: "run-submission: the sweep reclaims deleted analyses' report roots from deleted_analysis_trees and refuses --delete while an analysis is queued. ge-analyze-implementation: new 'Deleting an analysis' section with the approved rules."

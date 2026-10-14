@@ -8,6 +8,9 @@ import * as analysesApi from "@/data/analyses-client";
 
 import { AnalysisView } from "./analysis-view";
 
+const router = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+
 const ANALYSIS_ID = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
 
 /** A manifest file entry at *path*. */
@@ -29,6 +32,7 @@ const DETAIL: analysesApi.AnalysisDetail = {
   agent: null,
   error: null,
   canCancel: true,
+  canDelete: false,
   tokens: null,
   fileCount: 6,
   producer: "run-analysis@0.2.0",
@@ -99,6 +103,27 @@ describe("AnalysisView", () => {
       baselineAnalysisId: "11111111-1111-4111-8111-111111111111" });
     expect(await screen.findByRole("link", { name: "benchmark / comparison" })).toHaveAttribute("href", href);
     expect(screen.getByRole("heading", { name: "Comparison analysis" })).toBeInTheDocument();
+  });
+
+  it("lets its launcher delete the analysis from the header and returns to the benchmark", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(analysesApi, "previewAnalysisDeletion").mockResolvedValue({ previewToken: "t", comparisons: 1, clearedFollowups: 0 });
+    const remove = vi.spyOn(analysesApi, "deleteAnalysis").mockResolvedValue([ANALYSIS_ID]);
+    renderView({ ...DETAIL, canDelete: true, customBenchmarkId: "private-benchmark" });
+
+    await user.click(await screen.findByRole("button", { name: `Actions for analysis ${ANALYSIS_ID.slice(0, 8)}` }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+    expect(await screen.findByText("Delete this analysis and the 1 comparison built on it?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Delete analysis" }));
+
+    expect(remove).toHaveBeenCalledWith(ANALYSIS_ID, "t");
+    expect(router.replace).toHaveBeenCalledWith(expect.stringContaining("/benchmarks/"));
+  });
+
+  it("offers no delete to a viewer who may not delete it", async () => {
+    renderView();
+    await screen.findByRole("heading", { name: /Analysis/ });
+    expect(screen.queryByRole("button", { name: /Actions for analysis/ })).not.toBeInTheDocument();
   });
 
   it("renders saved comparison pairs with source configurations, scores and candidate filtering", async () => {

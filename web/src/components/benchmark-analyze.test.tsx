@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
@@ -174,6 +174,21 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
   }
 });
 
+
+it("offers a delete menu on each saved comparison its viewer may delete", async () => {
+  const user = userEvent.setup();
+  const comparison = { analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", status: "ready", agent: "codex", producer: "run-analysis@0.4.1", createdAt: "2026-10-13T12:00:00Z", canDelete: true };
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(async (target) => [
+    { analysisId: (target as { groupId: string }).groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" },
+    comparison,
+  ] as never);
+  mount();
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByText("Saved comparisons (1)"));
+  expect(screen.getByRole("button", { name: "Actions for analysis 33333333" })).toBeInTheDocument();
+});
 
 it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
   vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);

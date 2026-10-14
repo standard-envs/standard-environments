@@ -365,6 +365,26 @@ n/N coverage. Agent time is Harbor's `agent_execution` phase, summed over
 `step_results` for multi-step tasks in both projections; it excludes setup and
 grading. Turns count model steps in readable primary traces.
 
+## Deleting an analysis
+
+An analysis's launcher or an admin deletes a finished one (ready, failed or
+cancelled; a queued one must be cancelled first) from the ⋯ menu on its page header or
+on a Saved comparisons row (`AnalysisDeleteMenu`). `POST /analyses/{id}/delete/preview`
+lists what goes and returns a token that digests that exact set. `POST
+/analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
+it changed. Rules, approved by the principal on 2026-10-14:
+
+- Every comparison built on it, as a source or baseline, directly or through another
+  comparison, goes with it.
+- The delete is refused (403) when one of those comparisons is another user's,
+  unless the viewer is an admin.
+- A follow-up that named it as `previous_analysis_id` keeps its report; only that
+  link is cleared. Benchmark and task deletion still refuse a surviving follow-up
+  instead (see "Follow-up references survive source deletion" below).
+- Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
+  immediately, and its report tree is reclaimed by `ge-ingest content-store-sweep`. The benchmark run's
+  trajectories and trials are never part of an analysis (`ra_publish` leaves out `raw/`).
+
 ## Indexed and saved measurement parity
 
 Both projections classify explicit attempt failures and errored rewards as failed,

@@ -2,8 +2,10 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Markdown } from "@/components/ui/markdown";
@@ -235,6 +237,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
       entry.analysisId !== analysisId && target !== null && analyzedTarget(entry, target),
   );
   const head = detail ? heading(detail) : null;
+  const router = useRouter();
   // Reachable whatever this analysis's status, so a queued or failed one still links its others.
   const othersNav =
     earlier.length > 0 ? (
@@ -261,6 +264,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
           ) : "analysis"
         }
         title={head ? head.title : "Analysis"}
+        actions={detail ? <AnalysisDeleteMenu analysis={detail} onDeleted={() => router.replace(head?.href ?? "/benchmarks")} /> : null}
         description={
           detail
             ? `${detail.producer}${detail.model ? ` · ${detail.model}` : ""} · by ${detail.author} · ${formatViewerDate(detail.createdAt)}`

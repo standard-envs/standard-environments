@@ -1070,9 +1070,14 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   leaves during the walk, the root manifests last and only when no `--limit` cut
   the walk short, since a root deleted before its leaves would leave them
   untraceable; anything else unreferenced is reported (counts, plus a bounded
-  sample), never deleted by this command. `--delete` is refused while any run is
-  not terminal, since a live run's publisher skips an upload whose digest already
-  exists and would then reference a blob the sweep just removed. The storage port gained `stat` and
+  sample), never deleted by this command. A deleted analysis's report root is
+  reclaimed the same way: the analysis delete records it in `deleted_analysis_trees`
+  (no `digest_check`, so it never counts as live), and the default-store pass traces its
+  leaves. A complete `--delete` pass then drops only the rows it read, so a delete
+  recorded mid-sweep waits for the next pass. `--delete` is refused while any run is
+  not terminal or any analysis is queued, since a live run's or report's publisher
+  skips an upload whose digest already exists and would then reference a blob the
+  sweep just removed. The storage port gained `stat` and
   `delete`, one object by digest, no prefix delete, implemented on all three
   adapters. Since SN-U1 its whole-object reads are verified streams (`open_reader`,
   which raises `CorruptObject` at end of stream on a size or digest mismatch) and its
