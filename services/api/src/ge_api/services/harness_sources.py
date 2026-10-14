@@ -119,8 +119,8 @@ async def source_tree(
     """Resolve one commit, then list its real files; refresh never mutates a run pin."""
     url, revision, roots = source_location(name, view)
     if url == "harbor-package":
-        revision, contents = await asyncio.to_thread(installed_harbor_source)
-        if requested_revision and requested_revision != revision:
+        installed_revision, contents = await asyncio.to_thread(installed_harbor_source)
+        if requested_revision and requested_revision != installed_revision:
             raise ValueError(
                 "The installed Harbor source changed; reload its source tree"
             )
@@ -128,7 +128,7 @@ async def source_tree(
         return SourceTree(
             kind="harbor",
             repository="Installed Harbor source",
-            revision=revision,
+            revision=installed_revision,
             paths=paths,
             sizes={path: len(content) for path, content in contents.items()},
             entrypoints=[
