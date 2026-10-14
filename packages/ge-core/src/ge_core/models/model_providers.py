@@ -145,6 +145,9 @@ class ModelProvider:
     #: Harbor model names are ``<prefix>/<slug>``; the judge side takes the
     #: bare slug (principal, 2026-08-27).
     harbor_model_prefix: str
+    #: Prefixes its harness's runs carried before `harbor_model_prefix`; a stored run
+    #: under one is still this provider's model.
+    earlier_prefixes: tuple[str, ...] = ()
     #: The Harbor agent this provider's catalog drives on the run surface.
     harness: str | None = None
     #: Credential kinds whose secret may enumerate this provider's live catalog (192).
@@ -404,6 +407,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 surfaces=_ALL_SURFACES,
                 judge_selector=JudgeSelector.CLI_NAME,
                 harbor_model_prefix=ANTIGRAVITY_ROUTE_PREFIX,
+                #: agy runs to 2026-10-05 named the model's vendor (`google/`,
+                #: `anthropic/`, `openai/`) before the one `antigravity/` route prefix.
+                earlier_prefixes=("google", "anthropic", "openai"),
                 harness="antigravity-cli",
                 admits=is_agy_model_id,
                 effort_env="AGY_MODEL_EFFORT",

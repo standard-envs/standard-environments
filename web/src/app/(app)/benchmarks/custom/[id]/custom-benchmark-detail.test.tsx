@@ -1484,8 +1484,7 @@ it("shows a Prompts tab only on a benchmark a repository keeps", async () => {
       default_branch: "main",
       manifest_path: "ge.toml",
       created_at: "2026-10-11T00:00:00Z",
-      benchmark_id: BENCHMARK_ID,
-      current_import_id: null,
+      benchmarks: [{ manifest_path: "ge.toml", benchmark_id: BENCHMARK_ID, current_import_id: null }],
     },
   ]);
   vi.spyOn(repoSourcesApi, "fetchRepoImports").mockResolvedValue([]);

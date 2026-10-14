@@ -18,7 +18,12 @@ import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
 import { PromptsWorkspace } from "@/components/prompts-workspace";
-import { RepoBenchmarkPanel, repoImportKeys, useRepoSources } from "@/components/repo-imports";
+import {
+  RepoBenchmarkPanel,
+  repoImportKeys,
+  repoSetOf,
+  useRepoSources,
+} from "@/components/repo-imports";
 import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { Button } from "@/components/ui/button";
@@ -104,9 +109,7 @@ function CustomBenchmarkDetailView({
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
   // Shares the repository panel's query: a benchmark a repository keeps has prompts.
-  const keptByRepository = (useRepoSources().data ?? []).some(
-    (item) => item.benchmark_id === benchmarkId,
-  );
+  const keptByRepository = repoSetOf(useRepoSources().data, benchmarkId) !== undefined;
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.

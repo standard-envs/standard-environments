@@ -484,6 +484,79 @@ def test_catalog_app_slug_has_one_uniqueness_rule(migrated_database: str) -> Non
     assert unique_columns == {("slug",)}
 
 
+def test_eval_sets_migration_leaves_every_import_unnamed(
+    migrated_database: str,
+) -> None:
+    """Review (PR 945): an owner may have moved a source's path since an import, so no
+    import is named from the path stored now; downgrade drops the column."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user, named, default = f"eval-sets-{uuid4()}", uuid4(), uuid4()
+    try:
+        command.downgrade(config, "b38ca917f052")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:u, 'contributor'::role)"
+                ),
+                {"u": user},
+            )
+            for source_id, repo_id, path in (
+                (named, 1, "config/ge.toml"),
+                (default, 2, "ge.toml"),
+            ):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO repo_sources (source_id, owner_id,"
+                        " installation_id,"
+                        " github_repo_id, full_name, default_branch, github_user_id,"
+                        " manifest_path)"
+                        " VALUES (:s, :u, 1, :r, 'acme/repo', 'main', 3, :p)"
+                    ),
+                    {"s": source_id, "u": user, "r": repo_id, "p": path},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO repo_imports (import_id, source_id, commit_sha,"
+                        " gate_evidence, state)"
+                        " VALUES (:i, :s, :c, 'gate.json', 'done')"
+                    ),
+                    {"i": uuid4(), "s": source_id, "c": "a" * 40},
+                )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            paths = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT source_id, manifest_path FROM repo_imports"
+                        " WHERE source_id IN (:n, :d)"
+                    ),
+                    {"n": named, "d": default},
+                ).all()
+            )
+        assert paths == {named: None, default: None}
+        command.downgrade(config, "b38ca917f052")
+        with engine.connect() as connection:
+            columns = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_name = 'repo_imports'"
+                    )
+                )
+            )
+        assert "manifest_path" not in columns
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :u"), {"u": user}
+            )
+        engine.dispose()
+
+
 def test_pipeline_git_evidence_nullability_round_trips(
     migrated_database: str,
 ) -> None:

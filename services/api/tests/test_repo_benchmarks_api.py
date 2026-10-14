@@ -4,6 +4,7 @@ chooses that benchmark, and archiving frees the repository."""
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
@@ -11,19 +12,25 @@ import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     ADMIN,
+    COMMIT,
     REPO,
+    SET_A,
+    SET_B,
     _import,
     _imports,
+    _manifest_at,
     _never,
     _source,
+    two_sets,
 )
 from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
 from test_repo_sources_api import (
     OWNER,
     _add,
+    recorded,
 )
 
-from ge_api.db.tables import RepoImport
+from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask
 from ge_api.services.repo_imports import (
     finish_import,
 )
@@ -36,20 +43,339 @@ def repo(repo_fixture):  # noqa: F811 -- the imported fixture, by name
     return repo_fixture
 
 
-async def _benchmark(client, source_id: str) -> str:
-    """Create a custom benchmark and keep it on the repository; its id."""
+async def _benchmark(
+    client, source_id: str, manifest_path: str | None = None, name: str = "Mine"
+) -> str:
+    """Create a custom benchmark and keep it on the repository's eval set; its id."""
     created = await client.post(
-        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+        "/custom-benchmarks",
+        json={**BENCHMARK, "name": f"{BENCHMARK['name']} {name}"},
+        headers=as_user(OWNER),
     )
     assert created.status_code == 201, created.text
     benchmark_id = created.json()["benchmark_id"]
     linked = await client.put(
         f"/repo-sources/{source_id}/benchmark",
-        json={"benchmark_id": benchmark_id},
+        json={"benchmark_id": benchmark_id, "manifest_path": manifest_path},
         headers=as_user(OWNER),
     )
     assert linked.status_code == 200, linked.text
     return benchmark_id
+
+
+async def test_each_eval_set_keeps_its_own_benchmark(
+    client, session, users, repo, api_app
+) -> None:
+    """Two sets of one repository: each benchmark follows only its set's imports, a set
+    takes one benchmark, and a running import of one set does not hold the other."""
+    two_sets(repo)
+    source_id = await _source(client)
+    first = await _benchmark(client, source_id, SET_A, "A")
+    second = await _benchmark(client, source_id, SET_B, "B")
+    third = await client.post(
+        "/custom-benchmarks",
+        json={**BENCHMARK, "name": "Third"},
+        headers=as_user(OWNER),
+    )
+    taken = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": third.json()["benchmark_id"], "manifest_path": SET_A},
+        headers=as_user(OWNER),
+    )
+
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    [a] = await _imports(client, source_id)
+    assert await _members(client, second) == []
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    b, _ = await _imports(client, source_id)
+
+    assert taken.status_code == 409
+    assert await _members(client, first) == [t["task_id"] for t in a["tasks"]]
+    assert await _members(client, second) == [t["task_id"] for t in b["tasks"]]
+    read = await client.get(f"/repo-sources/{source_id}", headers=as_user(OWNER))
+    assert sorted(
+        (x["manifest_path"], x["benchmark_id"], x["current_import_id"])
+        for x in read.json()["benchmarks"]
+    ) == [(SET_A, first, a["import_id"]), (SET_B, second, b["import_id"])]
+    api_app.state.repo_import_starter = _never
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 409
+
+
+async def _unname(session, source_id: str) -> None:
+    """What the eval-sets migration leaves for a source at the default path."""
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+
+async def _link_set(session, benchmark_id: str) -> str | None:
+    """The eval set a benchmark's link names now."""
+    return await session.scalar(
+        sa.select(RepoBenchmark.manifest_path)
+        .where(RepoBenchmark.benchmark_id == UUID(benchmark_id))
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_a_link_with_no_import_takes_the_repositorys_only_set(
+    client, session, users, repo
+) -> None:
+    """Review (eval sets): a link made before eval sets and never imported is named
+    after the one set its repository has."""
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id)
+    await _unname(session, source_id)
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert await _link_set(session, benchmark_id) == "ge.toml"
+
+
+async def test_a_read_at_another_ref_names_no_row(client, session, users, repo) -> None:
+    """Review (eval sets): only the default branch's sets name rows from before eval
+    sets, so a read of another ref cannot attach them to a set that ref holds."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    await _unname(session, source_id)
+    feature = (200, recorded("commit_head"))
+    repo.install({**manifests, f"GET {REPO}/commits/feature": feature})
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest",
+        params={"ref": "feature"},
+        headers=as_user(OWNER),
+    )
+
+    assert read.status_code == 200, read.text
+    assert await _link_set(session, benchmark_id) is None
+
+
+async def test_a_truncated_tree_names_no_row_from_before_eval_sets(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): a tree GitHub truncates lists only the root manifest, so it
+    cannot say which set an older import or link read; both stay unnamed."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    await _unname(session, source_id)
+    tree = f"GET {REPO}/git/trees/{COMMIT}"
+    repo.install(
+        {**manifests, tree: (200, {"sha": COMMIT, "tree": [], "truncated": True})}
+    )
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert (named, await _link_set(session, benchmark_id)) == (None, None)
+
+
+async def test_linking_without_a_set_in_a_two_set_repository_is_refused(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): the link route, like imports, refuses to guess among several
+    sets and stores no link."""
+    two_sets(repo)
+    source_id = await _source(client)
+    created = await client.post(
+        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+    )
+    benchmark_id = created.json()["benchmark_id"]
+
+    linked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": benchmark_id},
+        headers=as_user(OWNER),
+    )
+
+    assert linked.status_code == 409, linked.text
+    assert linked.json()["detail"].endswith(f"name one: {SET_A}, {SET_B}")
+    stored = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RepoBenchmark)
+        .where(RepoBenchmark.source_id == UUID(source_id))
+    )
+    assert stored == 0
+
+
+async def test_a_moved_source_path_takes_its_benchmark_along(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): re-adding a one-set source with a new path moves the benchmark
+    its old path kept, so the benchmark can import the new set."""
+    two_sets(repo)
+    source_id = await _source(client)
+    assert (await _add(client, manifest_path=SET_A)).status_code == 201
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+
+    assert (await _add(client, manifest_path=SET_B)).status_code == 201
+
+    assert await _link_set(session, benchmark_id) == SET_B
+    started = await _import(client, source_id)
+    assert started.status_code == 202, started.text
+
+
+async def test_an_import_from_before_a_path_change_keeps_no_set(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): a source's one set names an older import only when the import's
+    folders lie under it, so a path the owner moved since does not relabel it."""
+    two_sets(repo)
+    source_id = await _source(client)
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    await _unname(session, source_id)
+    assert (await _add(client, manifest_path=SET_A)).status_code == 201
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert named is None
+
+
+async def test_an_import_of_a_task_at_the_sets_own_folder_is_named(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): a task folder at a set's tasks folder itself, which
+    `task_folders` reads, names an older import after that set."""
+    two_sets(repo)
+    source_id = await _source(client)
+    older = RepoImport(
+        source_id=UUID(source_id),
+        commit_sha="b" * 40,
+        gate_evidence="gate.json",
+        state="failed",
+        created_at=datetime.now(UTC),
+    )
+    session.add(older)
+    await session.flush()
+    session.add(
+        RepoImportTask(
+            import_id=older.import_id,
+            path="packages/plugins/alpha/evals",
+            tree_sha="t1",
+            state="failed",
+        )
+    )
+    await session.commit()
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.import_id == older.import_id)
+        .execution_options(populate_existing=True)
+    )
+    assert named == SET_A
+
+
+async def test_an_import_under_two_nested_sets_stays_unnamed(
+    client, session, users, repo
+) -> None:
+    """Review (PR 945): when one set's folder sits inside another's, an older import
+    under both is left unnamed rather than given the first match."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    await _unname(session, source_id)
+    outer = (200, _manifest_at("packages/plugins"))
+    repo.install({**manifests, f"GET {REPO}/contents/{SET_B}": outer})
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    named = await session.scalar(
+        sa.select(RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    assert named is None
+
+
+async def test_rows_from_before_eval_sets_are_named_by_the_folders_they_read(
+    client, session, users, repo
+) -> None:
+    """Rows the migration left unnamed take the set whose folder holds every folder
+    imported on the next sets read; one under no set's folder stays unnamed."""
+    two_sets(repo)
+    source_id = await _source(client)
+    benchmark_id = await _benchmark(client, source_id, SET_A)
+    assert (await _import(client, source_id, manifest_path=SET_A)).status_code == 202
+    [done] = await _imports(client, source_id)
+    stray = RepoImport(
+        source_id=UUID(source_id),
+        commit_sha="b" * 40,
+        gate_evidence="gate.json",
+        state="failed",
+        created_at=datetime.now(UTC),
+    )
+    session.add(stray)
+    await session.flush()
+    session.add(
+        RepoImportTask(
+            import_id=stray.import_id,
+            path="elsewhere/tasks/x",
+            tree_sha="t1",
+            state="failed",
+        )
+    )
+    # What the eval-sets migration leaves for a source at the default path.
+    for table in (RepoImport, RepoBenchmark):
+        await session.execute(
+            sa.update(table)
+            .where(table.source_id == UUID(source_id))
+            .values(manifest_path=None)
+        )
+    await session.commit()
+
+    read = await client.get(
+        f"/repo-sources/{source_id}/manifest", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    rows = await session.execute(
+        sa.select(RepoImport.import_id, RepoImport.manifest_path)
+        .where(RepoImport.source_id == UUID(source_id))
+        .execution_options(populate_existing=True)
+    )
+    named = {import_id: path for import_id, path in rows.all()}
+    assert named == {UUID(done["import_id"]): SET_A, stray.import_id: None}
+    link = await session.scalar(
+        sa.select(RepoBenchmark.manifest_path)
+        .where(RepoBenchmark.benchmark_id == UUID(benchmark_id))
+        .execution_options(populate_existing=True)
+    )
+    assert link == SET_A
 
 
 async def _members(client, benchmark_id: str) -> list[str]:
@@ -211,7 +537,7 @@ async def test_a_benchmark_another_repository_holds_is_refused_past_an_archived_
     client, session, users, repo
 ) -> None:
     """The archived link is not the only one checked: the other pair still refuses."""
-    from ge_api.db.tables import RepoBenchmark, RepoSource
+    from ge_api.db.tables import RepoSource
 
     source_id = await _source(client)
     first = await _benchmark(client, source_id)
@@ -283,11 +609,10 @@ async def test_a_link_racing_an_import_finish_still_holds_that_import(
     isolated_engine,
 ) -> None:
     """A link committed while an import finishes ends holding it, whichever wins."""
-    from datetime import UTC, datetime
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    from ge_api.db.tables import RepoBenchmark, RepoSource, User
+    from ge_api.db.tables import RepoSource, User
     from ge_api.routers.custom_benchmarks import benchmark_fields
     from ge_api.schemas import CustomBenchmarkWrite
     from ge_api.services.custom_benchmarks import create_custom_benchmark
@@ -324,7 +649,9 @@ async def test_a_link_racing_an_import_finish_still_holds_that_import(
         for side in (linking, finishing):
             await side.execute(sa.text("SET statement_timeout = '5s'"))
         pid = await finishing.scalar(sa.text("SELECT pg_backend_pid()"))
-        await link_benchmark(linking, owner, source.source_id, benchmark.benchmark_id)
+        await link_benchmark(
+            linking, owner, source.source_id, benchmark.benchmark_id, None
+        )
 
         async def finish() -> None:
             """The worker's last activity, in its own transaction."""

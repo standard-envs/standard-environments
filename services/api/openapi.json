@@ -14215,12 +14215,25 @@
         "type": "object"
       },
       "RepoBenchmarkLink": {
-        "description": "The caller's custom benchmark to keep on this repository's imports.",
+        "description": "The caller's custom benchmark to keep on one eval set's imports.",
         "properties": {
           "benchmark_id": {
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
           }
         },
         "required": [
@@ -14230,7 +14243,7 @@
         "type": "object"
       },
       "RepoBenchmarkRead": {
-        "description": "A repository's benchmark and the import it holds.",
+        "description": "An eval set's benchmark and the import it holds.",
         "properties": {
           "benchmark_id": {
             "format": "uuid",
@@ -14249,6 +14262,17 @@
             ],
             "title": "Import Id"
           },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          },
           "source_id": {
             "format": "uuid",
             "title": "Source Id",
@@ -14261,6 +14285,26 @@
           "import_id"
         ],
         "title": "RepoBenchmarkRead",
+        "type": "object"
+      },
+      "RepoImportCreate": {
+        "description": "Which eval set to import; it may be left out when the repository has one.",
+        "properties": {
+          "manifest_path": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          }
+        },
+        "title": "RepoImportCreate",
         "type": "object"
       },
       "RepoImportRead": {
@@ -14291,6 +14335,17 @@
             "format": "uuid",
             "title": "Import Id",
             "type": "string"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
           },
           "reason": {
             "anyOf": [
@@ -14393,7 +14448,7 @@
         "type": "object"
       },
       "RepoManifestRead": {
-        "description": "A source's `ge.toml` at a commit, or why it could not be read.",
+        "description": "A source's eval sets at a commit, or why the repository could not be read.",
         "properties": {
           "commit": {
             "anyOf": [
@@ -14448,6 +14503,14 @@
             ],
             "title": "Reason"
           },
+          "sets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RepoSetRead"
+            },
+            "title": "Sets",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "found",
@@ -14466,6 +14529,93 @@
           "default_branch"
         ],
         "title": "RepoManifestRead",
+        "type": "object"
+      },
+      "RepoSetBenchmarkRead": {
+        "description": "One eval set's benchmark and the import it holds.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "current_import_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Import Id"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          }
+        },
+        "required": [
+          "manifest_path",
+          "benchmark_id",
+          "current_import_id"
+        ],
+        "title": "RepoSetBenchmarkRead",
+        "type": "object"
+      },
+      "RepoSetRead": {
+        "description": "One eval set: its `ge.toml`, found, missing (so `evals/` is read) or invalid.",
+        "properties": {
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "found",
+              "missing",
+              "invalid"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status"
+        ],
+        "title": "RepoSetRead",
         "type": "object"
       },
       "RepoSourceCreate": {
@@ -14516,6 +14666,14 @@
               }
             ],
             "title": "Benchmark Id"
+          },
+          "benchmarks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RepoSetBenchmarkRead"
+            },
+            "title": "Benchmarks",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -29779,7 +29937,7 @@
     },
     "/repo-sources/{source_id}/benchmark": {
       "put": {
-        "description": "The benchmark takes the newest finished import now, and each later one.",
+        "description": "The benchmark takes the set's newest finished import now, and each later one.",
         "operationId": "putBenchmark",
         "parameters": [
           {
@@ -29825,7 +29983,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Keep a custom benchmark on this repository's imports",
+        "summary": "Keep a custom benchmark on one eval set's imports",
         "tags": [
           "repo-sources"
         ]
@@ -29833,7 +29991,7 @@
     },
     "/repo-sources/{source_id}/imports": {
       "get": {
-        "description": "Newest first, each with its task folders.",
+        "description": "Newest first, of one eval set when *manifest_path* names it, each with its\ntask folders.",
         "operationId": "readImports",
         "parameters": [
           {
@@ -29856,6 +30014,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "manifest_path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Manifest Path"
             }
           }
         ],
@@ -29891,7 +30067,7 @@
         ]
       },
       "post": {
-        "description": "Always the newest commit; the task folders are read after this returns.",
+        "description": "The newest commit of one eval set; its folders are read after this returns.",
         "operationId": "createImport",
         "parameters": [
           {
@@ -29905,6 +30081,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RepoImportCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -30043,7 +30236,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The repository's ge.toml at a commit",
+        "summary": "The repository's eval sets, each a ge.toml, at a commit",
         "tags": [
           "repo-sources"
         ]

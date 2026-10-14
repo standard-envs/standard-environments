@@ -275,7 +275,7 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
-A repository benchmark (`repo_benchmarks`) is moved by its repository's imports: `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees the repository for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
+A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `ge.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
 
 Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 
@@ -515,9 +515,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. All three create flows (New task,
   the benchmark, and a selection's benchmark) are held while any runs.
-  The create form's Repository choice lists the caller's connected repositories with
-  no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
-  and starts its first import. A link or start that fails keeps the form, says which
+  The create form's Repository choice lists each eval set (each `ge.toml`) of the
+  caller's connected repositories with no benchmark yet; creating with one links that
+  set (`PUT /repo-sources/{id}/benchmark`) and starts its first import. A link or start that fails keeps the form, says which
   of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
 - **Benchmarks**: the public catalog only; private collections are neither fetched
   nor displayed here. They remain available under My tasks.
@@ -544,8 +544,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   so a member repointed to a newer version takes its older runs out of that tab. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
-  A repository benchmark also shows its repository, Import newest commit, and each
-  import with Make current; a finished import rereads the members.
+  A repository benchmark also shows its repository and eval set, Import newest commit,
+  and each import of that set with Make current; a finished import rereads the members.
   The launcher mounts on first use and is hidden, not unmounted,
   while the order is unsaved or the selection empty, so its settings survive. A
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view

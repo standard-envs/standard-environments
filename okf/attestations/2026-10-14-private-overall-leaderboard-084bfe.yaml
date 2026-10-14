@@ -152,3 +152,10 @@
   status: pass
   method: "Read private capacity limits against ReadBudget SQL preflight and guarded reads, snapshot/scoring cell checks and response serialization within admission. Regression tests exercise each limit and concurrent growth. Other note sections were not reread."
   details: "Bound private leaderboard CPU, decoded input and output before allowing complete rankings."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:36:13Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot schema against the merged eval-set migration: f6b8a02d913c follows 5e7a1c2d9b40 and remains the runtime head. Other note sections were not reread."
+  details: "Preserve one migration chain after the main-branch eval-set change."
