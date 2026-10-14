@@ -19,6 +19,9 @@ home = "/home/analyst"
 skills_dir = "/opt/analysis-skills"
 # An untouched copy of the skill and the plugin manifest, for the collect hook's check.
 eval_dir = "/opt/analysis-eval"
+# The image's own interpreter, by path: the collect hook runs as the analyst, so a bare
+# `python3` would be whatever the analyst left first on PATH.
+python = "/usr/local/bin/python3"
 # The skill's --model: the harness already runs the model it was given, so its agents inherit it.
 model = "inherit"
 cpus = 4

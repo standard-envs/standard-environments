@@ -14,6 +14,7 @@ folder; a weight, pin or host a row in bundle.toml; a criterion a row in criteri
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import sys
@@ -43,6 +44,16 @@ HIDDEN = "hidden-criteria.md"
 HAZARDS = "hazards"
 #: When a criterion applies, by its `applies` value, from what the case stages.
 APPLIES = ("always", "previous", "keyed", "multi_step")
+
+
+def _code_review_generator():
+    """The code-review evals' generator module, whose grader installers both eval sets share."""
+    path = REPO_ROOT / "packages/plugins/code-review/generator/generate.py"
+    spec = importlib.util.spec_from_file_location("code_review_generate", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class GenerationError(Exception):
@@ -362,7 +373,8 @@ tar -xzf /solution/{REPORT} -C {report_dir(b, found)}
 def task_toml(b: dict, sh: dict, found: Plugin, case: dict, keyed: bool, multi_step: bool) -> str:
     """task.toml for one case."""
     a, g = b["agent"], b["grader"]
-    collect = (f"python3 {a['eval_dir']}/collect_report.py --plugin {a['eval_dir']}/plugin.toml "
+    # -I: none of the analyst's PYTHON* variables or user site-packages load in the check.
+    collect = (f"{a['python']} -I {a['eval_dir']}/collect_report.py --plugin {a['eval_dir']}/plugin.toml "
                f"--skill {a['eval_dir']}/skill --inputs {skill_dir(b, found)}/{found.inputs.folder} "
                f"--order {a['eval_dir']}/order.json --out {report_dir(b, found)} --artifacts /logs/artifacts")  # fmt: skip
     build_hosts = [*sh["agent"]["build_hosts"], *g["extra_build_hosts"]]
@@ -476,7 +488,7 @@ def grader_files(*, case: dict, criteria: dict[str, list[str]], multi_step: bool
         "test.sh": test_sh(bundle),
         "finish.py": (RUBRIC / "finish.py").read_text(),
         "judge_prelude.sh": (REPO_ROOT / "packages/plugins/code-review/generator/rubric/judge_prelude.sh").read_text(),
-        "vendor/install_agy.py": (REPO_ROOT / "packages/plugins/code-review/generator/rubric/vendor/install_agy.py").read_text(),
+        "vendor/install_agy.py": _code_review_generator().install_agy_py(shared["images"]["agy"]),
         f"vendor/{bundle['rewardkit_wheel']}": (RUBRIC / "vendor" / bundle["rewardkit_wheel"]).read_bytes(),
         **rubric_files(bundle, rows, **flags),
     }  # fmt: skip

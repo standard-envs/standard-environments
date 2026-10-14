@@ -290,6 +290,34 @@ def test_collect_records_a_failed_check_and_stops_at_it(tmp_path: Path) -> None:
     assert verdict["passed"] is False and list(verdict["steps"]) == ["prepare_check"]
 
 
+def test_collect_runs_the_plugin_checks_on_its_own_interpreter_not_one_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook runs as the analyst, who can put a `python3` first on PATH; the plugin's
+    checks start with the hook's own interpreter instead."""
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    shim.write_text(f"#!/bin/sh\ntouch {tmp_path / 'planted-ran'}\n")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim.parent}:/usr/bin:/bin")
+    out = tmp_path / "analysis"
+    out.mkdir()
+    plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, tmp_path / "order.json", out, tmp_path / "a")
+    assert not (tmp_path / "planted-ran").exists()
+    assert json.loads((tmp_path / "a" / "check.json").read_text())["passed"] is True
+
+
+def test_the_collect_hook_starts_isolated_on_the_images_interpreter(tmp_path: Path) -> None:
+    """The hook command names the image's interpreter by path and runs it with -I, so
+    nothing the analyst left on PATH or in its user site-packages runs in the check."""
+    case = _case(tmp_path / "cases")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tomllib.loads((tmp_path / "tasks" / "c" / "task.toml").read_text())
+    [hook] = task["verifier"]["collect"]
+    assert hook["command"].startswith(f"{BUNDLE['agent']['python']} -I ")
+
+
 # --- grader ---------------------------------------------------------------------------------
 
 

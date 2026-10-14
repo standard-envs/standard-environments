@@ -40,8 +40,10 @@ def recorded(plugin: dict, source: Path) -> list[Path]:
 
 
 def _fill(argv: list[str], values: dict[str, str]) -> list[str]:
-    """A manifest command with its `{name}` fields filled in."""
-    return [part.format(**values) for part in argv]
+    """A manifest command with its `{name}` fields filled in, a `python3` one on this hook's
+    own interpreter: the analyst, whom the hook runs as, may have put another on PATH."""
+    filled = [part.format(**values) for part in argv]
+    return [sys.executable, *filled[1:]] if filled[0] in ("python", "python3") else filled
 
 
 def collect(plugin_file: Path, skill: Path, inputs: Path, order: Path, out: Path,
