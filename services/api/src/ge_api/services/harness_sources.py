@@ -48,7 +48,7 @@ class SourceTree(BaseModel):
     revision: str
     paths: list[str]
     entrypoints: list[str]
-    view: str
+    view: Literal["original", "adapter", "private"]
     sizes: dict[str, int] = Field(default_factory=dict)
 
 

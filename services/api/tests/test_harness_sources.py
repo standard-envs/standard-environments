@@ -512,3 +512,35 @@ def test_source_location_names_lane_and_repository(name, view, kind, repository)
         assert location.paths
     else:
         assert location.revision is None
+
+
+@pytest.mark.parametrize("view", ["original", "adapter", "private"])
+def test_source_tree_view_schema_matches_supported_views(view):
+    """Every source lane validates against the same closed response schema."""
+    from ge_api.services.harness_sources import SourceTree
+
+    tree = SourceTree(
+        repository="source", revision="revision", paths=[], entrypoints=[], view=view
+    )
+    assert tree.view == view
+    assert SourceTree.model_json_schema()["properties"]["view"]["enum"] == [
+        "original",
+        "adapter",
+        "private",
+    ]
+
+
+def test_source_tree_refuses_unknown_view():
+    """A response cannot silently introduce a view the source browser rejects."""
+    from pydantic import ValidationError
+
+    from ge_api.services.harness_sources import SourceTree
+
+    with pytest.raises(ValidationError, match="view"):
+        SourceTree(
+            repository="source",
+            revision="revision",
+            paths=[],
+            entrypoints=[],
+            view="unknown",
+        )

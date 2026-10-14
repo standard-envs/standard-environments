@@ -311,3 +311,10 @@
   status: pass
   method: "Read private archive HEAD, shared dotenv filename policy and pre-highlighting character bounds against the note. Verified red/green evidence for 11 API, 102 CLI/package and 23 web tests plus touched static checks; browser Aider preview shows truncation and full raw/archive links."
   details: "Private HEAD parity, retained safe dotenv templates and 10,000-character preview bound with complete copy/download actions."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:18:57Z"
+  kind: reread
+  status: pass
+  method: "Read the SourceTree response Literal, supported/unknown view regressions and regenerated OpenAPI enum against the note; inspected four failures before and 83 passing source/public/private API tests after, plus Ruff and mypy."
+  details: "Close the API response view type at original, adapter and private to match the browser."

@@ -18872,6 +18872,11 @@
             "type": "object"
           },
           "view": {
+            "enum": [
+              "original",
+              "adapter",
+              "private"
+            ],
             "title": "View",
             "type": "string"
           }
