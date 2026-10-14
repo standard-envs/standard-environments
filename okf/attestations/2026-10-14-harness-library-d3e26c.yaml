@@ -243,3 +243,10 @@
   status: pass
   method: "Read the shared worker wrapper, existing shield/drain helper and all 19 worker call sites; inspected real-thread repeated-cancellation tests and 76 passing focused tests plus mypy."
   details: "Retain archive admission until cancelled synchronous work finishes; add callback documentation."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:11:40Z"
+  kind: reread
+  status: pass
+  method: "Read public file admission dependency and all new route tests; verified 47 admission/public/versions tests and failure-before-fix evidence."
+  details: "Bound public file reads separately from archive work with cancellation-safe admission."

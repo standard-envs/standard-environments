@@ -44,8 +44,10 @@ from ge_core.harness_package import (
 # Each archive worker materializes at most 128 MiB; ingress holds at most 32 MiB.
 _SOURCE_SLOTS = BoundedSemaphore(2)
 _UPLOAD_SLOTS = BoundedSemaphore(2)
+_FILE_SLOTS = BoundedSemaphore(2)
 _SOURCE_USERS: set[str] = set()
 _UPLOAD_USERS: set[str] = set()
+_FILE_USERS: set[str] = set()
 UPLOAD_BODY_SECONDS = 60
 
 
@@ -67,6 +69,12 @@ def _admit(slots: BoundedSemaphore, users: set[str], user_id: str) -> Iterator[N
 async def source_slot(principal: CurrentUser) -> AsyncIterator[None]:
     """Bound archive work independently of clients still sending their upload bodies."""
     with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
+        yield
+
+
+async def public_file_slot(principal: CurrentUser) -> AsyncIterator[None]:
+    """Bound package reads and upstream file connections independently of archives."""
+    with _admit(_FILE_SLOTS, _FILE_USERS, principal.user_id):
         yield
 
 
@@ -261,7 +269,7 @@ async def source_archive_head(
     return response
 
 
-@router.get("/{name}/file")
+@router.get("/{name}/file", dependencies=[Depends(public_file_slot)])
 async def file(
     principal: CurrentUser,
     name: str,

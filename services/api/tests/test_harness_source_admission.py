@@ -277,3 +277,139 @@ async def test_cancelled_upload_retains_admission_until_worker_finishes(
             release.set()
             await asyncio.gather(task, return_exceptions=True)
             loop.set_exception_handler(previous_handler)
+
+
+@pytest.mark.parametrize("raw", [False, True])
+async def test_public_file_admission_bounds_callers_without_blocking_trees(
+    source_app, monkeypatch, raw
+):
+    """One caller cannot take both readers, and busy readers leave trees available."""
+    started = asyncio.Queue()
+    release = asyncio.Event()
+    calls = []
+
+    async def read(client, name, view, revision, path):
+        """Hold admitted reads and record that refused requests never begin work."""
+        calls.append(path)
+        if path == "blocked.py":
+            started.put_nowait(None)
+            await release.wait()
+        return b"print(42)\n"
+
+    monkeypatch.setattr(harnesses, "source_file", read)
+    params = {"revision": "a" * 40, "path": "blocked.py", "raw": str(raw).lower()}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        tasks = []
+        try:
+            tasks.append(
+                asyncio.create_task(client.get("/harnesses/codex/file", params=params))
+            )
+            await asyncio.wait_for(started.get(), 2)
+            refused = await client.get(
+                "/harnesses/codex/file", params={**params, "path": "quick.py"}
+            )
+            assert refused.status_code == 429
+            tasks.append(
+                asyncio.create_task(
+                    client.get(
+                        "/harnesses/codex/file",
+                        params=params,
+                        headers={"x-test-user": "bob"},
+                    )
+                )
+            )
+            await asyncio.wait_for(started.get(), 2)
+            refused = await client.get(
+                "/harnesses/codex/file",
+                params={**params, "path": "quick.py"},
+                headers={"x-test-user": "carol"},
+            )
+            assert refused.status_code == 429
+            assert calls == ["blocked.py", "blocked.py"]
+            tree = await client.get("/harnesses/codex/tree")
+            assert tree.status_code == 200
+            release.set()
+            completed = await asyncio.gather(*tasks)
+            assert all(response.status_code == 200 for response in completed)
+            retry = await client.get("/harnesses/codex/file", params=params)
+            assert retry.status_code == 200
+        finally:
+            release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_public_file_admission_is_separate_and_releases_errors(
+    source_app, monkeypatch
+):
+    """Busy archive workers cannot block file reads, even after a failed request."""
+    from unittest.mock import AsyncMock
+
+    read = AsyncMock(side_effect=[ValueError("missing file"), b"print(42)\n"])
+    monkeypatch.setattr(harnesses, "source_file", read)
+    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+        ) as client:
+            params = {"revision": "a" * 40, "path": "main.py", "view": "adapter"}
+            failed = await client.get("/harnesses/codex/file", params=params)
+            assert failed.status_code == 422
+            retried = await client.get("/harnesses/codex/file", params=params)
+            assert retried.status_code == 200
+    finally:
+        harnesses._SOURCE_SLOTS.release()
+        harnesses._SOURCE_SLOTS.release()
+
+
+async def test_cancelled_public_file_retains_reader_until_worker_finishes(
+    source_app, monkeypatch
+):
+    """Thread cancellation cannot free a reader for replacement work before it ends."""
+    from threading import Event
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.harness_workers import source_thread
+
+    started = asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+
+    def worker():
+        """Hold real package-reading work until the test allows it to finish."""
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5), "worker was not released"
+        return b"print(42)\n"
+
+    async def read(*args):
+        """Use the same cancellation-safe worker boundary as installed source reads."""
+        return await source_thread(worker)
+
+    monkeypatch.setattr(harnesses, "source_file", read)
+    params = {"revision": "a" * 40, "path": "main.py", "view": "adapter"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        task = asyncio.create_task(client.get("/harnesses/codex/file", params=params))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel("first cancellation")
+            await asyncio.sleep(0)
+            task.cancel("second cancellation")
+            await asyncio.sleep(0)
+            assert not task.done()
+            monkeypatch.setattr(
+                harnesses, "source_file", AsyncMock(return_value=b"safe\n")
+            )
+            refused = await client.get("/harnesses/codex/file", params=params)
+            assert refused.status_code == 429
+            release.set()
+            with pytest.raises(asyncio.CancelledError, match="first cancellation"):
+                await task
+            retry = await client.get("/harnesses/codex/file", params=params)
+            assert retry.status_code == 200
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
