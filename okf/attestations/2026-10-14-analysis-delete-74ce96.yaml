@@ -430,3 +430,10 @@
   status: pass
   method: "Read deletion cleanup rules against sweep root expansion and the manifest-as-leaf regression; reviewed Task QA invariant comment."
   details: "Recorded manifests expand even if already seen as leaves; comment states behavior without review history."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:17:02Z"
+  kind: reread
+  status: pass
+  method: "Read shared CAS storage and manual sweep rules against root/leaf overlap handling; root expansion preserves existing known-root and live-reference semantics."
+  details: "Sweep expands every recorded root independently of whether its digest was already encountered as a leaf."
