@@ -600,17 +600,13 @@ async def test_projected_terminal_agent_keeps_folded_values_over_empty_sealed_on
     assert document["steps"][0]["message"] == "folded hello"
 
 
-async def test_terminal_stream_carries_the_whole_sealed_document_when_projection_fails(
+async def test_terminal_stream_carries_the_sealed_document_whole_without_projection(
     client, session, users, stream_task, tmp_path
 ) -> None:
-    """No projection (an unrecognized transcript): the sealed document's long
-    message and nested argument both reach the terminal event whole."""
+    """No projection (the harness left no transcript to fold): the sealed
+    document's long message and nested argument both reach the terminal event whole."""
     job, trial = await _stream_job(session, stream_task, tmp_path)
     (trial / "agent").mkdir(parents=True)
-    (trial / "agent" / "goose.txt").write_text(
-        '{"type":"message","message":{"id":"g","role":"assistant","created":1,'
-        '"content":[{"type":"text","text":"' + "x" * 300_000 + '"}]}}\n'
-    )
     huge = "RAW-" + "z" * 50_000
     nested = "ARG-" + "y" * 50_000
     (trial / "agent" / "trajectory.json").write_text(

@@ -502,13 +502,10 @@ def _goose_txt(trial: Trial) -> Path:
     return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "goose.txt"
 
 
-async def test_a_projection_limit_failure_falls_back_to_not_eligible(
+async def test_a_message_line_of_any_size_projects_whole(
     client, session, users, tmp_path
 ) -> None:
-    """One line above the supported oversize limit raises inside the projector;
-    the route answers 404 so the client keeps its tail view (PR 243, Codex P1)."""
-    from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
-
+    """A 3 MiB goose message line projects whole: there is no oversize refusal."""
     task = await _task(session, name="goose-unprojectable")
     trial = await _run(
         session,
@@ -529,7 +526,7 @@ async def test_a_projection_limit_failure_falls_back_to_not_eligible(
                 "content": [
                     {
                         "type": "text",
-                        "text": "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1),
+                        "text": "x" * (3 * 1024 * 1024),
                     }
                 ],
             },
@@ -542,7 +539,9 @@ async def test_a_projection_limit_failure_falls_back_to_not_eligible(
         headers=as_user(RUNNER),
     )
 
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text[:300]
+    messages = [step["message"] or "" for step in response.json()["steps"]]
+    assert "x" * (3 * 1024 * 1024) in messages
 
 
 async def test_codex_is_never_projected_from_its_raw_floor_file(

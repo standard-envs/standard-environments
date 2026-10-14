@@ -8,28 +8,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ge_core.codex_projection import (
-    MAX_NATIVE_LINE_BYTES,
-    MAX_PENDING_MESSAGE_BYTES,
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
     CostEstimator,
     Projection,
     ProjectionState,
-    TailLimitError,
-    omitted_note,
 )
 
 logger = logging.getLogger(__name__)
 
 
-#: Non-JSON lines (banner, logs) are kept as system steps but never whole (PR 243).
-MAX_SYSTEM_MESSAGE_CHARS = 4_096
-#: Aggregate budget for system (non-JSON) output across one projection (PR 243).
-MAX_SYSTEM_TOTAL_BYTES = 512 * 1024
 _FALLBACK_RESULT = "[no output recorded]"
-_FALLBACK_RESULT_BYTES = len(json.dumps(_FALLBACK_RESULT).encode())
-#: Tool data may take at most half the pending budget so narration always fits.
-MAX_PENDING_TOOL_BYTES = MAX_PENDING_MESSAGE_BYTES // 2
 
 
 class GooseProjector:
@@ -53,15 +40,11 @@ class IncrementalGooseProjector:
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> None:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
-        self._native_line_limit = (
-            MAX_NATIVE_LINE_BYTES if native_line_limit is None else native_line_limit
-        )
         self.model_name: str | None = None
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
@@ -69,10 +52,6 @@ class IncrementalGooseProjector:
         self.pending_id: str | None = None
         self.pending_thinking: list[str] = []
         self.pending_text: list[str] = []
-        self.pending_bytes = 0
-        self.pending_tool_bytes = 0
-        self.system_bytes = 0
-        self.system_budget_spent = False
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_tool_results: dict[str, str] = {}
         self.pending_timestamp: str | None = None
@@ -94,49 +73,18 @@ class IncrementalGooseProjector:
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
-        line_bytes = len(line.encode())
-        if line_bytes > self._native_line_limit:
-            if line_bytes > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-                raise TailLimitError("native log line limit exceeded")
-            try:
-                oversized = json.loads(line)
-            except json.JSONDecodeError:
-                oversized = None  # a huge banner/log line becomes a bounded system step
-            if oversized is not None:
-                if not self._consume_oversized_tool_response(oversized, line_bytes):
-                    raise TailLimitError("native log line limit exceeded")
-                return steps
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             # A non-JSON line is goose's recipe banner or "goose is ready",
             # not corruption -- it stays visible as its own step (181).
             self._flush_pending(steps)
-            if len(line) > MAX_SYSTEM_MESSAGE_CHARS:
-                line = line[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
-                    "Rest of line", len(line.encode())
-                )
-            self.system_bytes += len(line.encode())
-            if self.system_bytes > MAX_SYSTEM_TOTAL_BYTES:
-                if not self.system_budget_spent:
-                    self.system_budget_spent = True
-                    self._emit(
-                        steps,
-                        source="system",
-                        timestamp=None,
-                        message=omitted_note(
-                            "Further non-JSON output", self.system_bytes
-                        ),
-                    )
-                return steps
             self._emit(steps, source="system", timestamp=None, message=line)
             return steps
         if isinstance(event, dict) and event.get("type") == "message":
             message = event.get("message")
             if isinstance(message, dict):
                 self._consume_message(message, steps)
-        if self.next_step_id - 1 > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
@@ -195,10 +143,6 @@ class IncrementalGooseProjector:
         if not isinstance(arguments, dict):
             arguments = {}
         call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
-        fallback = {"source_call_id": call_id, "content": _FALLBACK_RESULT}
-        retained = len(json.dumps(call).encode()) + len(json.dumps(fallback).encode())
-        if not self._charge_tool_bytes(retained):
-            return  # budget spent: no further calls this turn (PR 243)
         self.pending_tool_calls.append(call)
         self.saw_content = True
 
@@ -212,57 +156,11 @@ class IncrementalGooseProjector:
         text = _tool_result_text(result)
         if text is None:
             return
-        if call_id not in self.pending_tool_results:
-            self._release_tool_bytes(_FALLBACK_RESULT_BYTES)  # replaces the fallback
-        if not self._charge_tool_bytes(len(text.encode())):
-            text = omitted_note("Tool result", len(text.encode()))
-            if not self._charge_tool_bytes(len(text.encode())):
-                return
         self.pending_tool_results[call_id] = text
-
-    def _release_tool_bytes(self, count: int) -> None:
-        self.pending_tool_bytes = max(0, self.pending_tool_bytes - count)
-        self.pending_bytes = max(0, self.pending_bytes - count)
-
-    def _charge_tool_bytes(self, count: int) -> bool:
-        # Tool data shares the turn budget with narration, capped at half of it.
-        if self.pending_tool_bytes + count > MAX_PENDING_TOOL_BYTES:
-            return False
-        if self.pending_bytes + count > MAX_PENDING_MESSAGE_BYTES:
-            return False
-        self.pending_tool_bytes += count
-        self.pending_bytes += count
-        return True
-
-    def _consume_oversized_tool_response(self, event: Any, line_bytes: int) -> bool:
-        if not isinstance(event, dict) or event.get("type") != "message":
-            return False
-        message = event.get("message")
-        if not isinstance(message, dict) or message.get("role") != "user":
-            return False
-        content = message.get("content")
-        if not isinstance(content, list):
-            return False
-        pending_ids = {call["tool_call_id"] for call in self.pending_tool_calls}
-        matched = False
-        for block in content:
-            if not isinstance(block, dict) or block.get("type") != "toolResponse":
-                continue
-            call_id = block.get("id")
-            matched = True  # a toolResponse line is consumed even when unmatched
-            if not isinstance(call_id, str) or call_id not in pending_ids:
-                continue
-            omitted = omitted_note("Tool result", line_bytes)
-            if self._charge_tool_bytes(len(omitted.encode())):
-                self.pending_tool_results[call_id] = omitted
-        return matched
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
         if not isinstance(value, str) or not value:
             return
-        self.pending_bytes += len(value.encode())
-        if self.pending_bytes > MAX_PENDING_MESSAGE_BYTES:
-            raise TailLimitError("native pending message limit exceeded")
         parts.append(value)
         self.saw_content = True
 
@@ -313,8 +211,6 @@ class IncrementalGooseProjector:
         self.pending_tool_calls.clear()
         self.pending_tool_results.clear()
         self.pending_timestamp = None
-        self.pending_bytes = 0
-        self.pending_tool_bytes = 0
         self.saw_content = False
 
     def _emit(
@@ -327,8 +223,6 @@ class IncrementalGooseProjector:
         tool_calls: list[dict[str, Any]] | None = None,
         observation: dict[str, Any] | None = None,
     ) -> None:
-        if self.next_step_id > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": timestamp,

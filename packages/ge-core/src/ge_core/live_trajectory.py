@@ -20,11 +20,18 @@ LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _MAX_META_BYTES = 64 * 1024
 _MAX_CURSOR_BYTES = 8 * 1024
-_MAX_STEP_BYTES = 2 * 1024 * 1024
-_MAX_BATCH_BYTES = 8 * 1024 * 1024
+# The live stream file's budget, the one bound left on live messages: every publish
+# re-reads the file under lock. Measured 2026-10-14 with 20 KB steps: 99 ms and
+# 2.2 GiB peak RSS at 64 MiB, 296 ms and 4.4 GiB at 257 MiB. A step or batch is
+# never cut or refused on its own size; the view pauses when the file is full.
 _MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
+MAX_LIVE_STREAM_BYTES = _MAX_TRAJECTORY_BYTES
 _MAX_LIVE_OUTPUT_ENTRIES = 4096
 _MAX_LIVE_STREAMS = 256
+
+
+class LiveStreamFull(ValueError):
+    """The live stream file is at its budget; the live view pauses."""
 
 
 class LiveTier(StrEnum):
@@ -294,8 +301,6 @@ def read_meta(trial_dir: Path) -> LiveStreamMeta | None:
 
 def append_step(trial_dir: Path, step: dict[str, Any]) -> None:
     data = (json.dumps(step, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-    if len(data) > _MAX_STEP_BYTES:
-        raise ValueError("live trajectory step exceeds size limit")
     _append_record(trial_dir, data)
 
 
@@ -305,15 +310,7 @@ def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
         _, stream_trial = parse_stream_ref(batch.stream_ref)
         if stream_trial != trial_dir.name:
             raise ValueError("live batch identity does not match trial directory")
-    if any(
-        len(json.dumps(step, ensure_ascii=False, separators=(",", ":")).encode())
-        > _MAX_STEP_BYTES
-        for step in batch.steps
-    ):
-        raise ValueError("live trajectory step exceeds size limit")
     data = (batch.model_dump_json() + "\n").encode()
-    if len(data) > _MAX_BATCH_BYTES:
-        raise ValueError("live trajectory batch exceeds size limit")
     _append_record(trial_dir, data, batch=batch)
 
 
@@ -323,7 +320,7 @@ def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
 
 
 def steps_of(records: list[dict[str, Any]], *, after: int = 0) -> list[dict[str, Any]]:
-    """The bounded steps with an id past *after* in parsed `steps.jsonl` records."""
+    """The steps with an id past *after* in parsed `steps.jsonl` records."""
     steps: list[dict[str, Any]] = []
     for record in records:
         candidates = (
@@ -337,14 +334,7 @@ def steps_of(records: list[dict[str, Any]], *, after: int = 0) -> list[dict[str,
             continue
         for step in candidates:
             step_id = step.get("step_id") if isinstance(step, dict) else None
-            if (
-                isinstance(step_id, int)
-                and len(
-                    json.dumps(step, ensure_ascii=False, separators=(",", ":")).encode()
-                )
-                <= _MAX_STEP_BYTES
-                and step_id > after
-            ):
+            if isinstance(step_id, int) and step_id > after:
                 steps.append(step)
     return steps
 
@@ -533,7 +523,7 @@ def _append_record(
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             size = os.fstat(descriptor).st_size
             if size > _MAX_TRAJECTORY_BYTES:
-                raise ValueError("live trajectory exceeds size limit")
+                raise LiveStreamFull("live trajectory exceeds size limit")
             if size and os.pread(descriptor, 1, size - 1) != b"\n":
                 size = _last_record_boundary(descriptor, size)
                 os.ftruncate(descriptor, size)
@@ -542,7 +532,7 @@ def _append_record(
             ):
                 return
             if size + len(data) > _MAX_TRAJECTORY_BYTES:
-                raise ValueError("live trajectory exceeds size limit")
+                raise LiveStreamFull("live trajectory exceeds size limit")
             os.lseek(descriptor, 0, os.SEEK_END)
             try:
                 _write_all(descriptor, data)
@@ -807,7 +797,7 @@ def parse_step_records(payload: bytes) -> list[dict[str, Any]]:
     """`steps.jsonl`'s complete records, stopping at the first torn or bad line."""
     records: list[dict[str, Any]] = []
     for raw_line in payload.splitlines(keepends=True):
-        if not raw_line.endswith(b"\n") or len(raw_line) > _MAX_BATCH_BYTES:
+        if not raw_line.endswith(b"\n"):
             break
         try:
             record = json.loads(raw_line)

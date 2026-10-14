@@ -10,21 +10,13 @@ import json
 from typing import Any
 
 from ge_core.codex_projection import (
-    MAX_NATIVE_LINE_BYTES,
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
     CostEstimator,
     Projection,
     ProjectionState,
-    TailLimitError,
-    omitted_note,
 )
 
 _NO_RESULT = "[no result recorded]"
 _NO_OUTPUT = "[no output recorded]"
-
-
-MAX_ARGUMENT_BYTES = 16 * 1024
 
 
 class CodexExecProjector:
@@ -47,15 +39,11 @@ class IncrementalCodexExecProjector:
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> None:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
-        self._native_line_limit = (
-            MAX_NATIVE_LINE_BYTES if native_line_limit is None else native_line_limit
-        )
         self.model_name: str | None = None
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {"originator": "codex_exec"}
@@ -75,10 +63,6 @@ class IncrementalCodexExecProjector:
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
-        line_bytes = len(line.encode())
-        oversized = line_bytes > self._native_line_limit
-        if oversized and line_bytes > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-            raise TailLimitError("native log line limit exceeded")
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
@@ -93,9 +77,7 @@ class IncrementalCodexExecProjector:
         elif kind == "item.completed":
             item = event.get("item")
             if isinstance(item, dict):
-                self._consume_item(item, steps, line_bytes if oversized else None)
-        if self.next_step_id - 1 > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
+                self._consume_item(item, steps)
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
@@ -118,9 +100,7 @@ class IncrementalCodexExecProjector:
             estimated_cost_usd=None,
         )
 
-    def _consume_item(
-        self, item: dict[str, Any], steps: list[dict[str, Any]], oversized: int | None
-    ) -> None:
+    def _consume_item(self, item: dict[str, Any], steps: list[dict[str, Any]]) -> None:
         kind = item.get("type")
         item_id = item.get("id")
         call_id = item_id if isinstance(item_id, str) else f"item-{self.next_step_id}"
@@ -135,7 +115,6 @@ class IncrementalCodexExecProjector:
                 name="command_execution",
                 arguments={"command": item["command"]},
                 result=output if isinstance(output, str) else _NO_OUTPUT,
-                oversized=oversized,
             )
         elif (
             kind == "mcp_tool_call"
@@ -150,7 +129,6 @@ class IncrementalCodexExecProjector:
                 name=f"{item['server']}.{item['tool']}",
                 arguments=arguments if isinstance(arguments, dict) else {},
                 result=_mcp_result_text(item),
-                oversized=oversized,
             )
 
     def _emit(
@@ -162,10 +140,7 @@ class IncrementalCodexExecProjector:
         name: str | None = None,
         arguments: dict[str, Any] | None = None,
         result: str | None = None,
-        oversized: int | None = None,
     ) -> None:
-        if self.next_step_id > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": None,
@@ -174,15 +149,6 @@ class IncrementalCodexExecProjector:
         }
         if call_id is not None and name is not None:
             content = result if result is not None else _NO_RESULT
-            if oversized is not None:
-                # The whole record exceeded the line budget; keep the call,
-                # bound every field (the browser did the same at 16 KiB).
-                content = omitted_note("Tool result", oversized)
-                encoded = json.dumps(arguments or {}, ensure_ascii=False).encode()
-                if len(encoded) > MAX_ARGUMENT_BYTES:
-                    arguments = {
-                        "raw_arguments": omitted_note("Tool input", len(encoded))
-                    }
             step["tool_calls"] = [
                 {
                     "tool_call_id": call_id,

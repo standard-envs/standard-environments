@@ -397,16 +397,11 @@ def test_world_writable_native_directory_uses_descriptor_and_file_authority(
     assert [step["message"] for step in result.projection.steps] == ["inside"]
 
 
-def test_native_tailer_enforces_line_and_active_tail_bounds(
+def test_native_tailer_enforces_the_active_tail_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first_trial, first_native = _native_trial(tmp_path, "first__trial")
     first_native.write_text(_message("user", "long") + "\n")
-    monkeypatch.setattr(native_tail_module, "MAX_LINE_BYTES", 5)
-    with pytest.raises(TailLimitError, match="line length"):
-        CodexNativeTailer().tail(first_trial, last_step_id=0)
-
-    monkeypatch.setattr(native_tail_module, "MAX_LINE_BYTES", 256 * 1024)
     monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
     tailer = CodexNativeTailer()
     tailer.tail(first_trial, last_step_id=0)
@@ -840,13 +835,13 @@ def test_native_hardlink_added_during_read_is_refused(
     assert linked
 
 
-def test_native_source_and_traversal_counts_are_bounded(
+def test_native_source_over_the_stream_budget_pauses_and_traversal_is_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trial, native = _native_trial(tmp_path)
     native.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
-    with pytest.raises(TailLimitError, match="source size limit"):
+    with pytest.raises(TailLimitError, match="live view paused"):
         CodexNativeTailer().tail(trial, last_step_id=0)
 
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 1024)
@@ -1160,7 +1155,7 @@ def test_raw_transcript_enforces_source_size_and_active_tail_bounds(
     first_trial, first_transcript = _raw_trial(tmp_path, "first__trial")
     first_transcript.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
-    with pytest.raises(TailLimitError, match="source size limit"):
+    with pytest.raises(TailLimitError, match="live view paused"):
         RawTextNativeTailer().tail(first_trial, last_step_id=0, agent_name=RAW_AGENT)
 
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 64 * 1024 * 1024)
@@ -1179,19 +1174,29 @@ def test_raw_transcript_enforces_source_size_and_active_tail_bounds(
     ).projection.steps
 
 
-def test_raw_transcript_refuses_a_step_beyond_the_preview_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_huge_native_line_and_raw_message_are_carried_whole_across_polls(
+    tmp_path: Path,
 ) -> None:
-    trial, transcript = _raw_trial(tmp_path)
-    transcript.write_text("one")
-    monkeypatch.setattr(native_tail_module, "MAX_PREVIEW_STEPS", 1)
-    tailer = RawTextNativeTailer()
-    assert tailer.tail(trial, last_step_id=0, agent_name=RAW_AGENT).projection.steps
+    """A 3 MiB codex message spans several 1 MiB polls and arrives as one step."""
+    big = "x" * (3 * 1024 * 1024)
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", big) + "\n")
+    tailer = CodexNativeTailer()
+    steps: list[dict] = []
+    for _ in range(6):
+        steps += tailer.tail(trial, last_step_id=len(steps)).projection.steps
+    assert [step["message"] for step in steps] == [big]
 
-    with transcript.open("a") as stream:
-        stream.write("two")
-    with pytest.raises(TailLimitError, match="preview step limit"):
-        tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+    raw_trial, transcript = _raw_trial(tmp_path, "raw__trial")
+    transcript.write_text("y" * (3 * 1024 * 1024))
+    raw = RawTextNativeTailer()
+    text = ""
+    for _ in range(16):
+        steps = raw.tail(
+            raw_trial, last_step_id=text.count("\x00"), agent_name=RAW_AGENT
+        ).projection.steps
+        text += "".join(step["message"] for step in steps) + "\x00" * len(steps)
+    assert text.replace("\x00", "") == "y" * (3 * 1024 * 1024)
 
 
 @pytest.mark.parametrize(

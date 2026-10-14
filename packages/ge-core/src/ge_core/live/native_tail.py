@@ -13,8 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ge_core.codex_projection import (
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
+    LIVE_PAUSED,
     CostEstimator,
     IncrementalCodexProjector,
     Projection,
@@ -35,13 +34,17 @@ from ge_core.native_projection_registry import (
 )
 from ge_core.universal_projection import UniversalProjector
 
-MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
-MAX_LINE_BYTES, MAX_SOURCE_EVENTS, MAX_EVENTS_PER_POLL = 256 * 1024, 100_000, 10_000
+# The live stream file's budget (live_trajectory._MAX_TRAJECTORY_BYTES). Each publish
+# re-reads that file under lock; measured 2026-10-14 with 20 KB steps: 99 ms and
+# 2.2 GiB peak RSS at 64 MiB, 296 ms and 4.4 GiB at 257 MiB. Past it the view pauses.
+MAX_SOURCE_BYTES = 64 * 1024 * 1024
+# Pacing, never a cut: a poll takes this much of the source and a longer line or
+# message is carried whole to the next poll.
+MAX_READ_BYTES_PER_POLL, MAX_EVENTS_PER_POLL = 1024 * 1024, 10_000
 MAX_NATIVE_FILES, MAX_NATIVE_DIRECTORIES, MAX_NATIVE_ENTRIES = 256, 1_024, 4_096
 MAX_NATIVE_DEPTH, MAX_ACTIVE_TAILS = 16, 256
-# One raw poll becomes one step, so this also bounds a single step's JSON well
-# under live_trajectory's 2 MiB per-step limit even when every byte escapes.
-MAX_RAW_BYTES_PER_POLL = MAX_LINE_BYTES
+# One raw poll becomes one step; successive raw steps read inline as one stream.
+MAX_RAW_BYTES_PER_POLL = 256 * 1024
 # A truncated UTF-8 sequence is never longer than three trailing bytes.
 _MAX_PARTIAL_BYTES = 3
 _CHECKPOINT_BYTES = 64
@@ -148,7 +151,7 @@ class CodexNativeTailer:
         last_step_id: int,
     ) -> NativeTailResult:
         if file_stat.st_size > MAX_SOURCE_BYTES:
-            raise TailLimitError("native source size limit exceeded")
+            raise TailLimitError(LIVE_PAUSED)
         identity = (file_stat.st_dev, file_stat.st_ino)
         state = self._tails.get(trial)
         if state is not None and state.projector.next_step_id != last_step_id + 1:
@@ -192,7 +195,6 @@ class CodexNativeTailer:
                 projector=IncrementalCodexProjector(
                     next_step_id=last_step_id + 1,
                     estimate_cost=self._estimate_cost,
-                    native_line_limit=MAX_LINE_BYTES,
                 ),
             )
             self._tails[trial] = state
@@ -211,13 +213,6 @@ class CodexNativeTailer:
         complete = state.partial + chunk
         lines = complete.split(b"\n")
         state.partial = lines.pop()
-        if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-            raise TailLimitError("native line length limit exceeded")
-        nonempty = [line for line in lines if line]
-        if any(len(line) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES for line in nonempty):
-            raise TailLimitError("native line length limit exceeded")
-        if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
-            raise TailLimitError("native source event limit exceeded")
 
         steps: list[dict] = []
         cost_inputs = _cost_inputs(state.projector)
@@ -231,14 +226,7 @@ class CodexNativeTailer:
                     decoded = line.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
-                try:
-                    steps.extend(state.projector.feed_line(decoded, strict=True))
-                except TailLimitError as exc:
-                    if len(line) > MAX_LINE_BYTES:
-                        raise TailLimitError(
-                            "native line length limit exceeded"
-                        ) from exc
-                    raise
+                steps.extend(state.projector.feed_line(decoded, strict=True))
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
@@ -375,7 +363,7 @@ class RawTextNativeTailer:
         structured: bool,
     ) -> NativeTailResult:
         if file_stat.st_size > MAX_SOURCE_BYTES:
-            raise TailLimitError("native source size limit exceeded")
+            raise TailLimitError(LIVE_PAUSED)
         identity = (file_stat.st_dev, file_stat.st_ino)
         state = self._tails.get(trial)
         if state is not None and state.next_step_id != last_step_id + 1:
@@ -407,11 +395,7 @@ class RawTextNativeTailer:
             raise TailLimitError("native log committed history changed")
         if not continued:
             projector = (
-                incremental_projector_for(
-                    agent_name,
-                    next_step_id=last_step_id + 1,
-                    native_line_limit=MAX_LINE_BYTES,
-                )
+                incremental_projector_for(agent_name, next_step_id=last_step_id + 1)
                 if structured
                 else None
             )
@@ -495,13 +479,6 @@ class RawTextNativeTailer:
             lines.append(state.partial)
             state.partial = b""
             unterminated = True
-        if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-            raise TailLimitError("native line length limit exceeded")
-        nonempty = [line for line in lines if line]
-        if any(len(line) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES for line in nonempty):
-            raise TailLimitError("native line length limit exceeded")
-        if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
-            raise TailLimitError("native source event limit exceeded")
         steps: list[dict] = []
         line_start = buffer_start
         committed = False
@@ -517,13 +494,8 @@ class RawTextNativeTailer:
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
             before = len(steps)
-            try:
-                # An empty line reaches the projector too: it is a paragraph break.
-                steps.extend(state.projector.feed_line(decoded, strict=True))
-            except TailLimitError as exc:
-                if len(line) > MAX_LINE_BYTES:
-                    raise TailLimitError("native line length limit exceeded") from exc
-                raise
+            # An empty line reaches the projector too: it is a paragraph break.
+            steps.extend(state.projector.feed_line(decoded, strict=True))
             _stamp_arrival(steps[before:])
             produced = len(steps) > before
             if state.projector.has_pending:
@@ -578,8 +550,6 @@ class RawTextNativeTailer:
         )
         steps: list[dict] = []
         if should_announce:
-            if last_step_id >= MAX_PREVIEW_STEPS:
-                raise TailLimitError("native preview step limit exceeded")
             steps.append(
                 {
                     "step_id": state.next_step_id,
@@ -595,8 +565,6 @@ class RawTextNativeTailer:
             )
             state.next_step_id += 1
         if message:
-            if last_step_id + len(steps) >= MAX_PREVIEW_STEPS:
-                raise TailLimitError("native preview step limit exceeded")
             step: dict[str, object] = {
                 "step_id": state.next_step_id,
                 "timestamp": None,
@@ -951,7 +919,6 @@ def _verify_native_file(
     if (
         (verified.st_dev, verified.st_ino) != identity
         or verified.st_size < offset
-        or verified.st_size > MAX_SOURCE_BYTES
         or _read_checkpoint(descriptor, offset) != checkpoint
     ):
         raise TailLimitError("native log identity changed while being read")
@@ -998,9 +965,7 @@ def _restore_tail_state(
     )
     checkpoint = cursor.checkpoint_sha256
     projector = IncrementalCodexProjector(
-        next_step_id=last_step_id + 1,
-        estimate_cost=estimate_cost,
-        native_line_limit=MAX_LINE_BYTES,
+        next_step_id=last_step_id + 1, estimate_cost=estimate_cost
     )
     projector.model_name = published.model_name
     projector.agent_version = published.agent_version or "unknown"
@@ -1055,9 +1020,7 @@ def _restore_raw_state(
         last_step_id=last_step_id,
     )
     projector = (
-        incremental_projector_for(
-            agent_name, next_step_id=last_step_id + 1, native_line_limit=MAX_LINE_BYTES
-        )
+        incremental_projector_for(agent_name, next_step_id=last_step_id + 1)
         if structured
         else None
     )
@@ -1113,7 +1076,6 @@ def _resume_cursor(
         or ".." in cursor_source.parts
         or cursor.offset < 0
         or cursor.event_count < 0
-        or cursor.event_count > MAX_SOURCE_EVENTS
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", cursor.checkpoint_sha256)
     ):
         raise TailLimitError("durable native cursor is invalid")

@@ -16,6 +16,16 @@ SURFACES = (
     "web/src/app/(app)/trials/[id]/trial-review.tsx",
     "services/api/src/ge_api/services/trial_artifacts.py",
     "services/api/src/ge_api/routers/trials.py",
+    "packages/ge-core/src/ge_core/codex_projection.py",
+    "packages/ge-core/src/ge_core/codex_exec_projection.py",
+    "packages/ge-core/src/ge_core/claude_code_projection.py",
+    "packages/ge-core/src/ge_core/goose_projection.py",
+    "packages/ge-core/src/ge_core/grok_build_projection.py",
+    "packages/ge-core/src/ge_core/universal_projection.py",
+    "packages/ge-core/src/ge_core/live/native_tail.py",
+    "packages/ge-core/src/ge_core/live/publisher.py",
+    "packages/ge-core/src/ge_core/live_trajectory.py",
+    "packages/ge-core/src/ge_core/live_relay.py",
 )
 
 #: Text a cut message used to be replaced with, and the helper that wrote it.
@@ -27,6 +37,9 @@ FORBIDDEN = (
     "omitted_note",
     "tail only",
     "Trajectory truncated",
+    "instruction truncated",
+    "Tool result tail omitted",
+    "download raw agent output",
 )
 
 

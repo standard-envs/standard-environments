@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.codex_projection import LIVE_PAUSED
 from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
@@ -27,6 +28,7 @@ from ge_core.live.native_tail import (
 )
 from ge_core.live_trajectory import (
     LiveStepBatch,
+    LiveStreamFull,
     LiveStreamMeta,
     LiveStreamState,
     LiveTier,
@@ -54,7 +56,6 @@ _MAX_LABEL_BYTES = 1024
 #: The largest sealed `agent/trajectory.json` any reader parses.
 MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
 _MAX_VERIFIER_DETAILS_BYTES = 2 * 1024 * 1024
-_MAX_INSTRUCTION_BYTES = 256 * 1024
 _MAX_FINAL_DRAIN_POLLS = 2 * math.ceil(MAX_SOURCE_BYTES / MAX_RAW_BYTES_PER_POLL) + 3
 _VERIFIER_EVIDENCE_PREFIX = "verifier/reward-details.json#sha256:"
 _TERMINAL_STATES = frozenset(
@@ -274,21 +275,24 @@ class LiveTrialPublisher:
                 or published.cursor != result.cursor
                 or published.evidence_digests != evidence_digests
             ):
-                append_step_batch(
-                    trial,
-                    LiveStepBatch(
-                        stream_ref=stream_ref,
-                        cursor=result.cursor,
-                        steps=steps,
-                        last_step_id=next_last_step_id,
-                        model_name=safe_model_name,
-                        agent_version=safe_agent_version,
-                        agent_extra=safe_agent_extra,
-                        estimated_cost_usd=estimated_cost,
-                        total_tokens=total_tokens,
-                        evidence_digests=evidence_digests,
-                    ),
-                )
+                try:
+                    append_step_batch(
+                        trial,
+                        LiveStepBatch(
+                            stream_ref=stream_ref,
+                            cursor=result.cursor,
+                            steps=steps,
+                            last_step_id=next_last_step_id,
+                            model_name=safe_model_name,
+                            agent_version=safe_agent_version,
+                            agent_extra=safe_agent_extra,
+                            estimated_cost_usd=estimated_cost,
+                            total_tokens=total_tokens,
+                            evidence_digests=evidence_digests,
+                        ),
+                    )
+                except LiveStreamFull as exc:
+                    raise TailLimitError(LIVE_PAUSED) from exc
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,
                 trial_name=trial.name,
@@ -854,9 +858,9 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
             os.close(descriptor)
 
 
-def _read_unfollowed(path: Path, limit: int) -> bytes | None:
-    """At most *limit* + 1 bytes of a regular file; the final component is never
-    a link (its directory is the caller's to vouch for)."""
+def _read_unfollowed(path: Path) -> bytes | None:
+    """A regular file read whole; the final component is never a link (its
+    directory is the caller's to vouch for)."""
     if not hasattr(os, "O_NOFOLLOW"):
         return None
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
@@ -868,10 +872,7 @@ def _read_unfollowed(path: Path, limit: int) -> bytes | None:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             return None
         payload = bytearray()
-        while len(payload) <= limit:
-            chunk = os.read(descriptor, limit + 1 - len(payload))
-            if not chunk:
-                break
+        while chunk := os.read(descriptor, 1024 * 1024):
             payload.extend(chunk)
         return bytes(payload)
     except OSError:
@@ -888,14 +889,11 @@ def _task_instruction(task_dir: Path) -> str | None:
     path = resolve_instruction_path(task_dir)
     if path is None:
         return None
-    text = _read_unfollowed(path, _MAX_INSTRUCTION_BYTES)
+    text = _read_unfollowed(path)
     if not text:
         return None
     if path.parent != task_dir:
         text += b"\n\n[multi-step task: the first step's instruction]"
-    if len(text) > _MAX_INSTRUCTION_BYTES:
-        cut = text[:_MAX_INSTRUCTION_BYTES].decode("utf-8", errors="ignore")
-        return cut + "\n[instruction truncated for the live preview]"
     try:
         return text.decode("utf-8")
     except UnicodeDecodeError:

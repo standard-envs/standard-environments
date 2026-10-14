@@ -54,3 +54,31 @@
   status: unknown
   method: "Dependency-only: Searched for artifacts/, read_artifact, MAX_ARTIFACT_BYTES, tail and projected-transcript; the note describes Temporal workflows, none of it trace reads. The rest was not read."
   details: "Named only because dataset-loading-pipeline.md changed (trace reads whole)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: reread
+  status: pass
+  method: "Read the edited live-stream bound row (threat model) and the No-agent-message-is-cut paragraph (console note) against live_trajectory.py, live_relay.py, native_tail.py, publisher.py and the six projectors. The rest of each note was not re-read."
+  details: "Live tail (S1-S8): projectors write whole messages, no step, line or pending caps; the publisher reads the instruction whole; one live stream file bound at 64 MiB with a named measurement and a paused notice."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: reread
+  status: pass
+  method: "Read the edited live-stream bound row (threat model) and the No-agent-message-is-cut paragraph (console note) against live_trajectory.py, live_relay.py, native_tail.py, publisher.py and the six projectors. The rest of each note was not re-read."
+  details: "Live tail (S1-S8): projectors write whole messages, no step, line or pending caps; the publisher reads the instruction whole; one live stream file bound at 64 MiB with a named measurement and a paused notice."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for MAX_READ_BYTES, live_relay, 256 KiB, 64 MiB and batch object; the relay paragraph describes MAX_READ_BYTES as per-read pacing, which still holds. The rest was not read."
+  details: "Live tail carries messages whole (S1-S8); relay batch object bound now equals the 64 MiB stream bound."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for MAX_READ_BYTES, live_relay, 256 KiB, 64 MiB and batch object; the relay paragraph describes MAX_READ_BYTES as per-read pacing, which still holds. The rest was not read."
+  details: "Live tail carries messages whole (S1-S8); relay batch object bound now equals the 64 MiB stream bound."

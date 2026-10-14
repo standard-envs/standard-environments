@@ -7,22 +7,14 @@ import logging
 from typing import Any
 
 from ge_core.codex_projection import (
-    MAX_NATIVE_LINE_BYTES,
-    MAX_PENDING_MESSAGE_BYTES,
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
     CostEstimator,
     Projection,
     ProjectionState,
-    TailLimitError,
-    omitted_note,
 )
-from ge_core.goose_projection import MAX_PENDING_TOOL_BYTES
 
 logger = logging.getLogger(__name__)
 
 _FALLBACK_RESULT = "[no output recorded]"
-_FALLBACK_RESULT_BYTES = len(json.dumps(_FALLBACK_RESULT).encode())
 _ERROR_NOTE = "[error] tool reported failure"
 #: `tool_use_result` keys Harbor folds into the result text; the rest is metadata.
 _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
@@ -49,15 +41,11 @@ class IncrementalClaudeCodeProjector:
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> None:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
-        self._native_line_limit = (
-            MAX_NATIVE_LINE_BYTES if native_line_limit is None else native_line_limit
-        )
         self.model_name: str | None = None
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
@@ -68,8 +56,6 @@ class IncrementalClaudeCodeProjector:
         self.pending_thinking: list[str] = []
         self.pending_text: list[str] = []
         self.pending_usage: dict[str, Any] | None = None
-        self.pending_bytes = 0
-        self.pending_tool_bytes = 0
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_tool_results: dict[str, str] = {}
         self.saw_content = False
@@ -89,17 +75,6 @@ class IncrementalClaudeCodeProjector:
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
         steps: list[dict[str, Any]] = []
         if not line:
-            return steps
-        line_bytes = len(line.encode())
-        if line_bytes > self._native_line_limit:
-            if line_bytes > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-                raise TailLimitError("native log line limit exceeded")
-            try:
-                oversized = json.loads(line)
-            except json.JSONDecodeError:
-                return steps  # stream-json never emits prose; drop the line
-            if not self._consume_oversized_tool_result(oversized, line_bytes):
-                raise TailLimitError("native log line limit exceeded")
             return steps
         try:
             event = json.loads(line)
@@ -121,8 +96,6 @@ class IncrementalClaudeCodeProjector:
         elif kind == "result":
             self._flush_pending(steps)
             self._consume_result(event)
-        if self.next_step_id - 1 > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
@@ -184,10 +157,6 @@ class IncrementalClaudeCodeProjector:
         if not isinstance(arguments, dict):
             arguments = {}
         call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
-        fallback = {"source_call_id": call_id, "content": _FALLBACK_RESULT}
-        retained = len(json.dumps(call).encode()) + len(json.dumps(fallback).encode())
-        if not self._charge_tool_bytes(retained):
-            return  # budget spent: no further calls this turn
         self.pending_tool_calls.append(call)
         self.saw_content = True
 
@@ -232,35 +201,7 @@ class IncrementalClaudeCodeProjector:
             return
         if call_id not in {call["tool_call_id"] for call in self.pending_tool_calls}:
             return  # a result for no pending call is never retained
-        text = _tool_result_text(block, native)
-        if call_id not in self.pending_tool_results:
-            self._release_tool_bytes(_FALLBACK_RESULT_BYTES)  # replaces the fallback
-        if not self._charge_tool_bytes(len(text.encode())):
-            text = omitted_note("Tool result", len(text.encode()))
-            if not self._charge_tool_bytes(len(text.encode())):
-                return
-        self.pending_tool_results[call_id] = text
-
-    def _consume_oversized_tool_result(self, event: Any, line_bytes: int) -> bool:
-        if not isinstance(event, dict) or event.get("type") != "user":
-            return False
-        message = event.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, list):
-            return False
-        pending_ids = {call["tool_call_id"] for call in self.pending_tool_calls}
-        matched = False
-        for block in content:
-            if not isinstance(block, dict) or block.get("type") != "tool_result":
-                continue
-            matched = True  # a tool_result line is consumed even when unmatched
-            call_id = block.get("tool_use_id")
-            if not isinstance(call_id, str) or call_id not in pending_ids:
-                continue
-            omitted = omitted_note("Tool result", line_bytes)
-            if self._charge_tool_bytes(len(omitted.encode())):
-                self.pending_tool_results[call_id] = omitted
-        return matched
+        self.pending_tool_results[call_id] = _tool_result_text(block, native)
 
     def _consume_result(self, event: dict[str, Any]) -> None:
         usage = event.get("usage")
@@ -273,24 +214,8 @@ class IncrementalClaudeCodeProjector:
     def _append_pending(self, parts: list[str], value: Any) -> None:
         if not isinstance(value, str) or not value:
             return
-        self.pending_bytes += len(value.encode())
-        if self.pending_bytes > MAX_PENDING_MESSAGE_BYTES:
-            raise TailLimitError("native pending message limit exceeded")
         parts.append(value)
         self.saw_content = True
-
-    def _release_tool_bytes(self, count: int) -> None:
-        self.pending_tool_bytes = max(0, self.pending_tool_bytes - count)
-        self.pending_bytes = max(0, self.pending_bytes - count)
-
-    def _charge_tool_bytes(self, count: int) -> bool:
-        if self.pending_tool_bytes + count > MAX_PENDING_TOOL_BYTES:
-            return False
-        if self.pending_bytes + count > MAX_PENDING_MESSAGE_BYTES:
-            return False
-        self.pending_tool_bytes += count
-        self.pending_bytes += count
-        return True
 
     def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
         if self.saw_content:
@@ -321,8 +246,6 @@ class IncrementalClaudeCodeProjector:
         self.pending_usage = None
         self.pending_tool_calls.clear()
         self.pending_tool_results.clear()
-        self.pending_bytes = 0
-        self.pending_tool_bytes = 0
         self.saw_content = False
 
     def _emit(
@@ -338,8 +261,6 @@ class IncrementalClaudeCodeProjector:
         observation: dict[str, Any] | None = None,
         metrics: dict[str, Any] | None = None,
     ) -> None:
-        if self.next_step_id > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": timestamp,

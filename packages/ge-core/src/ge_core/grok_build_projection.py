@@ -8,23 +8,12 @@ import re
 from typing import Any
 
 from ge_core.codex_projection import (
-    MAX_NATIVE_LINE_BYTES,
-    MAX_PENDING_MESSAGE_BYTES,
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
     CostEstimator,
     Projection,
     ProjectionState,
-    TailLimitError,
-    omitted_note,
-)
-from ge_core.goose_projection import (
-    MAX_PENDING_TOOL_BYTES,
-    MAX_SYSTEM_MESSAGE_CHARS,
 )
 
 _NO_OUTPUT = "[no output recorded]"
-MAX_OUTSTANDING_CALLS = 64
 _ANSI = re.compile("\x1b\\[[0-9;]*m")
 _TRACING = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+((?:WARN|ERROR|INFO|DEBUG|TRACE)\b.*)$"
@@ -50,21 +39,16 @@ class IncrementalGrokBuildProjector:
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> None:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
-        self._native_line_limit = (
-            MAX_NATIVE_LINE_BYTES if native_line_limit is None else native_line_limit
-        )
         self.model_name: str | None = None
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.pending_text: list[str] = []
-        self.pending_bytes = 0
         #: Outstanding calls by id, in order: grok may open a second call before
         #: the first one's update arrives.
         self.pending_calls: dict[str, tuple[dict[str, Any], str]] = {}
@@ -86,25 +70,18 @@ class IncrementalGrokBuildProjector:
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
-        line_bytes = len(line.encode())
-        oversized = line_bytes > self._native_line_limit
-        if oversized and line_bytes > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-            raise TailLimitError("native log line limit exceeded")
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             self._consume_plain(line, steps)
-            return self._checked(steps)
+            return steps
         if not isinstance(event, dict):
-            return self._checked(steps)
+            return steps
         kind = event.get("type")
         if kind == "text" and isinstance(event.get("data"), str):
             self._flush_calls(steps)
-            self.pending_bytes += len(event["data"].encode())
-            if self.pending_bytes > MAX_PENDING_MESSAGE_BYTES:
-                raise TailLimitError("native pending message limit exceeded")
             self.pending_text.append(event["data"])
-            return self._checked(steps)
+            return steps
         self._flush_text(steps)
         if kind == "tool_call" and isinstance(event.get("toolCallId"), str):
             # A second call may open before the first update; both stay pending.
@@ -114,7 +91,7 @@ class IncrementalGrokBuildProjector:
                 self._flush_call(
                     steps,
                     event["toolCallId"],
-                    _update_output(event, oversized, line_bytes),
+                    _update_output(event),
                 )
             # An update for a call already flushed is dropped, as the browser did.
         elif kind == "error" and isinstance(event.get("message"), str):
@@ -124,17 +101,12 @@ class IncrementalGrokBuildProjector:
             pass
         else:
             self._flush_calls(steps)
-            rendered = json.dumps(event)
-            if len(rendered) > MAX_SYSTEM_MESSAGE_CHARS:
-                rendered = rendered[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
-                    "Rest of event", line_bytes
-                )
             self._emit(
                 steps,
                 source="agent",
-                message=f"Status: Unrecognized grok event: {rendered}",
+                message=f"Status: Unrecognized grok event: {json.dumps(event)}",
             )
-        return self._checked(steps)
+        return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         return Projection(
@@ -156,10 +128,6 @@ class IncrementalGrokBuildProjector:
         plain = _ANSI.sub("", line)
         captured = _TRACING.match(plain)
         message = f"Status: {captured.group(1)}" if captured else plain
-        if len(message) > MAX_SYSTEM_MESSAGE_CHARS:
-            message = message[:MAX_SYSTEM_MESSAGE_CHARS] + omitted_note(
-                "Rest of line", len(line.encode())
-            )
         self._emit(steps, source="system", message=message)
 
     def _open_call(self, event: dict[str, Any]) -> None:
@@ -176,14 +144,6 @@ class IncrementalGrokBuildProjector:
             "function_name": name if isinstance(name, str) else "tool",
             "arguments": arguments,
         }
-        if len(json.dumps(call).encode()) > MAX_PENDING_TOOL_BYTES:
-            call["arguments"] = {
-                "raw_arguments": omitted_note(
-                    "Tool input", len(json.dumps(arguments).encode())
-                )
-            }
-        if len(self.pending_calls) >= MAX_OUTSTANDING_CALLS:
-            raise TailLimitError("native pending tool call limit exceeded")
         title = event.get("title")
         self.pending_calls[call["tool_call_id"]] = (
             call,
@@ -195,7 +155,6 @@ class IncrementalGrokBuildProjector:
             return
         message = "".join(self.pending_text)
         self.pending_text.clear()
-        self.pending_bytes = 0
         if message:
             self._emit(steps, source="agent", message=message)
 
@@ -232,8 +191,6 @@ class IncrementalGrokBuildProjector:
         tool_calls: list[dict[str, Any]] | None = None,
         observation: dict[str, Any] | None = None,
     ) -> None:
-        if self.next_step_id > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": None,
@@ -247,22 +204,11 @@ class IncrementalGrokBuildProjector:
         steps.append(step)
         self.next_step_id += 1
 
-    def _checked(self, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if self.next_step_id - 1 > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
-        return steps
 
-
-def _update_output(event: dict[str, Any], oversized: bool, line_bytes: int) -> str:
-    if oversized:
-        return omitted_note("Tool result", line_bytes)
+def _update_output(event: dict[str, Any]) -> str:
     raw = event.get("rawOutput")
     if isinstance(raw, str):
-        text = raw
-    elif raw is None:
-        text = json.dumps(event.get("content"))
-    else:
-        text = json.dumps(raw)
-    if len(text.encode()) > MAX_PENDING_TOOL_BYTES:
-        return omitted_note("Tool result", len(text.encode()))
-    return text
+        return raw
+    if raw is None:
+        return json.dumps(event.get("content"))
+    return json.dumps(raw)
