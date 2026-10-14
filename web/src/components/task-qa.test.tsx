@@ -345,6 +345,7 @@ it.each([
   ["failed", "ATIF conversion failed"],
   ["unavailable", "ATIF unavailable"],
 ] as const)("keeps the native download visible when ATIF is %s", async (status, label) => {
+  // Native evidence remains downloadable when ATIF conversion is absent or fails.
   row = { ...row, artifacts: [{ path: "native.jsonl", format: "native", atif_status: status }] };
   const user = userEvent.setup();
   mount();

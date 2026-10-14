@@ -786,6 +786,8 @@ def _converter(
     )
 
 
+# Both runtimes already share credential masking and sandbox setup from this module;
+# keeping credential launch setup here preserves that existing boundary.
 def plugin_home(
     work: Path, row: PinnedCli, credential: CredentialKind, secret: str
 ) -> Path:
