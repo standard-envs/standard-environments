@@ -1352,3 +1352,19 @@ def test_structured_tail_stamps_arrival_time_on_steps_without_one(
     assert len(stamps) == 2 and all(isinstance(t, str) for t in stamps)
     parsed = [datetime.fromisoformat(t) for t in stamps]
     assert all(before <= t <= datetime.now(UTC) for t in parsed)
+
+
+def test_tail_follows_a_log_past_the_old_100000_event_limit(tmp_path: Path) -> None:
+    """Polls of at most 10,000 events carry a 100,050-event log through to its end."""
+    trial, native = _native_trial(tmp_path)
+    count = 100_050
+    native.write_text("".join(_message("user", f"m{i}") + "\n" for i in range(count)))
+    tailer = CodexNativeTailer()
+    messages: list[str] = []
+    for _ in range(100):
+        result = tailer.tail(trial, last_step_id=len(messages))
+        messages.extend(step["message"] for step in result.projection.steps)
+        if result.cursor is not None and result.cursor.event_count == count:
+            break
+    assert len(messages) == count
+    assert messages[-1] == f"m{count - 1}"

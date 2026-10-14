@@ -816,7 +816,7 @@ async function fetchTracePreview(trialId: string, name: string, signal?: AbortSi
 }
 
 /** Agent messages, which are always shown whole; other kinds keep the server's preview. */
-export const AGENT_MESSAGE_KINDS: ReadonlySet<string> = new Set(["agent-transcript", "agent-trajectory"]);
+export const AGENT_MESSAGE_KINDS: ReadonlySet<TrialTrace["kind"]> = new Set(["agent-transcript", "agent-trajectory"]);
 
 /** One trace, scrubbed by the server; an agent trace past one JSON read is read
  *  whole through the streaming download. `null` when it is gone. */
