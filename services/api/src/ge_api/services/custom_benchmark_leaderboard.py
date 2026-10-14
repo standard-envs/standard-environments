@@ -215,7 +215,8 @@ async def benchmark_leaderboard(
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
     members = snapshots[chosen]
     eligible = eligible_round_trials(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id),
+        rank_samples=True,
     )
     selected_pools = [pool for pool, identity in pools.items() if identity == chosen]
     # Review: rank all configurations; return only the page plus incomplete rows.

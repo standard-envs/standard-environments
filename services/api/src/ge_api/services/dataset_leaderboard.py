@@ -230,7 +230,9 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     )
 
 
-def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CTE:
+def eligible_round_trials(
+    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
+) -> sa.CTE:
     """Every trial counting toward a round of `scope`, numbered into its round, or with
     `ungraded` the scope's errored trials, which hold no position."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
@@ -493,7 +495,11 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         sa.select(
             Trial.trial_id,
             roots.c.root_trial_id,
-            sa.func.row_number().over(order_by=sample_order).label("sample_rank"),
+            *(
+                [sa.func.row_number().over(order_by=sample_order).label("sample_rank")]
+                if rank_samples
+                else []
+            ),
             Trial.evaluation_config_digest.label("config_digest"),
             # The model half is the same for every trial of a digest; the judge may
             # differ per task, so it travels beside it.
@@ -557,7 +563,7 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         sa.select(
             numbered.c.trial_id,
             numbered.c.root_trial_id,
-            numbered.c.sample_rank,
+            *([numbered.c.sample_rank] if rank_samples else []),
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.judge,

@@ -3,6 +3,7 @@ Members arrive through forks or exact owned versions, on create or append."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Literal
@@ -11,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmark
 from ge_api.deps import (
     ApiConfig,
@@ -503,7 +505,7 @@ async def append_benchmark_tasks(
 @router.get(
     "/{benchmark_id}/leaderboard",
     response_model=BenchmarkLeaderboardPage,
-    responses=_ERRORS,
+    responses={**_ERRORS, 503: {"description": "Leaderboard query deadline exceeded"}},
 )
 async def read_benchmark_leaderboard(
     benchmark_id: UUID,
@@ -515,17 +517,27 @@ async def read_benchmark_leaderboard(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BenchmarkLeaderboardPage:
     """Compare complete rounds within one exact private benchmark revision."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
     try:
-        row = await owned_detail(session, principal, benchmark_id)
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                row = await owned_detail(session, principal, benchmark_id)
+                return await benchmark_leaderboard(
+                    session,
+                    row.benchmark,
+                    revision=revision,
+                    limit=min(limit, settings.max_page_size),
+                    offset=offset,
+                )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    try:
-        return await benchmark_leaderboard(
-            session,
-            row.benchmark,
-            revision=revision,
-            limit=min(limit, settings.max_page_size),
-            offset=offset,
-        )
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="leaderboard query exceeded its deadline",
+            headers={"Retry-After": "1"},
+        ) from exc

@@ -89,3 +89,10 @@
   status: pass
   method: "Read the revision-error sentence against the explicit None default and empty-revision regression. Other sections were not reread."
   details: "An explicitly empty revision is not treated as an omitted revision."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:43:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new admission paragraph against the shared limiter, both leaderboard routes, opt-in sample rank projection, and regression tests. Public query/deadline/timing tests exercise the extracted guard. Other note sections were not reread."
+  details: "Private leaderboard reads share the public admission budget; public and Run scores queries omit private sample ordering."

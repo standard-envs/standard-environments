@@ -11,6 +11,7 @@ tags:
 timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -641,6 +642,10 @@ launch; unresolved groups are disclosed and remain available in Run scores.
 
 The current revision opens by default; historical revisions remain selectable.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
+Reads share public leaderboard admission: one request per principal, four per process,
+and a ten-second deadline including the queue and ownership read. A timeout returns
+503 with Retry-After: 1. Cross-launch sample ranking is opt-in; public leaderboard
+and Run scores queries do not compute that extra ordering window.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.

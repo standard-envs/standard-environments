@@ -16,6 +16,7 @@ from test_custom_benchmark_rounds_api import (
     _trial,
 )
 
+from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmarkTask
 from ge_api.services.custom_benchmark_leaderboard import snapshot_digest
 from ge_api.services.run_groups import custom_benchmark_digest
@@ -365,3 +366,47 @@ async def test_empty_revision_is_not_an_implicit_current_revision(
     """Only an omitted revision selects current membership by default."""
     benchmark, _ = await _benchmark(session, 1)
     assert (await _read(client, benchmark, revision="")).status_code == 404
+
+
+def test_public_trials_do_not_compute_private_sample_ranks():
+    """Public reads do not pay for the private cross-launch ordering window."""
+    from uuid import uuid4
+
+    from ge_api.services.dataset_leaderboard import (
+        community_scope,
+        eligible_round_trials,
+    )
+
+    query = eligible_round_trials(community_scope(uuid4()))
+    assert "sample_rank" not in str(query.select())
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+async def test_private_leaderboard_deadline_includes_ownership_and_queue(
+    client, session, users, monkeypatch, blocked
+):
+    """Admission precedes ownership reads; both waits have the shared deadline."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import custom_benchmarks
+
+    benchmark, _ = await _benchmark(session, 1)
+    original = custom_benchmarks.owned_detail
+
+    async def slow_owned(*args, **kwargs):
+        """Delay the first read beyond the configured request deadline."""
+        await asyncio.sleep(0.1)
+        return await original(*args, **kwargs)
+
+    owned = AsyncMock(side_effect=slow_owned)
+    monkeypatch.setattr(custom_benchmarks, "owned_detail", owned)
+    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
+    monkeypatch.setattr(leaderboard_admission, "PRINCIPAL_SLOTS", {})
+    if blocked:
+        leaderboard_admission.PRINCIPAL_SLOTS[OWNER] = asyncio.Semaphore(0)
+    response = await _read(client, benchmark)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "1"
+    if blocked:
+        owned.assert_not_called()
