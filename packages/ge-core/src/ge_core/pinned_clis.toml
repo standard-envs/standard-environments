@@ -75,6 +75,8 @@ member = "package/claude"
 # (okf/architectures/security-threat-model.md) until a proxy exists; Task QA disables built-in tools.
 [cli.run]
 skills_dir = ".claude/skills"
+# Native one-shot report creation was verified with this argv on Claude 2.1.296;
+# see packages/plugins/task-qa/ACCEPTANCE.md. Generic argv expansion has unit coverage.
 argv = ["--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "bypassPermissions", "--model", "{model}", "{effort_args}", "--", "{prompt}"]
 effort = ["--effort", "{effort}"]
 api_key_env = "ANTHROPIC_API_KEY"
