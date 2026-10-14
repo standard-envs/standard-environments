@@ -207,3 +207,73 @@ async def test_oversized_upload_releases_ingress(source_app, monkeypatch):
         assert response.status_code == 413, response.text
         response = await client.post("/harnesses/versions", content=b"bad")
         assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("worker_fails", [False, True])
+async def test_cancelled_upload_retains_admission_until_worker_finishes(
+    source_app, monkeypatch, worker_fails
+):
+    """Repeated cancellation retains leases and never resumes ingestion."""
+    from threading import Event
+    from unittest.mock import AsyncMock
+
+    started = asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    errors = []
+    previous_handler = loop.get_exception_handler()
+
+    def exception_handler(loop, context):
+        """Record unconsumed worker exceptions for this request."""
+        errors.append(context)
+
+    def unpack(data):
+        """Hold a real worker thread until the test permits completion or failure."""
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5), "worker was not released"
+        if worker_fails:
+            raise ValueError("worker failed after cancellation")
+        return {"ge.toml": b'[harness]\nname="cancelled"\n'}
+
+    ingest = AsyncMock()
+    monkeypatch.setattr(harnesses, "unpack", unpack)
+    monkeypatch.setattr(harnesses, "ingest", ingest)
+    loop.set_exception_handler(exception_handler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
+    ) as client:
+        task = asyncio.create_task(
+            client.post("/harnesses/versions", content=b"archive")
+        )
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel("original cancellation")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            task.cancel("repeated cancellation")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not task.done(), "request released admission before its worker ended"
+            refused = await client.post("/harnesses/versions", content=b"archive")
+            assert refused.status_code == 429
+            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+            try:
+                assert not harnesses._SOURCE_SLOTS.acquire(blocking=False)
+            finally:
+                harnesses._SOURCE_SLOTS.release()
+            release.set()
+            with pytest.raises(asyncio.CancelledError, match="original cancellation"):
+                await asyncio.wait_for(task, 2)
+            ingest.assert_not_awaited()
+            assert not harnesses._SOURCE_USERS
+            assert not harnesses._UPLOAD_USERS
+            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+            harnesses._SOURCE_SLOTS.release()
+            harnesses._SOURCE_SLOTS.release()
+            await asyncio.sleep(0)
+            assert not errors
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+            loop.set_exception_handler(previous_handler)

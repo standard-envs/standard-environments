@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
+from ge_api.services.harness_workers import source_thread
 from ge_core.harness_package import (
     MAX_ARCHIVE,
     MAX_FILES,
@@ -89,7 +90,6 @@ async def tree_sizes(
     client: httpx.AsyncClient, repo: str, revision: str
 ) -> dict[str, int]:
     """Cache immutable metadata only, bounded to 64 repository revisions."""
-    import asyncio
 
     key = (repo, revision)
     if key in _TREES:
@@ -99,7 +99,7 @@ async def tree_sizes(
         data = await read_bounded(
             client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
         )
-        sizes = await asyncio.to_thread(archive_tree, data)
+        sizes = await source_thread(archive_tree, data)
     except SourceBudgetExceeded:
         # Large media-heavy repos need only their metadata, not their full archive.
         data = await read_bounded(
@@ -107,7 +107,7 @@ async def tree_sizes(
             f"https://api.github.com/repos/{repo}/git/trees/{revision}?recursive=1",
             16 * 1024 * 1024,
         )
-        sizes = await asyncio.to_thread(metadata_tree, data)
+        sizes = await source_thread(metadata_tree, data)
     _TREES[key] = sizes
     while _TREES and (
         len(_TREES) > 64

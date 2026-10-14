@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import re
 from typing import Literal
@@ -13,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from ge_api.services import harness_upstream
 from ge_api.services.agent_catalog import list_agent_catalog
+from ge_api.services.harness_workers import source_thread
 from ge_core.harbor.custom_agents import custom_agent_binding
 from ge_core.harbor.harness_sources import (
     HARBOR_IMPLEMENTATIONS,
@@ -130,9 +130,9 @@ async def source_tree(
     requested_revision: str | None = None,
 ) -> SourceTree:
     """Resolve one commit, then list its real files; refresh never mutates a run pin."""
-    url, revision, roots = await asyncio.to_thread(source_location, name, view)
+    url, revision, roots = await source_thread(source_location, name, view)
     if url == "harbor-package":
-        installed_revision, contents = await asyncio.to_thread(installed_harbor_source)
+        installed_revision, contents = await source_thread(installed_harbor_source)
         if requested_revision and requested_revision != installed_revision:
             raise ValueError(
                 "The installed Harbor source changed; reload its source tree"
@@ -154,7 +154,7 @@ async def source_tree(
     if url == "ge-package":
         if requested_revision and requested_revision != revision:
             raise ValueError("The installed adapter changed; reload its source tree")
-        contents = await asyncio.to_thread(package_source_files, roots)
+        contents = await source_thread(package_source_files, roots)
         return SourceTree(
             sizes={path: len(content) for path, content in contents.items()},
             kind="ge",
@@ -198,9 +198,9 @@ async def source_file(
 ) -> bytes:
     """Read one revision, keeping local reads inside declared package paths."""
     path = safe_path(path)
-    url, current_revision, roots = await asyncio.to_thread(source_location, name, view)
+    url, current_revision, roots = await source_thread(source_location, name, view)
     if url == "harbor-package":
-        current_revision, contents = await asyncio.to_thread(installed_harbor_source)
+        current_revision, contents = await source_thread(installed_harbor_source)
         if revision != current_revision:
             raise ValueError(
                 "The installed Harbor source changed; reload its source tree"
@@ -213,7 +213,7 @@ async def source_file(
             raise ValueError("The installed adapter changed; reload its source tree")
         if path not in roots:
             raise LookupError("Adapter file not found")
-        contents = await asyncio.to_thread(package_source_files, [path])
+        contents = await source_thread(package_source_files, [path])
         return contents[path]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("File reads require an exact commit")

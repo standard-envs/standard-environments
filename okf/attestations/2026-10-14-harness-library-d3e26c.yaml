@@ -236,3 +236,10 @@
   status: pass
   method: "Read initialize and both root no-adapter cases; inspected 16 passing CLI tests and two failures when the write guard was removed in memory."
   details: "Native init preservation and no-adapter-creation coverage."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:08:17Z"
+  kind: reread
+  status: pass
+  method: "Read the shared worker wrapper, existing shield/drain helper and all 19 worker call sites; inspected real-thread repeated-cancellation tests and 76 passing focused tests plus mypy."
+  details: "Retain archive admission until cancelled synchronous work finishes; add callback documentation."

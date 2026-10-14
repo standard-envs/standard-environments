@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -11,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import HarnessVersion, RepoSource
+from ge_api.services.harness_workers import source_thread
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source,
@@ -34,9 +34,9 @@ async def ingest(
 ) -> HarnessVersion:
     """Store source once, then index the exact bytes under the caller's ownership."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
-    metadata = await asyncio.to_thread(manifest, files)
-    await asyncio.to_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
-    archive = await asyncio.to_thread(pack, files)
+    metadata = await source_thread(manifest, files)
+    await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
+    archive = await source_thread(pack, files)
     stored = await storage.put_bytes(archive, content_type="application/gzip")
     await session.execute(
         insert(HarnessVersion)
@@ -115,4 +115,4 @@ async def version_files(storage: ObjectStorage, row: HarnessVersion) -> SourceFi
         with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
             return unpack(handle.read())
 
-    return await asyncio.to_thread(read)
+    return await source_thread(read)

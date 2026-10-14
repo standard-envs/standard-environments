@@ -29,6 +29,7 @@ from ge_api.services.harness_sources import (
     source_tree,
 )
 from ge_api.services.harness_versions import ingest, owned, version_files
+from ge_api.services.harness_workers import source_thread
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_core.harness_package import (
     MAX_ARCHIVE,
@@ -146,7 +147,7 @@ async def upload(
             ) from exc
         with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
             try:
-                files = await asyncio.to_thread(unpack, bytes(content))
+                files = await source_thread(unpack, bytes(content))
                 return await ingest(
                     session,
                     storage,
@@ -174,7 +175,7 @@ async def download(
         with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
             return handle.read()
 
-    data = await asyncio.to_thread(read)
+    data = await source_thread(read)
     return Response(
         data,
         media_type="application/gzip",
@@ -219,15 +220,13 @@ async def source_archive(
     import re
 
     try:
-        location, current_revision, roots = await asyncio.to_thread(
+        location, current_revision, roots = await source_thread(
             source_location, name, view
         )
         if location == "harbor-package":
-            current_revision, contents = await asyncio.to_thread(
-                installed_harbor_source
-            )
+            current_revision, contents = await source_thread(installed_harbor_source)
         elif location == "ge-package":
-            contents = await asyncio.to_thread(package_source_files, roots)
+            contents = await source_thread(package_source_files, roots)
         else:
             repo = repository_name(location)
             if not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -237,7 +236,7 @@ async def source_archive(
             )
         if revision != current_revision:
             raise ValueError("Installed source changed; reload before downloading")
-        archive = await asyncio.to_thread(pack, contents)
+        archive = await source_thread(pack, contents)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -427,7 +426,7 @@ async def import_repository(
                 "push a selected folder with the CLI"
             )
         archive = await github.archive(token, source.full_name, revision, MAX_ARCHIVE)
-        files = await asyncio.to_thread(unpack_repository, archive)
+        files = await source_thread(unpack_repository, archive)
         expected = {entry.path: entry for entry in entries}
         if set(files) != set(expected):
             raise ValueError("Repository archive differs from its commit tree")
