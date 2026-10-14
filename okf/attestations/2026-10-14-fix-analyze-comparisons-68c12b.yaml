@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read compact transport against TraceProjectionRead, both response models, and current_projection cache validation; explicit null and absent-field semantics are covered by router tests."
   details: "Document typed compact responses and malformed-cache cold recovery."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:48:03Z"
+  kind: reread
+  status: pass
+  method: "Read the compact trace cost paragraph against trial_artifacts.py TrajectoryMetricsSource/read_trajectory_metrics_source and trace_metrics.py extract_metrics; verified 71 focused artifact/metrics tests and mypy. No deployment or live latency verification."
+  details: "Replace mutable cost output with an explicit source result; keep cost extraction in metrics."

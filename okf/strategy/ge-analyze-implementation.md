@@ -605,6 +605,8 @@ map key, and 1,024 entries per tool, command, metric, or step map. Both public a
 private reads reject oversized projections without caching their oversized payload or
 publishing partial counts; the UI explains the limit and raw evidence remains available.
 
-Trace costs use explicit source `final_metrics.total_cost_usd`; multistep source
-costs pass directly from the retained reader, never through artifact-supplied extras.
+A typed metrics-source result carries the trajectory and original per-source final
+metrics; the general artifact reader still returns only the trajectory document.
+The metrics layer extracts `final_metrics.total_cost_usd` from those source records,
+never from artifact-supplied extras or synthesized playback totals.
 Extractor version 3 invalidates projections cached under the previous cost rule.

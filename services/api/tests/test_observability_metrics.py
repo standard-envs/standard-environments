@@ -192,9 +192,16 @@ def test_malformed_steps_do_not_break_native_projection_guard(
     from unittest.mock import Mock
 
     from ge_api.services import trace_metrics
+    from ge_api.services.trial_artifacts import TrajectoryMetricsSource
 
     monkeypatch.setattr(
-        trace_metrics, "read_sealed_trajectory", Mock(return_value=document(steps))
+        trace_metrics,
+        "read_trajectory_metrics_source",
+        Mock(
+            return_value=TrajectoryMetricsSource(
+                document(steps), (document(steps)["final_metrics"],)
+            )
+        ),
     )
     project = Mock()
     monkeypatch.setattr(trace_metrics, "project_oversized_transcript", project)
@@ -215,9 +222,16 @@ def test_missing_or_single_step_trace_keeps_native_projection(
     from unittest.mock import Mock
 
     from ge_api.services import trace_metrics
+    from ge_api.services.trial_artifacts import TrajectoryMetricsSource
 
     monkeypatch.setattr(
-        trace_metrics, "read_sealed_trajectory", Mock(return_value=sealed)
+        trace_metrics,
+        "read_trajectory_metrics_source",
+        Mock(
+            return_value=TrajectoryMetricsSource(sealed, (sealed["final_metrics"],))
+            if sealed
+            else None
+        ),
     )
     projected = Mock()
     projected.model_dump.return_value = document(

@@ -1346,13 +1346,50 @@ def read_live_control(resolved: ResolvedTrialArtifacts, name: str) -> bytes | No
         return None
 
 
+@dataclass(frozen=True)
+class TrajectoryMetricsSource:
+    """A bounded trajectory and original per-source final metrics, including gaps."""
+
+    document: dict[str, Any]
+    source_final_metrics: tuple[dict[str, Any] | None, ...]
+
+
+def _trajectory_metrics_source(
+    document: dict[str, Any] | None, sources: list[dict[str, Any] | None]
+) -> TrajectoryMetricsSource | None:
+    """Keep original final metrics separate from synthesized playback totals."""
+    if document is None:
+        return None
+    return TrajectoryMetricsSource(
+        document,
+        tuple(
+            source["final_metrics"]
+            if source is not None and isinstance(source.get("final_metrics"), dict)
+            else None
+            for source in sources
+        ),
+    )
+
+
 def read_sealed_trajectory(
     resolved: ResolvedTrialArtifacts,
     *,
     stream_ref: str | None = None,
     step_names: list[str] | None = None,
-    source_final_costs: list[Any] | None = None,
 ) -> dict[str, Any] | None:
+    """Read bounded root/live or combined step playback as a document."""
+    source = read_trajectory_metrics_source(
+        resolved, stream_ref=stream_ref, step_names=step_names
+    )
+    return source.document if source is not None else None
+
+
+def read_trajectory_metrics_source(
+    resolved: ResolvedTrialArtifacts,
+    *,
+    stream_ref: str | None = None,
+    step_names: list[str] | None = None,
+) -> TrajectoryMetricsSource | None:
     """Read an unscrubbed root/live trace, or combine validated step trajectories.
     Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
     entries = _agent_trajectory_entries(resolved)
@@ -1375,7 +1412,8 @@ def read_sealed_trajectory(
         and entries[0].segments == ("agent",)
         and resolved.tree is None
     ):
-        return read_trajectory_source(Path(resolved.trial_dir))
+        document = read_trajectory_source(Path(resolved.trial_dir))
+        return _trajectory_metrics_source(document, [document])
     root_only = len(entries) == 1 and entries[0].segments == ("agent",)
     raw = (
         read_live_control(resolved, "trajectory.json")
@@ -1385,20 +1423,18 @@ def read_sealed_trajectory(
     if raw is not None and stream_ref is not None:
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
-            return authoritative
+            return _trajectory_metrics_source(authoritative, [authoritative])
     if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
         return None
     try:
-        return _read_bounded_trajectories(
-            entries, source_final_costs=source_final_costs
-        )
+        return _read_bounded_trajectories(entries)
     finally:
         _TRAJECTORY_READ_SLOTS.release()
 
 
 def _read_bounded_trajectories(
-    entries: list[_Entry], *, source_final_costs: list[Any] | None = None
-) -> dict[str, Any] | None:
+    entries: list[_Entry],
+) -> TrajectoryMetricsSource | None:
     """Bound retained structure before JSON allocation under process read admission."""
     documents = []
     remaining = MAX_AUTHORITATIVE_BYTES
@@ -1426,7 +1462,7 @@ def _read_bounded_trajectories(
                     pass
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     if len(documents) == 1 and entries[0].segments == ("agent",):
-        return documents[0][1]
+        return _trajectory_metrics_source(documents[0][1], [documents[0][1]])
     if not _combined_growth_fits(
         documents, MAX_AUTHORITATIVE_BYTES - remaining, structure_remaining
     ):
@@ -1434,14 +1470,7 @@ def _read_bounded_trajectories(
     combined = combine_trajectories(documents)
     if combined is not None and _bounded_json_size(combined) is None:
         return None
-    if combined is not None and source_final_costs is not None:
-        source_final_costs.extend(
-            (document.get("final_metrics") or {}).get("total_cost_usd")
-            if document is not None and isinstance(document.get("final_metrics"), dict)
-            else None
-            for _, document in documents
-        )
-    return combined
+    return _trajectory_metrics_source(combined, [document for _, document in documents])
 
 
 def _trajectory_structure_budget(payload: bytes, remaining: int) -> int:

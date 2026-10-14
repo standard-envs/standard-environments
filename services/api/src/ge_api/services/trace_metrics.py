@@ -29,7 +29,7 @@ from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     project_oversized_transcript,
     projection_eligible,
-    read_sealed_trajectory,
+    read_trajectory_metrics_source,
     resolve_trial_artifacts,
     trial_traces_visible_to,
 )
@@ -237,9 +237,12 @@ def extract_metrics(
     resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
 ) -> dict[str, Any] | None:
     """Use the same sealed and native transcript sources as the trajectory viewer."""
-    source_final_costs: list[Any] = []
-    document = read_sealed_trajectory(
-        resolved, step_names=step_names, source_final_costs=source_final_costs
+    source = read_trajectory_metrics_source(resolved, step_names=step_names)
+    document = source.document if source is not None else None
+    source_final_costs = (
+        [mapping(final).get("total_cost_usd") for final in source.source_final_metrics]
+        if source is not None
+        else []
     )
     if (
         not step_names
