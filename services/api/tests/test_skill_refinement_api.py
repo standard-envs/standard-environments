@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 from test_analyses_api import _job
 from test_plugin_runs_api import ADMIN
+from test_plugin_runs_api import run_files as run_files  # noqa: F401
 from test_task_qa_api import qa as qa  # noqa: F401
 
 from ge_api.db.tables import Analysis, SkillOverlay
@@ -376,6 +377,21 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
     with pytest.raises(HTTPException, match="both evaluation arms"):
         await service.decide(session, principal, stored, decision)
     result.attempts.scored_count = 1
+    await session.commit()
+
+    async def revoked(*args):
+        """A fully evaluated candidate can lose source access before adoption."""
+        raise HTTPException(404, "Frozen source revoked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "authorize_context", revoked)
+        for action in ("activate", "reject"):
+            response = await client.post(
+                base + f"/{stored.refinement_id}/decision",
+                headers=as_user(ADMIN),
+                json={"decision": action, "reason": "Direct stale request"},
+            )
+            assert response.status_code == 404, response.text
     from ge_core.run_plugins import PluginManifestError
 
     def missing_plugin(*args):
@@ -1783,7 +1799,7 @@ async def test_cited_packet_integrity_and_authorization(
 
 
 async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays(
-    client, session, bundle_storage, refinement
+    client, session, bundle_storage, refinement, tmp_path, monkeypatch
 ):
     """The picker exposes usable registered paths and no other owner's metadata."""
     base, _, _ = refinement
@@ -1828,6 +1844,15 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     assert "Other owner secret" not in response.text
     assert "confidential" not in response.text
     assert (await client.get(path, headers=as_user("dev-lab"))).status_code == 404
+    broken = tmp_path / "invalid-registry" / "invalid-plugin"
+    broken.mkdir(parents=True)
+    (broken / "plugin.toml").write_text("[invalid TOML")
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(broken.parent))
+    response = await client.get(path, headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    assert {item["key"]: item for item in response.json()} == {
+        key: option for key, option in options.items() if key.startswith("overlay:")
+    }
 
 
 async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
@@ -2031,3 +2056,73 @@ async def test_reset_then_new_activation_does_not_repin_old_sources(
     await session.flush()
     assert activation.refinement_id is None
     assert activation.history[:2] == history
+
+
+@pytest.mark.parametrize("private_kind", ["refinement", "overlay"])
+@pytest.mark.parametrize("reader", ["owner", "other_admin", "revoked_owner"])
+@pytest.mark.parametrize(
+    "surface", ["inventory", "files", "files/traces/private.jsonl", "archive"]
+)
+async def test_refinement_diagnostics_enforce_private_source_access(
+    client,
+    session,
+    api_app,
+    bundle_storage,
+    refinement,
+    run_files,
+    reader,
+    surface,
+    private_kind,
+):
+    """Generic diagnostics cannot bypass conversation ownership or source revocation."""
+    from ge_api.deps import get_current_user
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    analysis = await session.get(Analysis, row.analysis_id)
+    analysis.agent = "codex"
+    plugin_name = "trace-to-skill"
+    if private_kind == "overlay":
+        await service.collect_candidate(
+            session, bundle_storage, Principal(user_id=ADMIN, role=Role.ADMIN), row
+        )
+        analysis.target_kind = "jobs"
+        analysis.skill_overlay_id = row.candidate_overlay_id
+        analysis.producer = "run-analysis@0.4.2"
+        plugin_name = "run-analysis"
+    if reader == "revoked_owner":
+        row.context = {**row.context, "job_ids": [str(uuid4())]}
+    await session.commit()
+    await run_files.write(
+        f"plugin-runs/{analysis.analysis_id}/traces/private.jsonl",
+        b"private objective and source evidence",
+    )
+
+    async def other_admin():
+        """Use a real admin principal distinct from the conversation owner."""
+        return Principal(user_id="dev-reviewer", role=Role.ADMIN)
+
+    if reader == "other_admin":
+        api_app.dependency_overrides[get_current_user] = other_admin
+    try:
+        if surface == "inventory":
+            inventory = await client.get(
+                f"/settings/plugins/{plugin_name}/runs", headers=as_user(ADMIN)
+            )
+            assert inventory.status_code == 200
+            assert [item["analysis_id"] for item in inventory.json()] == (
+                [str(analysis.analysis_id)] if reader == "owner" else []
+            )
+        else:
+            response = await client.get(
+                f"/settings/plugins/runs/{analysis.analysis_id}/{surface}",
+                headers=as_user(ADMIN),
+            )
+            assert response.status_code == (200 if reader == "owner" else 404), (
+                response.text
+            )
+            if reader == "owner" and surface == "files/traces/private.jsonl":
+                assert response.content == b"private objective and source evidence"
+    finally:
+        api_app.dependency_overrides.pop(get_current_user, None)

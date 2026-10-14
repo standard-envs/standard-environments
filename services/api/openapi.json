@@ -33448,7 +33448,7 @@
     },
     "/settings/plugins/{name}/runs": {
       "get": {
-        "description": "Admins only: every launched run of the plugin, whoever launched it.",
+        "description": "Admin diagnostics retain owner/source authorization for private artifacts.",
         "operationId": "listPluginRuns",
         "parameters": [
           {

@@ -154,6 +154,10 @@ async def target_options(
 ) -> list[dict[str, Any]]:
     """Offer registered editable plugin bundles and the caller's existing overlays."""
     root = plugins_root()
+    try:
+        installed = load_plugins(root) if root else ()
+    except PluginManifestError:
+        installed = ()
     options = (
         [
             {
@@ -164,7 +168,7 @@ async def target_options(
                     f"{found.skill.name}/{path}" for path in found.skill.editable
                 ],
             }
-            for found in load_plugins(root)
+            for found in installed
             if found.skill.editable
         ]
         if root
@@ -717,6 +721,8 @@ async def decide(
     row = await owned_refinement(
         db, principal, row.refinement_id, lock=True, activation_lock=True
     )
+    if decision.decision != "rollback":
+        row = await authorized_refinement(db, principal, row.refinement_id)
     record: dict[str, Any] = {
         "decision": decision.decision,
         "reason": decision.reason,

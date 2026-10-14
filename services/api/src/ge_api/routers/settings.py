@@ -71,6 +71,7 @@ from ge_api.schemas import (
     UserCredentialRead,
     UserCredentialUpdate,
 )
+from ge_api.services.analyses import analysis_facts
 from ge_api.services.api_keys import (
     ApiKeyLimited,
     ApiKeyRefused,
@@ -962,11 +963,17 @@ async def plugin_run_files(services: CoreServices) -> AsyncIterator[RunFiles | N
 PluginRunFiles = Annotated[RunFiles | None, Depends(plugin_run_files)]
 
 
-async def _plugin_run(session: AsyncSession, analysis_id: UUID) -> Analysis:
+async def _plugin_run(
+    session: AsyncSession, analysis_id: UUID, principal: Admin
+) -> Analysis:
     """The plugin run *analysis_id* names; 404 for an upload or a missing one."""
     row = await session.get(Analysis, analysis_id)
     if row is None or row.agent is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
+    if row.target_kind == AnalysisTarget.REFINEMENT or row.skill_overlay_id is not None:
+        facts = await analysis_facts(session, [row], principal)
+        if row.analysis_id not in facts.readable:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such plugin run")
     return row
 
 
@@ -981,16 +988,32 @@ async def list_plugin_runs(
     name: str,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[PluginRunRead]:
-    """Admins only: every launched run of the plugin, whoever launched it."""
-    rows = await session.scalars(
-        sa.select(Analysis)
-        .where(
-            Analysis.producer.startswith(f"{name}@", autoescape=True),
-            Analysis.agent.is_not(None),
+    """Admin diagnostics retain owner/source authorization for private artifacts."""
+    rows = list(
+        await session.scalars(
+            sa.select(Analysis)
+            .where(
+                Analysis.producer.startswith(f"{name}@", autoescape=True),
+                Analysis.agent.is_not(None),
+                sa.or_(
+                    sa.and_(
+                        Analysis.target_kind != AnalysisTarget.REFINEMENT,
+                        Analysis.skill_overlay_id.is_(None),
+                    ),
+                    Analysis.submitted_by == principal.user_id,
+                ),
+            )
+            .order_by(Analysis.created_at.desc(), Analysis.analysis_id)
+            .limit(limit)
         )
-        .order_by(Analysis.created_at.desc(), Analysis.analysis_id)
-        .limit(limit)
     )
+    private = [
+        row
+        for row in rows
+        if row.target_kind == AnalysisTarget.REFINEMENT
+        or row.skill_overlay_id is not None
+    ]
+    facts = await analysis_facts(session, private, principal) if private else None
     return [
         PluginRunRead(
             analysis_id=row.analysis_id,
@@ -1002,6 +1025,11 @@ async def list_plugin_runs(
             created_at=row.created_at,
         )
         for row in rows
+        if (
+            row.target_kind != AnalysisTarget.REFINEMENT
+            and row.skill_overlay_id is None
+        )
+        or (facts is not None and row.analysis_id in facts.readable)
     ]
 
 
@@ -1014,7 +1042,7 @@ async def list_plugin_run_files(
     principal: Admin, session: DbSession, files: PluginRunFiles, analysis_id: UUID
 ) -> list[str]:
     """Admins only: paths under the run's folder, in name order; none before it ends."""
-    await _plugin_run(session, analysis_id)
+    await _plugin_run(session, analysis_id, principal)
     if files is None:
         return []
     prefix = run_files(analysis_id)
@@ -1034,7 +1062,7 @@ async def download_plugin_run_file(
     path: str,
 ) -> StreamingResponse:
     """Admins only: the file streamed as an attachment, never read whole."""
-    await _plugin_run(session, analysis_id)
+    await _plugin_run(session, analysis_id, principal)
     if files is None or not _inside_folder(path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
     # Authorized: release the pooled connection before opening a long download.
@@ -1131,7 +1159,7 @@ async def download_plugin_run_archive(
     principal: Admin, session: DbSession, files: PluginRunFiles, analysis_id: UUID
 ) -> StreamingResponse:
     """Admins only: the run's folder zipped as it streams; 404 until a file is kept."""
-    await _plugin_run(session, analysis_id)
+    await _plugin_run(session, analysis_id, principal)
     # Authorized: release the pooled connection before opening a long download.
     await session.commit()
     await session.close()

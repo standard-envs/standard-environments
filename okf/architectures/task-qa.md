@@ -273,7 +273,8 @@ The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Registered plugins opt in through `skill.editable` prose paths.
-Run-analysis declares its skill and briefing templates. Uploaded skill overlays
+Run-analysis declares its skill and briefing templates. An invalid plugin registry
+omits plugin targets without hiding readable owned overlays. Uploaded skill overlays
 can be refined for a private benchmark; code review uses this same path.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
@@ -331,7 +332,8 @@ chat turn; it does not approve or write a prompt workspace. Existing prompt prop
 approval rules remain unchanged.
 
 Activation requires both comparison arms to finish with every planned trial scored,
-plus an explicit human decision and reason. Completion alone does not claim improved
+plus an explicit human decision and reason. Adoption and rejection reauthorize the
+frozen evidence; ownership-only rollback/reset remain available for recovery. Completion alone does not claim improved
 quality. The decision retains the evaluation summary and atomically replaces the
 user's active pointer only if its expected predecessor still matches. Plugin
 activation affects that user's newly admitted executions of the same plugin version.
@@ -354,7 +356,10 @@ system outcome separate from the unchanged human reason; incompatible predecesso
 prepared again against the current baseline. Neither action changes queued work.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
-owned activation does not require access to its old evidence. Benchmark deletion
+owned activation does not require access to its old evidence. Generic plugin
+diagnostics apply the same owner/frozen-evidence checks to refinement and private-overlay inventories,
+file lists, individual downloads and archives; ordinary admin diagnostics retain
+their established access policy. Benchmark deletion
 refuses while it would remove an active revision or a rollback predecessor; the
 owner can reset that activation in Settings first. Reset marks the revision rolled
 back as it clears the pointer. Rollback and deletion pins use the same reachable
