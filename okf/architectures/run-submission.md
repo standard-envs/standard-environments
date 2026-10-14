@@ -1962,7 +1962,7 @@ Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
 Analysis-only projections continue to exclude agent evidence. Analyze charts and CSV
 exports consume compact numeric projections in `trial_metric_projections`, populated
-at result ingestion or on a cold authorized read. Cache entries bind to the retained
+on a cold authorized read without adding artifact I/O to ingestion. Cache entries bind to the retained
 source revision and extractor version; changed, unreadable and purged sources do not
 reuse them. Private and public reads apply the existing trace-visibility predicate
 before every cache lookup. Missing sources are not permanently cached.

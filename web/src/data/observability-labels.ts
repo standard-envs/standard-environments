@@ -11,7 +11,7 @@ export function runColor(id: string): string {
 }
 
 /** Full configuration names retain meaningful differences instead of anonymous ordinals. */
-export function configurationLabels(report: MetricsReport): Map<string, string> {
+export function configurationLabels(report: Pick<MetricsReport, "executions">): Map<string, string> {
   const keys = [...new Set(report.executions.map(configurationKey))];
   const configs = keys.map((key) => JSON.parse(key) as Record<string, unknown>);
   const names = configs.map(configurationName);

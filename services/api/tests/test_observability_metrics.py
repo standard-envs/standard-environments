@@ -142,3 +142,96 @@ def test_retained_step_paths_without_root_trajectory(tmp_path):
     assert partial["trace_status"] == "unavailable"
     assert partial["metrics"]["steps"]["eligible"] == 2
     assert partial["metrics"]["steps"]["covered"] == 1
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        None,
+        {"total_cost_usd": 0},
+        {"total_cost_usd": 0.3, "extra": {"cost_source": "litellm_estimate"}},
+    ],
+)
+def test_multistep_trace_cost_keeps_explicit_final_source(tmp_path, final):
+    """Per-call inference never replaces an absent explicit final cost."""
+    for name, metrics in [("first", {"total_cost_usd": 0.4}), ("second", final)]:
+        agent = tmp_path / "steps" / name / "agent"
+        agent.mkdir(parents=True)
+        payload = document([{"source": "agent", "metrics": {"cost_usd": 99}}])
+        payload["final_metrics"] = metrics
+        (agent / "trajectory.json").write_text(json.dumps(payload))
+    result = extract_metrics(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "codex"),
+        ["first", "second"],
+    )
+    assert result["metrics"]["trace_cost_usd"] == {
+        "value": 0.4 + (final["total_cost_usd"] if final else 0),
+        "source": "primary ATIF final_metrics.total_cost_usd",
+        "covered": 2 if final else 1,
+        "eligible": 2,
+    }
+
+
+@pytest.mark.parametrize("names", [["../outside"], ["step"] * 1001])
+def test_invalid_step_inventory_is_refused(tmp_path, names):
+    """Path-unsafe names and oversized inventories cannot enter artifact reads."""
+    assert (
+        extract_metrics(
+            ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "codex"), names
+        )
+        is None
+    )
+
+
+def test_malformed_optional_trace_objects_do_not_break_extraction():
+    """Agent output with malformed optional metadata remains countable."""
+    result = compact_trajectory(
+        {
+            "agent": "bad",
+            "extra": "bad",
+            "final_metrics": [],
+            "steps": [
+                {
+                    "source": "agent",
+                    "metrics": [],
+                    "extra": {"trajectory_name": 3},
+                    "tool_calls": None,
+                }
+            ],
+        }
+    )
+    assert result["metrics"]["steps"]["value"] == 1
+    assert result["metrics"]["tool_calls"]["value"] == 0
+    assert result["trace_metadata"]["agent"] == "unknown"
+    assert result["trace_steps"][0]["input_tokens"] is None
+
+
+def test_deep_code_mode_argument_does_not_recurse():
+    """The migrated tool parser retains the browser's nesting bound."""
+    tools, commands = tool_usage(
+        [
+            {
+                "function_name": "exec",
+                "arguments": {"input": "tools.exec_command({cmd:" + "[" * 50000 + "})"},
+            }
+        ]
+    )
+    assert tools == {"exec_command": 1}
+    assert commands == {}
+
+
+@pytest.mark.parametrize(
+    "line,program",
+    [
+        ("cd repo && git status", "git"),
+        ("cd repo; cd src", "cd"),
+        ("FOO=1 BAR=2 node index.js", "node"),
+        ("timeout 30 npm test | tail -5", "npm"),
+        ("", None),
+    ],
+)
+def test_migrated_shell_program_cases(line, program):
+    """Preserve the removed browser parser's shell-command examples."""
+    from ge_api.services.trace_tool_metrics import shell_program
+
+    assert shell_program(line) == program

@@ -342,3 +342,15 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
   expect(within(time).getByRole("button", { name: /^m · codex@.*10:00 · 2\/3 measured$/ })).toBeInTheDocument();
 });
+
+it("disambiguates matching model and harness labels in paired selectors", async () => {
+  const user = userEvent.setup();
+  const runs: ObservedRun[] = ["baseline", "candidate"].map((id) => ({ id, label: id, date: "2026-10-12T12:00:00Z", report: {
+    schema: 1, extractor_version: 1, scope: "indexed", executions: ["judge-a", "judge-b"].map((judge) => ({ ...row(`${id}-${judge}`, .5), configuration: { judge } })),
+  } }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const select = screen.getByRole("combobox", { name: "Baseline configuration for candidate" });
+  expect(within(select).getByRole("option", { name: /judge: judge-a/ })).toBeInTheDocument();
+  expect(within(select).getByRole("option", { name: /judge: judge-b/ })).toBeInTheDocument();
+});

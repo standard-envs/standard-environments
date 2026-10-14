@@ -57,12 +57,21 @@ it("retains indexed metrics and exposes a trace failure", async () => {
 });
 
 it.each([true, false])("loads public round records in one request, job linked: %s", async (linked) => {
-  const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
+  const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], projections: { "11111111-1111-4111-8111-111111111111": projection }, jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
     trials: { "11111111-1111-4111-8111-111111111111": { trial_id: "11111111-1111-4111-8111-111111111111", task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null, cost_usd: null, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [] } }, tasks: {} }));
   vi.stubGlobal("fetch", fetcher);
   const result = await fetchRunObservability("round", new AbortController().signal, "round");
   expect(result.executions).toHaveLength(1);
   expect(result.executions[0].task_name).toBe("org/name");
   expect(result.executions[0].lineage).toBeUndefined();
+  expect(result.executions[0].trace_steps).toEqual(projection.trace_steps);
+  await loadRunTraces(result);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (state) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state })));
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.trace_error).toContain("retry");
+  expect(row.metrics.cost_usd.value).toBe(.5);
 });

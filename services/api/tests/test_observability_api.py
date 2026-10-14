@@ -170,3 +170,82 @@ async def test_round_snapshot_keeps_public_members_and_refuses_private_members(
     task.visibility = TaskVisibility.PRIVATE
     await session.flush()
     assert (await client.get(url, headers=as_user(STRANGER))).status_code == 404
+
+
+async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Finished local traces are extracted once and remain cache-readable."""
+    task = await _task(session, name="cold-metrics", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial_id = trial.trial_id
+    await session.flush()
+    url = f"/observability/trials/{trial_id}/trace-metrics"
+    first = await client.get(url, headers=as_user(RUNNER))
+    assert first.status_code == 200, first.text
+    assert first.json()["state"] == "available"
+    assert first.json()["projection"]["metrics"]["steps"]["value"] == 0
+    assert await session.get(TrialMetricProjection, trial_id) is not None
+
+    async def no_artifacts(*args, **kwargs):
+        """A second read must use the stored numeric projection."""
+        raise AssertionError("warm read touched artifacts")
+
+    monkeypatch.setattr(
+        "ge_api.routers.observability.resolve_trial_artifacts", no_artifacts
+    )
+    second = await client.get(url, headers=as_user(RUNNER))
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+
+
+async def test_round_snapshot_filters_stale_and_purged_projections(
+    client, session, users, tmp_path
+):
+    """Batched cache hits enforce the same revision and purge checks as trial reads."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import CompletedRound
+
+    dataset, _ = await _benchmark(session, count=1)
+    task = await _task(session, name="round-cache", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    round_id = uuid4()
+    session.add(
+        CompletedRound(
+            round_id=round_id,
+            dataset_id=dataset,
+            config_digest="cached",
+            round_pool="community",
+            round_number=1,
+            member_trial_ids=[trial.trial_id],
+            membership_digest="sha256:" + "a" * 64,
+            completed_at=datetime.now(UTC),
+        )
+    )
+    projection = {"trace_status": "available", "trace_steps": []}
+    cached = TrialMetricProjection(
+        trial_id=trial.trial_id,
+        source_revision=source_revision(trial, job),
+        extractor_version=EXTRACTOR_VERSION,
+        document=projection,
+    )
+    session.add(cached)
+    await session.flush()
+    url = f"/observability/round/{round_id}"
+    response = await client.get(url, headers=as_user(STRANGER))
+    assert response.status_code == 200, response.text
+    assert response.json()["projections"] == {str(trial.trial_id): projection}
+    trial.harbor_payload = {"updated": True}
+    await session.flush()
+    assert (await client.get(url, headers=as_user(STRANGER))).json()[
+        "projections"
+    ] == {}
+    cached.source_revision = source_revision(trial, job)
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    assert (await client.get(url, headers=as_user("dev-admin"))).json()[
+        "projections"
+    ] == {}

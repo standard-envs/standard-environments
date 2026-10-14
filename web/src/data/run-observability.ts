@@ -157,7 +157,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
     const trial = trialSchema.parse(snapshot.trials[job.trial_ids[0]]);
     rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null });
   }
-  /** Resolve already batched records without a per-execution network waterfall. */
+  /** Adapt batched records to the existing scoring projector; these lookups never fetch. */
   const record = async (path: string) => {
     const [, collection, id] = path.split("/");
     return snapshot[collection as "jobs" | "trials" | "tasks"][id];
@@ -284,6 +284,9 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal,
       const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional() }).parse(await response.json());
       if (wire.state === "available") {
         enriched = enrichTrace(entry, wire.projection);
+        if (enriched.trace_status !== "available") enriched.trace_error = "Some step traces are not available yet";
+      } else {
+        enriched = { ...entry, trace_error: wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
       }
     } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
     current.set(entry.execution_id, enriched);

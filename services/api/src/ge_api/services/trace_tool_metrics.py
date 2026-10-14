@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from typing import Any
 
+TOOL_CALL = re.compile(r"tools\.([A-Za-z_]\w*)\s*\(")
 SHELL_TOOLS = {
     "Bash": "command",
     "bash": "command",
@@ -134,7 +135,7 @@ def inner_calls(script: str) -> list[tuple[str, int]]:
             i = quoted[1]
             continue
         match = (
-            re.match(r"tools\.([A-Za-z_]\w*)\s*\(", script[i:])
+            TOOL_CALL.match(script, i)
             if i == 0 or not re.match(r"\w", script[i - 1])
             else None
         )

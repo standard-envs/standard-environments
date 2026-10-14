@@ -1427,6 +1427,13 @@ def _read_bounded_trajectories(entries: list[_Entry]) -> dict[str, Any] | None:
     ):
         return None
     combined = combine_trajectories(documents)
+    if combined is not None:
+        combined["extra"]["_ge_trace_final_costs"] = [
+            (document.get("final_metrics") or {}).get("total_cost_usd")
+            if document is not None and isinstance(document.get("final_metrics"), dict)
+            else None
+            for _, document in documents
+        ]
     if combined is not None and _bounded_json_size(combined) is None:
         return None
     return combined

@@ -9,7 +9,7 @@ import { displayModelName } from "@/lib/self-hosted";
 import { runColor, runLabel, configurationLabels } from "@/data/observability-labels";
 import { useState } from "react";
 import Link from "next/link";
-import { cacheHitRate, completeValue, configurationKey, configurationName, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
 import { ObservabilityLabel } from "./observability-label";
 import { ResourcePanels } from "./observability-resources";
@@ -85,11 +85,6 @@ function TokenComparison({ runs }: { runs: ObservedRun[] }) {
   </>;
 }
 
-/** Name configurations while retaining their full measured fields in the selector disclosure. */
-function pairedConfigurationLabel(key: string): string {
-  return configurationName(JSON.parse(key) as Record<string, unknown>);
-}
-
 /** Pair immutable tasks only within explicitly identified run configurations. */
 function PairedComparison({ base, candidate }: { base: ObservedRun; candidate: ObservedRun }) {
   const [baseKey, setBaseKey] = useState("");
@@ -102,9 +97,9 @@ function PairedComparison({ base, candidate }: { base: ObservedRun; candidate: O
   const max = Math.max(.01, ...pairs.map((p) => Math.abs(p.delta)));
   return <Panel title={`${runLabel(base)} → ${runLabel(candidate)}`} detail={!selectedBase || !selectedCandidate ? "Choose a configuration from each run to calculate paired changes." : `${pairs.length} shared scored tasks · ${pairs.filter((p) => p.delta > 0).length} improved · ${pairs.filter((p) => p.delta < 0).length} regressed · mean paired change ${format(pairs.length ? pairs.reduce((s, p) => s + p.delta, 0) / pairs.length : null)}`}>
     <div className="mb-4 grid gap-3 text-xs md:grid-cols-2">{[
-      { label: "Baseline configuration", keys: baseKeys, value: selectedBase, select: setBaseKey },
-      { label: "Candidate configuration", keys: candidateKeys, value: selectedCandidate, select: setCandidateKey },
-    ].map((choice) => <div key={choice.label}><label>{choice.label}<select aria-label={`${choice.label} for ${candidate.id}`} className="mt-1 block w-full rounded border border-border-soft bg-panel p-2" value={choice.value} onChange={(event) => choice.select(event.target.value)}><option value="">Choose configuration</option>{choice.keys.map((key) => <option key={key} value={key} title={key}>{pairedConfigurationLabel(key)}</option>)}</select></label>{choice.value && <details className="mt-2 text-muted"><summary className="cursor-pointer">Measured configuration</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(JSON.parse(choice.value), null, 2)}</pre></details>}</div>)}</div>
+      { label: "Baseline configuration", keys: baseKeys, labels: configurationLabels(base.report), value: selectedBase, select: setBaseKey },
+      { label: "Candidate configuration", keys: candidateKeys, labels: configurationLabels(candidate.report), value: selectedCandidate, select: setCandidateKey },
+    ].map((choice) => <div key={choice.label}><label>{choice.label}<select aria-label={`${choice.label} for ${candidate.id}`} className="mt-1 block w-full rounded border border-border-soft bg-panel p-2" value={choice.value} onChange={(event) => choice.select(event.target.value)}><option value="">Choose configuration</option>{choice.keys.map((key) => <option key={key} value={key} title={key}>{choice.labels.get(key)}</option>)}</select></label>{choice.value && <details className="mt-2 text-muted"><summary className="cursor-pointer">Measured configuration</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(JSON.parse(choice.value), null, 2)}</pre></details>}</div>)}</div>
     {!selectedBase || !selectedCandidate ? null : !pairs.length ? <p className="text-sm text-muted">No shared scored task versions. Overall run means are not a paired improvement estimate.</p> : <div className="space-y-3">{pairs.map((p) => <div key={p.taskId} className="grid grid-cols-[minmax(120px,1fr)_2fr_80px] items-center gap-4 text-xs"><span className="truncate" title={p.name}>{p.name}{p.draftChanged ? " · draft changed" : ""}</span><div className="relative h-5"><span className="absolute inset-y-0 left-1/2 w-px bg-border" /><span className="absolute top-1 h-3 rounded-sm" style={{ left: `${p.delta < 0 ? 50 - Math.abs(p.delta) / max * 50 : 50}%`, width: `${Math.abs(p.delta) / max * 50}%`, background: p.delta < 0 ? "var(--err)" : COLORS[0] }} title={`${p.before} → ${p.after}`} /></div><span className={`text-right font-mono ${p.delta < 0 ? "text-err" : "text-accent"}`}>{p.delta > 0 ? "+" : ""}{format(p.delta)}</span></div>)}</div>}
   </Panel>;
 }

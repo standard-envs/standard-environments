@@ -15,9 +15,9 @@ from ge_api.deps import (
 )
 from ge_api.services.observability import indexed_snapshot
 from ge_api.services.trace_metrics import (
-    EXTRACTOR_VERSION,
     METRIC_SLOTS,
     authorized_trial,
+    current_projection,
     extract_async,
     source_revision,
     store_metrics,
@@ -59,16 +59,9 @@ async def read_trace_metrics(
         if isinstance(s, dict) and isinstance(s.get("step_name"), str)
     ]
     cached = await session.get(TrialMetricProjection, trial_id)
-    if (
-        cached
-        and cached.source_revision == revision
-        and cached.extractor_version == EXTRACTOR_VERSION
-    ):
-        return {
-            "state": "available",
-            "revision": revision,
-            "projection": cached.document,
-        }
+    projection = current_projection(cached, revision)
+    if projection is not None:
+        return {"state": "available", "revision": revision, "projection": projection}
     await session.close()
     async with METRIC_SLOTS:
         resolved = await resolve_trial_artifacts(
@@ -91,6 +84,8 @@ async def read_trace_metrics(
         raise HTTPException(404, "Trial unavailable")
     if revision != source_revision(*current):
         return {"state": "pending", "revision": source_revision(*current)}
+    # Missing files and reader admission refusals can recover without a DB revision.
+    # Do not persist negative cache entries; the client exposes a retry for these reads.
     if document is None:
         return {"state": "unavailable", "revision": revision}
     if current[0].finished_at is not None and document["trace_status"] == "available":

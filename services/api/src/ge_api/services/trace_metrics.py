@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.db.tables.harbor import TrialMetricProjection
+from ge_api.services.trace_tool_metrics import tool_usage
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     project_oversized_transcript,
@@ -43,6 +44,19 @@ def source_revision(trial: Trial, job: JobSubmission) -> str:
     ).hexdigest()
 
 
+def current_projection(
+    cached: TrialMetricProjection | None, revision: str
+) -> dict[str, Any] | None:
+    """Accept a projection only for the current source and extractor version."""
+    if (
+        cached
+        and cached.source_revision == revision
+        and cached.extractor_version == EXTRACTOR_VERSION
+    ):
+        return cached.document
+    return None
+
+
 def measurement(
     value: Any, source: str = "primary ATIF trace", covered: int = 1, eligible: int = 1
 ) -> dict[str, Any]:
@@ -50,28 +64,44 @@ def measurement(
     return {"value": value, "source": source, "covered": covered, "eligible": eligible}
 
 
+def mapping(value: Any) -> dict[str, Any]:
+    """Treat malformed optional trajectory objects as absent."""
+    return value if isinstance(value, dict) else {}
+
+
+def objects(value: Any) -> list[dict[str, Any]]:
+    """Read dictionary entries from an optional trajectory array."""
+    return (
+        [item for item in value if isinstance(item, dict)]
+        if isinstance(value, list)
+        else []
+    )
+
+
 def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
     """Extract ordered agent-turn metrics and counts without transcript text."""
     steps = [
         s
-        for s in document.get("steps", [])
+        for s in objects(document.get("steps"))
         if isinstance(s, dict) and not s.get("is_copied_context")
     ]
     agents = [s for s in steps if s.get("source") == "agent"]
-    calls = [c for s in steps for c in s.get("tool_calls", []) if isinstance(c, dict)]
+    calls = [c for s in steps for c in objects(s.get("tool_calls"))]
     tools = Counter(str(c.get("function_name", "unknown")) for c in calls)
     llm = [
         n
         for s in agents
         if (n := metric_number(s.get("llm_call_count"), count=True)) is not None
     ]
-    agent = document.get("agent") or {}
-    coverage = (document.get("extra") or {}).get("_ge_retained_metrics") or {}
+    agent = mapping(document.get("agent"))
+    coverage = mapping(mapping(document.get("extra")).get("_ge_retained_metrics"))
     eligible = coverage.get("total_trajectories", 1)
     covered = coverage.get("observed_trajectories", 1)
-    from ge_api.services.trace_tool_metrics import tool_usage
-
     inner, commands = tool_usage(calls)
+    costs = mapping(document.get("extra")).get("_ge_trace_final_costs")
+    if not isinstance(costs, list):
+        costs = [mapping(document.get("final_metrics")).get("total_cost_usd")]
+    final_costs = [n for value in costs if (n := metric_number(value)) is not None]
     result: dict[str, Any] = {
         "trace_status": "available" if covered == eligible else "unavailable",
         "metrics": {
@@ -92,17 +122,9 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
                 len(agents),
             ),
             "trace_cost_usd": measurement(
-                metric_number(
-                    (document.get("final_metrics") or {}).get("total_cost_usd")
-                ),
+                sum(final_costs) if final_costs else None,
                 "primary ATIF final_metrics.total_cost_usd",
-                coverage.get(
-                    "cost_usd_covered_trajectories",
-                    int(
-                        (document.get("final_metrics") or {}).get("total_cost_usd")
-                        is not None
-                    ),
-                ),
+                len(final_costs),
                 eligible,
             ),
         },
@@ -118,16 +140,13 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
     }
     groups: dict[str, list[dict[str, Any]]] = {}
     for step in steps:
-        name = (
-            (step.get("extra") or {})
-            .get("trajectory_name", "root")
-            .removeprefix("steps/")
-        )
+        raw_name = mapping(step.get("extra")).get("trajectory_name")
+        name = raw_name.removeprefix("steps/") if isinstance(raw_name, str) else "root"
         groups.setdefault(name, []).append(step)
     result["step_metrics"] = {
         name: {
             "turns": sum(s.get("source") == "agent" for s in rows),
-            "tool_calls": sum(len(s.get("tool_calls") or []) for s in rows),
+            "tool_calls": sum(len(objects(s.get("tool_calls"))) for s in rows),
         }
         for name, rows in groups.items()
     }
@@ -143,7 +162,7 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
             {
                 "turn": i + 1,
                 **{
-                    target: metric_number((s.get("metrics") or {}).get(field))
+                    target: metric_number(mapping(s.get("metrics")).get(field))
                     for target, field in (
                         ("input_tokens", "prompt_tokens"),
                         ("output_tokens", "completion_tokens"),

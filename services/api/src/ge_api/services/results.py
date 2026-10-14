@@ -416,7 +416,6 @@ class _TrialEvidence:
     #: SN-U7b: the transcript re-fold, decided from the tree ingest holds.
     transcript_projection: ProjectedTranscriptRead | None = None
     transcript_projection_decided: bool = False
-    chart_metrics: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -652,36 +651,10 @@ def _read_trial_results(
             resolved_model_name = _resolved_model_name(trajectory_agent)
             # A batch grader trial's trajectory is not the agent CLI's own.
             reported_agent = _reported_agent(trajectory_agent)
-        chart_metrics = None
-        if verifier_files or (agent_record is not None and agent_trial is not None):
-            from ge_api.services.trace_metrics import extract_metrics
-            from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
-
-            try:
-                chart_source, chart_tree = _projection_source(
-                    agent_trial or result_path.parent
-                )
-                chart_metrics = extract_metrics(
-                    ResolvedTrialArtifacts(
-                        UUID(int=0),
-                        chart_source,
-                        chart_source.parent,
-                        str((payload.get("agent_info") or {}).get("name", "unknown")),
-                        chart_tree,
-                    ),
-                    [
-                        s["step_name"]
-                        for s in payload.get("step_results", [])
-                        if isinstance(s, dict) and isinstance(s.get("step_name"), str)
-                    ],
-                )
-            except (OSError, ValueError, TypeError, KeyError):
-                logger.warning("chart metrics unavailable for retained trial")
         candidates.append(
             _TrialCandidate(
                 result=payload,
                 evidence=_TrialEvidence(
-                    chart_metrics=chart_metrics,
                     authority=evidence.authority,
                     reason=evidence.reason,
                     reward_details=reward_details,
@@ -2459,23 +2432,6 @@ async def ingest_trial_result(
                 session,
                 trial_id,
                 _run_scrubbed_projection(evidence.transcript_projection, scrub),
-            )
-
-    if (
-        sidecars_allowed
-        and evidence.chart_metrics is not None
-        and evidence.chart_metrics.get("trace_status") == "available"
-    ):
-        from ge_api.services.trace_metrics import source_revision, store_metrics
-
-        metric_trial = await session.get(Trial, trial_id)
-        metric_job = await session.get(JobSubmission, job_id) if job_id else None
-        if metric_trial is not None and metric_job is not None:
-            await store_metrics(
-                session,
-                trial_id,
-                source_revision(metric_trial, metric_job),
-                json.loads(scrub(json.dumps(evidence.chart_metrics))),
             )
 
     costed = False

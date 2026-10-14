@@ -16,6 +16,7 @@ import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOpt
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
 import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { configurationLabels } from "@/data/observability-labels";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
@@ -101,16 +102,12 @@ function total(executions: readonly ExecutionMetrics[], key: string): string {
   return `${shown} (${m.covered}/${m.eligible} complete)`;
 }
 
-/** Name the recorded configuration while retaining its full fields in the disclosure. */
-function configurationLabel(key: string): string {
-  const c = JSON.parse(key) as Record<string, unknown>;
-  return `${configurationName(c)} · ${c.execution_lane ?? c.environment ?? "unknown environment"}`;
-}
-
 /** Deterministic task comparisons and usage, split by harness and model. */
 function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]; baseline?: ExecutionMetrics[] }) {
   const models = [...new Set(executions.map((e) => configurationKey(e)))];
   const baseModels = [...new Set(baseline?.map((e) => configurationKey(e)))];
+  const labels = configurationLabels({ executions });
+  const baselineLabels = configurationLabels({ executions: baseline ?? [] });
   const params = useSearchParams();
   const baselineConfiguration = params.get("baseline_configuration") ?? "";
   return <>{baseModels.length > 1 ? <label className="block text-sm">Baseline configuration<select className="block w-full rounded border border-border-soft bg-panel p-2" value={baselineConfiguration} onChange={(e) => {
@@ -118,12 +115,12 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
     if (e.target.value) url.searchParams.set("baseline_configuration", e.target.value);
     else url.searchParams.delete("baseline_configuration");
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-  }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{configurationLabel(model)}</option>)}</select></label> : null}{models.map((model) => {
+  }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{baselineLabels.get(model)}</option>)}</select></label> : null}{models.map((model) => {
     const own = executions.filter((e) => configurationKey(e) === model);
     const base = baseline?.filter((e) => baseModels.length === 1 || configurationKey(e) === baselineConfiguration) ?? [];
     const pairs = matchedTasks(base, own);
     return <div key={model} className="space-y-3 border-t border-border-soft pt-3">
-      <h4 className="break-words text-sm">{configurationLabel(model)}</h4><details className="text-xs"><summary>Measured configuration · {own.length} executions</summary><pre className="overflow-auto">{JSON.stringify(JSON.parse(model), null, 2)}</pre></details>
+      <h4 className="break-words text-sm">{labels.get(model)}</h4><details className="text-xs"><summary>Measured configuration · {own.length} executions</summary><pre className="overflow-auto">{JSON.stringify(JSON.parse(model), null, 2)}</pre></details>
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div>Mean scored reward: {value(scoredMean(own))}</div>
         <div>Full marks: {own.filter((e) => e.outcome === "scored" && e.reward != null && e.reward >= 1).length}/{own.filter((e) => e.outcome === "scored" && e.reward != null).length} scored attempts</div>

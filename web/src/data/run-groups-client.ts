@@ -595,6 +595,7 @@ export interface SubmitRunGroupInput {
   };
 }
 
+/** Map a run group's wire fields to its UI representation. */
 export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
   return {
     groupId: wire.group_id,

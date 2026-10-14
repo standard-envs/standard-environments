@@ -554,8 +554,9 @@ The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
 lineage and current compact trace projections together. Saved-analysis files are a
 fallback when the indexed request fails; Metrics does not load those files first.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
-fetch full trajectory bodies. Ingestion stores complete compact projections, and
-cold reads cache finished complete traces after rechecking source revision and access.
+fetch full trajectory bodies. Cold reads cache finished complete traces after rechecking source revision and access.
+Missing or temporarily unreadable traces remain retryable without a permanent negative
+cache, since files can become readable without a database revision change.
 
 Charts show model, harness/version, effort and submission time. Configuration rows
 name the recorded fields that differ rather than assigning config ordinals. Task

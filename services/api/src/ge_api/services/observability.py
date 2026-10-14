@@ -20,6 +20,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.authoring import DraftRevisionRun
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
+from ge_api.db.tables.harbor import TrialMetricProjection
 from ge_api.schemas import (
     RunGroupAttemptExecutionRead,
     TrialCriterionResultRead,
@@ -30,6 +31,8 @@ from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
 from ge_api.services.runs import pick_reward
+from ge_api.services.trace_metrics import current_projection, source_revision
+from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
@@ -189,10 +192,6 @@ async def indexed_snapshot(
             },
             "model_load_settings": route.model_load_settings if own and route else {},
         }
-    from ge_api.db.tables.harbor import TrialMetricProjection
-    from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
-    from ge_api.services.trial_artifacts import trial_traces_visible_to
-
     readable = set(
         await session.scalars(
             sa.select(Trial.trial_id).where(
@@ -209,13 +208,10 @@ async def indexed_snapshot(
     ):
         trial = by_id[cached.trial_id]
         job = jobs.get(trial.job_id) if trial.job_id else None
-        if (
-            job
-            and job.purged_at is None
-            and cached.extractor_version == EXTRACTOR_VERSION
-            and cached.source_revision == source_revision(trial, job)
-        ):
-            projections[str(trial.trial_id)] = cached.document
+        if job and job.purged_at is None:
+            projection = current_projection(cached, source_revision(trial, job))
+            if projection is not None:
+                projections[str(trial.trial_id)] = projection
     return {
         "projections": projections,
         "group": group.model_dump(mode="json") if group else None,

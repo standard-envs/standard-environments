@@ -68,3 +68,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
