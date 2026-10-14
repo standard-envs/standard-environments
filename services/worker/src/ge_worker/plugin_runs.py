@@ -494,6 +494,9 @@ class PluginRunActivities:
                         Analysis.analysis_id == UUID(analysis_id)
                     )
                 )
+            # Review (PR 928), edge case: finish runs once polling saw the execution
+            # end, so nothing uploads after it; only a 30-minute poll outage or an
+            # operator's workflow cancel reaches here with a container still stopping.
             if kept is None:
                 # Deleted while it ran: drop anything the run uploaded after the delete.
                 await deps.named.delete_prefix(run_files(UUID(analysis_id)))

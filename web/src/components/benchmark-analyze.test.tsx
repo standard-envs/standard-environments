@@ -193,10 +193,13 @@ it("offers a delete menu on each saved comparison its viewer may delete", async 
   const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
   let deleted = false;
-  vi.mocked(fetchAnalyses).mockImplementation(async (target) => [
-    savedAnalysis({ analysisId: (target as { groupId: string }).groupId, groupId: (target as { groupId: string }).groupId }),
-    ...(deleted ? [] : [savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true })]),
-  ]);
+  vi.mocked(fetchAnalyses).mockImplementation(async (target) => {
+    if (target.kind !== "run_group") throw new Error(`unexpected analyses target ${target.kind}`);
+    return [
+      savedAnalysis({ analysisId: target.groupId, groupId: target.groupId }),
+      ...(deleted ? [] : [savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true })]),
+    ];
+  });
   vi.mocked(previewAnalysisDeletion).mockResolvedValue({ previewToken: "t", comparisons: 0, clearedFollowups: 0 });
   vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333"]; });
   mount();
