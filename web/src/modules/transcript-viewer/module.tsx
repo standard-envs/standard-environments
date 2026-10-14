@@ -2,7 +2,7 @@
 
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
@@ -471,6 +471,16 @@ const ESTIMATED_ROW_PX = 32;
 /** How far beyond the visible area a segment starts mounting. */
 const MOUNT_MARGIN = "1500px 0px";
 
+/** Whether this environment can watch segments come into view. */
+function hasObserver(): boolean {
+  return typeof IntersectionObserver !== "undefined";
+}
+
+/** Observer support never changes, so there is nothing to subscribe to. */
+function noSubscription(): () => void {
+  return () => {};
+}
+
 /**
  * A segment of rows that mounts once it nears the screen, then stays mounted so
  * expanded rows keep their state. Every step is loaded; only unseen rows wait.
@@ -484,13 +494,16 @@ function LazySegment({
   eager: boolean;
   children: React.ReactNode;
 }) {
-  const [shown, setShown] = useState(eager || typeof IntersectionObserver === "undefined");
+  const [reached, setReached] = useState(eager);
+  // The server answers "can observe", so its HTML matches the browser's first render.
+  const canObserve = useSyncExternalStore(noSubscription, hasObserver, () => true);
+  const shown = reached || !canObserve;
   const placeholder = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (shown || !placeholder.current) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setShown(true);
+        if (entries.some((entry) => entry.isIntersecting)) setReached(true);
       },
       { rootMargin: MOUNT_MARGIN },
     );

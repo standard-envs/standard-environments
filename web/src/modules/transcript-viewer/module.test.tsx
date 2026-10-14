@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
@@ -912,18 +913,40 @@ describe("long messages", () => {
     }
   });
 
+  it("server-renders the same first and last segments the browser starts with", () => {
+    const rows = Array.from({ length: 3_000 }, (_, i) =>
+      step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+    );
+    const html = renderToString(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(rows) }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+    );
+    expect(html.match(/aria-expanded/g)).toHaveLength(400);
+  });
+
   it("mounts only the rows near the screen, and the rest as they come into view", () => {
     const observers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+    /** An observer the test fires by hand: it records what it watches. */
     class FakeObserver {
       targets: Element[] = [];
+      /** Keep the callback and register this observer with the test. */
       constructor(public callback: IntersectionObserverCallback) {
         observers.push(this);
       }
+      /** Record a watched element. */
       observe(target: Element) {
         this.targets.push(target);
       }
+      /** Nothing to release. */
       disconnect() {}
+      /** Nothing to release. */
       unobserve() {}
+      /** No queued entries. */
       takeRecords() {
         return [];
       }

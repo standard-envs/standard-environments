@@ -168,6 +168,32 @@ def test_grok_build_keeps_every_outstanding_call_past_the_old_64() -> None:
     assert ids == [f"g{index}" for index in range(100)]
 
 
+def test_universal_pending_calls_are_deduplicated_without_rescanning() -> None:
+    """Thousands of open calls in one turn: each new call is checked in constant work."""
+
+    class CountingList(list):
+        """A list that counts the items its iterations visit."""
+
+        visits = 0
+
+        def __iter__(self):
+            """Count each visited item, then yield it."""
+            for item in super().__iter__():
+                CountingList.visits += 1
+                yield item
+
+    projector = shaped(HARNESS_SHAPES["kimi-cli"])()
+    projector.pending_calls = CountingList()
+    for index in range(2_000):
+        payload = {"type": "function", "id": f"c{index}", "function": {"name": "sh"}}
+        params = {"type": "ToolCall", "payload": payload}
+        projector.feed_line(
+            json.dumps({"jsonrpc": "2.0", "method": "event", "params": params})
+        )
+    assert len(projector.pending_calls) == 2_000
+    assert CountingList.visits < 10 * 2_000
+
+
 def test_universal_projector_has_no_step_count_limit() -> None:
     """Past the old budget every kimi-code message is still a step."""
     line = json.dumps({"role": "assistant", "content": "hi"})

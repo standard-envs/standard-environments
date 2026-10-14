@@ -164,6 +164,16 @@ describe("segmentTimeline", () => {
     expect(segments.every((s) => s.parts.every((p) => p.groups.every((g) => g.kind === "output")))).toBe(true);
   });
 
+  it("splits a long setup prelude across segments too", () => {
+    const steps = [
+      ...Array.from({ length: 10 }, (_, i) => step({ id: `u${i}`, kind: "setup" })),
+      step({ id: "t", kind: "tool" }),
+    ];
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    expect(segments.map((s) => s.rowCount)).toEqual([4, 4, 3]);
+  });
+
   it("packs whole small turns into one segment", () => {
     const steps = ["a", "b", "c"].flatMap((name) => [
       step({ id: `${name}-u`, kind: "setup" }),

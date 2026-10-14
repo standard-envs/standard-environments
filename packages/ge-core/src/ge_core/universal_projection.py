@@ -428,6 +428,7 @@ class UniversalProjector:
         self.text_fragments = False
         self.loose_parts: dict[int, int] = {}  # pieces per list since its last join
         self.pending_calls: list[dict[str, Any]] = []
+        self.pending_call_keys: set[tuple[Any, Any]] = set()  # (id, name) of each
         self.pending_results: dict[str | None, str] = {}
         self.pending_usage: dict[str, Any] | None = None
         self.pending_delta = False  # text is still arriving piecewise
@@ -550,11 +551,9 @@ class UniversalProjector:
         if event.opens:
             self._flush(steps)
         for call in event.calls:
-            if not any(
-                c["tool_call_id"] == call["tool_call_id"]
-                and c["function_name"] == call["function_name"]
-                for c in self.pending_calls
-            ):
+            key = (call["tool_call_id"], call["function_name"])
+            if key not in self.pending_call_keys:
+                self.pending_call_keys.add(key)
                 self.pending_calls.append(call)
                 self.saw_content = True
         for call_id, content in event.results:
@@ -642,6 +641,7 @@ class UniversalProjector:
         self.text_fragments = False
         self.loose_parts = {}
         self.pending_calls = []
+        self.pending_call_keys = set()
         self.pending_results = {}
         self.pending_usage = None
         self.pending_delta = False

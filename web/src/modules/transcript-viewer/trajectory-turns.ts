@@ -96,10 +96,9 @@ export function segmentTimeline(
     count = 0;
   };
   for (const turn of turns) {
-    let prelude: readonly TranscriptStep[] = turn.prelude;
+    let prelude: TranscriptStep[] = [];
     let groups: RowGroup[] = [];
     let continued = false;
-    count += prelude.length;
     /** Add this turn's rows so far as a part; later rows start a continued part. */
     const closePart = () => {
       parts.push({ turn, prelude, groups, continued });
@@ -107,6 +106,14 @@ export function segmentTimeline(
       groups = [];
       continued = true;
     };
+    for (const setup of turn.prelude) {
+      prelude.push(setup);
+      count += 1;
+      if (count >= size) {
+        closePart();
+        closeSegment();
+      }
+    }
     for (const group of groupRows(turn.rows)) {
       if (group.kind === "row") {
         groups.push(group);
