@@ -38,6 +38,7 @@ class DatabasePrincipalRepository:
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
         lookup_due = False
+        lookup_email = None
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
                 return None
@@ -80,6 +81,7 @@ class DatabasePrincipalRepository:
                 if not (
                     (email or stored.email) and stored.first_name and stored.last_name
                 ):
+                    lookup_email = stored.email
                     now = datetime.now(UTC)
                     lookup_due = (
                         await session.scalar(
@@ -114,6 +116,7 @@ class DatabasePrincipalRepository:
                     .where(
                         User.user_id == user_id,
                         User.email.is_distinct_from(profile.email),
+                        User.email.is_not_distinct_from(lookup_email),
                     )
                     .values(email=profile.email)
                 )

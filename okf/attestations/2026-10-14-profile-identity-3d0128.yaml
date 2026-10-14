@@ -138,3 +138,10 @@
   status: pass
   method: "Read recovery transaction paragraph against resolve and its transaction-count regression; other passages not re-read."
   details: "Ordinary authentication saves signed email in the first transaction and skips the recovery write transaction without a returned profile."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:18:26Z"
+  kind: reread
+  status: pass
+  method: "Read the email recovery paragraph against the conditional update in resolve and concurrent signed-email regressions; other passages not re-read."
+  details: "WorkOS fallback updates only the pre-lookup email value; concurrent signed-token updates take precedence."

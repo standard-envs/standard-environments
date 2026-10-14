@@ -447,3 +447,39 @@ async def test_workos_recovers_only_missing_half_of_saved_name(
         assert row.first_name == ("Saved" if saved_field == "first_name" else "Alice")
         assert row.last_name == ("Saved" if saved_field == "last_name" else "Smith")
     lookup.get.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stored_email", [None, "original@example.com"])
+async def test_workos_fallback_preserves_concurrent_signed_email(
+    isolated_engine, stored_email
+):
+    """A delayed WorkOS response cannot replace a newer signed-token email."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = await DatabasePrincipalRepository(sessions).resolve(
+        "workos-test", "user_alice", email=stored_email
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def lookup_profile(provider, subject):
+        """Return the older upstream email only after the signed update commits."""
+        started.set()
+        await release.wait()
+        return WorkOSUser(id=subject, email="stale@example.com")
+
+    lookup = AsyncMock()
+    lookup.get.side_effect = lookup_profile
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    pending = asyncio.create_task(repository.resolve("workos-test", "user_alice"))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await repository.resolve("workos-test", "user_alice", email="new@example.com")
+    finally:
+        release.set()
+    await pending
+    async with sessions() as session:
+        assert (await session.get(User, principal.user_id)).email == "new@example.com"
