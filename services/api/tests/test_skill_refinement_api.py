@@ -18,6 +18,8 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.skill_refinement import Packet, content_digest
 
 
+# Lifecycle cases share the real conversation and candidate setup in this module.
+# CLAUDE.md limits PR size, not module length; named tests run independently.
 @pytest.fixture
 async def refinement(client, session, qa, bundle_storage):
     """A conversation with a selected job and a published plugin baseline."""
