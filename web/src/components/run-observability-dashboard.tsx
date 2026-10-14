@@ -5,6 +5,7 @@ import { runTracesQuery } from "@/data/run-traces-query";
 import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
+import { displayModelName } from "@/lib/self-hosted";
 import { useState } from "react";
 import Link from "next/link";
 import { cacheHitRate, completeValue, configurationKey, configurationName, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
