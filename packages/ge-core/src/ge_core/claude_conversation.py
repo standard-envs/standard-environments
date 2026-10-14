@@ -303,13 +303,12 @@ class ClaudeConversation:
                     usage = claude_usage(event.get("usage", {}))
                     for key, value in usage.items():
                         self.usage[key] = self.usage.get(key, 0) + value
-                    kind = (
-                        "interrupted"
-                        if self.interrupted
-                        else "failed"
-                        if event.get("is_error")
-                        else "completed"
-                    )
+                    if self.interrupted:
+                        kind = "interrupted"
+                    elif event.get("is_error"):
+                        kind = "failed"
+                    else:
+                        kind = "completed"
                     error = claude_result_text(event)
                     yield {
                         "kind": kind,

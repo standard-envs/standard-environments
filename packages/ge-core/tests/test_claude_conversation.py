@@ -17,6 +17,7 @@ SERVER = r"""
 import json, sys
 
 def send(event):
+    '''Emit one native protocol event immediately to the adapter.'''
     print(json.dumps(event), flush=True)
 
 for line in sys.stdin:
