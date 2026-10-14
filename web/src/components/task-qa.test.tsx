@@ -353,3 +353,55 @@ it.each([
   expect(await screen.findByRole("link", { name: `NATIVE trace 1 (${label})` }))
     .toHaveAttribute("href", expect.stringContaining("/artifacts/0"));
 });
+
+it("blocks duplicate evidence saves and sending until the saved revision is loaded", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) => {
+    if (path.endsWith("/context") && method === "PUT") await saving;
+    return previous(path, method, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Compare these tasks");
+  await user.dblClick(screen.getByRole("button", { name: "Apply selection" }));
+  expect(screen.getByRole("button", { name: /Saving selection/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path, method]) => path.endsWith("/context") && method === "PUT")).toHaveLength(1);
+  await act(async () => { finish(); });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/messages", "POST", expect.objectContaining({ context_revision: 2 }),
+  ));
+});
+
+it("refreshes evidence after a rejected save so Apply does not stay stuck on an old revision", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let conflict = true;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) => {
+    if (path.endsWith("/context") && method === "PUT" && conflict) {
+      conflict = false;
+      row = { ...row, context_revision: 2, cursor: 4 };
+      throw new Error("Evidence selection changed in another tab");
+    }
+    return previous(path, method, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2));
+  await user.click(screen.getByText(/^Evidence ·/));
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/context", "PUT", { expected_revision: 2, context },
+  ));
+});

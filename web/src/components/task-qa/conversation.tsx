@@ -12,6 +12,7 @@ import Link from "next/link";
 import {
   qaRequest,
   qaStream,
+  type QaContext,
   type QaExperiment,
   type QaSession,
 } from "@/data/task-qa-client";
@@ -54,6 +55,8 @@ export function Conversation({
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [sending, setSending] = useState(false);
+  const [savingContext, setSavingContext] = useState(false);
+  const contextSavePending = useRef(false);
   const pending = useRef<{ message: string; id: string } | null>(null);
   const [activity, setActivity] = useState("");
   const [experiment, setExperiment] = useState<{
@@ -136,7 +139,7 @@ export function Conversation({
 
   /** Send a retry-safe question using the exact evidence revision displayed. */
   async function send(text: string) {
-    if (!row) return;
+    if (!row || contextSavePending.current) return;
     setError(null);
     setSending(true);
     if (pending.current?.message !== text)
@@ -162,9 +165,27 @@ export function Conversation({
     setError(null);
     try {
       await qaRequest(`/sessions/${sessionId}${path}`, method, body);
-      await client.invalidateQueries({ queryKey });
     } catch (cause) {
       setError(String(cause));
+    } finally {
+      await client.invalidateQueries({ queryKey });
+    }
+  }
+
+  /** Serialize evidence saves and wait for the displayed revision before accepting a question. */
+  async function saveContext(context: QaContext) {
+    if (!row || contextSavePending.current) return;
+    contextSavePending.current = true;
+    setSavingContext(true);
+    try {
+      await action(
+        "/context",
+        { expected_revision: row.context_revision, context },
+        "PUT",
+      );
+    } finally {
+      contextSavePending.current = false;
+      setSavingContext(false);
     }
   }
 
@@ -174,7 +195,9 @@ export function Conversation({
     isRunning: active || sending,
     isLoading: query.isPending,
     isSendDisabled:
-      !row || (!row.context.task_ids.length && !row.context.group_ids.length),
+      savingContext ||
+      !row ||
+      (!row.context.task_ids.length && !row.context.group_ids.length),
     onNew: async (message) => {
       await send(
         message.content
@@ -203,14 +226,9 @@ export function Conversation({
             benchmarkId={benchmarkId}
             taskIds={taskIds}
             availableTasks={availableTasks}
-            disabled={active || sending}
-            onSave={async (context) => {
-              await action(
-                "/context",
-                { expected_revision: row.context_revision, context },
-                "PUT",
-              );
-            }}
+            disabled={active || sending || savingContext}
+            saving={savingContext}
+            onSave={saveContext}
           />
         ) : null}
         <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">

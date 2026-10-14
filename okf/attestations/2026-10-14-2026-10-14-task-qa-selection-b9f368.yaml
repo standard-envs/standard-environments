@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-selection"
+  at: "2026-10-14T16:02:25Z"
+  kind: reread
+  status: pass
+  method: "Read the full note and checked the changed Apply, Send and conflict-refresh behavior against Conversation, EvidencePicker and their regression tests; runtime and deployment claims were not revalidated."
+  details: "Evidence saves serialize and disable Send through history refresh; rejected actions refresh durable state."

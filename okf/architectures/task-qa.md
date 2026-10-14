@@ -101,6 +101,8 @@ messages; sequence numbers replay events without duplicating text. Stop interrup
 the native turn and preserves the conversation. A closed SSE transport reconnects
 from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
 each turn. Changing the task, run, report or editable-file selection requires Apply.
+While Apply saves, evidence controls and Send stay disabled until the saved revision
+loads. Rejected actions refresh saved state, including evidence-revision conflicts.
 Tasks need not be runnable to be discussed. Opening QA loads benchmark member
 choices on any tab; unopened Runs and Prompts views keep their lazy loading.
 Blocked browser storage does not prevent creating or selecting a conversation;
