@@ -181,3 +181,59 @@ def test_a_multi_agent_jobs_shared_setup_hosts_keep_each_run_comparable() -> Non
     setup.extend(extra)
 
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
+
+
+@pytest.mark.parametrize("setup", ["recorded", "before-2026-10-12"])
+def test_a_routed_self_hosted_trial_resolves_through_evaluation_config(
+    setup: str,
+) -> None:
+    """Trial 9936ea3f's config, routed through the gateway: its gateway host and setup
+    hosts are the runner's, so the run resolves under its endpoint model."""
+    payload = _payload("claude_code_self_hosted_route")
+    if setup == "before-2026-10-12":
+        payload["config"]["environment"]["extra_allowed_hosts"] = []
+
+    model = payload["agent_info"]["model_info"]["name"]
+    # The arguments the backfill passed for this trial (read-only run, 2026-10-14).
+    document = evaluation_config(
+        payload,
+        judge_env=_CLAUDE_JUDGE,
+        credential_source=CredentialSource.PLATFORM,
+        resolved_model_name=model,
+        model_quantization="UD-Q4_K_XL",
+        model_parameters={
+            "temperature": 0.65,
+            "top_p": 0.95,
+            "reasoning": "on",
+            "context_length": 1048576,
+        },
+        self_hosted_model=model,
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+        judge_credential_provider=CredentialProvider.ANTHROPIC,
+        uses_gateway_route=True,
+    )
+
+    assert document is not None
+    assert document[0]["model_provider"] == "self-hosted"
+
+
+def test_each_harness_source_is_read_once_per_process(monkeypatch) -> None:
+    """Ingest checks every trial's hosts on the event loop; the harness module is
+    pinned code, so its source is parsed once, not per trial."""
+    from ge_core.harbor import harness_hosts as hosts_module
+
+    hosts_module.harness_hosts.cache_clear()
+    reads: list[str] = []
+    original = hosts_module._source_hosts
+
+    def counted(source: str) -> list[str]:
+        """Count source parses."""
+        reads.append(source)
+        return original(source)
+
+    monkeypatch.setattr(hosts_module, "_source_hosts", counted)
+    payload = _payload("claude_code_byo_oauth")
+    for _ in range(3):
+        assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
+
+    assert len(reads) == 1

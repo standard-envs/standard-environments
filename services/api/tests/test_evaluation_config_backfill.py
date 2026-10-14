@@ -875,9 +875,8 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
 async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
     session, users, monkeypatch, regrade: str | None
 ) -> None:
-    """Shared database, trial 9936ea3f (2026-10-14): ingest left every self-hosted run
-    unresolved; it now reads the agent job's route once per job, as the backfill does,
-    including a regrade whose credentialed judge left it no route of its own."""
+    """Ingest names a self-hosted model from the route of the job its agent ran in, read
+    once per job, as the backfill does; a routeless regrade reads its source job's."""
     from ge_api.db.tables import EndpointModel, ModelEndpoint
     from ge_api.services import results as results_service
     from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind

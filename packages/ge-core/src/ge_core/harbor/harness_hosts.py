@@ -133,10 +133,10 @@ def provider_hosts(providers: frozenset[str]) -> list[str]:
     return hosts
 
 
+@cache
 def harness_hosts(harness: str) -> HarnessHosts | None:
-    """*harness*'s setup and reviewed sign-in hosts; None if GE does not offer it.
-
-    Source-named hosts that are any provider's endpoint never reach setup."""
+    """*harness*'s setup and sign-in hosts (None if not offered), memoized as it parses
+    pinned source; a host naming a provider endpoint never reaches setup."""
     from harbor.agents.model_connection import PROVIDERS
 
     from ge_core.harbor.custom_agents import custom_agent_binding
