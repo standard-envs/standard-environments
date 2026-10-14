@@ -16,6 +16,7 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 
 [report]
 folder = "refinement"
+# Files are a retention allowlist, not required outputs; the checker allows summary-only.
 files = ["SUMMARY.md", "candidate.json"]
 check = ["python3", "-E", "-s", "{skill_dir}/scripts/check.py", "--out", "{out}"]
 

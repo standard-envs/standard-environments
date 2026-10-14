@@ -24,6 +24,7 @@ covers:
   - "services/api/src/ge_api/db/tables/skill_refinements.py"
   - "services/api/migrations/versions/20261014_skill_refinement.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
   - "packages/ge-core/src/ge_core/claude_conversation.py"
@@ -274,9 +275,10 @@ can be refined for a private benchmark; code review uses this same path.
 Preparation freezes the complete skill overlay, selected editable files, objective
 and evidence scope. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
-16,000-byte excerpts, omitted byte counts, full source artifacts and prior feedback.
+16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
+A linked revision also receives the prior candidate as a proposal, not evidence.
 At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB.
-Analyst trace files are capped at 32 MiB each. Oversized packets and analyst runs
+Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
 source kinds. An immutable packet is reused on staging retries.
@@ -287,10 +289,11 @@ plugin's final check, scans replacement text for secrets, and creates a complete
 candidate overlay with unchanged files and modes preserved. Candidate output cannot
 replace trusted checker code. The panel shows diffs, claims, counterexamples and
 retained source excerpts. Rejection records feedback; another attempt links to the
-rejected revision and carries that feedback forward.
+rejected revision and carries that feedback forward. An insufficient-evidence result
+retains SUMMARY.md with `no_candidate` status; it produces no adoptable overlay.
 
 Evaluation uses the existing comparison launcher with two frozen skill overlays.
-Its private benchmark may differ from the conversation's benchmark, so analyst
+For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
 skills can run on separately authored analysis eval tasks. The evaluator is not
 rewritten by refinement. Model, judge, effort, repetition and lane settings must
 match between arms. A skill proposal has `evaluation_ready` status and can lack a
@@ -302,15 +305,19 @@ plus an explicit human decision and reason. Completion alone does not claim impr
 quality. The decision retains the evaluation summary and atomically replaces the
 user's active pointer only if its expected predecessor still matches. Plugin
 activation affects that user's newly admitted executions of the same plugin version;
-a version change refuses launch until rebased. Benchmark activation supplies the
-overlay on that user's new single or comparison launches only when no explicit
-overlay was supplied. Request replay retains the original run. Rollback restores
+a version change uses the shipped bundle until a compatible revision is prepared.
+Settings shows incompatible revisions and lets the owner reset any active pointer
+without reading its source evidence. Benchmark activation supplies the overlay only
+when the user opts into `use_active_skill` and supplies no explicit overlay. Frozen
+QA experiments refuse that opt-in so the approved arms cannot change. Request replay retains the original run. Rollback restores
 the previous pointer or the shipped default. Neither action changes queued work.
 
-Refinement records and report reads reauthorize the originating conversation and
-frozen evidence. The QA broker can list and read revisions; it cannot launch,
-activate or reject them. Whole target, context, candidate, feedback and activation
-history documents are retained in JSONB; SQL queries use relational identities.
+Refinement evidence reads reauthorize their frozen scope; using or clearing an
+owned activation does not require access to its old evidence. Benchmark deletion
+refuses while it would remove an active revision or a rollback predecessor; the
+owner can reset that activation in Settings first. The QA broker can list and read revisions; it cannot launch,
+activate or reject them. Target, context, candidate metadata, feedback and activation
+history documents are retained in JSONB; candidate file bodies stay in CAS; SQL queries use relational identities.
 
 ## Deployment and validation
 

@@ -434,15 +434,17 @@ async def analysis_facts(
     for row in rows:
         if (
             row.target_kind != AnalysisTarget.REFINEMENT
-            or row.submitted_by != principal.user_id
-        ):
+            and row.skill_overlay_id is None
+        ) or row.submitted_by != principal.user_id:
             continue
         from ge_api.db.tables.skill_refinements import SkillRefinement
         from ge_api.services.skill_refinement import authorized_refinement
 
         refinement_id = await session.scalar(
             sa.select(SkillRefinement.refinement_id).where(
-                SkillRefinement.analysis_id == row.analysis_id
+                (SkillRefinement.analysis_id == row.analysis_id)
+                if row.target_kind == AnalysisTarget.REFINEMENT
+                else (SkillRefinement.candidate_overlay_id == row.skill_overlay_id)
             )
         )
         try:
@@ -455,6 +457,11 @@ async def analysis_facts(
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
         if not row.public_inputs and not (
             principal.is_admin or row.submitted_by == principal.user_id
+        ):
+            return False
+        if (
+            row.skill_overlay_id is not None
+            and row.analysis_id not in refinement_access
         ):
             return False
         if row.target_kind == AnalysisTarget.REFINEMENT:

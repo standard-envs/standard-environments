@@ -1,6 +1,5 @@
 """Immutable skill bundles, reviewed evaluation and private adoption."""
 
-from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -357,14 +356,7 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
         UUID(benchmark["benchmark_id"]),
     )
     prepared.result = {**prepared.result, "group_ids": [str(uuid4()), str(uuid4())]}
-    result = SimpleNamespace(
-        progress=SimpleNamespace(
-            running_count=0, queued_count=0, failed_count=0, cancelled_count=0
-        ),
-        planned_trial_count=1,
-        attempts=SimpleNamespace(scored_count=0),
-        model_dump=lambda **kwargs: {"planned_trial_count": 1},
-    )
+    result = evaluation_group(scored=0)
 
     async def comparison_result(*args):
         """Return controlled completion projections; no paid execution is fabricated."""
@@ -446,3 +438,566 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     assert str(target.spec.refinement_id) == record["refinement_id"]
     assert analysis.producer == "trace-to-skill@0.1.0"
     assert not analysis.public_inputs
+
+
+async def test_staged_inputs_include_complete_baseline(
+    client, session, api_app, refinement
+):
+    """Supporting templates and scripts are readable without becoming editable."""
+    from test_plugin_inputs import _reads
+
+    async def no_lane(job, phase):
+        """No external artifacts are needed for this staging assertion."""
+        return None
+
+    _, record, _ = refinement
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, no_lane),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        UUID(record["refinement_id"]),
+    )
+    assert any(e.path.startswith("baseline/analyze-runs/scripts/") for e in entries)
+
+
+async def test_active_revision_survives_evidence_revocation(
+    session, bundle_storage, refinement, monkeypatch
+):
+    """Using and clearing an owned revision does not read its former evidence."""
+    from fastapi import HTTPException
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.refinement_schemas import RefinementDecision
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    row.status = "active"
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=row.target["key"],
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.flush()
+
+    async def revoked(*args, **kwargs):
+        """Represent a source whose authorization has since been revoked."""
+        raise HTTPException(404, "Source revoked")
+
+    monkeypatch.setattr(service, "authorize_context", revoked)
+    assert (
+        await service.active_plugin_overlay(
+            session, principal, "run-analysis", row.target["plugin_version"]
+        )
+        == row.candidate_overlay_id
+    )
+    with pytest.raises(HTTPException, match="Source revoked"):
+        await service.authorized_refinement(session, principal, row.refinement_id)
+    await service.decide(
+        session,
+        principal,
+        row,
+        RefinementDecision(
+            decision="rollback",
+            reason="Clear override",
+            expected_active_id=row.refinement_id,
+        ),
+    )
+    assert row.status == "rolled_back"
+
+
+async def test_summary_only_result_is_a_reviewable_no_candidate(
+    client, session, bundle_storage, refinement
+):
+    """Insufficient evidence retains the explanation without producing an overlay."""
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    analysis = await session.get(Analysis, row.analysis_id)
+    text = b"Evidence does not support a reusable change."
+    blob = await bundle_storage.put_bytes(text)
+    analysis.manifest_digest = (
+        await bundle_storage.put_bytes(
+            encode_layer_manifest([LayerEntry("SUMMARY.md", blob.digest, len(text))])
+        )
+    ).digest
+    await session.commit()
+    response = await client.get(base, headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["status"] == "no_candidate"
+    assert response.json()[0]["feedback"][-1]["reason"] == text.decode()
+
+
+def evaluation_group(*, scored=1):
+    """Use the actual validated projection consumed by the adoption gate."""
+    from datetime import UTC, datetime
+
+    from ge_api.schemas import RunGroupRead
+
+    return RunGroupRead.model_validate(
+        {
+            "group_id": str(uuid4()),
+            "dataset_id": None,
+            "dataset_manifest_digest": "sha256:" + "1" * 64,
+            "task_set_digest": "sha256:" + "2" * 64,
+            "comparison_fingerprint": None,
+            "selected_task_count": 1,
+            "total_task_count": 1,
+            "target_count": 1,
+            "n_attempts": 1,
+            "automatic_retry": {"max_retries": 0, "spend_ceiling_usd": "100"},
+            "planned_trial_count": 1,
+            "submitted_by": ADMIN,
+            "created_at": datetime.now(UTC),
+            "environment": "docker",
+            "targets": [],
+            "children": [],
+            "elapsed_seconds": None,
+            "cost_usd": None,
+            "harbor_aggregates": [],
+            "progress": {
+                "queued_count": 0,
+                "running_count": 0,
+                "terminal_count": 1,
+                "succeeded_count": 1,
+                "failed_count": 0,
+                "cancelled_count": 0,
+            },
+            "attempts": {
+                "complete_count": 1,
+                "scored_count": scored,
+                "void_count": 0,
+                "unscored_count": 1 - scored,
+                "total_count": 1,
+            },
+        }
+    )
+
+
+async def test_comparison_route_records_adoption_arms_and_rollback_chain(
+    client, session, bundle_storage, refinement, monkeypatch
+):
+    """Join the comparison writer to adoption and restore the predecessor revision."""
+    from fastapi import HTTPException
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.task_qa import TaskQaProposal
+    from ge_api.refinement_schemas import RefinementDecision
+    from ge_api.routers import run_groups as router
+    from ge_api.schemas import RunGroupComparisonRead
+    from ge_api.services import run_groups
+
+    base, record, body = refinement
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    benchmark = await _create(client, user=ADMIN)
+    groups = [evaluation_group(), evaluation_group()]
+    for group in groups:
+        group.custom_benchmark_id = UUID(benchmark["benchmark_id"])
+
+    async def submit(*args, **kwargs):
+        """Replace admission; the real route persists comparison lineage."""
+        return RunGroupComparisonRead(comparison_id=uuid4(), groups=groups)
+
+    async def read(db, group_id, principal):
+        """Return validated retained projections for the two recorded arms."""
+        return next(group for group in groups if group.group_id == group_id)
+
+    monkeypatch.setattr(router, "submit_comparison", submit)
+    monkeypatch.setattr(run_groups, "read_run_group", read)
+    previous = None
+    for index in range(2):
+        if index:
+            response = await client.post(
+                base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+            )
+            assert response.status_code == 200, response.text
+            record = response.json()
+        await install_candidate(session, bundle_storage, record["refinement_id"])
+        response = await client.get(base, headers=as_user(ADMIN))
+        assert response.status_code == 200, response.text
+        stored = await session.get(
+            SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
+        )
+        proposal = await service.prepare_comparison(
+            session,
+            bundle_storage,
+            principal,
+            stored,
+            list(map(UUID, stored.context["task_ids"])),
+            UUID(benchmark["benchmark_id"]),
+        )
+        await session.commit()
+        request = {
+            "custom_benchmark_id": benchmark["benchmark_id"],
+            "idempotency_key": str(uuid4()),
+            "qa_proposal_id": str(proposal.proposal_id),
+            "selection": {"mode": "subset", "task_ids": stored.context["task_ids"]},
+            "runs": [
+                {
+                    "agents": ["nop"],
+                    "sandbox": {"provider": "docker"},
+                    "skill_overlay_id": proposal.experiment[key],
+                }
+                for key in ["committed_overlay_id", "edited_overlay_id"]
+            ],
+        }
+        response = await client.post(
+            "/run-groups/comparisons", headers=as_user(ADMIN), json=request
+        )
+        assert response.status_code == 202, response.text
+        proposal = await session.get(
+            TaskQaProposal, proposal.proposal_id, populate_existing=True
+        )
+        assert proposal.result["group_ids"] == [str(group.group_id) for group in groups]
+        decision = RefinementDecision(
+            decision="activate",
+            reason="Reviewed results",
+            expected_active_id=previous.refinement_id if previous else None,
+        )
+        for field in [
+            "running_count",
+            "queued_count",
+            "failed_count",
+            "cancelled_count",
+        ]:
+            setattr(groups[0].progress, field, 1)
+            with pytest.raises(HTTPException, match="both evaluation arms"):
+                await service.decide(session, principal, stored, decision)
+            setattr(groups[0].progress, field, 0)
+        groups[0].planned_trial_count = 0
+        with pytest.raises(HTTPException, match="both evaluation arms"):
+            await service.decide(session, principal, stored, decision)
+        groups[0].planned_trial_count = 1
+        await service.decide(session, principal, stored, decision)
+        await session.commit()
+        if previous:
+            assert previous.status == "superseded"
+            await service.decide(
+                session,
+                principal,
+                stored,
+                RefinementDecision(
+                    decision="rollback",
+                    reason="Restore prior skill",
+                    expected_active_id=stored.refinement_id,
+                ),
+            )
+            assert previous.status == "active"
+            assert (
+                await service.active_plugin_overlay(
+                    session, principal, "run-analysis", stored.target["plugin_version"]
+                )
+                == previous.candidate_overlay_id
+            )
+        previous = stored
+
+
+async def test_reset_and_stale_version_remain_recoverable(
+    client, session, bundle_storage, refinement
+):
+    """Settings can clear a stale revision without exposing any source content."""
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=row.target["key"],
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    assert (
+        await service.active_plugin_overlay(
+            session, principal, "run-analysis", "new-version"
+        )
+        is None
+    )
+    response = await client.get("/task-qa/skill-activations", headers=as_user(ADMIN))
+    assert response.json()[0]["refinement_id"] == str(row.refinement_id)
+    assert (
+        await client.get("/task-qa/skill-activations", headers=as_user("dev-lab"))
+    ).json() == []
+    response = await client.post(
+        "/task-qa/skill-activations/reset",
+        headers=as_user(ADMIN),
+        json={
+            "target_key": row.target["key"],
+            "expected_active_id": str(row.refinement_id),
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert (
+        await client.get("/task-qa/skill-activations", headers=as_user(ADMIN))
+    ).json() == []
+
+
+async def test_benchmark_default_is_explicit_and_preserves_frozen_arms(
+    session, bundle_storage, refinement
+):
+    """Null keeps image skills; only a requested default resolves the active overlay."""
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.schemas import RunGroupSubmitRequest
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark_id = uuid4()
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=f"benchmark:{benchmark_id}",
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.flush()
+    request = RunGroupSubmitRequest.model_validate(
+        {
+            "custom_benchmark_id": str(benchmark_id),
+            "idempotency_key": "default",
+            "selection": {"mode": "all"},
+            "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
+        }
+    )
+    assert (
+        await service.benchmark_skill_default(session, principal, request)
+    ).run.skill_overlay_id is None
+    request.run.use_active_skill = True
+    assert (
+        await service.benchmark_skill_default(session, principal, request)
+    ).run.skill_overlay_id == row.candidate_overlay_id
+    request.run.skill_overlay_id = row.base_overlay_id
+    assert (
+        await service.benchmark_skill_default(session, principal, request)
+    ).run.skill_overlay_id == row.base_overlay_id
+
+
+async def test_benchmark_deletion_preserves_active_skill_history(
+    client, session, bundle_storage, refinement
+):
+    """Deletion cannot silently remove the active revision or its rollback source."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.services.benchmark_deletion import _refuse_pinned_skills
+    from ge_api.services.custom_benchmarks import CustomBenchmarkConflict
+
+    _, record, _ = refinement
+    benchmark = await _create(client, user=ADMIN)
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+    activation = SkillActivation(
+        owner_id=ADMIN,
+        target_key=row.target["key"],
+        refinement_id=row.refinement_id,
+        history=[],
+    )
+    session.add(activation)
+    await session.flush()
+    with pytest.raises(CustomBenchmarkConflict, match="Reset the active skill"):
+        await _refuse_pinned_skills(session, conversation.benchmark_id)
+    activation.refinement_id = None
+    await session.flush()
+    await _refuse_pinned_skills(session, conversation.benchmark_id)
+
+
+async def test_native_traces_stream_into_cas(session, api_app, monkeypatch):
+    """Large named traces are copied in bounded chunks without a whole-object read."""
+    import io
+    from types import SimpleNamespace
+
+    from ge_core.gcp_batch import objects
+
+    content = b"trace step\n" * 100000
+
+    class Reader(io.BytesIO):
+        """Refuse accidental unbounded reads in the production copy path."""
+
+        def read(self, size=-1):
+            """Require callers to retain a bounded transfer buffer."""
+            assert 0 <= size <= 8 * 1024 * 1024
+            return super().read(size)
+
+    class Store:
+        """Provide a named remote trace without any external cloud calls."""
+
+        def __init__(self, *args, **kwargs):
+            """Keep the production constructor shape."""
+
+        async def names(self, prefix):
+            """Yield one retained analyst execution artifact."""
+            yield prefix + "native.jsonl"
+
+        def open_read(self, name):
+            """Return a seekable remote reader."""
+            return Reader(content)
+
+        async def close(self):
+            """No cloud client exists in this test."""
+
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", Store)
+    reads = SimpleNamespace(
+        services=SimpleNamespace(
+            storage=api_app.state.services.storage,
+            settings=SimpleNamespace(
+                storage=SimpleNamespace(bucket="cas", project="test")
+            ),
+        )
+    )
+    entries = await service.analysis_trace_entries(reads, Analysis(analysis_id=uuid4()))
+    assert entries[0].digest == content_digest(content)
+    assert entries[0].size == len(content)
+
+
+async def test_override_reports_are_private_even_for_public_targets(
+    session, bundle_storage, refinement
+):
+    """A private-derived skill must not expose its report through a public target."""
+    from ge_api.services.analyses import analysis_facts
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    owner = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, owner, row)
+    report = Analysis(
+        analysis_id=uuid4(),
+        target_kind="round",
+        producer="run-analysis@0.1.0",
+        file_count=1,
+        unpacked_bytes=0,
+        public_inputs=True,
+        status="ready",
+        submitted_by=ADMIN,
+        model="fixture",
+        skill_overlay_id=row.candidate_overlay_id,
+    )
+    await session.flush()
+    assert (
+        report.analysis_id in (await analysis_facts(session, [report], owner)).readable
+    )
+    other = Principal(user_id="dev-reviewer", role=Role.ADMIN)
+    assert (
+        report.analysis_id
+        not in (await analysis_facts(session, [report], other)).readable
+    )
+
+
+async def test_revision_inputs_retain_prior_candidate_without_sql_file_text(
+    client, session, api_app, bundle_storage, refinement
+):
+    """Rejected feedback and prior proposal text reach the next induction packet."""
+    from test_plugin_inputs import _reads
+
+    async def no_lane(job, phase):
+        """No external lane artifacts are needed for this test."""
+        return None
+
+    base, record, body = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    response = await client.get(base, headers=as_user(ADMIN))
+    assert response.status_code == 200
+    stored = await session.get(
+        SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
+    )
+    assert "content" not in stored.candidate["changes"][0]
+    response = await client.post(
+        base,
+        headers=as_user(ADMIN),
+        json={**body, "request_id": str(uuid4()), "parent_id": record["refinement_id"]},
+    )
+    assert response.status_code == 200, response.text
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, no_lane),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        UUID(response.json()["refinement_id"]),
+    )
+    previous = next(
+        entry for entry in entries if entry.path == "previous-candidate.json"
+    )
+    assert b"Inspect the cited evidence" in await bundle_storage.get_bytes(
+        previous.digest
+    )
+
+
+async def test_adopted_plugin_is_frozen_at_admission_and_staged(
+    client, session, api_app, bundle_storage, refinement
+):
+    """The shared launcher and worker staging use the exact adopted bundle."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_plugin_inputs import _reads
+    from test_plugin_runs_api import CODEX_PICK, _launch
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.plugin_inputs import stage_plugin_run, staging_target
+    from ge_core.bundle import skill_reference_parts
+    from ge_core.run_plugins import plugin, plugins_root
+
+    async def no_lane(job, phase):
+        """The fixture job has no external lane files."""
+        return None
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    conversation = await session.get(TaskQaSession, row.session_id)
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=row.target["key"],
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    response = await client.put(
+        "/settings/plugins/run-analysis",
+        headers=as_user(ADMIN),
+        json={
+            "launch": "admins",
+            **CODEX_PICK,
+            "credential_id": str(conversation.credential_id),
+        },
+    )
+    assert response.status_code == 200, response.text
+    response = await _launch(client, user=ADMIN, job_ids=row.context["job_ids"])
+    assert response.status_code == 201, response.text
+    analysis = await session.get(Analysis, UUID(response.json()["analysis_id"]))
+    assert analysis.skill_overlay_id == row.candidate_overlay_id
+    assert not analysis.public_inputs
+    target = await staging_target(session, analysis)
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    reference, _ = await stage_plugin_run(
+        target,
+        plugin("run-analysis", plugins_root()),
+        sessionmaker=sessions,
+        reads=_reads(api_app, no_lane),
+    )
+    parts = skill_reference_parts(reference)
+    entries = await read_manifest(bundle_storage, parts[0])
+    skill = next(entry for entry in entries if entry.path == "analyze-runs/SKILL.md")
+    assert b"Inspect the cited evidence" in await bundle_storage.get_bytes(skill.digest)
+    assert any(entry.path.startswith("analyze-runs/inputs/") for entry in entries)

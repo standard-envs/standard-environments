@@ -1094,6 +1094,8 @@ class RunGroupLaunchRequest(BaseModel):
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     #: Skill folders every agent runs with in place of the task image's own.
     skill_overlay_id: UUID | None = None
+    #: Explicitly resolve the caller's active private benchmark skill for a new run.
+    use_active_skill: bool = False
     #: Member task id -> the caller's draft revision that runs in its slot instead.
     task_drafts: dict[UUID, RunGroupTaskDraft] = Field(
         default_factory=dict, max_length=RUN_GROUP_SUBSET_LIMIT

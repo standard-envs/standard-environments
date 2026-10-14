@@ -61,9 +61,9 @@ export function Experiment({
           ? "Baseline versus candidate skill"
           : "Committed versus edited prompts"}{" "}
         · fixed judge · exact revisions from{" "}
-        {spec.commit === "immutable tasks"
-          ? spec.commit
-          : spec.commit.slice(0, 8)}
+        {/^[0-9a-f]{7,40}$/.test(spec.commit)
+          ? spec.commit.slice(0, 8)
+          : spec.commit}
         . Start with one task per arm.
       </p>
       <details>

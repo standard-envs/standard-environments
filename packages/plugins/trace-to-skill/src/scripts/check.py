@@ -11,7 +11,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     out = parser.parse_args().out
-    Candidate.model_validate_json((out / "candidate.json").read_bytes())
+    if (out / "candidate.json").exists():
+        Candidate.model_validate_json((out / "candidate.json").read_bytes())
     if not (out / "SUMMARY.md").read_text().strip():
         raise ValueError("a refinement needs a summary")
 

@@ -42,3 +42,10 @@ class RefinementExperiment(QaModel):
 
     benchmark_id: UUID
     task_ids: list[UUID] = Field(min_length=1, max_length=200)
+
+
+class SkillReset(QaModel):
+    """Clear an owned default without reading its original evidence."""
+
+    target_key: str
+    expected_active_id: UUID

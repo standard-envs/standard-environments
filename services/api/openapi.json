@@ -1487,7 +1487,8 @@
           "round",
           "run_group",
           "jobs",
-          "comparison"
+          "comparison",
+          "refinement"
         ],
         "title": "AnalysisTarget",
         "type": "string"
@@ -13957,6 +13958,146 @@
         "title": "QualityCheckReportRead",
         "type": "object"
       },
+      "RefinementCreate": {
+        "additionalProperties": false,
+        "description": "Select an existing plugin or owned overlay and freeze its editable text.",
+        "properties": {
+          "editable_paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Editable Paths",
+            "type": "array"
+          },
+          "expected_context_revision": {
+            "minimum": 1.0,
+            "title": "Expected Context Revision",
+            "type": "integer"
+          },
+          "objective": {
+            "maxLength": 16000,
+            "minLength": 1,
+            "title": "Objective",
+            "type": "string"
+          },
+          "overlay_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlay Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "objective",
+          "editable_paths",
+          "expected_context_revision"
+        ],
+        "title": "RefinementCreate",
+        "type": "object"
+      },
+      "RefinementDecision": {
+        "additionalProperties": false,
+        "description": "A human's explicit revision decision with concurrency protection.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "reject",
+              "activate",
+              "rollback"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "expected_active_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Active Id"
+          },
+          "reason": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "RefinementDecision",
+        "type": "object"
+      },
+      "RefinementExperiment": {
+        "additionalProperties": false,
+        "description": "The immutable task set the user will compare with a fixed evaluator.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "task_ids"
+        ],
+        "title": "RefinementExperiment",
+        "type": "object"
+      },
       "ReplaceInstructions": {
         "description": "Replace every occurrence of `old` with `new` in each selected instruction.",
         "properties": {
@@ -15709,6 +15850,11 @@
             },
             "title": "Task Drafts",
             "type": "object"
+          },
+          "use_active_skill": {
+            "default": false,
+            "title": "Use Active Skill",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15936,6 +16082,11 @@
             },
             "title": "Task Drafts",
             "type": "object"
+          },
+          "use_active_skill": {
+            "default": false,
+            "title": "Use Active Skill",
+            "type": "boolean"
           }
         },
         "required": [
@@ -18342,6 +18493,27 @@
           "created_at"
         ],
         "title": "SkillOverlayRead",
+        "type": "object"
+      },
+      "SkillReset": {
+        "additionalProperties": false,
+        "description": "Clear an owned default without reading its original evidence.",
+        "properties": {
+          "expected_active_id": {
+            "format": "uuid",
+            "title": "Expected Active Id",
+            "type": "string"
+          },
+          "target_key": {
+            "title": "Target Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_key",
+          "expected_active_id"
+        ],
+        "title": "SkillReset",
         "type": "object"
       },
       "SkillSharingRequestRead": {
@@ -34918,6 +35090,413 @@
         ]
       }
     },
+    "/task-qa/sessions/{session_id}/refinement-targets": {
+      "get": {
+        "description": "List existing skill bundles without changing the conversation's evidence.",
+        "operationId": "refinementTargets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Refinementtargets",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refinement Targets",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/sessions/{session_id}/refinements": {
+      "get": {
+        "description": "Restore refinement jobs and validate newly completed candidates.",
+        "operationId": "refinements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Refinements",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refinements",
+        "tags": [
+          "task-qa"
+        ]
+      },
+      "post": {
+        "description": "Freeze a reviewable refinement request without launching paid work.",
+        "operationId": "prepareRefinement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefinementCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preparerefinement",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Refinement",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/sessions/{session_id}/refinements/{refinement_id}/decision": {
+      "post": {
+        "description": "Only authenticated user actions may reject, activate or roll back candidates.",
+        "operationId": "refinementDecision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "refinement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Refinement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefinementDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Refinementdecision",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refinement Decision",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/sessions/{session_id}/refinements/{refinement_id}/evidence": {
+      "get": {
+        "description": "Read an exact retained excerpt cited by a candidate's change rationale.",
+        "operationId": "refinementEvidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "refinement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Refinement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refinementevidence",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refinement Evidence",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/sessions/{session_id}/refinements/{refinement_id}/experiment": {
+      "post": {
+        "description": "Create frozen overlay arms; the existing launcher authorizes execution.",
+        "operationId": "refinementExperiment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "refinement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Refinement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefinementExperiment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refinementexperiment",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refinement Experiment",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/sessions/{session_id}/refinements/{refinement_id}/launch": {
+      "post": {
+        "description": "Authorize the prepared induction job through the ordinary plugin launcher.",
+        "operationId": "launchRefinement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "refinement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Refinement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Launchrefinement",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Launch Refinement",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
     "/task-qa/sessions/{session_id}/stream": {
       "get": {
         "description": "Replay ordered events, releasing database sessions between stream ticks.",
@@ -35179,6 +35758,79 @@
           }
         },
         "summary": "Read Cited Source",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/skill-activations": {
+      "get": {
+        "description": "Expose only ownership metadata so revoked evidence never prevents recovery.",
+        "operationId": "skillActivations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Skillactivations",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Skill Activations",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/skill-activations/reset": {
+      "post": {
+        "description": "Clear an owned pointer even when its source conversation is unavailable.",
+        "operationId": "resetSkillActivation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillReset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Resetskillactivation",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Skill Activation",
         "tags": [
           "task-qa"
         ]

@@ -37,6 +37,7 @@ from ge_api.refinement_schemas import (
     RefinementCreate,
     RefinementDecision,
     RefinementExperiment,
+    SkillReset,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
@@ -859,9 +860,9 @@ async def refinement_decision(
     db: DbSession,
 ) -> dict[str, bool]:
     """Only authenticated user actions may reject, activate or roll back candidates."""
-    from ge_api.services.skill_refinement import authorized_refinement, decide
+    from ge_api.services.skill_refinement import decide, owned_refinement
 
-    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    row = await owned_refinement(db, principal, refinement_id, lock=True)
     if row.session_id != session_id:
         raise HTTPException(404, "Refinement is not in this conversation")
     await decide(db, principal, row, body)
@@ -878,16 +879,69 @@ async def refinement_evidence(
     storage: Storage,
 ) -> dict[str, Any]:
     """Read an exact retained excerpt cited by a candidate's change rationale."""
-    from ge_api.services.skill_refinement import authorized_refinement
-    from ge_core.skill_refinement import Packet
+    from ge_api.services.skill_refinement import authorized_refinement, source_excerpt
 
     row = await authorized_refinement(db, principal, refinement_id)
-    if row.session_id != session_id or not row.packet_digest:
+    if row.session_id != session_id:
         raise HTTPException(404, "Refinement evidence not found")
-    packet = Packet.model_validate_json(
-        await storage.get_prefix(row.packet_digest, 16 * 1024 * 1024 + 1)
+    return await source_excerpt(storage, row, source_id)
+
+
+@router.get("/skill-activations")
+async def skill_activations(
+    principal: CurrentUser, db: DbSession
+) -> list[dict[str, Any]]:
+    """Expose only ownership metadata so revoked evidence never prevents recovery."""
+    from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
+    from ge_core.run_plugins import load_plugins, plugins_root
+
+    root = plugins_root()
+    installed = (
+        {found.name: found.version for found in load_plugins(root)} if root else {}
     )
-    source = next((item for item in packet.sources if item.id == source_id), None)
-    if source is None:
-        raise HTTPException(404, "Source is outside the retained refinement packet")
-    return source.model_dump()
+    rows = await db.execute(
+        sa.select(SkillActivation, SkillRefinement)
+        .outerjoin(
+            SkillRefinement,
+            SkillRefinement.refinement_id == SkillActivation.refinement_id,
+        )
+        .where(SkillActivation.owner_id == principal.user_id)
+    )
+    return [
+        {
+            "target_key": activation.target_key,
+            "refinement_id": str(activation.refinement_id),
+            "compatible": not row.target.get("plugin")
+            or installed.get(row.target["plugin"]) == row.target.get("plugin_version"),
+        }
+        for activation, row in rows
+        if activation.refinement_id and row
+    ]
+
+
+@router.post("/skill-activations/reset")
+async def reset_skill_activation(
+    body: SkillReset, principal: Admin, db: DbSession
+) -> dict[str, bool]:
+    """Clear an owned pointer even when its source conversation is unavailable."""
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    await db.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"skill-activation:{principal.user_id}:{body.target_key}"},
+    )
+    activation = await db.get(
+        SkillActivation, (principal.user_id, body.target_key), with_for_update=True
+    )
+    if activation is None or activation.refinement_id != body.expected_active_id:
+        raise HTTPException(409, "Active skill changed; refresh before resetting")
+    activation.history = [
+        *activation.history,
+        {
+            "decision": "reset",
+            "refinement_id": str(activation.refinement_id),
+            "actor": principal.user_id,
+        },
+    ]
+    activation.refinement_id = None
+    return {"saved": True}

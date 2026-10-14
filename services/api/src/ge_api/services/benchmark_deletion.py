@@ -119,6 +119,7 @@ async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: 
     idle_since = await last_activity(session, benchmark)
     if not can_delete(principal, benchmark, idle_since):
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    await _refuse_pinned_skills(session, benchmark_id)
     await _refuse_pinned_reports(session, benchmark_id)
     return benchmark, idle_since
 
@@ -279,3 +280,33 @@ async def delete_benchmark(
     return BenchmarkDeletionResult(
         deleted, failed, remaining, "archived" if remaining else "deleted"
     )
+
+
+async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Active skill revisions and their rollback predecessors must survive deletion."""
+    from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    ids = set(
+        map(
+            str,
+            await session.scalars(
+                sa.select(SkillRefinement.refinement_id)
+                .join(TaskQaSession)
+                .where(TaskQaSession.benchmark_id == benchmark_id)
+            ),
+        )
+    )
+    if not ids:
+        return
+    for activation in await session.scalars(
+        sa.select(SkillActivation).where(SkillActivation.refinement_id.is_not(None))
+    ):
+        referenced = {str(activation.refinement_id)} | {
+            str(item.get("previous_id")) for item in activation.history
+        }
+        if ids & referenced:
+            raise CustomBenchmarkConflict(
+                "Reset the active skill in Settings "
+                "before deleting its source benchmark"
+            )

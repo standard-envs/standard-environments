@@ -247,6 +247,7 @@ function BenchmarkRunLauncherIntent({
   // "" keeps each task's own default; "on"/"off" applies to every task.
   const [continuation, setContinuation] = useState<"" | "on" | "off">("");
   // "" runs each task image's own skills; an id injects that uploaded overlay.
+  const [useActiveSkill, setUseActiveSkill] = useState(false);
   const [skillOverlay, setSkillOverlay] = useState({ overlayId: "", compare: false });
   const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -606,7 +607,7 @@ function BenchmarkRunLauncherIntent({
     );
     /** *run* with the chosen skill overlay's id, or unchanged for the image's skills. */
     const overlaid = (run: SubmitRunGroupInput["run"]) =>
-      skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : run;
+      skillOverlay.overlayId ? { ...run, skillOverlayId: skillOverlay.overlayId } : useActiveSkill ? { ...run, useActiveSkill: true } : run;
     // A prompt comparison runs one version twice: the image's skills, then the overlay.
     const comparesPrompts = skillOverlay.compare && skillOverlay.overlayId && launches.length === 1;
     const requests = promptArms
@@ -1051,6 +1052,12 @@ function BenchmarkRunLauncherIntent({
                 : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
             </span>
           </div>
+          {!promptArms && source.kind !== "dataset" && !skillOverlay.overlayId ? (
+            <label className="text-xs sm:col-span-2 lg:col-span-3">
+              <input type="checkbox" checked={useActiveSkill} disabled={isSubmitting} onChange={(event) => changeIntent(() => setUseActiveSkill(event.target.checked))} />{" "}
+              Use my active skill revision for this benchmark (otherwise use image skills)
+            </label>
+          ) : null}
           {promptArms ? (
             <p className="font-mono text-[11px] text-muted sm:col-span-2 lg:col-span-3">
               Runs each version twice, as Committed prompts and Edited prompts, linked

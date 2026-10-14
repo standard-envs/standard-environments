@@ -578,7 +578,11 @@ async def validate_experiment(
         (before, spec["committed_overlay_id"], {}),
         (after, spec["edited_overlay_id"], expected_drafts),
     ):
-        if arm.pop("skill_overlay_id") != overlay or arm.pop("task_drafts") != drafts:
+        if (
+            arm.pop("use_active_skill", False)
+            or arm.pop("skill_overlay_id") != overlay
+            or arm.pop("task_drafts") != drafts
+        ):
             raise HTTPException(
                 409, "The comparison no longer matches the frozen prompt revisions"
             )

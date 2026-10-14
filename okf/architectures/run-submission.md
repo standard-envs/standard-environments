@@ -2481,7 +2481,10 @@ and human decision. `analyses.skill_overlay_id` freezes a user's adopted private
 plugin bundle at admission; staging adds recorded inputs to that exact bundle.
 The final checker still comes from the installed plugin package. New benchmark
 runs resolve adopted private overlays after idempotency replay checks and only
-when the request did not supply an overlay. See [Task QA](task-qa.md).
+when the request opts into `use_active_skill` and did not supply an overlay.
+Null/omitted overlay without that opt-in still means image skills. A plugin version
+change uses the shipped bundle; Settings exposes and resets private revisions.
+See [Task QA](task-qa.md).
 
 A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
 loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,

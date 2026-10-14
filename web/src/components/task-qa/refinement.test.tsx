@@ -120,3 +120,65 @@ it("blocks activation before evaluation and displays the retained diff", async (
     screen.getByRole("button", { name: "Reject with feedback" }),
   ).toBeDisabled();
 });
+
+it("reuses the prepare request after response loss", async () => {
+  const user = userEvent.setup();
+  const requests: { request_id: string }[] = [];
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
+    if (path.endsWith("refinement-targets"))
+      return [
+        {
+          key: "plugin:run-analysis",
+          plugin: "run-analysis",
+          label: "Analysis",
+          paths: ["analyze-runs/SKILL.md"],
+        },
+      ];
+    if (method === "POST") {
+      requests.push(body as { request_id: string });
+      if (requests.length === 1) throw new Error("Response lost");
+      return { refinement_id: "revision" };
+    }
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByRole("option", { name: "Analysis" });
+  await user.selectOptions(
+    screen.getByLabelText("Skill"),
+    "plugin:run-analysis",
+  );
+  await user.type(
+    screen.getByLabelText("What should improve?"),
+    "Check evidence",
+  );
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await screen.findByText("Error: Response lost");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[0].request_id).toBe(requests[1].request_id);
+});
+
+it("offers revision after a cancelled execution", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) =>
+    path.endsWith("refinement-targets")
+      ? []
+      : [
+          {
+            refinement_id: "cancelled",
+            objective: "Cancelled refinement",
+            target: { key: "plugin:run-analysis", paths: [], request: {} },
+            status: "queued",
+            execution_status: "cancelled",
+            candidate: {},
+            feedback: [],
+            evaluation: {},
+            experiment: null,
+          },
+        ],
+  );
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Cancelled refinement");
+  expect(screen.getByRole("button", { name: /Revise/ })).toBeInTheDocument();
+});

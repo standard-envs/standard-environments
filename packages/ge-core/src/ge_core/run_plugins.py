@@ -23,6 +23,7 @@ from ge_core.layer_manifest import (
     tree_entries,
 )
 from ge_core.ports.storage import ObjectStorage
+from ge_core.skill_refinement import EDITABLE_PROSE_SUFFIXES, is_normalized_relative
 
 MANIFEST_NAME = "plugin.toml"
 
@@ -70,13 +71,8 @@ class SkillSpec(_Strict):
     def editable_prose(self) -> SkillSpec:
         """Only normalized prose paths may be offered for generated revisions."""
         for value in self.editable:
-            path = PurePosixPath(value)
-            if (
-                path.is_absolute()
-                or str(path) != value
-                or ".." in path.parts
-                or "\\" in value
-                or not value.endswith((".md", ".txt", ".md.tmpl"))
+            if not is_normalized_relative(value) or not value.endswith(
+                EDITABLE_PROSE_SUFFIXES
             ):
                 raise ValueError("editable skill files must be normalized prose paths")
         return self

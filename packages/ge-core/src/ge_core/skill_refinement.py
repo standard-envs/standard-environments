@@ -8,6 +8,21 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+EDITABLE_PROSE_SUFFIXES = (".md", ".txt", ".md.tmpl")
+
+
+def is_normalized_relative(value: str) -> bool:
+    """One path spelling must identify one relative bundle entry."""
+    path = PurePosixPath(value)
+    return (
+        bool(value)
+        and value != "."
+        and not path.is_absolute()
+        and str(path) == value
+        and ".." not in path.parts
+        and "\\" not in value
+    )
+
 
 class Contract(BaseModel):
     """Reject misspelled fields at the agent/application boundary."""
@@ -68,13 +83,7 @@ class Change(Contract):
     @model_validator(mode="after")
     def normalized_path(self) -> Change:
         """Refuse aliases and traversal before matching a declared file."""
-        path = PurePosixPath(self.path)
-        if (
-            path.is_absolute()
-            or str(path) != self.path
-            or ".." in path.parts
-            or "\\" in self.path
-        ):
+        if not is_normalized_relative(self.path):
             raise ValueError("change path must be normalized and relative")
         return self
 

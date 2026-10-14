@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   fetchCustomBenchmarks,
   fetchCustomBenchmarkMembers,
@@ -69,6 +69,7 @@ export function Refinement({
   const [objective, setObjective] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const attempt = useRef({ signature: "", id: "" });
   const [error, setError] = useState("");
   const base = `/sessions/${row.session_id}`;
   const targets = useQuery({
@@ -107,12 +108,21 @@ export function Refinement({
 
   /** Freeze the request first; launching it is a separate, explicit action. */
   async function prepare() {
-    if (!target) return;
+    if (!target || busy) return;
+    const signature = JSON.stringify([
+      targetKey,
+      paths,
+      objective,
+      parentId,
+      row.context_revision,
+    ]);
+    if (signature !== attempt.current.signature)
+      attempt.current = { signature, id: crypto.randomUUID() };
     setBusy(true);
     setError("");
     try {
       await qaRequest(`${base}/refinements`, "POST", {
-        request_id: crypto.randomUUID(),
+        request_id: attempt.current.id,
         objective,
         plugin: target.plugin ?? null,
         overlay_id: target.overlay_id ?? null,
@@ -121,6 +131,8 @@ export function Refinement({
         expected_context_revision: row.context_revision,
       });
       setParentId(null);
+      setObjective("");
+      attempt.current = { signature: "", id: "" };
       await revisions.refetch();
     } catch (cause) {
       setError(String(cause));
@@ -155,6 +167,8 @@ export function Refinement({
                     ?.paths ?? [],
                 );
                 setParentId(null);
+                setObjective("");
+                attempt.current = { signature: "", id: "" };
               }}
             >
               <option value="">
@@ -169,8 +183,7 @@ export function Refinement({
           </label>
           <p className="text-xs text-muted">
             For benchmark skills, upload the complete skill folder through the
-            run launcher first. The latest 100 uploaded overlays are listed
-            here.
+            run launcher first.
           </p>
           {target?.paths.map((path) => (
             <label key={path} className="flex gap-2 text-xs">
@@ -329,6 +342,7 @@ function RevisionCard({
       await onRefresh();
     } catch (cause) {
       setError(String(cause));
+      await onRefresh();
     } finally {
       setBusy(false);
     }
@@ -569,7 +583,8 @@ function RevisionCard({
         </p>
       ))}
       {["rejected", "invalid", "rolled_back"].includes(revision.status) ||
-      revision.execution_status === "failed" ? (
+      ["failed", "cancelled"].includes(revision.execution_status ?? "") ||
+      revision.status === "no_candidate" ? (
         <button className="button-secondary" onClick={onRevise}>
           Revise with feedback
         </button>

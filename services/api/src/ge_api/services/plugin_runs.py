@@ -488,7 +488,10 @@ async def launch_plugin_run(
         if previous
         else True,
     )
-    if spec.kind in (AnalysisTarget.COMPARISON, AnalysisTarget.REFINEMENT):
+    if overlay_id is not None or spec.kind in (
+        AnalysisTarget.COMPARISON,
+        AnalysisTarget.REFINEMENT,
+    ):
         analysis.public_inputs = False
     if isinstance(target, CompletedRound):
         place_round(analysis, target, None)

@@ -143,6 +143,7 @@ class QaTools:
         from ge_api.services.skill_refinement import (
             authorized_refinement,
             detailed_record,
+            source_excerpt,
         )
 
         row = await authorized_refinement(
@@ -150,8 +151,12 @@ class QaTools:
         )
         if row.session_id != self.conversation.session_id:
             raise HTTPException(404, "Refinement is outside this conversation")
-        result = await detailed_record(
-            self.db, self.reads.services.storage, self.principal, row
+        result = (
+            await source_excerpt(self.reads.services.storage, row, args["source_id"])
+            if args.get("source_id")
+            else await detailed_record(
+                self.db, self.reads.services.storage, self.principal, row
+            )
         )
         await self.cite(
             {

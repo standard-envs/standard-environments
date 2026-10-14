@@ -1042,7 +1042,9 @@ a job's row and files go only to its owner and admins). An admin's launch reads 
 and a report that read another member's run is read and listed only by admins and its launcher
 (`analysis_facts`, and `list_analyses` before its limit). A refinement report is
 private to its originating Task QA conversation owner. Report reads reauthorize
-that conversation and its frozen source scope; other admins do not gain access.
+its frozen source scope; other admins do not gain access. A report produced using
+a private skill override has the same owner-only source checks even on a public
+target, and launch marks its inputs private.
 A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including

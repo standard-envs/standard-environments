@@ -288,6 +288,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         if intent.get(source) is None:
             intent.pop(source, None)  # the unused source keeps older digests
     run = intent["run"]
+    if not body.run.use_active_skill:
+        run.pop("use_active_skill", None)
     sandbox = run.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("disk_gb") is None:
         sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
