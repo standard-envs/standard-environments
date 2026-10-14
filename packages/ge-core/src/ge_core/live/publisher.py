@@ -27,6 +27,7 @@ from ge_core.live.native_tail import (
     verifier_stdout_matches_cursor,
 )
 from ge_core.live_trajectory import (
+    MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
     LiveStreamFull,
     LiveStreamMeta,
@@ -860,7 +861,7 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
 
 def _read_unfollowed(path: Path) -> bytes | None:
     """A regular file read whole; the final component is never a link (its
-    directory is the caller's to vouch for)."""
+    directory is the caller's to vouch for). Pauses the view past the stream file."""
     if not hasattr(os, "O_NOFOLLOW"):
         return None
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
@@ -869,11 +870,18 @@ def _read_unfollowed(path: Path) -> bytes | None:
     except OSError:
         return None
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
             return None
+        # A step larger than the stream file can never be appended: pause before
+        # reading it, as appending would, rather than hold it in memory first.
+        if info.st_size > MAX_LIVE_STREAM_BYTES:
+            raise TailLimitError(LIVE_PAUSED)
         payload = bytearray()
         while chunk := os.read(descriptor, 1024 * 1024):
             payload.extend(chunk)
+            if len(payload) > MAX_LIVE_STREAM_BYTES:
+                raise TailLimitError(LIVE_PAUSED)
         return bytes(payload)
     except OSError:
         return None

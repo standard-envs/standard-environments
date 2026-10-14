@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
@@ -896,5 +896,16 @@ describe("long messages", () => {
     renderViewer(transcriptWith(rows));
     expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(3_000);
     expect(document.querySelectorAll("pre")).toHaveLength(0);
+  });
+
+  it("never scans a collapsed result whole to key live updates", () => {
+    const result = "r".repeat(2_000_000);
+    const charCodeAt = vi.spyOn(String.prototype, "charCodeAt");
+    try {
+      renderViewer(transcriptWith([step({ id: "big", kind: "tool", name: "shell", result })]));
+      expect(charCodeAt.mock.calls.length).toBeLessThan(100_000);
+    } finally {
+      charCodeAt.mockRestore();
+    }
   });
 });

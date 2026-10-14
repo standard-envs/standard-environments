@@ -143,13 +143,29 @@ function countLines(text: string): number {
   return lines;
 }
 
-/** A content key for the visible rows: a redelivered step that changed without
- * changing length (an empty result becoming `ok`) still counts as an update. */
+/** Characters sampled from each end of a field, so a long collapsed result is never scanned whole. */
+const FINGERPRINT_EDGE = 64;
+
+/** *hash* mixed with *text*'s length and its first and last FINGERPRINT_EDGE characters. */
+function mix(hash: number, text: string): number {
+  let next = ((hash * 33) ^ text.length) >>> 0;
+  const head = Math.min(text.length, FINGERPRINT_EDGE);
+  for (let i = 0; i < head; i += 1) next = ((next * 33) ^ text.charCodeAt(i)) >>> 0;
+  for (let i = Math.max(head, text.length - FINGERPRINT_EDGE); i < text.length; i += 1) {
+    next = ((next * 33) ^ text.charCodeAt(i)) >>> 0;
+  }
+  return next;
+}
+
+/** A content key for the visible rows: a redelivered step whose fields grew or whose
+ * ends changed (an empty result becoming `ok`) still counts as an update. */
 function fingerprint(steps: readonly TranscriptStep[]): number {
   let hash = 5381;
   for (const step of steps) {
-    const text = `${step.id}\u0000${step.detail}\u0000${step.result ?? ""}\u0000${step.payload ?? ""}\u0000${step.failed ? 1 : 0}`;
-    for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+    for (const field of [step.id, step.detail, step.result ?? "", step.payload ?? ""]) {
+      hash = mix(hash, field);
+    }
+    hash = ((hash * 33) ^ (step.failed ? 1 : 0)) >>> 0;
   }
   return hash;
 }

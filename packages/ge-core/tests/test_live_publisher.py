@@ -1614,6 +1614,35 @@ def test_a_stream_opens_on_the_task_instruction_for_a_harness_that_never_echoes_
     assert [s["source"] for s in steps].count("agent") == 24
 
 
+def test_an_instruction_too_big_for_the_stream_pauses_without_being_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An opening request that could never fit the stream file pauses the view
+    before it is read, as appending it would; nothing is cut."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "x" * 4096)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+    monkeypatch.setattr(publisher_module, "MAX_LIVE_STREAM_BYTES", 1024, raising=False)
+    read_sizes: list[int] = []
+    real_read = os.read
+
+    def counting_read(descriptor: int, size: int) -> bytes:
+        """Record what the publisher reads, then read."""
+        chunk = real_read(descriptor, size)
+        read_sizes.append(len(chunk))
+        return chunk
+
+    monkeypatch.setattr(publisher_module.os, "read", counting_read)
+
+    meta = LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    assert meta.state is LiveStreamState.DEGRADED
+    assert meta.detail == "live view paused; full text when the run ends"
+    assert 4096 not in read_sizes
+
+
 def test_a_multi_step_task_opens_on_its_first_step_instruction(
     tmp_path: Path,
 ) -> None:
