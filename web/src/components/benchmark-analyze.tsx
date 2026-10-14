@@ -11,7 +11,7 @@ import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunGroups, type BenchmarkSource } from "@/data/run-groups-client";
+import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
 import { configurationKey, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 
@@ -29,7 +29,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
   let offset = 0;
   for (;;) {
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
-    rows.push(...page.items.map((g) => ({
+    rows.push(...page.items.filter(hasAnalyzableSlots).map((g) => ({
       id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
       label: g.targets.map((t) => `${t.modelName ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
       date: g.createdAt,

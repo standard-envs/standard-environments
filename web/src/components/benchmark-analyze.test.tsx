@@ -10,9 +10,12 @@ const SECOND = "22222222-2222-4222-8222-222222222222";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: () => <span>Analyze control</span> }));
+const CANCELLED = "44444444-4444-4444-8444-444444444444";
+/** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
+const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
 vi.mock("@/data/run-groups-client", () => ({
-  fetchRunGroups: vi.fn(async () => ({ total: 2, items: [FIRST, SECOND].map((id) => ({
-    groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc",
+  fetchRunGroups: vi.fn(async () => ({ total: 3, items: [[FIRST, progress(6, 0)], [SECOND, progress(4, 2)], [CANCELLED, progress(0, 6)]].map(([id, counts]) => ({
+    groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
   })) })),
 }));
 vi.mock("@/data/run-observability", () => ({ fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report) }));
@@ -53,6 +56,19 @@ it("loads selected reports, shows matched improvements, and launches one analysi
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
   expect(screen.queryByRole("link", { name: "Edit prompts" })).not.toBeInTheDocument();
   expect(launchComparison).not.toHaveBeenCalled();
+});
+
+it("leaves out a run group whose every slot was cancelled, even when the URL selects it", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&compare=${CANCELLED}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/1 matched tasks · 1 improved/);
+  expect(screen.getByText(/Choose runs and baseline · 2 selected/)).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: `Baseline ${CANCELLED}` })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
+  expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: CANCELLED }, undefined);
 });
 
 it("carries the earlier recommendations into each follow-up analysis", async () => {

@@ -430,6 +430,12 @@ export interface RunGroup {
   } | null;
 }
 
+/** False only when every slot was cancelled before it ran: such a group has nothing to analyze. */
+export function hasAnalyzableSlots(group: Pick<RunGroup, "progress">): boolean {
+  const p = group.progress;
+  return p.cancelledCount === 0 || p.succeededCount + p.failedCount + p.queuedCount + p.runningCount > 0;
+}
+
 export interface RunGroupPage {
   readonly items: readonly RunGroup[];
   readonly total: number;

@@ -21,6 +21,7 @@ import {
   cancelRunGroup,
   groupBelongsTo,
   recoverRunGroupResults,
+  hasAnalyzableSlots,
   retryRunGroupFailures,
   sourceHref,
   sourceKey,
@@ -547,7 +548,7 @@ function GroupRow({
             ) : null}
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
-            {expanded ? (
+            {expanded && hasAnalyzableSlots(group) ? (
               <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} />
             ) : null}
             {cancellation.error ? (
