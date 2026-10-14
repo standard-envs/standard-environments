@@ -12,7 +12,7 @@ from ge_api.db.base import Base, created_at
 from ge_core.github_app import FULL_NAME_PATTERN
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 
-#: A `manifest_path` stays inside the repository; a null one passes, as checks do.
+#: A `manifest_path` stays inside the repository; Postgres passes a null one.
 MANIFEST_PATH_RELATIVE = (
     "char_length(manifest_path) BETWEEN 1 AND 255 AND manifest_path !~ '(^/|\\.\\.)'"
 )

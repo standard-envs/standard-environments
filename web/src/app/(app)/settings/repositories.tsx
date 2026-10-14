@@ -72,8 +72,8 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
   });
-  // Each set imports apart; until the read lands (or when the repository is
-  // unreadable) one row says why.
+  // One row per eval set; before the read lands, or when the repository is
+  // unreadable, a single row says why.
   const sets: readonly (RepoSet | null)[] = manifest.data?.sets.length
     ? manifest.data.sets
     : [null];
