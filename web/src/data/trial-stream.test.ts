@@ -233,6 +233,18 @@ describe("streamTrial", () => {
     ).rejects.toMatchObject({ retryable: false });
   });
 
+  it("delivers a frame larger than the former 65 MiB default whole", async () => {
+    const message = "x".repeat(66 * 1024 * 1024);
+    const frame = `id: 1\nevent: step\ndata: {"step_id":1,"source":"agent","message":"${message}"}\n\n`;
+    const complete = 'event: complete\ndata: {"state":"complete","trial_id":null,"trajectory":null}\n\n';
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamedResponse([frame, complete])));
+    const lengths: number[] = [];
+    await streamTrial("trial-ref", (event) => {
+      if (event.type === "step") lengths.push(String(event.data.message).length);
+    });
+    expect(lengths).toEqual([message.length]);
+  }, 60_000);
+
   it("cancels the response body when a malformed live stream is rejected", async () => {
     let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
