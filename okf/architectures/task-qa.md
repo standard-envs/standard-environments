@@ -361,7 +361,9 @@ audit history. Mutations lock the source benchmark, then the target activation
 advisory lock, then revision rows, serializing reset/adoption and benchmark deletion.
 Removed or invalid plugin packages return the same activation conflict as a changed
 version, rather than an internal error. Refinement reports open with their own heading and no empty jobs-history lookup.
-The QA broker can list and read revisions; it cannot launch,
+The QA broker reauthorizes each listed revision's frozen evidence before returning
+its objective; revoked rows expose only owned ID/status/unavailable metadata, while
+healthy siblings remain readable. It can list and read revisions; it cannot launch,
 activate or reject them. Target, context, candidate metadata, feedback and activation
 history documents are retained in JSONB; candidate file bodies stay in CAS; SQL queries use relational identities.
 Schema downgrade refuses while refinement rows, refinement executions or ordinary

@@ -1271,6 +1271,44 @@ async def test_revoked_revision_lists_only_recovery_metadata(
         assert row.objective not in str(revoked)
         assert "analyze-runs" not in str(revoked)
     assert (await client.get(base, headers=as_user("dev-lab"))).status_code == 404
+    from types import SimpleNamespace
+
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.services.task_qa_tools import QaTools
+
+    conversation = await session.get(TaskQaSession, row.session_id)
+    tools = QaTools(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        conversation,
+        SimpleNamespace(context=conversation.context, evidence=[]),
+        None,
+    )
+    listed = await tools.call("refinements", {})
+    unavailable = next(
+        item for item in listed if item["refinement_id"] == str(row.refinement_id)
+    )
+    assert unavailable == {
+        "refinement_id": str(row.refinement_id),
+        "status": "active",
+        "evidence_unavailable": True,
+    }
+    healthy = next(
+        item
+        for item in listed
+        if item["refinement_id"] == sibling.json()["refinement_id"]
+    )
+    assert healthy["objective"] == body["objective"]
+    with pytest.raises(HTTPException, match="Source revoked"):
+        await tools.call("refinement", {"refinement_id": str(row.refinement_id)})
+
+    async def unavailable_authorizer(*args):
+        """Infrastructure failures must not become evidence-denial metadata."""
+        raise HTTPException(503, "Authorization service unavailable")
+
+    monkeypatch.setattr(service, "authorize_context", unavailable_authorizer)
+    with pytest.raises(HTTPException, match="Authorization service unavailable"):
+        await tools.call("refinements", {})
 
 
 async def test_evaluation_nonmember_does_not_pin_proposal(
