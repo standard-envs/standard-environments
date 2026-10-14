@@ -22,6 +22,7 @@ from ge_core.harness_package import (
     MAX_UNPACKED,
     HarnessManifest,
     SourceFiles,
+    is_exact_commit,
     manifest,
     pack,
     repository_name,
@@ -273,6 +274,8 @@ def pull_catalog(
         )
         typer.echo(f"Downloaded {source} at {tree['revision']} to {destination}")
         return
+    if not is_exact_commit(tree.get("revision")):
+        raise ValueError("Source response must contain an exact lowercase commit")
     url = tree["repository"]
     repository_name(url)
     subprocess.run(["git", "clone", "--", url, str(destination)], check=True)

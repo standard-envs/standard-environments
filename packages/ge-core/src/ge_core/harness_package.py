@@ -26,6 +26,14 @@ MAX_REQUIREMENT_LINE_BYTES = 8 * 1024
 MAX_REQUIREMENT_LINES = 10_000
 
 
+def is_exact_commit(revision: object) -> bool:
+    """Accept only a full lowercase Git commit identifier from untrusted metadata."""
+    return (
+        isinstance(revision, str)
+        and re.fullmatch(r"[0-9a-f]{40}", revision) is not None
+    )
+
+
 class SourceBudgetExceeded(ValueError):
     """A source archive exceeded its compressed, expanded or member budget."""
 

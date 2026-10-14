@@ -400,3 +400,52 @@ def test_archive_path_aliases_are_refused_before_destination_creation(tmp_path):
     with pytest.raises(ValueError, match="collid"):
         write_archive(destination, data.getvalue())
     assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        "--help",
+        "--orphan=unexpected",
+        "a" * 39,
+        "A" * 40,
+        "a" * 40 + "\n",
+        None,
+        123,
+        ["a" * 40],
+        {"revision": "a" * 40},
+    ],
+)
+def test_github_pull_refuses_invalid_response_revision_before_git(
+    tmp_path, monkeypatch, revision
+):
+    """An upstream response cannot turn a commit into Git options or partial work."""
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "fixture")
+    )
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    json={
+                        "kind": "github",
+                        "repository": "https://github.com/example/source",
+                        "revision": revision,
+                    },
+                ),
+            )
+        ),
+    )
+    run = Mock()
+    monkeypatch.setattr(_harness.subprocess, "run", run)
+    destination = tmp_path / "clone"
+    result = CliRunner().invoke(_harness.app, ["pull", "codex", str(destination)])
+    assert result.exit_code != 0
+    assert "exact lowercase commit" in result.output
+    run.assert_not_called()
+    assert not destination.exists()

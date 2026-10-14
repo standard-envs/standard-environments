@@ -297,3 +297,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched cancellation, task_workspace and job_logs references and read the helper extraction diff. These notes were not fully reread; this is an unchanged algorithm relocated with its three callers, not a policy or storage change."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:02:39Z"
+  kind: reread
+  status: pass
+  method: "Read the shared revision predicate, CLI pre-subprocess check, cache records and eviction against the note; inspected nine CLI failures before the fix and 67 passing CLI/source cases, plus the cache rescan failure and 45 passing cache/source tests. Ruff and scoped mypy pass."
+  details: "Validate API-provided CLI commits before Git; cache each tree estimate off-loop and evict using bounded integer totals."

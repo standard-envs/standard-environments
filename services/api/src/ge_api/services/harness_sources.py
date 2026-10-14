@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -26,13 +25,9 @@ from ge_core.harbor.source_identity import (
     custom_agent_source_paths,
     custom_agent_source_sha256,
 )
+from ge_core.harness_package import is_exact_commit as is_exact_commit
 from ge_core.harness_package import repository_name as repository_name
 from ge_core.harness_package import safe_path
-
-
-def is_exact_commit(revision: str) -> bool:
-    """Accept only a full lowercase Git commit identifier."""
-    return re.fullmatch(r"[0-9a-f]{40}", revision) is not None
 
 
 @dataclass(frozen=True)

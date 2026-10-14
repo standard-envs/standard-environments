@@ -470,7 +470,7 @@ async def test_archive_tree_budget_fallback_never_caches_rejected_metadata(
                 assert await harness_upstream.tree_sizes(client, *key) == {
                     "fallback.py": 1
                 }
-                assert harness_upstream._TREES[key] == {"fallback.py": 1}
+                assert harness_upstream._TREES[key].sizes == {"fallback.py": 1}
         assert requests == ["codeload.github.com", "api.github.com"]
     finally:
         harness_upstream._TREES.clear()

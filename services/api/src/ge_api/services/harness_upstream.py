@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx
@@ -22,7 +23,23 @@ from ge_core.harness_package import (
 # Browsing retains metadata, so its entry budget exceeds private upload limits.
 MAX_TREE_ENTRIES = 100_000
 
-_TREES: OrderedDict[tuple[str, str], dict[str, int]] = OrderedDict()
+_CACHE_BYTES = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class CachedTree:
+    """Validated tree metadata with its once-computed cache byte estimate."""
+
+    sizes: dict[str, int]
+    estimated_bytes: int
+
+
+def cached_tree(sizes: dict[str, int]) -> CachedTree:
+    """Compute accounting in the worker that accepts newly fetched metadata."""
+    return CachedTree(sizes, sum(len(path.encode()) + 32 for path in sizes))
+
+
+_TREES: OrderedDict[tuple[str, str], CachedTree] = OrderedDict()
 
 
 async def read_bounded(client: httpx.AsyncClient, url: str, limit: int) -> bytes:
@@ -94,7 +111,7 @@ async def tree_sizes(
     key = (repo, revision)
     if key in _TREES:
         _TREES.move_to_end(key)
-        return _TREES[key]
+        return _TREES[key].sizes
     try:
         data = await read_bounded(
             client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
@@ -108,11 +125,11 @@ async def tree_sizes(
             16 * 1024 * 1024,
         )
         sizes = await source_thread(metadata_tree, data)
-    _TREES[key] = sizes
+    _TREES[key] = await source_thread(cached_tree, sizes)
+    _TREES.move_to_end(key)
     while _TREES and (
         len(_TREES) > 64
-        or sum(len(path.encode()) + 32 for tree in _TREES.values() for path in tree)
-        > 8 * 1024 * 1024
+        or sum(tree.estimated_bytes for tree in _TREES.values()) > _CACHE_BYTES
     ):
         _TREES.popitem(last=False)
     return sizes
