@@ -38,7 +38,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
-EXTRACTOR_VERSION = 2
+EXTRACTOR_VERSION = 3
 METRIC_SLOTS = asyncio.Semaphore(2)
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 
@@ -116,7 +116,9 @@ def objects(value: Any) -> list[dict[str, Any]]:
     )
 
 
-def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
+def compact_trajectory(
+    document: dict[str, Any], *, source_final_costs: list[Any] | None = None
+) -> dict[str, Any]:
     """Extract ordered agent-turn metrics and counts without transcript text."""
     steps = [
         s
@@ -138,9 +140,12 @@ def compact_trajectory(document: dict[str, Any]) -> dict[str, Any]:
     eligible = coverage.get("total_trajectories", 1)
     covered = coverage.get("observed_trajectories", 1)
     inner, commands = tool_usage(calls)
-    costs = mapping(document.get("extra")).get("_ge_trace_final_costs")
-    if not isinstance(costs, list):
-        costs = [mapping(document.get("final_metrics")).get("total_cost_usd")]
+    # Only the reader supplies per-source costs; artifact extras are untrusted.
+    costs = (
+        source_final_costs
+        if source_final_costs is not None
+        else [mapping(document.get("final_metrics")).get("total_cost_usd")]
+    )
     final_costs = [n for value in costs if (n := metric_number(value)) is not None]
     result: dict[str, Any] = {
         "trace_status": "available" if covered == eligible else "unavailable",
@@ -225,7 +230,10 @@ def extract_metrics(
     resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
 ) -> dict[str, Any] | None:
     """Use the same sealed and native transcript sources as the trajectory viewer."""
-    document = read_sealed_trajectory(resolved, step_names=step_names)
+    source_final_costs: list[Any] = []
+    document = read_sealed_trajectory(
+        resolved, step_names=step_names, source_final_costs=source_final_costs
+    )
     if (
         not step_names
         and projection_eligible(resolved.agent_name)
@@ -239,8 +247,17 @@ def extract_metrics(
         )
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
+            source_final_costs.clear()
     return (
-        json.loads(scrub(json.dumps(compact_trajectory(document))))
+        json.loads(
+            scrub(
+                json.dumps(
+                    compact_trajectory(
+                        document, source_final_costs=source_final_costs or None
+                    )
+                )
+            )
+        )
         if document
         else None
     )

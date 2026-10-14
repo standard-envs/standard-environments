@@ -1351,6 +1351,7 @@ def read_sealed_trajectory(
     *,
     stream_ref: str | None = None,
     step_names: list[str] | None = None,
+    source_final_costs: list[Any] | None = None,
 ) -> dict[str, Any] | None:
     """Read an unscrubbed root/live trace, or combine validated step trajectories.
     Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
@@ -1388,12 +1389,16 @@ def read_sealed_trajectory(
     if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
         return None
     try:
-        return _read_bounded_trajectories(entries)
+        return _read_bounded_trajectories(
+            entries, source_final_costs=source_final_costs
+        )
     finally:
         _TRAJECTORY_READ_SLOTS.release()
 
 
-def _read_bounded_trajectories(entries: list[_Entry]) -> dict[str, Any] | None:
+def _read_bounded_trajectories(
+    entries: list[_Entry], *, source_final_costs: list[Any] | None = None
+) -> dict[str, Any] | None:
     """Bound retained structure before JSON allocation under process read admission."""
     documents = []
     remaining = MAX_AUTHORITATIVE_BYTES
@@ -1427,15 +1432,15 @@ def _read_bounded_trajectories(entries: list[_Entry]) -> dict[str, Any] | None:
     ):
         return None
     combined = combine_trajectories(documents)
-    if combined is not None:
-        combined["extra"]["_ge_trace_final_costs"] = [
+    if combined is not None and _bounded_json_size(combined) is None:
+        return None
+    if combined is not None and source_final_costs is not None:
+        source_final_costs.extend(
             (document.get("final_metrics") or {}).get("total_cost_usd")
             if document is not None and isinstance(document.get("final_metrics"), dict)
             else None
             for _, document in documents
-        ]
-    if combined is not None and _bounded_json_size(combined) is None:
-        return None
+        )
     return combined
 
 

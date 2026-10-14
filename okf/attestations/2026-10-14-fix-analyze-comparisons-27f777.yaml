@@ -61,3 +61,10 @@
   status: pass
   method: "Read the changed batched comparison and compact projection sections against SQL admission, bounded extraction, warm-cache filtering, and visible refusal messages; checked focused regression outputs."
   details: "Document both-lane snapshot and projection limits without truncation or raw-artifact mutation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:59:09Z"
+  kind: reread
+  status: pass
+  method: "Read cost-source semantics against the explicit reader-owned final-cost parameter, extractor version 3, and root/multistep regressions; 297 API/artifact checks passed."
+  details: "Document that raw artifact extensions cannot override final cost and invalidate older cached projections."

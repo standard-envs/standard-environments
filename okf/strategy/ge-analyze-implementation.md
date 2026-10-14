@@ -590,3 +590,7 @@ Compact chart projections are limited to 1 MiB of encoded JSON, 256 UTF-8 bytes 
 map key, and 1,024 entries per tool, command, metric, or step map. Both public and
 private reads reject oversized projections without caching or publishing partial
 counts; the UI explains the limit and retained raw evidence remains available.
+
+Trace costs use explicit source `final_metrics.total_cost_usd`; multistep source
+costs pass directly from the retained reader, never through artifact-supplied extras.
+Extractor version 3 invalidates projections cached under the previous cost rule.

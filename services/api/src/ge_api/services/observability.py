@@ -61,70 +61,93 @@ def _reject_oversized_snapshot() -> None:
     raise HTTPException(413, "Comparison exceeds the snapshot size limit")
 
 
+type SnapshotSources = tuple[
+    list[tuple[Any, Any]],
+    sa.Select[Any] | sa.CompoundSelect[Any],
+    sa.Select[Any] | sa.CompoundSelect[Any],
+    sa.ColumnElement[bool],
+]
+
+
+async def _run_group_snapshot_sources(
+    session: AsyncSession, principal: Principal, target_id: UUID
+) -> SnapshotSources:
+    """Authorize the group owner before describing its retained source rows."""
+    sources: list[tuple[Any, Any]] = []
+    owner = await session.scalar(
+        sa.select(RunGroup.submitted_by).where(RunGroup.group_id == target_id)
+    )
+    if owner is None or (not principal.is_admin and owner != principal.user_id):
+        raise HTTPException(404, "Run unavailable")
+    sources.extend(
+        (table, table.group_id == target_id)
+        for table in (
+            RunGroup,
+            RunGroupTarget,
+            RunGroupTask,
+            RunGroupJob,
+            RunGroupAttemptSlot,
+            RunGroupAttemptExecution,
+        )
+    )
+    job_ids = sa.union(
+        sa.select(RunGroupAttemptExecution.job_id).where(
+            RunGroupAttemptExecution.group_id == target_id
+        ),
+        sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == target_id),
+    )
+    trial_condition = Trial.job_id.in_(job_ids)
+    task_ids: sa.CompoundSelect[Any] = sa.union(
+        sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == target_id),
+        sa.select(Trial.task_id).where(trial_condition),
+    )
+    return sources, job_ids, task_ids, trial_condition
+
+
+async def _round_snapshot_sources(
+    session: AsyncSession, principal: Principal, target_id: UUID
+) -> SnapshotSources:
+    """Authorize all round members without materializing their stored payloads."""
+    sources: list[tuple[Any, Any]] = []
+    members = (
+        sa.select(sa.func.unnest(CompletedRound.member_trial_ids).label("trial_id"))
+        .where(CompletedRound.round_id == target_id)
+        .subquery()
+    )
+    exists = await session.scalar(
+        sa.select(CompletedRound.round_id).where(CompletedRound.round_id == target_id)
+    )
+    inaccessible = await session.scalar(
+        sa.select(
+            sa.exists()
+            .where(
+                ~sa.exists().where(
+                    Trial.trial_id == members.c.trial_id,
+                    trial_visible_to(principal),
+                )
+            )
+            .select_from(members)
+        )
+    )
+    if exists is None or inaccessible:
+        raise HTTPException(404, "Round unavailable")
+    trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
+    job_ids = sa.select(Trial.job_id).where(trial_condition)
+    task_ids = sa.select(Trial.task_id).where(trial_condition)
+    sources.append((CompletedRound, CompletedRound.round_id == target_id))
+    return sources, job_ids, task_ids, trial_condition
+
+
 async def _admit_snapshot(
     session: AsyncSession, principal: Principal, kind: str, target_id: UUID
 ) -> None:
-    """Authorize first, then measure source rows in SQL before loading their bodies."""
-    sources: list[tuple[Any, Any]] = []
-    job_ids: Any
-    task_ids: Any
-    if kind == "run_group":
-        owner = await session.scalar(
-            sa.select(RunGroup.submitted_by).where(RunGroup.group_id == target_id)
-        )
-        if owner is None or (not principal.is_admin and owner != principal.user_id):
-            raise HTTPException(404, "Run unavailable")
-        sources.extend(
-            (table, table.group_id == target_id)
-            for table in (
-                RunGroup,
-                RunGroupTarget,
-                RunGroupTask,
-                RunGroupJob,
-                RunGroupAttemptSlot,
-                RunGroupAttemptExecution,
-            )
-        )
-        job_ids = sa.union(
-            sa.select(RunGroupAttemptExecution.job_id).where(
-                RunGroupAttemptExecution.group_id == target_id
-            ),
-            sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == target_id),
-        )
-        trial_condition = Trial.job_id.in_(job_ids)
-        task_ids = sa.union(
-            sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == target_id),
-            sa.select(Trial.task_id).where(trial_condition),
-        )
-    else:
-        members = (
-            sa.select(sa.func.unnest(CompletedRound.member_trial_ids).label("trial_id"))
-            .where(CompletedRound.round_id == target_id)
-            .subquery()
-        )
-        exists = await session.scalar(
-            sa.select(CompletedRound.round_id).where(
-                CompletedRound.round_id == target_id
-            )
-        )
-        inaccessible = await session.scalar(
-            sa.select(
-                sa.exists()
-                .where(
-                    ~sa.exists().where(
-                        Trial.trial_id == members.c.trial_id,
-                        trial_visible_to(principal),
-                    )
-                )
-                .select_from(members)
-            )
-        )
-        if exists is None or inaccessible:
-            raise HTTPException(404, "Round unavailable")
-        trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
-        job_ids = sa.select(Trial.job_id).where(trial_condition)
-        task_ids = sa.select(Trial.task_id).where(trial_condition)
-        sources.append((CompletedRound, CompletedRound.round_id == target_id))
+    """Measure authorized source rows in SQL before loading their bodies."""
+    resolve = (
+        _run_group_snapshot_sources if kind == "run_group" else _round_snapshot_sources
+    )
+    sources, job_ids, task_ids, trial_condition = await resolve(
+        session, principal, target_id
+    )
     trial_ids = sa.select(Trial.trial_id).where(trial_condition)
     sources.extend(
         [
