@@ -185,3 +185,16 @@ it("can collapse and reopen after loading older runs", async () => {
   expect(await screen.findByRole("region")).toHaveAttribute("tabindex", "0");
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(22));
 });
+
+it("fills short viewports without IntersectionObserver before waiting for scrolling", async () => {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.querySelectorAll("tbody tr").length > 5 ? 800 : 400;
+  });
+  const load = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(5, 20, 30));
+  setup({ batchResult: { page: { ...page(0, 5, 30), limit: 5, hasMore: true }, unavailable: false, error: null } });
+  await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(26));
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledWith(expect.objectContaining({ offset: 5 }), expect.anything());
+});

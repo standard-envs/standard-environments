@@ -145,6 +145,8 @@ export function TaskRunExpansion({
       return more ? page.offset + page.limit : undefined;
     },
     enabled: !batchResult || batchResult.page !== undefined,
+    // Refresh every loaded page so older rows stay current in both expansion modes.
+    // Disabling polls after scrolling or retaining only the first page would break that contract.
     refetchInterval: batchResult ? false : GRADED_RESULTS_POLL_INTERVAL_MS,
   });
   const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
@@ -159,7 +161,13 @@ export function TaskRunExpansion({
 
   useEffect(() => {
     if (!viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
-    if (typeof IntersectionObserver === "undefined") return;
+    if (typeof IntersectionObserver === "undefined") {
+      if (viewport.current.clientHeight > 0
+        && viewport.current.scrollHeight <= viewport.current.clientHeight) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+      return;
+    }
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) void fetchNextPage({ cancelRefetch: false });
     }, { root: viewport.current, rootMargin: "0px 0px 100px 0px" });
