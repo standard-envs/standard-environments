@@ -181,18 +181,22 @@ it("preserves retained configuration fields with trial-over-job-over-target prec
   const retained = { agent_name: "recorded-agent", agent_version: "trial-version", reported_agent_version: "reported-version",
     model_provider: "retained-provider", resolved_model_name: "revision", judge, reasoning_effort: "high",
     verifier_environment_mode: "isolated", task_digest: "sha256:task" };
-  /** Read the job with the given verifier mode through the real indexed projection. */
+  /** Read a trial that recorded the given verifier mode; the job API (JobSubmissionRead) carries none. */
   async function projected(mode: string) {
     vi.mocked(fetchRunGroup).mockResolvedValueOnce({ targets: [{ harness: "codex", modelName: "alias", harnessVersion: "target-version", reasoningEffort: "low", judge: { ...judge, model: "target-judge" } }], environment: "gcpbatch" } as never);
     vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? {
-      trial_ids: [TRIAL], status: "succeeded", agent_version: "job-version", reasoning_effort: "medium", verifier_environment_mode: mode,
-    } : { trial_id: TRIAL, task_id: TASK, model_name: "alias", exception_type: null, started_at: null, finished_at: null, cost_usd: null, ...retained }), { status: 200 })));
+      trial_ids: [TRIAL], status: "succeeded", agent_version: "job-version", reasoning_effort: "medium",
+    } : { trial_id: TRIAL, task_id: TASK, model_name: "alias", exception_type: null, started_at: null, finished_at: null, cost_usd: null, ...retained, verifier_environment_mode: mode }), { status: 200 })));
     return (await fetchRunObservability("group", new AbortController().signal)).executions[0];
   }
   const execution = await projected("isolated");
   expect(execution.configuration).toEqual(retained);
   expect(execution.configuration).not.toHaveProperty("environment");
-  expect(configurationKey(execution)).not.toBe(configurationKey(await projected("same")));
+  const same = await projected("same");
+  // The mode belongs to the task (its digest pins it), so it never splits a requested target.
+  expect(configurationKey(execution)).toBe(configurationKey(same));
+  const { EXECUTION_COLUMNS } = await import("./analysis-export");
+  expect(EXECUTION_COLUMNS.find((c) => c.name === "verifier_environment_mode")!.read(same)).toBe("same");
   expect(configurationKey({ ...execution, requested: undefined })).not.toBe(configurationKey({ ...execution, requested: undefined, configuration: { ...retained, verifier_environment_mode: "same" } }));
 });
 
@@ -274,6 +278,16 @@ it("keeps a failed slot's task unnamed when its task read is refused", async () 
     : new Response(JSON.stringify({ trial_ids: [], status: "failed", task_id: TASK }), { status: 200 })));
   const [failed] = (await fetchRunObservability("group", new AbortController().signal)).executions;
   expect(failed).toMatchObject({ outcome: "failed", task_id: TASK, task_name: null });
+});
+
+it("calls a step whose verifier recorded no rewards ungraded", async () => {
+  const [security, tests] = teamTrial.harbor_payload.step_results;
+  // Harbor writes `rewards: {}` for a step its verifier never scored.
+  const payload = { agent_execution: null, step_results: [{ ...security, verifier_result: { rewards: { recall: 0.5 } } }, { ...tests, verifier_result: { rewards: {} } }] };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.steps!.map((s) => [s.step_name, s.status])).toEqual([["security", "scored"], ["tests", "ungraded"]]);
 });
 
 it("leaves verifier time unknown when only some steps recorded one", async () => {
@@ -374,9 +388,13 @@ it("keeps the steps that read when another step's read fails", async () => {
       outcome: "scored", reward: 0, trace_status: "unavailable", tools: {}, findings: {}, metrics: {}, steps: [step("security"), step("tests")],
     }] });
     const [result] = (await loadRunTraces(report)).executions;
-    expect(result.trace_status).toBe("available");
     expect(result.steps!.map((s) => [s.step_name, s.turns ?? null])).toEqual([["security", 1], ["tests", null]]);
-    expect(result.metrics.steps).toMatchObject({ covered: 1, eligible: 2 });
+    // Trial totals would undercount, so the trial stays out of every trace aggregate.
+    expect(result.trace_status).toBe("unavailable");
+    expect(result.trace_steps).toBeUndefined();
+    expect(result.tools).toEqual({});
+    expect(result.metrics.steps).toEqual({ value: null, source: "primary ATIF trace", covered: 1, eligible: 2 });
+    expect(result.metrics.llm_calls).toBeUndefined();
   } finally {
     vi.mocked(fetchRecordedTrajectory).mockImplementation(original);
   }

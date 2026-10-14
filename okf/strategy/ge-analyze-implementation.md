@@ -465,7 +465,8 @@ group ids, picker filter, `column_version` 1, and each file's columns and row co
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
 saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
-`REQUESTED_FIELDS` in `run-observability.ts`, the list the configuration key reads.
+`REQUESTED_FIELDS` in `run-observability.ts`, the list the configuration key reads;
+`verifier_environment_mode` is the trial's recorded value, since the task sets it.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
 leaves out the per-step `<step>/<key>` dimensions, which are on that step's `steps.csv`
 row. Rules that hide or relabel results (all lanes):
@@ -478,7 +479,8 @@ row. Rules that hide or relabel results (all lanes):
   `failure_reason`, with no `steps.csv` rows; a queued, running or cancelled job with
   no trial has no row yet.
 - `turns` and `verifier_seconds` are empty unless every step recorded them; a sum over
-  some steps is not the trial's.
+  some steps is not the trial's. A multi-step trial with any step trace unread fills only
+  the steps that read; its trace stays unavailable, so no dashboard total counts it.
 - A job whose slots differ (several targets) leaves the slot fields its slots do not
   share empty, since no trial says which slot it ran; `failure_reason` is only on
   failed rows.
@@ -487,7 +489,7 @@ row. Rules that hide or relabel results (all lanes):
 - Criterion text (private answer-key descriptions) is omitted unless the
   "Include criterion text" box is ticked.
 - A step's status is `errored` when Harbor recorded an exception for it, else `scored`
-  when its verifier produced rewards, else `ungraded`.
+  when its verifier recorded at least one reward, else `ungraded` (`rewards: {}` too).
 - A trial with no recorded steps is one `steps.csv` row with an empty `step_name`.
 - `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
   column version 1; `gateway_requests` and `gateway_failed_requests` come from

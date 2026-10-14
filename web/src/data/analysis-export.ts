@@ -40,6 +40,8 @@ const IDENTITY: Column<ExecutionMetrics>[] = [
 export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   ...IDENTITY,
   { name: "task_digest", read: (e) => e.configuration.task_digest as string | undefined },
+  // The task's verifier topology as the trial recorded it; a failed slot has none.
+  { name: "verifier_environment_mode", read: (e) => e.configuration.verifier_environment_mode as string | undefined },
   { name: "task_ordinal", read: (e) => e.lineage?.task_ordinal },
   { name: "target_ordinal", read: (e) => e.lineage?.target_ordinal },
   { name: "attempt", read: (e) => e.lineage?.attempt_number },

@@ -52,9 +52,10 @@ const TARGET_FIELDS: Record<string, (target: Target) => unknown> = {
   harness: (t) => t.harness, harness_version: (t) => t.harnessVersion, model: (t) => t.modelName, provider: (t) => t.modelProvider,
   reasoning_effort: (t) => t.reasoningEffort, judge_backend: (t) => t.judge?.backend, judge_model: (t) => t.judge?.model, judge_effort: (t) => t.judge?.effort,
 };
-/** Every field a requested target can carry, in export order: the target's, the job's frozen settings, then the verifier mode. */
+/** Every field a requested target can carry, in export order: the target's, then the job's frozen settings. */
+// The verifier mode is not one: it comes from the task (task_runtime), which task_digest already pins.
 export const REQUESTED_FIELDS: readonly string[] = [...Object.keys(TARGET_FIELDS),
-  ...Object.keys(frozenJobSchema.shape).map((key) => (key === "environment" ? "execution_lane" : key)), "verifier_environment_mode"];
+  ...Object.keys(frozenJobSchema.shape).map((key) => (key === "environment" ? "execution_lane" : key))];
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string() });
@@ -116,7 +117,7 @@ function payloadDetail(payload: unknown) {
   const results = data?.step_results ?? [];
   const steps = results.map((step) => ({
     step_name: step.step_name, exception_type: step.exception_info?.exception_type ?? null,
-    status: step.exception_info ? "errored" : step.verifier_result?.rewards ? "scored" : "ungraded",
+    status: step.exception_info ? "errored" : Object.keys(step.verifier_result?.rewards ?? {}).length ? "scored" : "ungraded",
     input_tokens: step.agent_result?.n_input_tokens ?? null, cached_tokens: step.agent_result?.n_cache_tokens ?? null,
     output_tokens: step.agent_result?.n_output_tokens ?? null, cost_usd: step.agent_result?.cost_usd ?? null,
     agent_seconds: phaseSeconds(step.agent_execution), verifier_seconds: phaseSeconds(step.verifier), rewards: step.verifier_result?.rewards ?? {},
@@ -173,7 +174,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       draft_revision_id: job.draft_revision_id, capability: null, harness: target?.harness ?? null,
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
-      requested: single ? requestedTarget(group, row, { ...frozenConfiguration, verifier_environment_mode: job.verifier_environment_mode }) : undefined,
+      requested: single ? requestedTarget(group, row, frozenConfiguration) : undefined,
       lineage: { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
         sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber) },
       detail: { ...NO_DETAIL, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
@@ -268,6 +269,16 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
       }))).flat();
       if (parts.length < paths.length) unreadable++;
       if (!parts.length) return entry;
+      // A one-step trial reads the root trajectory (step null), which is that step's.
+      const steps = entry.steps?.map((s) => {
+        const part = parts.find((p) => p.step === s.step_name || (p.step === null && entry.steps!.length === 1));
+        return part ? { ...s, turns: part.modelSteps.length, tool_calls: part.derived.summary.toolCallCount } : s;
+      });
+      if (parts.length < paths.length) {
+        // Some steps unread: their own rows fill, but trial totals and the trace stay unknown.
+        const missing = { value: null, source: "primary ATIF trace", covered: parts.length, eligible: paths.length };
+        return { ...entry, steps, metrics: { ...entry.metrics, tool_calls: missing, steps: missing } };
+      }
       const calls = parts.flatMap((p) => p.modelSteps.flatMap((s) => s.llm_call_count != null ? [s.llm_call_count] : []));
       const costs = parts.flatMap((p) => p.trajectory.final_metrics?.total_cost_usd != null ? [p.trajectory.final_metrics.total_cost_usd] : []);
       const tools: Record<string, number> = {}, inner: Record<string, number> = {}, commands: Record<string, number> = {};
@@ -286,9 +297,7 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal)
           output_tokens: step.metrics?.completion_tokens ?? null, cached_tokens: step.metrics?.cached_tokens ?? null, cost_usd: step.metrics?.cost_usd ?? null })),
         trace_metadata: { schema_version: first.schema_version, agent: first.agent.name,
           version: first.agent.version ?? null, model: first.agent.model_name ?? null },
-        trace_status: "available" as const, metrics, tools, inner_tools: inner, commands,
-        // A one-step trial reads the root trajectory (step null), which is that step's.
-        ...(entry.steps ? { steps: entry.steps.map((s) => { const part = parts.find((p) => p.step === s.step_name || (p.step === null && entry.steps!.length === 1)); return part ? { ...s, turns: part.modelSteps.length, tool_calls: part.derived.summary.toolCallCount } : s; }) } : {}),
+        trace_status: "available" as const, metrics, tools, inner_tools: inner, commands, ...(steps ? { steps } : {}),
       };
     } catch (error) { if (signal?.aborted) throw error; unreadable++; return entry; }
   });
