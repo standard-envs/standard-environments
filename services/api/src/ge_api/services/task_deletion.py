@@ -154,6 +154,8 @@ async def _blockers(
         held.append(f"saved analysis comparisons ({comparisons})")
     if followups:
         held.append(f"saved analysis follow-ups ({followups})")
+    if await session.scalar(sa.select(sa.exists(sources))):
+        held.append("saved analyses; delete them first")
     return sorted(set(held))
 
 

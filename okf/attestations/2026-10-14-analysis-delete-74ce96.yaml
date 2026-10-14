@@ -381,3 +381,38 @@
   status: pass
   method: "Rechecked documented stale confirmation refusal against all five planner branches; their message and error code are unchanged."
   details: "Five stale refusal branches now reuse one module message constant."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:31Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules and plugin storage paragraphs against parent cascade guards, bounded graph planning and scoped worker IAM; updated changed semantics."
+  details: "Parent deletion preserves analyses for explicit cleanup; bounded topological planning; worker plugin-runs delete-only grant."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:31Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules and plugin storage paragraphs against parent cascade guards, bounded graph planning and scoped worker IAM; updated changed semantics."
+  details: "Parent deletion preserves analyses for explicit cleanup; bounded topological planning; worker plugin-runs delete-only grant."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin_run_cleanup, _MAX_PLAN_ITEMS, _dependents_first and _refuse_pinned_reports: no matches; these dependent notes were not reread."
+  details: "No workflow or Task QA behavior changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin_run_cleanup, _MAX_PLAN_ITEMS, _dependents_first and _refuse_pinned_reports: no matches; these dependent notes were not reread."
+  details: "No workflow or Task QA behavior changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin_run_cleanup, _MAX_PLAN_ITEMS, _dependents_first and _refuse_pinned_reports: no matches; these dependent notes were not reread."
+  details: "No workflow or Task QA behavior changes."

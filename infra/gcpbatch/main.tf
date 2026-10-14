@@ -347,6 +347,24 @@ resource "google_storage_bucket_iam_member" "worker_cas_read" {
   member = "serviceAccount:${google_service_account.worker.email}"
 }
 
+# Late plugin-run outputs are removed after the worker confirms execution stopped.
+resource "google_project_iam_custom_role" "plugin_run_cleanup" {
+  project     = var.project_id
+  role_id     = "gePluginRunCleanup"
+  title       = "GE plugin run cleanup"
+  permissions = ["storage.objects.delete"]
+}
+
+resource "google_storage_bucket_iam_member" "worker_plugin_run_cleanup" {
+  bucket = data.google_storage_bucket.cas.name
+  role   = google_project_iam_custom_role.plugin_run_cleanup.id
+  member = "serviceAccount:${google_service_account.worker.email}"
+  condition {
+    title      = "worker-plugin-run-cleanup"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${data.google_storage_bucket.cas.name}/objects/plugin-runs/\")"
+  }
+}
+
 # ------------------------------------------------------------ boot images --
 # Batch jobs use an inline instance policy (machine type, spot, boot image are
 # per job); Terraform only resolves the image families the runtime names.

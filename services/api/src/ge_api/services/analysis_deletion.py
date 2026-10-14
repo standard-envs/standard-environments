@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
     from ge_api.plugin_result_files import RunFiles
 
 
+_MAX_PLAN_ITEMS = 1_000
+_PLAN_LIMIT_MESSAGE = "this analysis cannot be deleted; contact an administrator"
 _STALE_MESSAGE = "what this delete removes has changed; preview it again"
 
 
@@ -67,6 +70,7 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
     found: dict[UUID, Analysis] = {root.analysis_id: root}
     parents: dict[UUID, set[UUID]] = {}
     frontier = [root.analysis_id]
+    edge_count = 0
     while frontier:
         links = await session.execute(
             sa.select(AnalysisSource.analysis_id, AnalysisSource.source_analysis_id)
@@ -76,12 +80,18 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
                     Analysis.baseline_analysis_id.in_(frontier)
                 )
             )
+            .limit(_MAX_PLAN_ITEMS - edge_count + 1)
         )
         fresh: set[UUID] = set()
         for child, parent in links:
+            edge_count += 1
+            if edge_count > _MAX_PLAN_ITEMS:
+                raise PluginRunRefused(_PLAN_LIMIT_MESSAGE, code="too_large")
             parents.setdefault(child, set()).add(parent)
             if child not in found:
                 fresh.add(child)
+        if len(found) + len(fresh) > _MAX_PLAN_ITEMS:
+            raise PluginRunRefused(_PLAN_LIMIT_MESSAGE, code="too_large")
         if fresh:
             rows = await session.scalars(
                 sa.select(Analysis).where(Analysis.analysis_id.in_(fresh))
@@ -107,12 +117,16 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
         )
     followups = (
         await session.execute(
-            sa.select(Analysis.analysis_id, Analysis.status).where(
+            sa.select(Analysis.analysis_id, Analysis.status)
+            .where(
                 Analysis.previous_analysis_id.in_(list(found)),
                 Analysis.analysis_id.notin_(list(found)),
             )
+            .limit(_MAX_PLAN_ITEMS - len(found) + 1)
         )
     ).all()
+    if len(found) + len(followups) > _MAX_PLAN_ITEMS:
+        raise PluginRunRefused(_PLAN_LIMIT_MESSAGE, code="too_large")
     # A queued follow-up stages its predecessor's recommendations when it starts
     # (`plugin_inputs`), so clearing its link now would run it without them.
     if any(status == AnalysisStatus.QUEUED for _, status in followups):
@@ -127,10 +141,24 @@ def _dependents_first(
 ) -> list[Analysis]:
     """Each analysis after every comparison naming it, so no `RESTRICT` key fires."""
     depth = dict.fromkeys(found, 0)
-    for _ in found:
-        for child, named in parents.items():
-            for parent in named & found.keys():
-                depth[child] = max(depth[child], depth[parent] + 1)
+    remaining = dict.fromkeys(found, 0)
+    children: dict[UUID, list[UUID]] = {key: [] for key in found}
+    for child, named in parents.items():
+        for parent in named & found.keys():
+            remaining[child] += 1
+            children[parent].append(child)
+    ready = deque(key for key, count in remaining.items() if not count)
+    visited = 0
+    while ready:
+        parent = ready.popleft()
+        visited += 1
+        for child in children[parent]:
+            depth[child] = max(depth[child], depth[parent] + 1)
+            remaining[child] -= 1
+            if not remaining[child]:
+                ready.append(child)
+    if visited != len(found):
+        raise PluginRunRefused("this analysis cannot be deleted", code="cycle")
     return sorted(
         found.values(), key=lambda row: (-depth[row.analysis_id], str(row.analysis_id))
     )

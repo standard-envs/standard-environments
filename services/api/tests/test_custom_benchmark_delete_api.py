@@ -725,7 +725,7 @@ async def test_surviving_followups_block_source_benchmark_deletion(
         submitted_by=OWNER,
         status="queued",
     )
-    session.add(source)
+    source.analysis_id = uuid4()
     await session.commit()
     benchmark_id, group_id, source_id = (
         benchmark.benchmark_id,
@@ -750,12 +750,16 @@ async def test_surviving_followups_block_source_benchmark_deletion(
         async def add_followup(current, *args, **kwargs):
             """Introduce a committed reference after initial confirmation admission."""
             outcome = await original_delete(current, *args, **kwargs)
+            current.add(source)
+            await current.flush()
             current.add(followup)
             await current.commit()
             return outcome
 
         monkeypatch.setattr(benchmark_deletion, "delete_owned_runs", add_followup)
     else:
+        session.add(source)
+        await session.flush()
         session.add(followup)
         await session.commit()
     response = (
@@ -794,10 +798,10 @@ async def test_surviving_followups_block_source_benchmark_deletion(
     )
 
 
-async def test_whole_benchmark_deletion_allows_internal_followup_chain(
+async def test_whole_benchmark_deletion_preserves_internal_followup_chain(
     client, session, users
 ) -> None:
-    """Distinct groups deleted together do not pin each other's analyses."""
+    """Parent deletion preserves analyses until explicit analysis cleanup."""
     from ge_api.db.tables import Analysis
 
     benchmark, tasks = await rounds._benchmark(session, count=1)
@@ -828,10 +832,8 @@ async def test_whole_benchmark_deletion_allows_internal_followup_chain(
         benchmark.benchmark_id,
     )
     preview = await _preview(client, benchmark)
-    assert preview.status_code == 200, preview.text
-    response = await _confirm(client, benchmark, preview.json()["preview_token"])
-    assert response.status_code == 200, response.text
+    assert preview.status_code == 409, preview.text
     session.expire_all()
-    assert await session.get(CustomBenchmark, benchmark_id) is None
-    assert await session.get(Analysis, source_id) is None
-    assert await session.get(Analysis, followup_id) is None
+    assert await session.get(CustomBenchmark, benchmark_id) is not None
+    assert await session.get(Analysis, source_id) is not None
+    assert await session.get(Analysis, followup_id) is not None

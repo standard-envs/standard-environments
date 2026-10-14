@@ -397,6 +397,10 @@ breadcrumb still selects the report while it exists. `POST
 it changed. Confirmation admits at most two requests per API process before
 authentication or database access, reserving at least one configured pool slot
 for other traffic; excess requests receive 429 and may retry. Preview is unchanged.
+Deletion planning caps analyses plus follow-ups at 1,000 rows and dependency links at
+1,000, limiting database result expansion before materialization. Larger graphs refuse
+with 409; delete smaller groups first. Cycles refuse without deleting a partial graph.
+Topological depth calculation visits each edge once, then sorts by depth and UUID.
 Deletion rules:
 
 - Every comparison built on it, as a source or baseline, directly or through another
@@ -478,8 +482,8 @@ unchanged, and its temporary workspace is removed on exit.
 Saved configurations retain the API-projected reasoning effort even when original
 trial artifacts are unavailable. Reward scatter plots, trends and reward bars include
 negative values; other metric bars keep their nonnegative scales.
-Custom benchmark deletion refuses saved comparisons that pin its source reports in
-preview, confirmation and the final cascade; it does not silently remove comparisons.
+Custom benchmark deletion refuses while its groups have saved analyses, in preview,
+confirmation and the final cascade; analyses must go through explicit cleanup first.
 Comparison synthesis refuses more than 1,024 configuration pairs or 10,000 matched
 task rows before constructing the matrix, and bounds metrics/CSV output at the existing
 16 MiB/2 MiB publication limits. These are explicit failures, not truncated comparisons.
@@ -495,10 +499,9 @@ environment mode, with trial values taking precedence over job and target metada
 The group runner setting is not substituted for an unavailable Harbor environment type.
 Paired dashboard changes require one explicit configuration from each mixed run.
 Recommendation admission requires a suggestions list, matching the plugin reader.
-Follow-up references survive source deletion: benchmark and task deletion refuse
-references from analyses outside their actual cascade set before purging runs and
-recheck before final deletion. A deferred foreign key permits complete internal
-chains to be removed atomically while retaining every surviving predecessor link.
+Benchmark and task deletion refuse when their cascade would remove any analysis,
+including internal follow-up chains, before purging runs and again before final deletion.
+Task deletion preserves analyses on groups that survive removal of the task.
 
 Saved and indexed configuration identity now also retains the job API's frozen
 execution lane, agent/judge quantization and sampling, model load settings, and

@@ -726,3 +726,68 @@ async def test_marker_commit_revalidates_the_analysis(
     assert await store.exists(result_name(root_id))
     async with factory() as session:
         assert await session.get(DeletedAnalysisTree, TREE) is not None
+
+
+@pytest.mark.parametrize("shape", ["fanout", "dense", "followups"])
+async def test_deletion_preview_bounds_dependency_graph(
+    client, session, users, monkeypatch, shape
+):
+    """A bounded preview refuses the whole graph instead of returning a partial set."""
+    from ge_api.services import analysis_deletion
+
+    group = await _custom_run_group(session, OWNER)
+    row = await _analysis(session, group.group_id)
+    limit = 2
+    if shape == "followups":
+        await _analysis(session, group.group_id, previous_analysis_id=row.analysis_id)
+        await _analysis(session, group.group_id, previous_analysis_id=row.analysis_id)
+    elif shape == "dense":
+        first = await _comparison(session, row)
+        second = await _comparison(session, row, first)
+        await _comparison(session, first, second)
+        limit = 4
+    else:
+        await _comparison(session, row)
+        await _comparison(session, row)
+    await session.commit()
+    monkeypatch.setattr(analysis_deletion, "_MAX_PLAN_ITEMS", limit, raising=False)
+    response = await _preview(client, row.analysis_id)
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "too_large"
+    assert await _exists(session, row.analysis_id)
+
+
+def test_deletion_order_refuses_cycles():
+    """A corrupt cyclic graph cannot yield a partial deletion order."""
+    from uuid import uuid4
+
+    from ge_api.services.analysis_deletion import _dependents_first
+    from ge_api.services.plugin_runs import PluginRunRefused
+
+    first, second = uuid4(), uuid4()
+    rows = {key: Analysis(analysis_id=key) for key in (first, second)}
+    with pytest.raises(PluginRunRefused):
+        _dependents_first(rows, {first: {second}, second: {first}})
+
+
+def test_deletion_order_visits_wide_graph_once():
+    """Wide fan-out visits the edge registry once and preserves depth/UUID ordering."""
+    from ge_api.services.analysis_deletion import _dependents_first
+
+    class CountedParents(dict):
+        """Count traversals without a timing-dependent performance assertion."""
+
+        visits = 0
+
+        def items(self):
+            """Record each complete edge-registry traversal."""
+            self.visits += 1
+            return super().items()
+
+    root = UUID(int=1)
+    keys = [UUID(int=i) for i in range(1, 5002)]
+    rows = {key: Analysis(analysis_id=key) for key in keys}
+    parents = CountedParents({key: {root} for key in reversed(keys[1:])})
+    result = _dependents_first(rows, parents)
+    assert [row.analysis_id for row in result] == keys[1:] + [root]
+    assert parents.visits == 1
