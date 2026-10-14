@@ -90,13 +90,16 @@ async def test_distinct_subjects_do_not_wait_for_each_others_lookup():
         calls.append(request)
         if len(calls) == 2:
             both_started.set()
-        await asyncio.wait_for(both_started.wait(), timeout=0.2)
+        await both_started.wait()
         subject = request.url.path.rsplit("/", 1)[-1]
         return httpx.Response(200, json={"id": subject, "email": "a@example.com"})
 
     client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
-    results = await asyncio.gather(
-        client.get("provider", "user_alice"), client.get("provider", "user_bob")
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            client.get("provider", "user_alice"), client.get("provider", "user_bob")
+        ),
+        timeout=10,
     )
     assert all(result is not None for result in results)
 

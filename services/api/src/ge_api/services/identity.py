@@ -66,6 +66,13 @@ class DatabasePrincipalRepository:
                 )
                 await session.flush()
             user_id = identity.user_id
+            if email is not None:
+                # The signed token supplies the account email before optional recovery.
+                await session.execute(
+                    sa.update(User)
+                    .where(User.user_id == user_id, User.email.is_distinct_from(email))
+                    .values(email=email)
+                )
             if self._workos_users:
                 stored = await session.get(User, user_id)
                 if stored is None:
@@ -96,38 +103,38 @@ class DatabasePrincipalRepository:
             if lookup_due and self._workos_users
             else None
         )
-        email = email or (profile.email if profile else None)
+        if profile is None:
+            return await self.principal_for(user_id)
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
                 return None
-            if email is not None:
-                # The signed token or verified WorkOS lookup supplies the account email.
-                await session.execute(
-                    sa.update(User)
-                    .where(User.user_id == user_id, User.email.is_distinct_from(email))
-                    .values(email=email)
-                )
-            if profile is not None:
-                first = sa.func.coalesce(User.first_name, profile.first_name)
-                last = sa.func.coalesce(User.last_name, profile.last_name)
-                display = sa.func.coalesce(
-                    User.display_name,
-                    sa.func.nullif(
-                        sa.func.trim(sa.func.concat_ws(" ", first, last)), ""
-                    ),
-                )
+            if email is None:
                 await session.execute(
                     sa.update(User)
                     .where(
                         User.user_id == user_id,
-                        sa.or_(
-                            User.first_name.is_distinct_from(first),
-                            User.last_name.is_distinct_from(last),
-                            User.display_name.is_distinct_from(display),
-                        ),
+                        User.email.is_distinct_from(profile.email),
                     )
-                    .values(first_name=first, last_name=last, display_name=display)
+                    .values(email=profile.email)
                 )
+            first = sa.func.coalesce(User.first_name, profile.first_name)
+            last = sa.func.coalesce(User.last_name, profile.last_name)
+            display = sa.func.coalesce(
+                User.display_name,
+                sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
+            )
+            await session.execute(
+                sa.update(User)
+                .where(
+                    User.user_id == user_id,
+                    sa.or_(
+                        User.first_name.is_distinct_from(first),
+                        User.last_name.is_distinct_from(last),
+                        User.display_name.is_distinct_from(display),
+                    ),
+                )
+                .values(first_name=first, last_name=last, display_name=display)
+            )
         return await self.principal_for(user_id)
 
     async def principal_for(self, user_id: str) -> Principal | None:

@@ -131,3 +131,10 @@
   status: pass
   method: "Read User and request flow and Profiles and names against DatabasePrincipalRepository.resolve and auth-session; searched related lifecycle prose for equivalent claims. Other sections not re-read."
   details: "Correct the earlier claim that display_name stays empty until a profile save; API recovery may populate it while the web still avoids direct session-field copying."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:15:25Z"
+  kind: reread
+  status: pass
+  method: "Read recovery transaction paragraph against resolve and its transaction-count regression; other passages not re-read."
+  details: "Ordinary authentication saves signed email in the first transaction and skips the recovery write transaction without a returned profile."

@@ -382,3 +382,68 @@ async def test_workos_concurrent_recovery_claims_one_lookup(isolated_engine):
         release.set()
     assert (await first).user_id == second.user_id
     lookup.get.assert_awaited_once()
+
+
+async def test_complete_account_avoids_recovery_transaction(isolated_engine):
+    """Ordinary authentication uses only resolution and principal-read transactions."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import event
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    principal = await repository.resolve("workos-test", "user_alice")
+    async with sessions() as session, session.begin():
+        row = await session.get(User, principal.user_id)
+        row.first_name, row.last_name, row.email = "Alice", "Smith", "old@example.com"
+    starts = []
+
+    def record_transaction(connection):
+        """Count database transactions used by one authentication request."""
+        starts.append(connection)
+
+    event.listen(isolated_engine.sync_engine, "begin", record_transaction)
+    lookup = AsyncMock()
+    try:
+        await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+            "workos-test", "user_alice", email="new@example.com"
+        )
+    finally:
+        event.remove(isolated_engine.sync_engine, "begin", record_transaction)
+    assert len(starts) == 2
+    lookup.get.assert_not_awaited()
+    async with sessions() as session:
+        assert (await session.get(User, principal.user_id)).email == "new@example.com"
+
+
+@pytest.mark.parametrize("saved_field", ["first_name", "last_name"])
+async def test_workos_recovers_only_missing_half_of_saved_name(
+    isolated_engine, saved_field
+):
+    """Partial profiles keep the saved name while recovering the missing half."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.workos_users import WorkOSUser
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    first = await DatabasePrincipalRepository(sessions).resolve(
+        "workos-test", "user_alice"
+    )
+    async with sessions() as session, session.begin():
+        row = await session.get(User, first.user_id)
+        setattr(row, saved_field, "Saved")
+    lookup = AsyncMock()
+    lookup.get.return_value = WorkOSUser(
+        id="user_alice",
+        email="alice@example.com",
+        first_name="Alice",
+        last_name="Smith",
+    )
+    await DatabasePrincipalRepository(sessions, workos_users=lookup).resolve(
+        "workos-test", "user_alice"
+    )
+    async with sessions() as session:
+        row = await session.get(User, first.user_id)
+        assert row.first_name == ("Saved" if saved_field == "first_name" else "Alice")
+        assert row.last_name == ("Saved" if saved_field == "last_name" else "Smith")
+    lookup.get.assert_awaited_once()
