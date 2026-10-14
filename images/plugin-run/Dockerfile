@@ -8,7 +8,7 @@ LABEL org.opencontainers.image.title="ge-plugin-run" \
       ge.source_commit="${GE_SOURCE_COMMIT}"
 
 USER 0:0
-# Conversations use a tested protocol version; one-shot plugins retain the base CLIs.
+# Pinned conversation CLIs also serve one-shot plugins absent from the base image.
 RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
     python -m ge_core.pinned_clis --conversations install --dest /opt/ge/conversation-clis --cache /var/cache/ge-clis \
     && python -m ge_core.pinned_clis --conversations check --bindir /opt/ge/conversation-clis --home-base /opt/ge/clis/check-homes \

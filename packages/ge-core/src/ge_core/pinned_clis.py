@@ -99,6 +99,7 @@ class PluginRun:
     argv: tuple[str, ...]
     effort: tuple[str, ...] = ()
     api_key_env: str | None = None
+    signin_env: str | None = None
     #: Globs under HOME for the files the CLI keeps of a run (its sessions); kept whole.
     traces: tuple[str, ...] = ()
     #: The Harbor agent whose post-run step turns one trace into an ATIF trajectory, and
@@ -188,6 +189,10 @@ def _run(cli: str, raw: object) -> PluginRun | None:
     if not any("{prompt}" in part for part in argv):
         raise ValueError(f"{cli}: run.argv must pass the {{prompt}}")
     key = raw.get("api_key_env")
+    for field_name in ("api_key_env", "signin_env"):
+        value = raw.get(field_name)
+        if value is not None and re.fullmatch(r"[A-Z_][A-Z0-9_]*", str(value)) is None:
+            raise ValueError(f"{cli}: run.{field_name} must be an environment name")
     traces = tuple(str(glob) for glob in raw.get("traces") or ())
     for glob in traces:
         parts = PurePosixPath(glob)
@@ -202,6 +207,7 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         argv=argv,
         effort=tuple(str(part) for part in raw.get("effort") or ()),
         api_key_env=None if key is None else str(key),
+        signin_env=str(raw["signin_env"]) if raw.get("signin_env") else None,
         traces=traces,
         harbor_agent=None if agent is None else str(agent),
         harbor_logs="" if str(logs) == "." else str(logs),

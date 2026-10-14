@@ -1,46 +1,18 @@
-"""Conversational harness boundary; Codex's wire protocol stays inside its adapter."""
+"""Conversation adapter registry and Codex App Server transport."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
-from typing import Any, Protocol
+from typing import Any
 
-ToolHandler = Callable[[str, dict[str, Any]], Awaitable[Any]]
-
-
-class ConversationHarness(Protocol):
-    """The session operations a conversational plugin requires from its harness."""
-
-    usage: dict[str, Any]
-    thread_id: str | None
-
-    async def open(
-        self,
-        *,
-        thread_id: str | None,
-        model: str,
-        instructions: str,
-        tools: list[dict[str, Any]],
-    ) -> str:
-        """Start or resume a native conversation with the declared tools."""
-        ...
-
-    def turn(
-        self, message: str, *, effort: str | None = None
-    ) -> AsyncIterator[dict[str, Any]]:
-        """Yield live text, tool activity, usage and a terminal turn event."""
-        ...
-
-    async def interrupt(self) -> None:
-        """Interrupt the current generation without discarding the thread."""
-        ...
-
-    async def close(self) -> None:
-        """Stop the process after the caller has retained its checkpoint."""
-        ...
+from ge_core.claude_conversation import ClaudeConversation
+from ge_core.conversation_harness import (
+    ConversationFactory,
+    ToolHandler,
+)
 
 
 class CodexConversation:
@@ -165,6 +137,7 @@ class CodexConversation:
         model: str,
         instructions: str,
         tools: list[dict[str, Any]],
+        effort: str | None = None,
     ) -> str:
         """Initialize App Server, then create or restore its durable native thread."""
         self.process = await asyncio.create_subprocess_exec(
@@ -305,6 +278,22 @@ class CodexConversation:
                     await reader
 
 
-CONVERSATION_HARNESSES: dict[str, type[CodexConversation]] = {
-    "codex": CodexConversation
+CONVERSATION_HARNESSES: dict[str, ConversationFactory] = {
+    "codex": CodexConversation,
+    "claude-code": ClaudeConversation,
 }
+
+
+def conversation_clis() -> tuple[str, ...]:
+    """Offer only installed protocol adapters with native trace conversion."""
+    from ge_core.pinned_clis import PINNED_CLIS
+
+    return tuple(
+        row.name
+        for row in PINNED_CLIS
+        if row.name in CONVERSATION_HARNESSES
+        and row.run is not None
+        and row.run.session_argv
+        and row.run.harbor_agent
+        and row.run.traces
+    )

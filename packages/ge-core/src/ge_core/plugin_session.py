@@ -1,4 +1,4 @@
-"""Trusted conversation broker around an isolated, warm Codex App Server."""
+"""Trusted conversation lifecycle shared by isolated native CLI adapters."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.cli_listing import listing_row, rotated_signin
-from ge_core.conversation import CONVERSATION_HARNESSES, ConversationHarness
+from ge_core.conversation import CONVERSATION_HARNESSES
+from ge_core.conversation_harness import ConversationHarness
 from ge_core.conversation_tools import TOOL_SPEC, TOOLS
 from ge_core.pinned_clis import PinnedCli, child_env, make_home, pinned_cli, plain_file
 from ge_core.plugin_exec import (
@@ -31,6 +32,7 @@ from ge_core.plugin_exec import (
     _converter,
     _mask_stream,
     _masked,
+    credential_command,
     credential_material,
     sandboxed,
 )
@@ -158,9 +160,11 @@ def _stage_checkpoint(
                     "path": str(relative),
                     "digest": file_digest(target),
                     "format": "native",
+                    "atif_status": "failed" if convert else "unavailable",
                     "size_bytes": target.stat().st_size,
                 }
             )
+            native = artifacts[-1]
             if convert:
                 info = target.stat()
                 try:
@@ -174,6 +178,7 @@ def _stage_checkpoint(
                     try:
                         retained_atif = kept / (str(relative) + ".atif.json")
                         shutil.copyfile(atif, retained_atif)
+                        native["atif_status"] = "converted"
                         artifacts.append(
                             {
                                 "path": str(relative) + ".atif.json",
@@ -286,22 +291,11 @@ def _session_command(
     """Build the isolated command, exposing API keys only through its private home."""
     assert row.run is not None
     env = {**child_env(row, home), "PATH": SANDBOX_PATH}
-    # session_argv disables shell, unified_exec, browser and web search tools.
-    # Read-only is defense in depth; no model-directed shell can read this key.
+    # Each session command disables built-in tools; only broker tools are registered.
     command = [str(binary), *row.run.session_argv]
-    if order.credential is CredentialKind.API_KEY:
-        if not row.run.api_key_env:
-            raise ValueError("This harness does not accept API keys")
-        key = home / ".plugin-api-key"
-        key.write_text(credential)
-        key.chmod(0o600)
-        command = [
-            "/bin/sh",
-            "-c",
-            'export "$0=$(cat "$HOME/.plugin-api-key")"; exec "$@"',
-            row.run.api_key_env,
-            *command,
-        ]
+    command = credential_command(
+        command, home=home, run=row.run, credential=order.credential, secret=credential
+    )
     return sandboxed(command, home=home, env=env, launcher=launcher)
 
 
@@ -492,7 +486,11 @@ async def run_session(
     if not order.skill_text and found.version != order.plugin_version:
         raise ValueError("Task QA plugin changed; start a new conversation")
     home = make_home(
-        work, row, credential if order.credential is CredentialKind.SIGNIN else None
+        work,
+        row,
+        credential
+        if order.credential is CredentialKind.SIGNIN and not row.run.signin_env
+        else None,
     )
     scratch = Path(tempfile.mkdtemp(prefix="qa-", dir=work.resolve()))
     broker = Broker(order, envelope["capability"])
@@ -567,6 +565,7 @@ async def run_session(
             model=order.model,
             instructions=order.skill_text or found.skill_entry.read_text(),
             tools=TOOL_SPEC,
+            effort=order.effort,
         )
         harness.usage = dict(order.token_totals)
         idle_since, started = time.monotonic(), time.monotonic()

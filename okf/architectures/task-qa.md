@@ -13,6 +13,8 @@ covers:
   - "images/plugin-run/Dockerfile"
   - "infra/main-vm/env.example"
   - "packages/ge-core/src/ge_core/conversation.py"
+  - "packages/ge-core/src/ge_core/conversation_harness.py"
+  - "packages/ge-core/src/ge_core/claude_conversation.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
@@ -77,10 +79,12 @@ covers:
 Task QA appears in My Tasks and private benchmark pages for admins. Private
 benchmarks show it as a tab after Prompts, with the chat inline and retained when
 switching tabs. My Tasks keeps its floating panel. Settings →
-Plugins selects the Codex model, effort and credential; Off disables new turns
+Plugins selects Codex or Claude Code, its model, effort and credential; Off disables new turns
 and stops active runtimes. The settings form normalizes a saved Everyone launch
 value to Admins only for conversational plugins, matching the choice it submits.
-Public entry points and additional harnesses are deferred.
+Public entry points and other harnesses are deferred. Settings offer only harnesses
+with an installed conversation adapter, native trace patterns and a Harbor converter.
+The same capability check rejects unsupported settings and session creation.
 The conversation itself is not an evaluation task or a run-analysis report.
 Repository-backed benchmarks use prompt workspaces; ordinary private collections
 use their tasks' drafts and do not require a GitHub connection.
@@ -138,15 +142,25 @@ then retrieves evidence through the broker rather than receiving all stored run 
 `TaskQaWorkflow` owns one deployment-scoped session generation. The dispatcher
 claims queued sessions, creates a generation capability and launches the existing
 Cloud Run plugin job. The API stores only the capability hash. The trusted parent
-holds the broker capability; the sandboxed Codex process receives only its provider
+holds the broker capability; the sandboxed harness process receives only its provider
 credential and registered evidence/proposal tools. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
-The image installs pinned Codex 0.159.2 and its separately checksummed code-mode
-host into `/opt/ge/conversation-clis`. One-shot plugins keep their existing runtime.
-The native App Server communicates over stdio, stays warm for ten idle minutes,
-and checkpoints each turn. A later generation resumes the same native thread.
+The image installs pinned Codex 0.159.2, its separately checksummed code-mode
+host, and Claude Code 2.1.296 into `/opt/ge/conversation-clis`. One-shot Codex keeps
+its existing runtime; Claude one-shot plugins use the pinned fallback binary.
+`ConversationHarness` defines open/resume, turns, interrupt and close. Codex uses
+App Server; Claude uses its streaming control protocol with an SDK MCP server over
+stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
+Stop cancels pending tool handlers before another turn may use the process.
+Both adapters stay warm for ten idle minutes and checkpoint each turn. A later
+generation resumes the native thread; Claude restores its transcript under the new
+HOME's project path. Model and effort remain frozen for the session.
+API keys and raw Claude subscription tokens enter only the sandbox child's
+environment through a private credential file. Codex retains its auth.json flow.
+Claude subscription refresh is not implemented because the credential vault stores
+an access token, not a refresh bundle.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker polls revocation and execution status and deletes the generation secret
 on completion. Lost launch responses recover the saved execution handle. Each turn
@@ -168,7 +182,10 @@ any partial answer without changing usage or evidence records.
 Masked native rollouts and Harbor ATIF conversions live in shared CAS. The layered
 checkpoint includes both, rooted by `task_qa_sessions.checkpoint_digest`; restore
 copies only native rollout files matching the pinned CLI trace patterns. Auth files and symlinks are excluded. An ATIF
-conversion failure preserves the native checkpoint. Checkpoint masking, conversion,
+conversion failure preserves the native checkpoint and records `atif_status` on
+the native artifact. The chat labels failed conversions and exports retain that status.
+Each matching main or subagent trace is converted separately through Harbor;
+GE does not copy Harbor converters or use Harbor to execute chat turns. Checkpoint masking, conversion,
 hashing and cleanup run off the event loop; cancellation drains the staging worker
 before deleting its files. Exports contain conversation,
 evidence, feedback, usage and artifact links; nothing automatically enters training.

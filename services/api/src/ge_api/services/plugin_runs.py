@@ -79,6 +79,15 @@ from ge_core.run_plugins import (
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
 PLUGIN_CLIS = tuple(row.name for row in PINNED_CLIS if row.run is not None)
+
+
+def plugin_clis(*, conversational: bool) -> tuple[str, ...]:
+    """Match settings choices and admission to the plugin's runtime requirements."""
+    from ge_core.conversation import conversation_clis
+
+    return conversation_clis() if conversational else PLUGIN_CLIS
+
+
 #: A plugin run uses the admin's own sign-in or API key; no gateway or OpenRouter route.
 PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY)
 
@@ -252,6 +261,12 @@ async def save_settings(
             session, credential_id=pick.credential_id, user_id=principal.user_id
         )
     _check_route(pick.agent, credential)
+    if pick.agent is not None and pick.agent not in plugin_clis(
+        conversational=found.manifest.conversational
+    ):
+        raise PluginRunRefused(
+            "This harness does not support conversations", code="cli_cannot_run"
+        )
     row = await session.get(PluginSettings, name, with_for_update=True)
     if row is None:
         row = PluginSettings(plugin=name)

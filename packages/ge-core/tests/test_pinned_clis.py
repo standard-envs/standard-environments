@@ -435,8 +435,11 @@ def test_codex_runs_a_plugin_once_with_its_model_and_effort() -> None:
 
 
 def test_only_rows_with_run_instructions_run_plugins() -> None:
-    """Codex ships first; a CLI without a `run` table cannot run a plugin."""
-    assert [row.name for row in PINNED_CLIS if row.run is not None] == ["codex"]
+    """Only shipped adapters with run instructions may run a plugin."""
+    assert [row.name for row in PINNED_CLIS if row.run is not None] == [
+        "codex",
+        "claude-code",
+    ]
 
 
 @pytest.mark.parametrize(

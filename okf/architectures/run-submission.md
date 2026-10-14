@@ -2471,7 +2471,7 @@ ships the folder at `/app/packages/plugins`. A second plugin is a second folder.
 run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
 An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
-row carries run instructions (`pinned_clis.toml` `[cli.run]`, codex today) are offered, on
+row carries run instructions (`pinned_clis.toml` `[cli.run]`, Codex and Claude Code) are offered, on
 the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
 are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
@@ -2575,13 +2575,16 @@ container killed during that upload still leaves the result the run is filed fro
 - `cli/`: the CLI's stdout events, its stderr and the check's output;
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
-  each subagent; the sign-in file never matches. A file reached again by another hard link
+  each subagent. Claude Code uses `.claude/projects/**/*.jsonl`, including subagents.
+  Neither pattern includes sign-in files. A file reached again by another hard link
   is kept once.
 - `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
   agent writes from it. The row's `harbor_agent` names the agent and `harbor_logs` the place
-  in its logs folder it reads from (Codex: `sessions/run`). `plugin_exec.harbor_trajectory`
+  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`). `plugin_exec.harbor_trajectory`
   links the file there and calls the agent's `populate_context_post_run`, so no converter is
-  copied into this repo. A conversion that fails or writes nothing is logged and skipped.
+  copied into this repo. A conversion that fails or writes nothing keeps a sibling
+  `<path>.atif-status.json` receipt with the failure type, without exception text.
+  The native trace remains available; conversion failure never fails the plugin run.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
 holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
 and never through one of the run's own values. A private-key block is held until its END

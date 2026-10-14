@@ -59,3 +59,25 @@ signin_refusal = "Please sign in"
 url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.2.14-4571742832820224/linux-x64/cli_linux_x64.tar.gz"
 digest = "sha512:fd771dfc74ddd07b61c8b0a6fd7a238f53a3a098a51052583a01d97ab84ee60db741ce5f041e87a9da3c1a9aabe95b053113374437df1e231773552781edaf09"
 member = "antigravity"
+
+[[cli]]
+name = "claude-code"
+version = "2.1.296"
+# Harbor uses IS_SANDBOX for Claude running as root inside an isolated container.
+env = { DISABLE_AUTOUPDATER = "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1" }
+
+[cli.artifacts.linux-x86_64]
+url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.296.tgz"
+digest = "sha512:fa6d35bab81e96723e549c4f68a3c42b4c22c60ab8dae67c3de09a524e6d5fff18a0306f4a60bf4445501b68d07c902bf1dc6e9e98c9eb4d05bcbadc8f55964f"
+member = "package/claude"
+
+[cli.run]
+skills_dir = ".claude/skills"
+argv = ["--print", "--verbose", "--output-format", "stream-json", "--permission-mode", "bypassPermissions", "--model", "{model}", "{effort_args}", "--", "{prompt}"]
+effort = ["--effort", "{effort}"]
+api_key_env = "ANTHROPIC_API_KEY"
+signin_env = "CLAUDE_CODE_OAUTH_TOKEN"
+traces = [".claude/projects/**/*.jsonl"]
+harbor_agent = "claude-code"
+harbor_logs = "sessions/projects/plugin"
+session_argv = ["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--tools", "", "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", ""]

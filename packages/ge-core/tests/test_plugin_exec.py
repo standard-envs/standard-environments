@@ -700,7 +700,9 @@ async def test_every_run_keeps_each_agents_trace_masked_in_the_bucket(
         "cli/stderr.txt",
         "cli/stdout.jsonl",
         f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{MAIN_ID}.jsonl.atif-status.json",
         f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl",
+        f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl.atif-status.json",
     ]
     child = kept[f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl"]
     assert MAIN_ID in child.splitlines()[0]  # the subagent still names its parent
@@ -745,7 +747,12 @@ async def test_two_names_masked_alike_are_both_kept(tmp_path: Path) -> None:
     )
 
     kept = _kept(tmp_path / "bucket")
-    masked = [n for n in kept if "rollout-[redacted].jsonl" in n]
+    masked = [
+        n
+        for n in kept
+        if "rollout-[redacted].jsonl" in n and not n.endswith(".atif-status.json")
+    ]
+    assert all(n + ".atif-status.json" in kept for n in masked)
     assert len(masked) == 2 and sorted(kept[n] for n in masked) == ["[]\n", "{}\n"]
 
 
@@ -998,7 +1005,7 @@ async def test_the_result_is_written_before_any_trace_is_kept(tmp_path: Path) ->
     )
 
     assert order[0] == "result" and order.count("result") == 1
-    assert order.count("trace") == 4
+    assert order.count("trace") == 6
 
 
 async def test_a_report_the_check_refuses_still_keeps_the_traces_and_the_check(
@@ -1044,7 +1051,7 @@ async def test_traces_are_masked_straight_into_the_upload(tmp_path: Path) -> Non
 
     await _run(tmp_path, CredentialKind.SIGNIN, then=WRITE_SESSIONS, traces=store)
 
-    assert store.streamed == len(_kept(tmp_path / "bucket")) == 4
+    assert store.streamed == len(_kept(tmp_path / "bucket")) == 6
 
 
 def test_a_forced_cut_never_splits_one_of_the_runs_own_values() -> None:

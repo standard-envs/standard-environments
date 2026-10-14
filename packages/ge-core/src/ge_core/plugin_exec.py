@@ -165,8 +165,8 @@ def _event_lines(events: Path) -> Iterable[str]:
 
 
 def parse_usage(events: Path) -> dict[str, int] | None:
-    """Token counts summed over the `turn.completed` events of a JSONL stream, read
-    line by line; None when the CLI reported none or a total overflows the column."""
+    """Sum terminal Codex or Claude token counts, excluding streamed duplicates.
+    Return None for absent usage or a total that overflows the column."""
     totals: dict[str, int] = {}
     for line in _event_lines(events):
         try:
@@ -176,7 +176,9 @@ def parse_usage(events: Path) -> dict[str, int] | None:
         if not isinstance(event, dict):
             continue
         usage = event.get("usage")
-        if event.get("type") != "turn.completed" or not isinstance(usage, dict):
+        if event.get("type") not in ("turn.completed", "result") or not isinstance(
+            usage, dict
+        ):
             continue
         for key, value in usage.items():
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
@@ -200,6 +202,8 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
         item = event.get("item")
         if isinstance(item, dict) and item.get("type") == "agent_message":
             text = item.get("text")
+        elif event.get("type") == "result":
+            text = event.get("result")
         elif event.get("type") == "error":
             text = event.get("message")
         elif event.get("type") == "turn.failed":
@@ -430,13 +434,12 @@ def _keep_trajectory(
     store: TraceStore,
     convert: Callable[[Path, tuple[int, int]], Path | None],
 ) -> int:
-    """Store *path*'s converted trajectory, masked, as `<name>.trajectory.json`; 1 when
-    kept. A conversion that fails or writes nothing is logged, never a run failure."""
+    """Keep masked ATIF or a failure receipt beside the native trace."""
     made: Path | None = None
     try:
         made = convert(path, identity)
         if made is None:
-            return 0
+            raise ValueError("Harbor produced no trajectory")
         with (
             made.open(encoding="utf-8", errors="replace") as source,
             store.open_write(
@@ -447,7 +450,17 @@ def _keep_trajectory(
         return 1
     except Exception as exc:
         logger.warning("trajectory of %s not kept: %s", name, type(exc).__name__)
-        return 0
+        try:
+            with store.open_write(
+                trace_name(analysis_id, f"{name}.atif-status.json")
+            ) as target:
+                target.write(
+                    json.dumps({"status": "failed", "error": type(exc).__name__})
+                )
+            return 1
+        except Exception:
+            logger.warning("ATIF status receipt could not be retained")
+            return 0
     finally:
         if made is not None:
             shutil.rmtree(made.parent, ignore_errors=True)
@@ -768,6 +781,28 @@ def _converter(
     )
 
 
+def credential_command(
+    argv: list[str],
+    *,
+    home: Path,
+    run: PluginRun,
+    credential: CredentialKind,
+    secret: str,
+) -> list[str]:
+    """Expose an API key or subscription token only inside the isolated child."""
+    field = run.api_key_env if credential is CredentialKind.API_KEY else run.signin_env
+    if field is None:
+        if credential is CredentialKind.API_KEY:
+            raise ValueError("This harness does not accept API keys")
+        return argv
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(
+        os.open(home / _KEY_FILE, flags, 0o600), "w", encoding="utf-8"
+    ) as output:
+        output.write(secret)
+    return ["/bin/sh", "-c", _WITH_KEY, field, *argv]
+
+
 async def run_plugin(
     order: PluginOrder,
     *,
@@ -790,7 +825,7 @@ async def run_plugin(
     if skill is None:
         raise ValueError(f"not a skill reference: {order.skill!r}")
     signin = secret if order.credential is CredentialKind.SIGNIN else None
-    home = make_home(work, row, signin)
+    home = make_home(work, row, signin if not row.run.signin_env else None)
     logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=work.resolve()))
     try:
         skills = home / row.run.skills_dir
@@ -807,17 +842,13 @@ async def run_plugin(
         out = home / found.report.folder
         out.mkdir()
         env = {**child_env(row, home), "PATH": SANDBOX_PATH}
-        command = [str(binary)]
-        if order.credential is CredentialKind.API_KEY:
-            if row.run.api_key_env is None:
-                raise ValueError(f"{order.cli} takes no API key")
-            key = home / _KEY_FILE
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-            with os.fdopen(
-                os.open(key, flags, 0o600), "w", encoding="utf-8"
-            ) as out_key:
-                out_key.write(secret)
-            command = ["/bin/sh", "-c", _WITH_KEY, row.run.api_key_env, str(binary)]
+        command = credential_command(
+            [str(binary)],
+            home=home,
+            run=row.run,
+            credential=order.credential,
+            secret=secret,
+        )
         prompt = found.instruction(
             order.target,
             list(order.target_ids),
@@ -984,6 +1015,11 @@ def main(argv: list[str] | None = None) -> int:
     if root is None:
         raise SystemExit("this image carries no plugins")
     binary = shutil.which(order.cli)
+    if (
+        binary is None
+        and (pinned := Path("/opt/ge/conversation-clis") / order.cli).is_file()
+    ):
+        binary = str(pinned)
     if binary is None:
         raise SystemExit(f"this image carries no {order.cli}")
     found = ordered_plugin(order, root)

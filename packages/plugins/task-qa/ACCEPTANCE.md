@@ -166,3 +166,28 @@ Restoring the former mutable-link implementation fails all four cases; the fix
 passes all four and the combined API suites pass 67. The source-view UI test passes.
 These cases retain cited bytes across edits, approvals and later selection changes,
 check owner/turn/source authorization, and preserve scrubbed display.
+
+## Claude Code adapter verification, 2026-10-14
+
+Claude Code 2.1.296 completed two turns through GE's SDK MCP bridge against a
+controlled local Anthropic SSE endpoint. The endpoint requested `ge`, received
+selected fixture evidence, and returned a fixed answer. Its advertised tool list
+contained only `mcp__ge__ge`. A second probe closed the process, copied the native
+checkpoint into a fresh HOME and successfully resumed the same session.
+Harbor converted the resulting native transcripts to ATIF. The sanitized native
+fixture is retained in `packages/ge-core/tests/data/claude_live/`.
+
+The Linux release archive's SHA-512 and `package/claude` member matched the registry
+pin. The actual process probes used the same CLI version on macOS. These probes
+verify protocol framing, tool dispatch, resume and conversion; they do not verify
+live Anthropic inference, subscription refresh, the Linux image or hosted Cloud Run.
+
+A real Claude one-shot process also used the pinned run arguments against the local
+endpoint, executed its Write tool and produced the expected report fixture. This
+checks the second plugin execution mode without a provider inference call.
+
+The focused harness/plugin suites passed 150 tests; plugin settings, QA API and
+worker activity suites passed 81. Settings and chat UI suites passed 16 tests.
+Ruff, scoped mypy, TypeScript, scoped ESLint and OKF impact checks passed. The API
+suite's stale run-analysis producer-version assertion reproduced on a fresh test
+database and was updated to the existing 0.4.1 manifest.

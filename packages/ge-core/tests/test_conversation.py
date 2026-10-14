@@ -234,6 +234,9 @@ async def test_checkpoint_retains_native_when_conversion_fails_and_roots_atif(
     await storage.materialise_dir(saved, restored)
     assert (restored / trace.relative_to(home)).read_text() == trace.read_text()
     assert len(artifacts) == (1 if conversion_fails else 2)
+    assert artifacts[0]["atif_status"] == (
+        "failed" if conversion_fails else "converted"
+    )
     if not conversion_fails:
         assert (restored / artifacts[1]["path"]).read_text() == '{"steps": []}'
 

@@ -40,7 +40,7 @@ from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_over
 from ge_api.services.visibility import visible_to
 from ge_api.task_qa_schemas import QaContext, QaCreate, QaMessage, QaRuntimeEvent
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY, skill_reference_digests
-from ge_core.conversation import CONVERSATION_HARNESSES
+from ge_core.conversation import conversation_clis
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -483,7 +483,7 @@ async def create_session(
         settings is None
         or not settings.model
         or not settings.credential_id
-        or settings.agent not in CONVERSATION_HARNESSES
+        or settings.agent not in conversation_clis()
     ):
         raise HTTPException(
             409, "Configure a supported Task QA harness in Settings → Plugins first"
