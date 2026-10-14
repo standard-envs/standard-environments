@@ -25,8 +25,16 @@ const REPO_SOURCE: repoSourcesApi.RepoSource = {
   default_branch: "main",
   manifest_path: "ge.toml",
   created_at: "2026-10-09T18:00:00Z",
-  benchmark_id: null,
-  current_import_id: null,
+  benchmarks: [],
+};
+/** The repository's one eval set, its root `ge.toml`, as `GET .../manifest` reads it. */
+const ONE_SET: repoSourcesApi.RepoManifestStatus = {
+  status: "found",
+  commit: "1a49895",
+  reason: null,
+  sets: [{ path: "ge.toml", status: "found", reason: null }],
+  full_name: "davidbzyk/code_review",
+  default_branch: "main",
 };
 
 vi.mock("next/navigation", () => ({
@@ -327,6 +335,7 @@ describe("TasksPage", () => {
   async function fillRepositoryBenchmark(user: ReturnType<typeof userEvent.setup>) {
     vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
     vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([REPO_SOURCE]);
+    vi.spyOn(repoSourcesApi, "fetchRepoManifest").mockResolvedValue(ONE_SET);
     lastClient = renderPage().client;
     await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
@@ -352,6 +361,7 @@ describe("TasksPage", () => {
     const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
       benchmark_id: BENCHMARK_ID,
       source_id: REPO_SOURCE.source_id,
+      manifest_path: "ge.toml",
       import_id: null,
     });
     const started = {
@@ -363,8 +373,8 @@ describe("TasksPage", () => {
     const seed = vi.spyOn(lastClient, "setQueryData");
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
-    expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID);
-    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id);
+    expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID, "ge.toml");
+    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id, "ge.toml");
     await vi.waitFor(() =>
       expect(routerPush).toHaveBeenCalledWith(`/benchmarks/custom/${BENCHMARK_ID}`),
     );
@@ -374,12 +384,65 @@ describe("TasksPage", () => {
     expect((update as (earlier: undefined) => unknown)(undefined)).toEqual([started]);
   });
 
+  it("offers each eval set no benchmark keeps and links the one picked", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    const user = userEvent.setup();
+    const [kept, free] = [
+      "packages/plugins/code-review/ge.toml",
+      "packages/plugins/run-analysis/ge.toml",
+    ];
+    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
+      {
+        ...REPO_SOURCE,
+        benchmarks: [{ manifest_path: kept, benchmark_id: "b", current_import_id: null }],
+      },
+    ]);
+    vi.spyOn(repoSourcesApi, "fetchRepoManifest").mockResolvedValue({
+      ...ONE_SET,
+      sets: [kept, free].map((path) => ({ path, status: "found" as const, reason: null })),
+    });
+    const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
+      benchmark_id: BENCHMARK_ID,
+      source_id: REPO_SOURCE.source_id,
+      manifest_path: free,
+      import_id: null,
+    });
+    const start = vi
+      .spyOn(repoSourcesApi, "startRepoImport")
+      .mockResolvedValue({ state: "running" } as repoSourcesApi.RepoImport);
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
+    const form = screen.getByRole("region", { name: "New custom benchmark" });
+    const picker = within(form).getByRole("combobox", { name: "Repository" });
+
+    await within(form).findByRole("option", { name: `davidbzyk/code_review · ${free}` });
+    expect(within(picker).getAllByRole("option")).toHaveLength(2);
+    await user.selectOptions(picker, `davidbzyk/code_review · ${free}`);
+    await user.type(within(form).getByRole("textbox", { name: "name" }), "Analysis");
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add domain" }),
+      "software_computing",
+    );
+    await user.selectOptions(
+      within(form).getByRole("combobox", { name: "Add capability" }),
+      "coding_software_maintenance",
+    );
+    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
+
+    await vi.waitFor(() =>
+      expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID, free),
+    );
+    expect(start).toHaveBeenCalledWith(REPO_SOURCE.source_id, free);
+  });
+
   it("says why a repository benchmark's import did not start and links the benchmark", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();
     vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
       benchmark_id: BENCHMARK_ID,
       source_id: REPO_SOURCE.source_id,
+      manifest_path: "ge.toml",
       import_id: null,
     });
     vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(
@@ -408,6 +471,7 @@ describe("TasksPage", () => {
       .spyOn(repoSourcesApi, "fetchRepoSources")
       .mockRejectedValueOnce(new Error("Service Unavailable"))
       .mockResolvedValue([REPO_SOURCE]);
+    vi.spyOn(repoSourcesApi, "fetchRepoManifest").mockResolvedValue(ONE_SET);
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
@@ -428,12 +492,18 @@ describe("TasksPage", () => {
     const link = vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockResolvedValue({
       benchmark_id: BENCHMARK_ID,
       source_id: REPO_SOURCE.source_id,
+      manifest_path: "ge.toml",
       import_id: null,
     });
     vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(new Error("down"));
     const form = await fillRepositoryBenchmark(user);
     vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
-      { ...REPO_SOURCE, benchmark_id: BENCHMARK_ID },
+      {
+        ...REPO_SOURCE,
+        benchmarks: [
+          { manifest_path: "ge.toml", benchmark_id: BENCHMARK_ID, current_import_id: null },
+        ],
+      },
     ]);
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
     await within(form).findByText(/its import did not start: down/);

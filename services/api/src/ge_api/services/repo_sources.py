@@ -29,6 +29,7 @@ from ge_core.github_app import (
 from ge_core.ports.identity import Principal
 from ge_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
+    DEFAULT_TASKS_ROOT,
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
     RepoManifest,
@@ -47,8 +48,9 @@ __all__ = [
     "list_repo_sources",
     "load_repo_source",
     "commit_tree",
+    "eval_sets",
     "manifest_at",
-    "read_manifest",
+    "read_sets",
 ]
 
 
@@ -201,10 +203,15 @@ class ManifestReport:
     commit: str | None = None
     reason: str | None = None
     manifest: RepoManifest | None = None
-    #: Where the manifest was read: the source's path, or the one the tree holds.
+    #: The eval set's key, its manifest's path whether or not that file exists; None
+    #: when the repository itself could not be read.
     path: str | None = None
     #: The commit's tree when discovery listed it, so an import does not list it again.
     tree: list[TreeEntry] | None = None
+
+    def tasks_root(self) -> str:
+        """The folder this set's tasks are read under: `generate.output`, or `evals`."""
+        return self.manifest.generate.output if self.manifest else DEFAULT_TASKS_ROOT
 
 
 class SourceUnavailable(RuntimeError):
@@ -260,57 +267,76 @@ async def _tree_or_none(
         return None
 
 
-async def manifest_at(
-    source: RepoSource, github: GithubApp, token: str, ref: str
+async def _read_set(
+    source: RepoSource,
+    github: GithubApp,
+    token: str,
+    commit: str,
+    path: str,
+    tree: list[TreeEntry] | None,
 ) -> ManifestReport:
-    """The manifest *token* reads at *ref* of *source*; a source left at the default
-    path with no root `ge.toml` reads the one `ge.toml` anywhere in its tree."""
-    commit: str | None = None
-    path = source.manifest_path
-    tree: list[TreeEntry] | None = None
+    """The eval set whose manifest is at *path* of *commit*: found, missing, invalid."""
     try:
-        commit = await github.head_commit(token, source.full_name, ref)
-        try:
-            raw = await github.read_file(
-                token, source.full_name, path, commit, MAX_MANIFEST_BYTES
-            )
-        except GithubFileMissing as missing:
-            if path != DEFAULT_MANIFEST_PATH:
-                raise
-            tree = await _tree_or_none(github, token, source.full_name, commit)
-            found = sorted(
-                entry.path
-                for entry in tree or []
-                if entry.kind == "blob"
-                and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
-            )
-            # Several mean no choice was made, so none is read, as before discovery.
-            if len(found) != 1:
-                reason = (
-                    "several ge.toml files, so none is read: " + ", ".join(found)
-                    if found
-                    else str(missing)
-                )
-                return ManifestReport(
-                    status="missing", commit=commit, reason=reason, tree=tree
-                )
-            path = found[0]
-            raw = await github.read_file(
-                token, source.full_name, path, commit, MAX_MANIFEST_BYTES
-            )
+        raw = await github.read_file(
+            token, source.full_name, path, commit, MAX_MANIFEST_BYTES
+        )
     except GithubFileMissing as exc:
-        return ManifestReport(status="missing", commit=commit, reason=str(exc))
+        return ManifestReport("missing", commit, str(exc), path=path, tree=tree)
     # Review note (PR 797): the one ValueError expected here is read_file's size cap.
     # head_commit reads GitHub's commits API, which never answers 200 with non-JSON.
     except ValueError as exc:
-        return ManifestReport(status="invalid", commit=commit, reason=str(exc))
+        return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
     try:
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
-        return ManifestReport(status="invalid", commit=commit, reason=str(exc))
-    return ManifestReport(
-        status="found", commit=commit, manifest=manifest, path=path, tree=tree
+        return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+    return ManifestReport("found", commit, manifest=manifest, path=path, tree=tree)
+
+
+async def manifest_at(
+    source: RepoSource, github: GithubApp, token: str, ref: str, path: str
+) -> ManifestReport:
+    """The one eval set whose manifest is at *path* at *ref*."""
+    try:
+        commit = await github.head_commit(token, source.full_name, ref)
+    except GithubFileMissing as exc:
+        return ManifestReport("missing", reason=str(exc), path=path)
+    return await _read_set(source, github, token, commit, path, None)
+
+
+async def eval_sets(
+    source: RepoSource, github: GithubApp, token: str, ref: str
+) -> list[ManifestReport]:
+    """Each eval set at *ref*: every `ge.toml` in the tree for a source left at the
+    default path, else its own file; with none, `evals/` under the default path."""
+    try:
+        commit = await github.head_commit(token, source.full_name, ref)
+    except GithubFileMissing as exc:
+        return [ManifestReport("missing", reason=str(exc), path=source.manifest_path)]
+    if source.manifest_path != DEFAULT_MANIFEST_PATH:
+        return [
+            await _read_set(source, github, token, commit, source.manifest_path, None)
+        ]
+    tree = await _tree_or_none(github, token, source.full_name, commit)
+    # A truncated tree lists nothing, so only the root manifest is read.
+    paths = (
+        [DEFAULT_MANIFEST_PATH]
+        if tree is None
+        else sorted(
+            entry.path
+            for entry in tree
+            if entry.kind == "blob"
+            and PurePosixPath(entry.path).name == DEFAULT_MANIFEST_PATH
+        )
     )
+    if not paths:
+        reason = "no ge.toml in the repository"
+        return [
+            ManifestReport(
+                "missing", commit, reason, path=DEFAULT_MANIFEST_PATH, tree=tree
+            )
+        ]
+    return [await _read_set(source, github, token, commit, p, tree) for p in paths]
 
 
 async def commit_tree(
@@ -324,20 +350,20 @@ async def commit_tree(
     return await github.tree(token, full_name, report.commit)
 
 
-async def read_manifest(
+async def read_sets(
     session: AsyncSession,
     source: RepoSource,
     github: GithubApp,
     *,
     ref: str | None = None,
-) -> ManifestReport:
-    """The source's manifest at *ref* (its default branch when None); a repository
+) -> list[ManifestReport]:
+    """The source's eval sets at *ref* (its default branch when None); a repository
     renamed or given a new default branch on GitHub is refreshed first."""
     try:
         token = await authorize_source(session, source, github)
     except SourceUnavailable as exc:
-        return ManifestReport(status=exc.status, reason=str(exc))
-    return await manifest_at(source, github, token, ref or source.default_branch)
+        return [ManifestReport(exc.status, reason=str(exc))]
+    return await eval_sets(source, github, token, ref or source.default_branch)
 
 
 def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:

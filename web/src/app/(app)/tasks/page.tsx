@@ -14,7 +14,7 @@ import {
   CustomBenchmarkForm,
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
-import { repoImportKeys, useRepoSources } from "@/components/repo-imports";
+import { repoImportKeys, useFreeRepoSets } from "@/components/repo-imports";
 import { Skill2EnvSection } from "@/components/skill2env-section";
 import {
   capabilityColumn,
@@ -196,7 +196,8 @@ function IdentityTasksPage({
   const [benchmarkError, setBenchmarkError] = useState<string>();
   // A repository fills the benchmark from its committed evals instead of forks.
   const [benchmarkRepo, setBenchmarkRepo] = useState("");
-  const repoSources = useRepoSources(benchmarkOpen);
+  const repoSets = useFreeRepoSets(benchmarkOpen);
+  const repoSources = repoSets.sources;
   // Set when the benchmark exists but its repository link or import did not start.
   const [createdId, setCreatedId] = useState<string>();
   // One create at a time: each navigates when it lands, so two would race.
@@ -215,14 +216,16 @@ function IdentityTasksPage({
       const created = await createCustomBenchmark(fields, controller.signal);
       void queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
       if (benchmarkRepo) {
+        // The picker's value names the repository and the eval set the benchmark follows.
+        const [sourceId, setPath] = JSON.parse(benchmarkRepo) as [string, string];
         let step = "could not link the repository";
         try {
-          await linkRepoBenchmark(benchmarkRepo, created.benchmarkId);
+          await linkRepoBenchmark(sourceId, created.benchmarkId, setPath);
           step = "its import did not start";
-          const started = await startRepoImport(benchmarkRepo);
+          const started = await startRepoImport(sourceId, setPath);
           // The benchmark page then sees it running and rereads its members on finish.
           queryClient.setQueryData(
-            repoImportKeys.imports(identity.userId, benchmarkRepo),
+            repoImportKeys.imports(identity.userId, sourceId),
             (earlier: RepoImport[] | undefined) => [started, ...(earlier ?? [])],
           );
         } catch (error) {
@@ -413,14 +416,22 @@ function IdentityTasksPage({
               onChange={(event) => setBenchmarkRepo(event.target.value)}
             >
               <option value="">None: fill it by forking</option>
-              {(repoSources.data ?? [])
-                .filter((source) => source.benchmark_id === null)
-                .map((source) => (
-                  <option key={source.source_id} value={source.source_id}>
-                    {source.full_name}
-                  </option>
-                ))}
+              {repoSets.free.map(({ source, set }) => (
+                <option
+                  key={`${source.source_id}:${set.path}`}
+                  value={JSON.stringify([source.source_id, set.path])}
+                >
+                  {set.path === source.manifest_path
+                    ? source.full_name
+                    : `${source.full_name} · ${set.path}`}
+                </option>
+              ))}
             </select>
+            {repoSets.reading ? (
+              <span className="font-mono text-[10.5px] text-faint">
+                Reading each repository&apos;s eval sets…
+              </span>
+            ) : null}
             {repoSources.error && !repoSources.data ? (
               <span role="alert" className="font-mono text-[10.5px] text-warn">
                 Your repositories could not be read.{" "}

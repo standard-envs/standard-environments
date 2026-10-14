@@ -58,19 +58,23 @@ class FolderFiles:
     skipped: tuple[str, ...] = ()
 
 
+def under(root: str, path: str) -> bool:
+    """Whether a repository *path* lies below the tasks folder *root*."""
+    # Git paths carry no "./" segments, and "." is the root `relative_repo_path` allows.
+    root = PurePosixPath(root.strip("/") or ".").as_posix()
+    return root == "." or path.startswith(f"{root}/")
+
+
 def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
     inside another task's folder belongs to that task."""
-    # Git paths carry no "./" segments, and "." is the root `relative_repo_path` allows.
-    root = PurePosixPath(root.strip("/") or ".").as_posix()
-    root = "" if root == "." else root
     trees = {entry.path: entry.sha for entry in entries if entry.kind == "tree"}
     holders = sorted(
         entry.path.rpartition("/")[0]
         for entry in entries
         if entry.kind == "blob"
         and entry.path.rpartition("/")[2] == TASK_FILE
-        and (not root or entry.path.startswith(f"{root}/"))
+        and under(root, entry.path)
     )
     found: list[TaskFolder] = []
     taken: set[str] = set()

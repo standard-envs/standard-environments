@@ -74,10 +74,12 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
 )
+from ge_api.services.repo_imports import resolve_legacy
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source,
     commit_tree,
+    eval_sets,
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
@@ -202,7 +204,19 @@ async def open_repo(
     except SourceUnavailable as exc:
         raise WorkspaceRefused(str(exc)) from exc
     commit = base.imported.commit_sha
-    report = await manifest_at(base.source, github, token, commit)
+    path = base.imported.manifest_path
+    if path is not None:
+        report = await manifest_at(base.source, github, token, commit, path)
+    else:
+        # An import from before eval sets: name its set from the folders it read.
+        reports = await eval_sets(base.source, github, token, commit)
+        await resolve_legacy(session, base.source.source_id, reports)
+        named = [r for r in reports if r.path == base.imported.manifest_path]
+        if not named:
+            raise WorkspaceRefused(
+                "this import's eval set cannot be told from its folders; import again"
+            )
+        report = named[0]
     if report.status == "invalid":
         raise WorkspaceRefused(f"ge.toml at {commit[:7]}: {report.reason}")
     try:

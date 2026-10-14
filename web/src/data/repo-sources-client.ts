@@ -32,8 +32,14 @@ const sourceSchema = z.object({
   default_branch: z.string(),
   manifest_path: z.string(),
   created_at: z.string(),
-  benchmark_id: z.string().nullable(),
-  current_import_id: z.string().nullable(),
+  // The benchmark each eval set keeps; a null path is a link from before eval sets.
+  benchmarks: z.array(
+    z.object({
+      manifest_path: z.string().nullable(),
+      benchmark_id: z.string(),
+      current_import_id: z.string().nullable(),
+    }),
+  ),
 });
 
 const importTaskSchema = z.object({
@@ -47,6 +53,7 @@ const importTaskSchema = z.object({
 const importSchema = z.object({
   import_id: z.string(),
   source_id: z.string(),
+  manifest_path: z.string().nullable(),
   commit_sha: z.string(),
   state: z.enum(["running", "done", "failed"]),
   reason: z.string().nullable(),
@@ -58,15 +65,22 @@ const importSchema = z.object({
 const repoBenchmarkSchema = z.object({
   benchmark_id: z.string(),
   source_id: z.string(),
+  manifest_path: z.string().nullable(),
   import_id: z.string().nullable(),
+});
+
+const setSchema = z.object({
+  path: z.string(),
+  status: z.enum(["found", "missing", "invalid"]),
+  reason: z.string().nullable(),
 });
 
 const manifestSchema = z.object({
   status: z.enum(["found", "missing", "invalid", "disconnected", "no-access"]),
   commit: z.string().nullable(),
   reason: z.string().nullable(),
-  // Where a found manifest was read: the source's path, or the one its tree holds.
-  path: z.string().nullish(),
+  // Every eval set: each ge.toml in the repository, or evals/ when it has none.
+  sets: z.array(setSchema),
   full_name: z.string(),
   default_branch: z.string(),
 });
@@ -79,6 +93,8 @@ export type RepoSource = z.infer<typeof sourceSchema>;
 export type RepoManifestStatus = z.infer<typeof manifestSchema>;
 export type RepoImport = z.infer<typeof importSchema>;
 export type RepoBenchmark = z.infer<typeof repoBenchmarkSchema>;
+export type RepoSet = z.infer<typeof setSchema>;
+export type RepoSetBenchmark = RepoSource["benchmarks"][number];
 
 /** One call to the API's repo-source routes, parsed by *schema*. */
 async function call<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
@@ -160,9 +176,17 @@ export function fetchRepoManifest(
   return call(`/${sourceId}/manifest`, manifestSchema, { signal });
 }
 
-/** Import the committed eval tasks at the default branch's newest commit. */
-export function startRepoImport(sourceId: string): Promise<RepoImport> {
-  return call(`/${sourceId}/imports`, importSchema, { method: "POST" });
+/** Import one eval set's committed tasks at the default branch's newest commit; a null
+ *  set (a link from before eval sets) imports the repository's only one. */
+export function startRepoImport(
+  sourceId: string,
+  manifestPath: string | null,
+): Promise<RepoImport> {
+  return call(`/${sourceId}/imports`, importSchema, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ manifest_path: manifestPath }),
+  });
 }
 
 /** The repository's newest imports, each with its task folders. */
@@ -183,14 +207,15 @@ export function makeImportCurrent(
   });
 }
 
-/** Keep a custom benchmark on the repository's imports. */
+/** Keep a custom benchmark on one eval set's imports. */
 export function linkRepoBenchmark(
   sourceId: string,
   benchmarkId: string,
+  manifestPath: string,
 ): Promise<RepoBenchmark> {
   return call(`/${sourceId}/benchmark`, repoBenchmarkSchema, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ benchmark_id: benchmarkId }),
+    body: JSON.stringify({ benchmark_id: benchmarkId, manifest_path: manifestPath }),
   });
 }

@@ -247,7 +247,7 @@ async def test_a_connected_repository_is_read_only_by_its_owner(
 @pytest.mark.parametrize(
     ("contents", "status", "reason"),
     [
-        ((404, recorded("contents_not_found")), "missing", "ge.toml is not in"),
+        ((404, recorded("contents_not_found")), "missing", "no ge.toml"),
         ((200, b"schema = 2\n"), "invalid", "schema"),
         ((200, VALID_MANIFEST), "found", None),
     ],
@@ -257,8 +257,13 @@ async def test_the_manifest_reads_at_the_default_branch_head(
 ) -> None:
     """Missing, invalid with its reason, or found and parsed, at a named commit."""
     await session.commit()
+    # GitHub's tree lists a committed root ge.toml, as it lists every file.
+    tree = tree_with("ge.toml") if contents[0] == 200 else TREE
     api_app.state.github_app = github_app(
-        {"GET /repos/davidbzyk/Ollama/contents/ge.toml": contents}
+        {
+            "GET /repos/davidbzyk/Ollama/contents/ge.toml": contents,
+            TREE_ROUTE: (200, tree),
+        }
     )
     await _connect(client)
     source_id = (await _add(client)).json()["source_id"]
@@ -308,21 +313,29 @@ async def test_a_source_with_no_root_manifest_reads_the_one_in_its_tree(
     assert body["manifest"]["generate"]["output"] == "build/tasks"
 
 
-async def test_several_manifests_in_the_tree_read_none_and_name_them(
+async def test_several_manifests_in_the_tree_are_each_an_eval_set(
     client, session, users, api_app
 ) -> None:
-    """With no choice made none is read (evals/, as before); the reason lists them."""
+    """Every ge.toml is a set, each read alone, so one invalid file spoils no other."""
     await session.commit()
     api_app.state.github_app = github_app(
-        {TREE_ROUTE: (200, tree_with("a/ge.toml", "b/ge.toml"))}
+        {
+            TREE_ROUTE: (200, tree_with("a/ge.toml", "b/ge.toml")),
+            "GET /repos/davidbzyk/Ollama/contents/a/ge.toml": (200, VALID_MANIFEST),
+            "GET /repos/davidbzyk/Ollama/contents/b/ge.toml": (200, b"schema = 2\n"),
+        }
     )
     await _connect(client)
     source_id = (await _add(client)).json()["source_id"]
 
     body = await _manifest(client, source_id)
 
-    assert (body["status"], body["path"]) == ("missing", None)
-    assert "a/ge.toml, b/ge.toml" in body["reason"]
+    assert (body["status"], body["path"]) == ("found", None)
+    assert [(s["path"], s["status"]) for s in body["sets"]] == [
+        ("a/ge.toml", "found"),
+        ("b/ge.toml", "invalid"),
+    ]
+    assert body["sets"][0]["manifest"]["generate"]["output"] == "build/tasks"
 
 
 async def test_a_truncated_tree_finds_no_manifest(
@@ -337,7 +350,9 @@ async def test_a_truncated_tree_finds_no_manifest(
 
     body = await _manifest(client, source_id)
 
-    assert (body["status"], body["path"]) == ("missing", None)
+    # Only the root is read, so the one set is `evals/` under the default path.
+    assert (body["status"], body["path"]) == ("missing", "ge.toml")
+    assert [s["path"] for s in body["sets"]] == ["ge.toml"]
 
 
 async def test_a_named_manifest_path_is_never_searched_for(
@@ -358,7 +373,11 @@ async def test_a_named_manifest_path_is_never_searched_for(
     await _connect(client)
     source_id = (await _add(client, manifest_path="config/ge.toml")).json()["source_id"]
 
-    assert (await _manifest(client, source_id))["status"] == "missing"
+    body = await _manifest(client, source_id)
+
+    # Its one set is the named file; the tree's other ge.toml is not a set of it.
+    assert body["status"] == "missing"
+    assert [s["path"] for s in body["sets"]] == ["config/ge.toml"]
 
 
 async def test_a_removed_installation_reads_as_disconnected(
@@ -489,6 +508,7 @@ async def test_a_manifest_read_follows_a_rename_on_github(
                 recorded("commit_head"),
             ),
             "GET /repos/davidbzyk/ollama-v2/contents/ge.toml": (200, VALID_MANIFEST),
+            TREE_ROUTE.replace("Ollama", "ollama-v2"): (200, tree_with("ge.toml")),
         }
     )
 

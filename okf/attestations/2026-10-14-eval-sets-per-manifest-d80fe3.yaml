@@ -1,0 +1,58 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manifest, source-read and Repositories-page paragraphs of repo-sources.md and the import, running-slot, repository-benchmark and pages paragraphs of repo-imports.md against eval_sets, read_sets, manifest_at, pick_set, chosen_set, resolve_legacy, link_benchmark, finish_import, make_current, benchmark_links, the eval-sets migration and their tests (test_repo_sources_api, test_repo_imports_api, test_repo_benchmarks_api, test_migrations); other paragraphs not re-read"
+  details: "Each ge.toml is an eval set: discovery lists them all, imports and links name one (409 otherwise), one running import and one benchmark per set, and imports and links from before eval sets are named by the folders they read"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manifest, source-read and Repositories-page paragraphs of repo-sources.md and the import, running-slot, repository-benchmark and pages paragraphs of repo-imports.md against eval_sets, read_sets, manifest_at, pick_set, chosen_set, resolve_legacy, link_benchmark, finish_import, make_current, benchmark_links, the eval-sets migration and their tests (test_repo_sources_api, test_repo_imports_api, test_repo_benchmarks_api, test_migrations); other paragraphs not re-read"
+  details: "Each ge.toml is an eval set: discovery lists them all, imports and links name one (409 otherwise), one running import and one benchmark per set, and imports and links from before eval sets are named by the folders they read"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What is listed paragraph of prompt-workspaces.md against open_repo and test_a_benchmark_lists_the_prompts_of_its_own_eval_set, and the Membership paragraph and the My tasks and benchmark-page bullets of custom-benchmarks.md against tasks/page.tsx, repo-imports.tsx and their tests; the rest of both notes was not re-read"
+  details: "The Prompts tab reads its import's eval set's [prompts]; the create form lists free eval sets and the benchmark page shows its set"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What is listed paragraph of prompt-workspaces.md against open_repo and test_a_benchmark_lists_the_prompts_of_its_own_eval_set, and the Membership paragraph and the My tasks and benchmark-page bullets of custom-benchmarks.md against tasks/page.tsx, repo-imports.tsx and their tests; the rest of both notes was not re-read"
+  details: "The Prompts tab reads its import's eval set's [prompts]; the create form lists free eval sets and the benchmark page shows its set"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"

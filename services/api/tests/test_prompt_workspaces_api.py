@@ -16,10 +16,12 @@ from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import (
     COMMIT,
     REPO,
+    SET_B,
     FakeRepo,
     _import,
     _source,
     task_folder,
+    two_sets,
 )
 from test_repo_imports_api import repo as repo_fixture  # noqa: F401 -- a fixture
 from test_repo_sources_api import (
@@ -167,6 +169,41 @@ async def test_the_listing_names_skill_folders_templates_and_task_instructions(
     assert not any(
         file["edited"] for skill in body["skills"] for file in skill["files"]
     )
+
+
+async def test_a_benchmark_lists_the_prompts_of_its_own_eval_set(
+    client, session, users, repo
+) -> None:
+    """A benchmark kept on one of two sets lists its own set's `[prompts]` alone."""
+    declared = '[prompts]\nskills = ["packages/plugins/{}/skills"]\n'
+    manifests = two_sets(
+        repo,
+        extra_a=declared.format("alpha").encode(),
+        extra_b=declared.format("beta").encode(),
+    )
+    source_id = await _source(client)
+    created = await client.post(
+        "/custom-benchmarks", json=BENCHMARK, headers=as_user(OWNER)
+    )
+    benchmark_id = created.json()["benchmark_id"]
+    linked = await client.put(
+        f"/repo-sources/{source_id}/benchmark",
+        json={"benchmark_id": benchmark_id, "manifest_path": SET_B},
+        headers=as_user(OWNER),
+    )
+    assert linked.status_code == 200, linked.text
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    skill = b"---\nname: {}\n---\n"
+    files = {
+        f"packages/plugins/{name}/skills/{name}-review/SKILL.md": skill
+        for name in ("alpha", "beta")
+    }
+    repo.install({**manifests, **committed(repo, files)})
+
+    listed = await _listing(client, benchmark_id)
+
+    assert listed.status_code == 200, listed.text
+    assert [skill["folder"] for skill in listed.json()["skills"]] == ["beta-review"]
 
 
 async def test_without_a_prompts_table_only_the_instructions_are_listed(

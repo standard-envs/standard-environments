@@ -1,15 +1,23 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoImports,
+  fetchRepoManifest,
   fetchRepoSources,
   makeImportCurrent,
   startRepoImport,
   type RepoImport,
+  type RepoSetBenchmark,
   type RepoSource,
 } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
@@ -32,6 +40,55 @@ export function importSummary(item: RepoImport): string {
   return item.reason ? `${counts} · ${item.reason}` : counts;
 }
 
+/** One source's eval sets, the query Settings and the benchmark picker share. The read
+ *  names the set of links and imports from before eval sets, so cached ones reread. */
+export function repoManifestQuery(userId: string, source: RepoSource, queryClient: QueryClient) {
+  return {
+    queryKey: ["repo-manifest", userId, source.source_id] as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const read = await fetchRepoManifest(source.source_id, signal);
+      const imports = queryClient.getQueryData<RepoImport[]>(
+        repoImportKeys.imports(userId, source.source_id),
+      );
+      const unnamed =
+        source.benchmarks.some((link) => link.manifest_path === null) ||
+        (imports ?? []).some((item) => item.manifest_path === null);
+      if (unnamed) {
+        void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(userId) });
+        void queryClient.invalidateQueries({
+          queryKey: repoImportKeys.imports(userId, source.source_id),
+        });
+      }
+      return read;
+    },
+  };
+}
+
+/** Every eval set no benchmark keeps yet, across the caller's repositories, for a new
+ *  benchmark to follow; a set with no benchmark is listed once its manifest is read. */
+export function useFreeRepoSets(enabled: boolean) {
+  const queryClient = useQueryClient();
+  const { identity } = useIdentity();
+  const sources = useRepoSources(enabled);
+  const manifests = useQueries({
+    queries: (sources.data ?? []).map((source) => ({
+      ...repoManifestQuery(identity.userId, source, queryClient),
+      enabled,
+    })),
+  });
+  const free = (sources.data ?? []).flatMap((source, index) => {
+    const sets = manifests[index]?.data?.sets ?? [];
+    // A link from before eval sets keeps a repository's only set.
+    const taken = new Set(
+      source.benchmarks.map((link) => link.manifest_path ?? (sets.length === 1 ? sets[0]?.path : null)),
+    );
+    return sets
+      .filter((set) => !taken.has(set.path))
+      .map((set) => ({ source, set }));
+  });
+  return { sources, free, reading: manifests.some((query) => query.isPending) };
+}
+
 /** The caller's connected repositories, one query for every page that lists them. */
 export function useRepoSources(enabled = true) {
   const { identity } = useIdentity();
@@ -42,24 +99,28 @@ export function useRepoSources(enabled = true) {
   });
 }
 
-/** A source's imports, reread while the newest is still running. */
+/** A source's imports of every eval set, reread while any is still running. */
 export function useRepoImports(sourceId: string) {
   const { identity } = useIdentity();
   return useQuery({
     queryKey: repoImportKeys.imports(identity.userId, sourceId),
     queryFn: ({ signal }) => fetchRepoImports(sourceId, signal),
     refetchInterval: (query) =>
-      query.state.data?.[0]?.state === "running" ? RUNNING_POLL_MS : false,
+      query.state.data?.some((item) => item.state === "running") ? RUNNING_POLL_MS : false,
   });
 }
 
-/** Starts an import of the newest commit; the list rereads so its progress shows, and
- *  *onStarted* gets the import the server began. */
-export function useStartImport(sourceId: string, onStarted?: (item: RepoImport) => void) {
+/** Starts an import of one eval set's newest commit; the list rereads so its progress
+ *  shows, and *onStarted* gets the import the server began. */
+export function useStartImport(
+  sourceId: string,
+  manifestPath: string | null,
+  onStarted?: (item: RepoImport) => void,
+) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   return useMutation({
-    mutationFn: () => startRepoImport(sourceId),
+    mutationFn: () => startRepoImport(sourceId, manifestPath),
     onSuccess: onStarted,
     onSettled: () =>
       queryClient.invalidateQueries({
@@ -68,18 +129,25 @@ export function useStartImport(sourceId: string, onStarted?: (item: RepoImport) 
   });
 }
 
-/** A source's imports with a start that watches what it began: when the import started
- *  here or seen running finishes, My tasks and the sources reread, then *onFinished*. */
-function useWatchedImports(sourceId: string, onFinished?: () => void) {
+/** One eval set's imports with a start that watches what it began: when the import
+ *  started here or seen running finishes, My tasks and the sources reread, then
+ *  *onFinished*. A null set is a link from before eval sets. */
+function useWatchedImports(
+  sourceId: string,
+  manifestPath: string | null,
+  onFinished?: () => void,
+) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
-  const imports = useRepoImports(sourceId);
+  const all = useRepoImports(sourceId);
+  const data = all.data?.filter((item) => item.manifest_path === manifestPath);
+  const imports = { ...all, data };
   // Set on start too: a fully reused import is done before any read sees it running.
   const watched = useRef<string | undefined>(undefined);
-  const start = useStartImport(sourceId, (item) => {
+  const start = useStartImport(sourceId, manifestPath, (item) => {
     watched.current = item.import_id;
   });
-  const newest = imports.data?.[0];
+  const newest = data?.[0];
   const running = newest?.state === "running";
   useEffect(() => {
     if (running) watched.current = newest?.import_id;
@@ -93,18 +161,23 @@ function useWatchedImports(sourceId: string, onFinished?: () => void) {
   return { imports, start, newest, running };
 }
 
-/** The newest import in one line, with Import evals for a contributor: the path to
- *  one-off tasks. */
+/** One eval set's newest import in one line, with Import evals for a contributor: the
+ *  path to one-off tasks. */
 export function RepoImportCell({
   source,
+  manifestPath,
   canWrite,
 }: {
   readonly source: RepoSource;
+  readonly manifestPath: string;
   readonly canWrite: boolean;
 }) {
   // Review note (PR 804): one imports read per row, like the manifest read beside it;
   // a user's sources are the handful they connected, and the list stops at 200.
-  const { imports, start, newest, running } = useWatchedImports(source.source_id);
+  const { imports, start, newest, running } = useWatchedImports(
+    source.source_id,
+    manifestPath,
+  );
   return (
     <div className="grid gap-1 text-[11.5px]">
       {newest ? (
@@ -170,31 +243,50 @@ export function RepoBenchmarkPanel({
       </p>
     );
   }
-  const source = sources.data?.find((item) => item.benchmark_id === benchmarkId);
-  if (!source) return null;
+  const kept = repoSetOf(sources.data, benchmarkId);
+  if (!kept) return null;
   return (
     <RepoBenchmarkSource
-      source={source}
+      source={kept.source}
+      link={kept.link}
       canWrite={canWrite}
       onMembersMoved={onMembersMoved}
     />
   );
 }
 
-/** The panel for a benchmark a repository holds. */
+/** The repository and eval set that keep *benchmarkId*, if any. */
+export function repoSetOf(
+  sources: readonly RepoSource[] | undefined,
+  benchmarkId: string,
+): { source: RepoSource; link: RepoSetBenchmark } | undefined {
+  for (const source of sources ?? []) {
+    const link = source.benchmarks.find((item) => item.benchmark_id === benchmarkId);
+    if (link) return { source, link };
+  }
+  return undefined;
+}
+
+/** The panel for a benchmark an eval set holds. */
 function RepoBenchmarkSource({
   source,
+  link,
   canWrite,
   onMembersMoved,
 }: {
   readonly source: RepoSource;
+  readonly link: RepoSetBenchmark;
   readonly canWrite: boolean;
   readonly onMembersMoved: () => void;
 }) {
   const queryClient = useQueryClient();
   const { identity } = useIdentity();
   // A finished import moved the members on the server; they reread once it lands.
-  const { imports, start, running } = useWatchedImports(source.source_id, onMembersMoved);
+  const { imports, start, running } = useWatchedImports(
+    source.source_id,
+    link.manifest_path,
+    onMembersMoved,
+  );
   const current = useMutation({
     mutationFn: (importId: string) => makeImportCurrent(source.source_id, importId),
     onSuccess: async () => {
@@ -212,6 +304,9 @@ function RepoBenchmarkSource({
         <span className="section-label">Repository</span>
         <span className="font-mono">{source.full_name}</span>
         <span className="font-mono text-faint">{source.default_branch}</span>
+        {link.manifest_path ? (
+          <span className="font-mono text-faint">{link.manifest_path}</span>
+        ) : null}
         {canWrite ? (
           <Button
             size="sm"
@@ -245,7 +340,7 @@ function RepoBenchmarkSource({
           </thead>
           <tbody>
             {imports.data.map((item) => {
-              const isCurrent = item.import_id === source.current_import_id;
+              const isCurrent = item.import_id === link.current_import_id;
               return (
                 <tr key={item.import_id} className="border-t border-border-soft align-top">
                   <td className="py-1 pr-3 font-mono" title={item.commit_sha}>
