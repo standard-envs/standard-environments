@@ -864,6 +864,93 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
     assert backfilled.evaluation_config["model_parameters"] == expected
 
 
+async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
+    session, users
+) -> None:
+    """Shared database, trial 9936ea3f (2026-10-14): ingest left every self-hosted
+    run unresolved because only the backfill read the route's endpoint model."""
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+    alias = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
+    model_id = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    endpoint = ModelEndpoint(
+        user_id="dev-admin",
+        label="Unsloth Studio",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://studio.example.com",
+        status=EndpointStatus.CONNECTED,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+    )
+    session.add(endpoint)
+    await session.flush()
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id=model_id,
+            display_name=model_id,
+            gateway_alias=alias,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"route-{job_id}",
+                model=alias,
+                model_quantization="UD-Q4_K_XL",
+                protocol="anthropic_compatible",
+                secret_ref=f"secret:route:{job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    live_id = uuid4()
+    payload = {
+        **_trial(trial_id=live_id, job_id=job_id).harbor_payload,
+        "agent_info": {
+            "name": "claude-code",
+            "version": "2.1.291",
+            "model_info": {"name": alias, "provider": "anthropic"},
+        },
+        "config": {
+            "agent": {
+                "name": "claude-code",
+                "import_path": None,
+                "model_name": alias,
+                "kwargs": {"version": "2.1.291"},
+                "env": {
+                    "ANTHROPIC_API_KEY": "[redacted:credential]",
+                    "ANTHROPIC_BASE_URL": "https://gateway.test",
+                },
+            }
+        },
+        "id": str(live_id),
+        "trial_name": "live",
+        "task_name": "org/task",
+    }
+
+    await ingest_trial_result(
+        session,
+        payload,
+        job_id=job_id,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.PLATFORM,
+    )
+
+    live = await session.get(Trial, live_id)
+    assert live is not None and live.evaluation_config is not None
+    assert live.evaluation_config["model_provider"] == "self-hosted"
+    assert live.evaluation_config["model_name"] == model_id
+
+
 async def test_backfill_gives_a_route_with_load_settings_the_write_time_configuration(
     session, users
 ) -> None:

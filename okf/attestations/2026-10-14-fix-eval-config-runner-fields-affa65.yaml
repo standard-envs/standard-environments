@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eval-config-runner-fields"
+  at: "2026-10-14T14:01:44Z"
+  kind: reread
+  status: pass
+  method: "Read the two new paragraphs against _without_runner_hosts and _safe_environment in services/api/src/ge_api/services/evaluation_config.py, runner_route_hosts in packages/ge-core/src/ge_core/harbor/harness_hosts.py, and the self_hosted_route_facts call in services/ingest results.py; the rest of the note was not re-read."
+  details: "Runner-owned allowlists and Harbor's stream flag no longer leave a run unresolved; live ingest names self-hosted models as the backfill does."

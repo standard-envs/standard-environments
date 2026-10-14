@@ -18,6 +18,7 @@ from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
     split_continuation_kwargs,
 )
+from ge_core.harbor.harness_hosts import runner_route_hosts
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.launch_options import (
@@ -111,6 +112,7 @@ _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_docker_compose": [],
     "kwargs": {},
     "extra_allowed_hosts": [],
+    "stream": False,
 }
 _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
@@ -523,6 +525,38 @@ def _compaction_context_length(
     return length if applied and isinstance(length, int) else None
 
 
+def _without_runner_hosts(
+    harness: str, config: Mapping[str, Any], *, routed: bool
+) -> Mapping[str, Any]:
+    """The config without the allowlists `local_runner` derives for this agent; a host
+    it would not add stays, so the default checks leave the run unresolved."""
+    agent = config.get("agent")
+    environment = config.get("environment")
+    if not isinstance(agent, Mapping) or not isinstance(environment, Mapping):
+        return config
+    hosts = agent.get("extra_allowed_hosts")
+    setup = environment.get("extra_allowed_hosts", [])
+    if (
+        type(hosts) is not list
+        or not hosts
+        or any(type(host) is not str for host in hosts)
+    ):
+        return config
+    derived = runner_route_hosts(
+        harness, _text(agent.get("model_name")), hosts, routed=routed
+    )
+    # Runs before setup hosts were recorded (2026-10-11) carry an empty list.
+    if derived is None or setup not in ([], list(derived.setup)):
+        return config
+    return {
+        **config,
+        "agent": {k: v for k, v in agent.items() if k != "extra_allowed_hosts"},
+        "environment": {
+            k: v for k, v in environment.items() if k != "extra_allowed_hosts"
+        },
+    }
+
+
 def _safe_options(
     harness: str,
     config: Mapping[str, Any],
@@ -545,6 +579,7 @@ def _safe_options(
             type(config[name]) is not type(default) or config[name] != default
         ):
             return None
+    config = _without_runner_hosts(harness, config, routed=uses_gateway_route)
     environment_identity = _safe_environment(config.get("environment", {}))
     if environment_identity is None:
         return None

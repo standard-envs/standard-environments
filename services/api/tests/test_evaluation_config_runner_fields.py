@@ -1,0 +1,138 @@
+"""Runner-owned trial config fields keep a run comparable (leaderboards since 10-11).
+
+Fixtures are real trial configs ingested 2026-10-14, read from Cloud SQL with every
+secret already redacted at ingest: trials ceaf5588 (claude-code, own sign-in),
+3c1d5ae3 (antigravity-cli, own sign-in) and 9936ea3f (claude-code, self-hosted route).
+"""
+
+import json
+from copy import deepcopy
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from ge_api.services.evaluation_config import evaluation_config
+from ge_core.harbor.harness_hosts import runner_route_hosts
+from ge_core.models.credential import CredentialProvider
+from ge_core.models.market import CredentialSource
+
+_FIXTURES = Path(__file__).parent / "fixtures" / "evaluation_config"
+_CLAUDE_JUDGE = {
+    "REWARDKIT_JUDGE": "claude-code",
+    "REWARDKIT_MODEL": "claude-haiku-5-5",
+}
+
+
+def _payload(name: str) -> dict:
+    """One captured trial's `agent_info` and `config`."""
+    return json.loads((_FIXTURES / f"{name}.json").read_text())
+
+
+def _own_sign_in(payload: dict, provider: CredentialProvider):
+    """Evaluate as ingest does for a run on the user's own subscription sign-in."""
+    return evaluation_config(
+        payload,
+        judge_env=_CLAUDE_JUDGE,
+        credential_source=CredentialSource.BYO_OAUTH,
+        judge_credential_source=CredentialSource.BYO_OAUTH,
+        judge_credential_provider=CredentialProvider.ANTHROPIC,
+        agent_credential_provider=provider,
+    )
+
+
+@pytest.mark.parametrize(
+    ("fixture", "provider"),
+    [
+        ("claude_code_byo_oauth", CredentialProvider.ANTHROPIC),
+        ("antigravity_byo_oauth", CredentialProvider.ANTIGRAVITY),
+    ],
+)
+def test_runner_derived_hosts_and_harbor_stream_keep_a_run_comparable(
+    fixture: str, provider: CredentialProvider
+) -> None:
+    assert _own_sign_in(_payload(fixture), provider) is not None
+
+
+def test_runner_hosts_are_not_part_of_the_identity() -> None:
+    payload = _payload("claude_code_byo_oauth")
+    bare = deepcopy(payload)
+    bare["config"]["agent"].pop("extra_allowed_hosts")
+    bare["config"]["environment"].pop("extra_allowed_hosts")
+    bare["config"]["environment"].pop("stream")
+
+    derived = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert derived is not None
+    assert derived == _own_sign_in(bare, CredentialProvider.ANTHROPIC)
+
+
+@pytest.mark.parametrize("where", ["agent", "environment"])
+def test_a_host_the_runner_would_not_add_leaves_the_run_unresolved(where: str) -> None:
+    payload = _payload("claude_code_byo_oauth")
+    payload["config"][where]["extra_allowed_hosts"].append("example.com")
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
+
+
+def test_a_streaming_environment_leaves_the_run_unresolved() -> None:
+    payload = _payload("claude_code_byo_oauth")
+    payload["config"]["environment"]["stream"] = True
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
+
+
+def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
+    signin = ["claude.ai", "platform.claude.com", "console.anthropic.com"]
+    hosts = [*signin, "gateway.example"]
+    model = "anthropic/claude-sonnet-5-5"
+
+    assert runner_route_hosts("claude-code", model, hosts, routed=True) is not None
+    assert runner_route_hosts("claude-code", model, hosts, routed=False) is None
+    assert runner_route_hosts("claude-code", model, signin, routed=False) is None
+
+
+@pytest.mark.parametrize(
+    ("fixture", "provider"),
+    [
+        ("claude_code_byo_oauth", CredentialProvider.ANTHROPIC),
+        ("antigravity_byo_oauth", CredentialProvider.ANTIGRAVITY),
+    ],
+)
+def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
+    tmp_path: Path, fixture: str, provider: CredentialProvider
+) -> None:
+    """Render through `local_runner` and expand with Harbor's own `TrialConfig`, so a
+    field either adds later fails here instead of silently emptying leaderboards."""
+    from harbor.models.job.config import JobConfig
+    from harbor.models.trial.config import TaskConfig, TrialConfig
+
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    captured = _payload(fixture)
+    agent = captured["config"]["agent"]
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        JobSpec(
+            job_id=uuid4(),
+            harbor_job_config={
+                "agents": [
+                    {key: agent[key] for key in ("name", "model_name", "kwargs", "env")}
+                ]
+            },
+            environment_kwargs={"source_build_images": {}},
+        )
+    )
+    job = JobConfig.model_validate(rendered)
+    trial = TrialConfig(
+        task=TaskConfig(path=tmp_path / "task"),
+        agent=job.agents[0],
+        environment=job.environment,
+        verifier=job.verifier,
+    )
+    config = trial.model_dump(mode="json")
+    # Ingest stores env as it scrubbed it; that path is not what this test guards.
+    config["agent"]["env"] = agent["env"]
+    payload = {"agent_info": captured["agent_info"], "config": config}
+
+    assert _own_sign_in(payload, provider) is not None

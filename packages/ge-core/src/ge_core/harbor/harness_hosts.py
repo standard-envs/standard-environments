@@ -20,6 +20,7 @@ __all__ = [
     "harness_hosts",
     "provider_hosts",
     "run_hosts",
+    "runner_route_hosts",
 ]
 
 #: How Harbor's agents install: distro packages, Node (nvm, npm), Python (pip, uv) and
@@ -187,6 +188,25 @@ def run_hosts(
         return None
     setup = tuple(host for host in hosts.setup if host not in inference)
     return HarnessHosts(setup=setup, inference=inference)
+
+
+def runner_route_hosts(
+    harness: str, model_name: str | None, hosts: list[str], *, routed: bool
+) -> HarnessHosts | None:
+    """The `run_hosts` result whose model hosts are exactly *hosts*, or None when the
+    runner would not have added them; only a routed run adds its endpoint's host."""
+    plain = run_hosts(harness, model_name)
+    if plain is None:
+        return None
+    if not routed:
+        return plain if plain.inference == tuple(hosts) else None
+    endpoints = tuple(
+        f"https://{host}" for host in hosts if host not in plain.inference
+    )
+    derived = run_hosts(harness, model_name, endpoints) if endpoints else None
+    return (
+        derived if derived is not None and derived.inference == tuple(hosts) else None
+    )
 
 
 def _custom_source(module: str) -> str:

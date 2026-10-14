@@ -89,6 +89,7 @@ from ge_api.services.evaluation_config_lineage import (
     ModelParameters,
     route_frozen_compaction,
     route_model_parameters,
+    self_hosted_route_facts,
     source_agent_quantization,
 )
 from ge_api.services.retained_agent_metadata import (
@@ -1913,6 +1914,12 @@ async def ingest_trial_result(
             model_parameters = await route_model_parameters(session, job_id)
             if "compact_at" in (model_parameters or {}):
                 compaction_settings = await route_frozen_compaction(session, job_id)
+    self_hosted_model: str | None = None
+    if job_id is not None and uses_gateway_route:
+        # The backfill's reader, so ingest names a self-hosted model as it does.
+        agent_job_id = source_agent_job_id or job_id
+        facts = await self_hosted_route_facts(session, [agent_job_id])
+        self_hosted_model = facts.get(agent_job_id, (None, None))[0]
     if (
         not agent_credential_provider_loaded
         or not judge_credential_source_loaded
@@ -2148,6 +2155,7 @@ async def ingest_trial_result(
             judge_model_quantization=judge_model_quantization,
             model_parameters=model_parameters,
             compaction_settings=compaction_settings,
+            self_hosted_model=self_hosted_model,
             judge_credential_source=judge_credential_source,
             judge_credential_provider=judge_credential_provider,
             agent_credential_provider=agent_credential_provider,
@@ -2351,6 +2359,7 @@ async def ingest_trial_result(
                 judge_model_quantization=judge_model_quantization,
                 model_parameters=model_parameters,
                 compaction_settings=compaction_settings,
+                self_hosted_model=self_hosted_model,
                 judge_credential_source=judge_credential_source,
                 judge_credential_provider=judge_credential_provider,
                 agent_credential_provider=agent_credential_provider,

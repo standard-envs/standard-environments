@@ -466,6 +466,18 @@ unresolved because they predate the metadata and Compose host-control guards. A 
 gateway key exposes a distinct judge model; a grader-only replacement remains
 eligible because no agent phase receives that capability.
 
+Controls the runner sets for itself are not identity (2026-10-14). On a source-build run
+`local_runner` adds the agent's model hosts to `agent.extra_allowed_hosts` and its setup
+hosts to `environment.extra_allowed_hosts` (`harness_hosts.run_hosts`); Harbor 0.24 also
+writes `environment.stream: false`. `evaluation_config` removes both host lists only when
+`runner_route_hosts` reproduces them from the harness and model, with the route's one
+endpoint host allowed only on a gateway-routed run, and an empty environment list (runs
+before 2026-10-12) also accepted; any other host leaves the run unresolved, as does
+`stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
+these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
+A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
+requires a resolved configuration, so a new runner or Harbor field fails there first.
+
 `RunRead.reasoning_efforts` is a narrower display projection. It prefers the
 authoritative trials' retained agent kwargs, then falls back to submitted Harbor
 agent entries. It admits only the union of reviewed provider reasoning vocabularies
@@ -495,6 +507,10 @@ all of these match, whoever's endpoint served them. The key is absent on a run t
 froze none, and is left out of the public digest then, so no hosted configuration's
 digest moved. Until 2026-10-06 such a run was left unresolved on purpose (#473), because
 its only name was the gateway alias, which names an endpoint, not a model.
+
+Live ingest reads the endpoint model through the same `self_hosted_route_facts` the
+backfill uses, for the agent's own job (the source agent job on a regrade); until
+2026-10-14 only the backfill did, so every self-hosted trial was ingested unresolved.
 
 A run stored before the change still carries the alias as its model. Its row is not
 rewritten; `evaluation-config-backfill` names it by the endpoint model its route's entry
