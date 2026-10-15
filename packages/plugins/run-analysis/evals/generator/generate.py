@@ -222,9 +222,8 @@ def agent_dockerfile(b: dict, sh: dict, found: Plugin) -> str:
     i, a = sh["images"], b["agent"]
     inputs = inputs_dir(b, found)
     return f"""# harbor-canary GUID {b["canary"]}
-# The analyst's container: the shipped skill with one run's staged inputs, as the app installs
-# them, plus an untouched copy of the skill for the collect hook's check. Codex is installed here
-# so Harbor's Codex agent finds it behind the allowlist; any other agent installs itself.
+# Recorded inputs live under {inputs}, outside the replaceable skill directory.
+# The collect hook checks an untouched skill copy under {a["eval_dir"]}/skill.
 FROM {i["node"]} AS codex
 RUN npm install -g @openai/codex@{i["codex"]}
 
