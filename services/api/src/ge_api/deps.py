@@ -302,18 +302,22 @@ async def get_current_user(request: Request) -> Principal:
     return principal
 
 
+#: Methods that only read; an account with no name may still view.
+_READS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
 def require_complete_profile(request: Request, principal: Principal) -> None:
-    """Require complete profiles for browser and API-key application requests."""
+    """Refuse writes from an OIDC account with no first and last name; reads pass."""
     if (
         get_services(request).settings.identity.backend == "oidc"
         and not principal.profile_complete
+        and request.method not in _READS
         and request.url.path not in {"/identity/current", "/settings/profile"}
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                "Complete your first name, last name, and LinkedIn "
-                "in Settings → Profile to continue."
+                "Add your first and last name in Settings → Profile to contribute."
             ),
         )
 

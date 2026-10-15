@@ -293,7 +293,26 @@ async def test_names_need_sign_in(api_app, client, users) -> None:
     assert visitor.status_code == 401
 
 
-@pytest.mark.parametrize("field", ["first_name", "last_name", "linkedin_url"])
+@pytest.mark.parametrize("value", ["", "   ", None])
+async def test_linkedin_is_optional_and_a_profile_without_it_is_complete(
+    client, session, users, value
+):
+    """LinkedIn is optional like GitHub and website (principal, 2026-10-15): a save
+    without it is stored, and the profile counts as complete."""
+    saved = await client.put(
+        "/settings/profile",
+        json={**_PROFILE, "linkedin_url": value},
+        headers=as_user("dev-contributor"),
+    )
+    assert saved.status_code == 200
+    assert (saved.json()["linkedin_url"], saved.json()["profile_complete"]) == (
+        None,
+        True,
+    )
+    assert (await _user(session, "dev-contributor")).linkedin_url is None
+
+
+@pytest.mark.parametrize("field", ["first_name", "last_name"])
 @pytest.mark.parametrize("value", ["", "   ", None])
 async def test_required_profile_fields_cannot_be_cleared(
     client, session, users, field, value
@@ -323,8 +342,30 @@ async def test_required_profile_fields_cannot_be_omitted(client, users):
     assert {error["loc"][-1] for error in refused.json()["detail"]} == {
         "first_name",
         "last_name",
-        "linkedin_url",
     }
+
+
+_CONTRIBUTE = "Add your first and last name in Settings → Profile to contribute."
+
+
+def _oidc_account(api_app, user_id: str, role, *, complete: bool) -> None:
+    """Sign every request in as *user_id* on the OIDC backend, profile as *complete*."""
+    from ge_core.config import IdentityBackend
+    from ge_core.ports.identity import Principal
+
+    services = api_app.state.services
+    identity = AsyncMock()
+    identity.authenticate.return_value = Principal(
+        user_id=user_id, role=role, profile_complete=complete
+    )
+    settings = services.settings.model_copy(
+        update={
+            "identity": services.settings.identity.model_copy(
+                update={"backend": IdentityBackend.OIDC}
+            )
+        }
+    )
+    api_app.state.services = replace(services, identity=identity, settings=settings)
 
 
 @pytest.mark.parametrize(
@@ -332,57 +373,72 @@ async def test_required_profile_fields_cannot_be_omitted(client, users):
     ["/settings/profile", "/identity/current", "/admin/people", "/identity/names"],
 )
 @pytest.mark.parametrize("complete", [False, True])
-async def test_oidc_accounts_must_complete_profiles_except_onboarding_routes(
+async def test_an_oidc_account_reads_everything_whatever_its_profile(
     api_app, client, users, path, complete
 ):
-    """API access cannot bypass the browser's completion screen, even for an admin."""
-    from ge_core.config import IdentityBackend
-    from ge_core.ports.identity import Principal, Role
+    """Viewing needs no profile (principal, 2026-10-15): every read answers, an
+    admin's included, complete or not."""
+    from ge_core.ports.identity import Role
 
-    services = api_app.state.services
-    identity = AsyncMock()
-    identity.authenticate.return_value = Principal(
-        user_id="dev-admin", role=Role.ADMIN, profile_complete=complete
-    )
-    settings = services.settings.model_copy(
-        update={
-            "identity": services.settings.identity.model_copy(
-                update={"backend": IdentityBackend.OIDC}
-            )
-        }
-    )
-    api_app.state.services = replace(services, identity=identity, settings=settings)
+    _oidc_account(api_app, "dev-admin", Role.ADMIN, complete=complete)
     response = await client.get(path, headers={"Authorization": "Bearer session"})
-    assert response.status_code == (
-        200 if complete or path in {"/settings/profile", "/identity/current"} else 403
+    assert response.status_code == 200
+
+
+_SOME_ID = "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/repo-sources"),
+        ("PUT", f"/repo-sources/{_SOME_ID}/benchmark"),
+        ("PATCH", f"/settings/endpoints/{_SOME_ID}"),
+        ("DELETE", f"/repo-sources/{_SOME_ID}"),
+    ],
+)
+async def test_an_incomplete_profile_cannot_contribute(
+    api_app, client, users, method, path
+):
+    """A write from an incomplete OIDC profile is refused, naming what to add."""
+    from ge_core.ports.identity import Role
+
+    _oidc_account(api_app, "dev-dev", Role.DEV, complete=False)
+    response = await client.request(
+        method, path, headers={"Authorization": "Bearer session"}, json={}
     )
+    assert (response.status_code, response.json()["detail"]) == (403, _CONTRIBUTE)
 
 
-async def test_optional_user_routes_also_require_profile_completion(api_app, client):
-    """The optional-user dependency enforces completion for authenticated callers."""
+async def test_an_incomplete_profile_can_still_save_itself(api_app, client, users):
+    """Saving the profile is how it completes, so that one write stays open."""
+    from ge_core.ports.identity import Role
+
+    _oidc_account(api_app, "dev-dev", Role.DEV, complete=False)
+    response = await client.put(
+        "/settings/profile", headers={"Authorization": "Bearer session"}, json=_PROFILE
+    )
+    assert response.status_code == 200
+
+
+async def test_optional_user_routes_let_an_incomplete_profile_read(api_app, client):
+    """The optional-user dependency lets an incomplete profile read and refuses
+    its writes, as the required one does."""
     from fastapi import Request
     from fastapi.exceptions import HTTPException
 
     from ge_api.deps import get_optional_user
-    from ge_core.config import IdentityBackend
-    from ge_core.ports.identity import Principal, Role
+    from ge_core.ports.identity import Role
 
-    services = api_app.state.services
-    identity = AsyncMock()
-    identity.authenticate.return_value = Principal(
-        user_id="friend", role=Role.DEV, profile_complete=False
-    )
-    settings = services.settings.model_copy(
-        update={
-            "identity": services.settings.identity.model_copy(
-                update={"backend": IdentityBackend.OIDC}
-            )
-        }
-    )
-    api_app.state.services = replace(services, identity=identity, settings=settings)
-    request = Request(
-        {"type": "http", "app": api_app, "path": "/datasets", "headers": []}
-    )
+    _oidc_account(api_app, "friend", Role.DEV, complete=False)
+
+    def request(method: str) -> Request:
+        """A bare request to the datasets list with *method*."""
+        scope = {"type": "http", "app": api_app, "path": "/datasets",
+                 "method": method, "headers": []}  # fmt: skip
+        return Request(scope)
+
+    assert (await get_optional_user(request("GET"))).user_id == "friend"
     with pytest.raises(HTTPException) as refused:
-        await get_optional_user(request)
-    assert refused.value.status_code == 403
+        await get_optional_user(request("POST"))
+    assert (refused.value.status_code, refused.value.detail) == (403, _CONTRIBUTE)
