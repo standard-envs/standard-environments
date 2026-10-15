@@ -5,8 +5,10 @@ description: Refine an existing skill from frozen trajectories, reports and huma
 
 # Refine a skill
 
-Read `inputs/packet.json`. It names an objective, exact editable file bytes, source excerpts,
-coverage omissions and prior feedback. Inspect supporting scripts and templates in
+Read `inputs/packet.json`. It names an objective, exact editable file bytes, a file inventory,
+and prior feedback. Inventory entries name immutable full files under `inputs/`;
+choose relevant reports and trajectories and read those files before citing their source IDs.
+An empty inventory `text` means content was not preloaded, not that the file is empty. Inspect supporting scripts and templates in
 `inputs/baseline/`; only packet-listed files may change. A previous candidate is a proposal
 to reconsider, not evidence that its claims are true. Preserve the current skill's purpose and file layout.
 

@@ -310,17 +310,19 @@ are refused for refinement, while remaining usable in ordinary Task QA.
 Explicit benchmark overlay selections stay authoritative even
 when the benchmark has an active revision. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
-16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
+file paths and byte counts, full source artifacts, the complete baseline bundle and prior feedback.
 The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
-At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
-the evidence count is checked before downloading file excerpts. Report files, execution
-receipts and prior proposals reserve slots before native trace copying; all selected
-analyses share the remaining budget, and excess traces are refused before opening them. Empty artifacts remain
-in the packet with empty excerpts; CAS reads use a positive 16,000-byte limit and still
-reject missing objects. Prefix reads run in batches of at most 16, preserving source
-order and draining a failed batch before propagating its original storage error.
+New packets inventory evidence without downloading prefixes or limiting the file count to 499.
+The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
+Report files, receipts and prior proposals consume the same inventory byte budget as analyst traces;
+trace enumeration stops before opening a file whose metadata cannot fit the remaining budget.
+The agent selects staged files to read and cites their packet source IDs. Empty and large files
+remain in the inventory; empty `text` means content was not preloaded. Citation reads fetch a
+16,000-byte prefix on demand from the authorized source digest and report omitted bytes.
+Existing packets keep their stored excerpts. Full files still stage before agent launch;
+this change does not make cloud artifact downloads lazy.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct

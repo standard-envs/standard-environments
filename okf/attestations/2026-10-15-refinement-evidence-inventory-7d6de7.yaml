@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/refinement-evidence-inventory"
+  at: "2026-10-15T18:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement packet, collection, citation read and candidate validation code against the staging paragraphs; other Task QA flows were not re-audited."
+  details: "Replace the 499-file excerpt cap with file metadata under the existing 16 MiB serialized packet budget; staged files remain available for agent-selected reads and citation excerpts load on demand."
