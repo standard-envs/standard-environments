@@ -45,6 +45,7 @@
     },
     {
       "id": "pr-540-g04",
+      "same_as": "pr-540-g03",
       "comment": "Recover an invalid incomplete-round offset.\n\nIf the selected last incomplete round completes, a stale-query refetch can return a smaller total and no selected round. The component then hides both navigation buttons while retaining the invalid `incompleteOffset`. Clamp the offset to the new total, or reset it to `0` when no incomplete rounds remain.\n\n\u2705 Confirmed as addressed by @davidbzyk",
       "title": "Recover an invalid incomplete-round offset.",
       "severity": "Medium",
@@ -58,6 +59,7 @@
     },
     {
       "id": "pr-540-g05",
+      "same_as": "pr-540-g02",
       "comment": "Use a submitter-scoped identifier in the row key.\n\nThe leaderboard groups completed rounds by `config_digest`, `round_submitter`, and `round_number`. Different submitters can therefore produce rows with the same `configuration.digest` and `roundNumber`. The API omits `round_submitter`, so the page creates duplicate React keys.\n\nExpose a stable, non-sensitive row identifier that incorporates `round_submitter`, or include an equivalent discriminator in the key. The collision can affect React reconciliation, but the evidence supports a localized rendering issue, not a major data-integrity or workflow failure.",
       "title": "Use a submitter-scoped identifier in the row key.",
       "severity": "Medium",

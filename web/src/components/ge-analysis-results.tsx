@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { z } from "zod";
 import { useState } from "react";
@@ -30,6 +30,50 @@ export function findingCounts(rows: Record<string, string>[], field: string) {
   return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
+const PATTERN_FIELDS = [["error_type", "Error causes"], ["failure_mode", "Failure modes"], ["weaknesses", "Weaknesses"], ["strengths", "Strengths"], ["observations", "Behavior observations"]] as const;
+
+/** Bar color for a pattern: problems read red, strengths green, neutral observations gray. */
+function patternTone(field: string): string {
+  if (field === "strengths") return "bg-ok";
+  if (field === "observations") return "bg-faint";
+  return "bg-err";
+}
+
+/** One task's own report: loading, unreadable, or its Markdown with relative links sent to the full report. */
+function TaskReport({ report, reportHref }: { report: UseQueryResult<string>; reportHref: string }) {
+  if (report.isPending) return <p role="status" className="text-faint">Loading the task report…</p>;
+  if (report.error) return <p role="alert" className="text-err">The task report could not be read.</p>;
+  const markdown = report.data.replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((?!https?:|\/|#)([^)]+)\)/g, `](${reportHref})`);
+  return <div className="max-h-[min(28rem,55vh)] max-w-[80ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{markdown}</Markdown></div>;
+}
+
+/** One task's row: its outcome and cause at a glance, its full task report on demand. */
+function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row: Record<string, string>; reportHref: string }) {
+  const { identity } = useIdentity();
+  const [open, setOpen] = useState(false);
+  const path = row.analysis_path?.trim();
+  const report = useQuery({
+    queryKey: ["ge-analysis-task", identity.userId, analysisId, path],
+    queryFn: async ({ signal }) => (await fetchAnalysisFile(analysisId, path!, signal)).content,
+    enabled: open && Boolean(path),
+  });
+  const passed = row.passed?.toLowerCase();
+  const cause = row.error_type?.trim() || row.failure_mode?.trim();
+  return <li>
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 px-4 py-2.5 text-left text-sm hover:bg-border-soft/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+      <span className={`inline-block h-2 w-2 rounded-full ${passed === "true" ? "bg-ok" : passed === "false" ? "bg-err" : "bg-faint"}`} aria-hidden />
+      <span className="min-w-0"><span className="font-medium text-text">{row.task_name}</span>{cause ? <span className="ml-2 text-faint">{cause.replaceAll("_", " ")}</span> : null}</span>
+      <span className="tabular-nums text-faint">{passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded"}{Number.isFinite(Number.parseFloat(row.reward)) ? ` · ${Number.parseFloat(row.reward).toFixed(2)}` : ""}</span>
+    </button>
+    {open ? <div className="space-y-3 border-t border-border-soft bg-background/40 px-4 py-4 text-sm">
+      {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
+      {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
+      {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
+      {path ? <TaskReport report={report} reportHref={reportHref} /> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
+    </div> : null}
+  </li>;
+}
+
 /** Read existing GE Analyze outputs without rerunning the analyst or altering the master report. */
 export function GEAnalysisResults({ analysisId }: { analysisId: string }) {
   const { identity } = useIdentity();
@@ -55,15 +99,52 @@ export function GEAnalysisResults({ analysisId }: { analysisId: string }) {
   const reportHref = `/benchmarks/analyses/${analysisId}`;
   // Report-relative links belong to the full report viewer rather than the benchmark route.
   const prose = summary?.replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((sections\/[^)]+)\)/g, `](${reportHref})`);
-  return <div className="space-y-5">
-    <div className="flex flex-wrap justify-between gap-3 text-sm"><Link href={reportHref} className="text-accent underline">Open complete GE Analyze report</Link><span className="text-muted">{detail.producer} · {new Date(detail.createdAt).toLocaleString()}{detail.stale ? " · stale source revision" : ""}</span></div>
-    <p className="text-xs text-muted">Saved analysis findings. Categories reflect the analyst’s judgment; execution failures and measured usage remain in Metrics. Pattern charts use this report’s results.csv; recommendations and follow-up verdicts use its recommendations.json.</p>
+  return <div className="space-y-6">
+    <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-border-soft pb-4">
+      <div className="min-w-0">
+        <h4 className="text-base font-semibold text-text">Analysis from {new Date(detail.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</h4>
+        <p className="mt-1 text-sm text-faint">{detail.producer}{detail.model ? ` · ${detail.model}` : ""}{detail.stale ? <span className="text-warn"> · reads an older revision of its source</span> : null}</p>
+      </div>
+      <Link href={reportHref} className="text-sm text-accent underline-offset-4 hover:underline">Open complete GE Analyze report</Link>
+    </header>
     {rows.length ? <>
-      <div className="grid gap-3 sm:grid-cols-3">{[["Analyzed executions", rows.length], ["Recorded passes", `${passed}/${recordedPasses}`], ["Classified error causes", `${classified}/${rows.length}`]].map(([label, value]) => <div key={label} className="rounded-lg border border-border-soft bg-panel p-4"><p className="text-xs text-muted">{label}</p><p className="mt-2 font-mono text-2xl">{value}</p></div>)}</div>
-      <section className="rounded-lg border border-border-soft bg-panel p-5"><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h4 className="font-medium">Patterns found by GE Analyze</h4><select aria-label="Analysis finding" className="rounded border border-border-soft bg-panel p-2 text-sm" value={field} onChange={(e) => setField(e.target.value)}>{[["error_type", "Error causes"], ["failure_mode", "Failure modes"], ["weaknesses", "Weaknesses"], ["strengths", "Strengths"], ["observations", "Behavior observations"]].map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div><p className="mb-4 text-xs text-muted">Executions with each exact recorded label · top 12 · an execution may have multiple strengths or weaknesses. Similar wording is not automatically merged.</p><div className="space-y-3">{counts.slice(0, 12).map(([label, count]) => <div key={label}><div className="flex justify-between gap-4 text-sm"><span>{label.replaceAll("_", " ")}</span><span>{count}/{rows.length}</span></div><div className="mt-1 h-2 rounded bg-background"><div className="h-full rounded bg-accent" style={{ width: `${count / rows.length * 100}%` }} /></div></div>)}{!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}</div></section>
-      <details className="rounded-lg border border-border-soft p-4"><summary className="cursor-pointer text-sm">Task findings and improvement recommendations</summary><div className="mt-3 max-h-96 space-y-3 overflow-y-auto">{rows.map((row, index) => <article key={`${row.trial_id}-${index}`} className="border-t border-border-soft pt-3 text-sm"><p className="font-medium">{row.task_name} · {row.capability_label}</p><p>{row.failure_mode || row.strengths || "No narrative classification recorded"}</p><p className="mt-1 text-muted">{row.improvement}</p>{observations(row).map((o, n) => <p key={n} className="mt-2 text-xs"><strong>{o.kind} · {o.basis}</strong>: {o.finding}<span className="block text-muted">{o.evidence.map((ref) => `${ref.path} · ${ref.locator}`).join("; ")}</span></p>)}<Link href={reportHref} className="text-xs text-accent underline">Read task evidence in full report</Link></article>)}</div></details>
-    </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
-    {recommendations ? <details className="rounded-lg border border-border-soft p-4"><summary className="cursor-pointer font-medium">Recommendations · {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</summary><div className="mt-3 max-h-96 space-y-4 overflow-y-auto">{recommendations.suggestions.map((suggestion) => <article key={suggestion.id} className="border-t border-border-soft pt-3 text-sm"><p className="font-medium">{suggestion.task} · {suggestion.where.replaceAll("_", " ")}</p><p>{suggestion.change}</p><p className="text-muted">Expected next run: {suggestion.expect}</p></article>)}{recommendations.verdicts.map((verdict) => <article key={`${verdict.task}-${verdict.id}`} className="border-t border-border-soft pt-3 text-sm"><p className="font-medium">{verdict.task} · {verdict.verdict.replaceAll("_", " ")}</p><p>{verdict.evidence}</p></article>)}</div></details> : null}
-    {prose ? <details open className="rounded-lg border border-border-soft bg-panel p-5"><summary className="mb-4 cursor-pointer font-medium">Master analysis</summary><Markdown images={false}>{prose}</Markdown></details> : null}
+      <dl className="flex flex-wrap gap-x-10 gap-y-3 text-sm">
+        <div><dt className="text-faint">Executions analyzed</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-text">{rows.length}</dd></div>
+        <div><dt className="text-faint">Passed</dt><dd className="mt-1 text-2xl font-semibold tabular-nums text-ok">{`${passed}/${recordedPasses}`}</dd></div>
+        <div><dt className="text-faint">Error cause classified</dt><dd className={`mt-1 text-2xl font-semibold tabular-nums ${classified ? "text-err" : "text-text"}`}>{`${classified}/${rows.length}`}</dd></div>
+      </dl>
+      <section aria-labelledby="ge-patterns" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h5 id="ge-patterns" className="text-sm font-semibold text-text">Patterns</h5>
+          <select aria-label="Analysis finding" className="rounded-md border border-border-soft bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+        </div>
+        <ul className="space-y-2.5">{counts.slice(0, 12).map(([label, count]) => <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm">
+          <span className="truncate text-text" title={label}>{label.replaceAll("_", " ")}</span>
+          <span className="tabular-nums text-faint">{count} of {rows.length}</span>
+          <span className="col-span-2 h-1.5 overflow-hidden rounded-full bg-border-soft/60"><span className={`block h-full rounded-full ${patternTone(field)}`} style={{ width: `${count / rows.length * 100}%` }} /></span>
+        </li>)}</ul>
+        {!counts.length ? <p className="text-sm text-faint">No labels recorded for this category.</p> : null}
+      </section>
+      <details open className="group rounded-lg border border-border-soft">
+        <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-text">Task analyses <span className="font-normal text-faint">· {rows.length}</span></summary>
+        <ul className="max-h-[min(32rem,60vh)] divide-y divide-border-soft overflow-y-auto border-t border-border-soft">{rows.map((row, index) => <TaskAnalysis key={`${row.trial_id}-${index}`} analysisId={analysisId} row={row} reportHref={reportHref} />)}</ul>
+      </details>
+    </> : <p className="text-sm text-faint">This report has no results.csv. Its narrative remains available below.</p>}
+    {recommendations ? <details className="rounded-lg border border-border-soft">
+      <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-text">Recommendations <span className="font-normal text-faint">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></summary>
+      <ol className="divide-y divide-border-soft border-t border-border-soft">{recommendations.suggestions.map((suggestion) => <li key={suggestion.id} className="space-y-1.5 px-4 py-3 text-sm">
+        <p className="flex flex-wrap items-center gap-2"><span className="font-medium text-text">{suggestion.task}</span><span className="rounded bg-border-soft/60 px-1.5 py-0.5 text-xs text-faint">{suggestion.where.replaceAll("_", " ")}</span></p>
+        <p className="max-w-[75ch] text-text">{suggestion.change}</p>
+        <p className="max-w-[75ch] text-faint">Expected next run: {suggestion.expect}</p>
+      </li>)}{recommendations.verdicts.map((verdict) => <li key={`${verdict.task}-${verdict.id}`} className="space-y-1.5 px-4 py-3 text-sm">
+        <p className="font-medium text-text">{verdict.task} · {verdict.verdict.replaceAll("_", " ")}</p>
+        <p className="max-w-[75ch] text-faint">{verdict.evidence}</p>
+      </li>)}</ol>
+    </details> : null}
+    {prose ? <details open className="rounded-lg border border-border-soft">
+      <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold text-text">Master analysis</summary>
+      <div className="max-w-[80ch] border-t border-border-soft px-5 py-4"><Markdown images={false}>{prose}</Markdown></div>
+    </details> : null}
+    <p className="text-xs text-faint">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
   </div>;
 }

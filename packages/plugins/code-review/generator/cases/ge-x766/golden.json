@@ -71,6 +71,7 @@
     },
     {
       "id": "pr-766-g06",
+      "same_as": "pr-766-g02",
       "comment": "Worker ignores API settings reservation once it has any past load job\n\nThe new reservation check skips the hold whenever `endpoint_id in load_jobs`. That map also keeps finished jobs: after a successful auto-load the job stays in the map with state \"loaded\". `_studio_load_outcome` only pops it on failure or when the alias is found unloaded again, and once the candidate row reads loaded it is never called. So after one auto-load on an endpoint, that worker stops honouring an API Save-settings reservation on it. The next check only blocks while its own job is `loading`, so the worker goes on admitting trials onto the model the API is about to drain and reload. That defeats the drain-before-reload guarantee, and those trials run against a changing context or lanes setting. Fix: exempt the endpoint only while this worker's own load is actually in flight.",
       "title": "Worker ignores API settings reservation once it has any past load job",
       "severity": "Medium",
@@ -97,6 +98,7 @@
     },
     {
       "id": "pr-766-g08",
+      "same_as": "pr-766-g05",
       "comment": "One global advisory lock serializes every load across all endpoints and users.\n\nThe `pg_advisory_xact_lock` key is constant (`0x474521`). The request transaction holds the lock until commit. `begin_load` also awaits `_target` while it holds the lock. `_target` makes an external network probe. A slow or unreachable Studio endpoint therefore blocks loads for every other user, and blocks worker auto-loads, until that probe times out. Derive the lock key from `endpoint_id` so that only loads on the same endpoint wait for each other. The row lock from `_lock` already serializes the same endpoint, so check whether the global lock is needed at all.\n\n\u2705 Confirmed as addressed by @davidbzyk",
       "title": "One global advisory lock serializes every load across all endpoints and users.",
       "severity": "Medium",

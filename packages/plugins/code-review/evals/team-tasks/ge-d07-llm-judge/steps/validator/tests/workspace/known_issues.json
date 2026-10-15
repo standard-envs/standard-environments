@@ -1,14 +1,5 @@
 [
   {
-    "id": "pr-709-g01",
-    "title": "Help cards remain open after dismissal",
-    "detail": "Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`.",
-    "file": "web/src/components/ui/field-help.tsx",
-    "line_start": 48,
-    "line_end": 48,
-    "weight": 1.0
-  },
-  {
     "id": "pr-709-g02",
     "title": "Help card vanishes on hover",
     "detail": "Help card vanishes on hover\n\nWhen someone moves the pointer from the `?` to its help card, the gap created by `mt-1` ends the wrapper's hover state. The card disappears before they can move onto it. Keep the gap inside the hover area.",

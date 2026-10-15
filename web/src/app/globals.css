@@ -126,6 +126,32 @@
   --entity-rose: oklch(0.55 0.15 355);
 }
 
+/* Reading surfaces (GE Analyze): neutral grays, so blue marks only links and selection
+   and color elsewhere means state. Same lightness steps as the app's own tokens. */
+.surface-neutral {
+  --bg: oklch(0.225 0.003 260);
+  --panel: oklch(0.255 0.003 260);
+  --elev: oklch(0.29 0.004 260);
+  --elev2: oklch(0.325 0.004 260);
+  --border: oklch(0.42 0.005 260);
+  --border-soft: oklch(0.34 0.004 260);
+  --text: oklch(0.955 0.002 260);
+  --muted: oklch(0.84 0.003 260);
+  --faint: oklch(0.74 0.004 260);
+  background-color: var(--bg);
+}
+[data-theme="light"] .surface-neutral {
+  --bg: oklch(1 0 0);
+  --panel: oklch(0.99 0.001 260);
+  --elev: oklch(0.97 0.002 260);
+  --elev2: oklch(0.94 0.003 260);
+  --border: oklch(0.86 0.004 260);
+  --border-soft: oklch(0.92 0.003 260);
+  --text: oklch(0.2 0.005 260);
+  --muted: oklch(0.38 0.005 260);
+  --faint: oklch(0.47 0.005 260);
+}
+
 /* Map tokens into Tailwind's theme so `bg-panel` / `text-faint` /
    `border-border-soft` exist as first-class utilities. `inline` keeps the
    var() reference live, so utilities follow the theme attribute. */

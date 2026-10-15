@@ -1,9 +1,9 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
@@ -12,7 +12,7 @@ import { fetchRunObservability, ObservabilitySizeError } from "@/data/run-observ
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
-import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
+import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
@@ -23,7 +23,7 @@ import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
 
 const MAX_METRICS_RUNS = 8;
-const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration"] as const;
+const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration", "analysis"] as const;
 
 interface Candidate {
   id: string;
@@ -88,27 +88,28 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** Load live metrics or saved analysis; explicit size refusals never use stale fallback. */
-async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis") {
+/** Load live metrics or saved analysis; explicit size refusals never use stale fallback.
+    It shows the *picked* analysis when that is a ready one of this target, else the newest ready. */
+async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis", picked?: string) {
   if (mode === "metrics" && (target.kind === "run_group" || target.kind === "round")) {
     const query = indexedObservability(userId, target);
     let metrics: MetricsReport;
     try { metrics = await client.fetchQuery(query); }
-    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(target, signal, client, userId, "saved"); }
-    return { newest: undefined, ready: undefined, metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
+    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(target, signal, client, userId, "saved", picked); }
+    return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
   }
-  const analyses = (await fetchAnalyses(target, signal)).filter((a) => a.agent != null && a.producer.startsWith("run-analysis@"));
-  const ready = analyses.find((a) => a.status === "ready");
+  const analyses = (await fetchAnalyses(target, signal)).filter((a) => a.agent != null && a.targetKind !== "comparison" && a.producer.startsWith("run-analysis@"));
+  const ready = analyses.find((a) => a.status === "ready" && a.analysisId === picked) ?? analyses.find((a) => a.status === "ready");
   const detail = ready ? await fetchAnalysis(ready.analysisId, signal) : null;
   const hasMetrics = detail?.files.some((file) => file.path === "metrics.json") ?? false;
-  if (mode === "analysis") return { newest: analyses[0], ready, metrics: null, metricsRevision: ready?.analysisId, comparable: hasMetrics && analyses[0]?.status !== "queued" };
+  if (mode === "analysis") return { newest: analyses[0], ready, analyses, metrics: null, metricsRevision: ready?.analysisId, comparable: hasMetrics && analyses[0]?.status !== "queued" };
   const saved = ready && hasMetrics ? await client.fetchQuery({
     queryKey: ["analysis-metric-file", userId, ready.analysisId], staleTime: Infinity,
     queryFn: async ({ signal }) => {
       return metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content));
     },
   }) : null;
-  return { newest: analyses[0], ready, metrics: saved, metricsRevision: ready?.analysisId, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
+  return { newest: analyses[0], ready, analyses, metrics: saved, metricsRevision: ready?.analysisId, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */
@@ -253,10 +254,50 @@ function MetricsWorkspace({ chosen, reports, baseline }: WorkspaceProps & {
   </>;
 }
 
+/** Whether *key* is this run's report query in this workspace, whatever analysis it picked. */
+function sameRun(key: QueryKey | undefined, prefix: readonly unknown[]): boolean {
+  return key !== undefined && JSON.stringify(key.slice(0, prefix.length)) === JSON.stringify(prefix);
+}
+
+/** The analysis a `run:analysis` pick in *picks* shows for *runId*, if one names that run. */
+function pickedFor(picks: readonly string[], runId: string): string | undefined {
+  return picks.find((p) => p.startsWith(`${runId}:`))?.slice(runId.length + 1);
+}
+
+/** Thousands of tokens, or a dash when the run reported none. */
+function tokensIn(a: Analysis): string {
+  return a.tokens == null ? "—" : `${Math.round(a.tokens.input / 1000).toLocaleString()}k`;
+}
+
+/** Every analysis of one run: choose the one shown, open it, or delete it. */
+function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (id: string) => void; open: boolean; setOpen: (open: boolean) => void; onDeleted: (ids: readonly string[]) => void }) {
+  if (!analyses.length) return null;
+  const ids = analyses.map((a) => a.analysisId);
+  return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="rounded-lg border border-border-soft p-3">
+    <summary className="cursor-pointer text-sm text-faint">All analyses of this run · {analyses.length}</summary>
+    <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
+      <thead><tr className="text-xs text-muted"><th className="pr-3">Shown</th><th className="pr-3">Started</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Tokens in</th><th className="pr-3">Status</th><th /></tr></thead>
+      <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
+        <td className="py-2 pr-3"><input type="radio" name={`analysis-shown-${ids[0]}`} aria-label={`Show the analysis from ${new Date(a.createdAt).toLocaleString()}`} checked={a.analysisId === shown} disabled={a.status !== "ready"} onChange={() => pick(a.analysisId)} /></td>
+        <td className="whitespace-nowrap pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
+        <td className="whitespace-nowrap pr-3">{a.producer.replace("run-analysis@", "v")}</td>
+        <td className="pr-3">{displayModelName(a.model ?? a.agent ?? "")}</td>
+        <td className="pr-3">{tokensIn(a)}</td>
+        <td className={`pr-3 ${a.status === "failed" ? "text-err" : a.status === "ready" ? "" : "text-muted"}`}>{a.status}</td>
+        <td className="whitespace-nowrap"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link> <AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></td>
+      </tr>)}</tbody>
+    </table></div>
+  </details>;
+}
+
 /** Render completed GE Analyze findings alongside pending and failed report states. */
-function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }: WorkspaceProps & {
+function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen, onDeleted }: WorkspaceProps & {
   hasPrompts: boolean;
   openRecommendations: (analysisId: string) => void;
+  pick: (runId: string, id: string) => void;
+  listsOpen: ReadonlySet<string>;
+  setListOpen: (id: string, open: boolean) => void;
+  onDeleted: (ids: readonly string[]) => void;
 }) {
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
@@ -264,6 +305,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
       <h3 className="font-medium">{c.label}</h3>
       {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
       {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
+      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} />
@@ -322,12 +364,12 @@ function subscribeSelection(listener: () => void) {
 /** Defer browser preferences until hydration. */
 function serverSelection(): null { return null; }
 
-/** Copy the shareable comparison fields into a URL or stored preference. */
+/** Copy the shareable selection (comparison fields and each run's analysis pick) into a URL or stored preference. */
 function copySelection(from: Pick<URLSearchParams, "getAll">, to: URLSearchParams) {
   for (const field of SELECTION_FIELDS) from.getAll(field).forEach((value) => to.append(field, value));
 }
 
-/** Keep only comparison selection fields in browser preferences. */
+/** Keep only the selection fields (comparison and analysis picks) in browser preferences. */
 function rememberSelection(key: string, params: URLSearchParams) {
   const saved = new URLSearchParams();
   copySelection(params, saved);
@@ -374,8 +416,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     if (explicit.has("compare")) rememberSelection(storageKey, explicit);
   }, [storageKey, explicitSelectionText]);
   const requested = params.getAll("compare").filter(Boolean);
+  const picked = params.getAll("analysis").filter(Boolean);
   const [filter, setFilter] = useState("");
   const [workspace, setWorkspace] = useState("metrics");
+  // Launch and delete finish after awaits; once the page has gone, their URL cleanup must not touch the next page.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // Kept here so a pick, which reloads the run's report, leaves its list open.
+  const [listsOpen, setListsOpen] = useState<ReadonlySet<string>>(new Set());
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["analyze-candidates", identity.userId, source], queryFn: ({ signal }) => candidates(source, signal) });
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
@@ -406,8 +454,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey]);
   const reports = useQueries({ queries: chosen.map((c) => ({
-    queryKey: ["analyze-metrics", identity.userId, c.target, workspace],
-    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis"),
+    queryKey: ["analyze-metrics", identity.userId, c.target, workspace, pickedFor(picked, c.id)],
+    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", pickedFor(picked, c.id)),
+    // A new pick keeps this run's current report on screen until the picked one loads.
+    placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target, workspace]) ? previous : undefined,
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
   const histories = useQueries({ queries: chosen.map((c) => ({
@@ -423,6 +473,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       const results = await Promise.allSettled(chosen.map((c) => launchAnalysis(c.target,
         previous && c.target.kind === "run_group" && previous.groupId === c.target.groupId ? undefined : previousId ?? undefined)));
       const failed = results.filter((r) => r.status === "rejected");
+      // Each run that launched a new analysis stops pinning its older pick; every other pick stays.
+      const relaunched = results.flatMap((r, i) => r.status === "fulfilled" ? [`${chosen[i].id}:`] : []);
+      dropPicks((p) => relaunched.some((run) => p.startsWith(run)));
       await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
       if (failed.length) throw new Error(`${failed.length} analysis launch(es) failed: ${failed.map((r) => String(r.reason)).join("; ")}`);
@@ -458,6 +511,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     rememberSelection(storageKey, url.searchParams);
   }
 
+  /** Show analysis *id* for run *runId*, replacing that run's earlier pick. */
+  function pick(runId: string, id: string) {
+    const url = new URL(window.location.href);
+    const kept = url.searchParams.getAll("analysis").filter((other) => !other.startsWith(`${runId}:`));
+    url.searchParams.delete("analysis");
+    [...kept, `${runId}:${id}`].forEach((value) => url.searchParams.append("analysis", value));
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    rememberSelection(storageKey, url.searchParams);
+  }
+
   /** Open the existing prompt editor with this report as explicit follow-up context. */
   function openRecommendations(analysisId: string) {
     const url = new URL(window.location.href);
@@ -465,6 +528,24 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     url.searchParams.set("view", "prompts");
     url.searchParams.delete("group");
     router.replace(`${url.pathname}${url.search}`, { scroll: false });
+  }
+
+  /** Remove the analysis picks *drop* matches from the URL and saved selection, unless the page has gone. */
+  function dropPicks(drop: (pick: string) => boolean) {
+    if (!mounted.current) return;
+    const url = new URL(window.location.href);
+    const picks = url.searchParams.getAll("analysis");
+    if (!picks.some(drop)) return;
+    url.searchParams.delete("analysis");
+    picks.filter((id) => !drop(id)).forEach((id) => url.searchParams.append("analysis", id));
+    router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
+    rememberSelection(storageKey, url.searchParams);
+  }
+
+  /** Forget a deleted run analysis and any comparison its delete took with it. */
+  function dismissDeletedAnalyses(deletedIds: readonly string[]) {
+    dismissDeletedComparison(deletedIds);
+    dropPicks((p) => deletedIds.some((id) => p.endsWith(`:${id}`)));
   }
 
   /** Clear a selected report removed directly or through a dependent comparison. */
@@ -483,7 +564,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     enabled: Boolean(comparisonId),
     refetchInterval: (q) => q.state.data?.status === "queued" ? 5000 : false,
   });
-  return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
+  return <section className="surface-neutral space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     <div className="flex flex-wrap items-center gap-3">
@@ -508,6 +589,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer runs to load Metrics. Your {available.length} selected runs are kept below; remove runs to continue.</p> : null}
     <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
-    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} /> : null}
+    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /> : null}
   </section>;
 }

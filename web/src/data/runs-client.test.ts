@@ -156,10 +156,20 @@ describe("fetchRuns", () => {
       finishedAt: "2026-08-27T02:17:41Z",
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
+      trialRewards: {},
       reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
     });
+  });
+
+  it("maps each populated trial score including zero and unknown", async () => {
+    const ids = [TRIAL_ID, "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"];
+    const rewards = { [ids[0]]: 0, [ids[1]]: 0.55, [ids[2]]: null };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ trial_ids: ids, trial_rewards: rewards })])));
+    const result = await fetchRuns();
+    expect(result?.items[0]?.trialIds).toEqual(ids);
+    expect(result?.items[0]?.trialRewards).toEqual(rewards);
   });
 
   it("maps strict evaluation configuration including reasoning effort", async () => {

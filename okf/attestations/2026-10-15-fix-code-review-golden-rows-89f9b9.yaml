@@ -1,0 +1,14 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/code-review-golden-rows"
+  at: "2026-10-15T18:08:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 'What is graded' bullet against generate.rubric_rows and _same_as, snapshot.load_exclude, exclude.txt and the five edited golden.json files on this branch, and the regeneration output (62 to 48 criteria); the rest of the note was not re-read"
+  details: "Added: stripped-path golden comments are not graded, and same_as folds duplicate comments into one criterion"
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/code-review-golden-rows"
+  at: "2026-10-15T19:17:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'What is graded' bullet against case_rows, reviewed_paths and rubric_rows on this branch after the Codex P1 and P2 fixes; the rest of the note was not re-read"
+  details: "Reachability comes from the frozen case repository; a multi-target same_as adds no text"

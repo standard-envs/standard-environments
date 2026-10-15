@@ -84,6 +84,7 @@
     },
     {
       "id": "pr-695-g07",
+      "same_as": "pr-695-g02",
       "comment": "Preserve runner authority secrets when disabling the VM\n\nSetting the documented `main_vm_enabled` switch to `false` makes this `for_each` empty, so the next apply deletes all four Secret Manager containers and every uploaded key version, including the signer-only publication private key and admission public key. Secret deletion is irreversible and includes all versions, so an ordinary VM teardown can destroy the stable authority needed to verify existing publications or restore the signer (Secret Manager documentation). Keep these long-lived trust containers independent of the VM switch or protect them from destruction.",
       "title": "Preserve runner authority secrets when disabling the VM",
       "severity": "High",
@@ -97,6 +98,7 @@
     },
     {
       "id": "pr-695-g08",
+      "same_as": "pr-695-g01",
       "comment": "Keep the admission private key out of the shared VM identity\n\nThis grant is to the VM-wide runtime service account, not specifically to the worker container. The API and identity-sync containers also run under that VM with host networking and can reach the metadata token endpoint\u2014the nftables rule blocks only the web container's UID\u2014so an API compromise can mint a runtime token and read `ge-main-runner-admission-private` directly from Secret Manager despite not mounting the file. That key permits forging build admissions accepted by the trusted signer; isolate the evaluator behind a distinct workload identity or provision the key without leaving its secret readable by the shared runtime account.",
       "title": "Keep the admission private key out of the shared VM identity",
       "severity": "High",

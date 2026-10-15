@@ -648,12 +648,12 @@ async def list_analyses(
     spec: AnalysisTargetSpec,
     principal: Principal,
     *,
-    limit: int,
+    limit: int | None,
     only: AnalysisStatus | None = None,
     comparisons: bool = False,
 ) -> list[tuple[Analysis, str | None]]:
-    """The target's newest *limit* analyses (of status *only* if given) with publishers'
-    names; for a job, `jobs` analyses of only the caller's jobs (any, for admins)."""
+    """The target's newest *limit* analyses, all when None (of status *only* if given),
+    with publishers' names; for a job, only the caller's jobs' (any, for admins)."""
     query = sa.select(Analysis, User.display_name).outerjoin(
         User, User.user_id == Analysis.submitted_by
     )
@@ -719,9 +719,10 @@ async def list_analyses(
         )
     )
     result: list[tuple[Analysis, str | None]] = []
-    batch_size = max(limit, 50)
+    # Rows per query, whatever *limit* asks; the limit only says where the list stops.
+    batch_size = 50
     cursor = None
-    while len(result) < limit:
+    while limit is None or len(result) < limit:
         page = query
         if cursor is not None:
             page = page.where(

@@ -394,6 +394,11 @@ Run-group reads materialize the selected groups' per-trial reward status summary
 once per query before counting outcomes. Public and private benchmark groups use
 the same summary; outcome precedence and retry authority are unchanged.
 
+Retained job metrics use membership in the authoritative `(group_id, task_id, job_id)`
+set instead of joining that set to every lineage job. A job remains authoritative
+only when its current slot count equals its retained lineage slot count. This
+lookup is shared by public and private run-group reads.
+
 A run group reports two partitions of the same children:
 
 - **Task axis** (`progress`): jobs by status. `failed_count` counts jobs,
@@ -1044,7 +1049,7 @@ root), its manifest digest (a CAS root the sweep keeps), file count, producer, m
 publisher. Nothing is written to the host's disk.
 Publishing needs the contributor role (or admin), as `POST /bundles` does, so a `lab` or
 `dev` member gets 403. Any signed-in member reads every analysis, as they read the leaderboard;
-a visitor gets 401. `GET /rounds/{round_id}/analyses` lists a page of them (50 by default, at most 200) newest first with `stale`
+a visitor gets 401. `GET /rounds/{round_id}/analyses` lists all of them (or the newest `limit`, when asked) newest first with `stale`
 once the round's revision has moved on, `GET /analyses/{id}` adds the file tree, and
 `GET /analyses/{id}/files/content` returns one bounded UTF-8 file through the task
 tree's manifest reader. Leaderboard rows carry `latest_analysis_id`, the analysis of the highest revision and then

@@ -1396,3 +1396,46 @@ async def test_private_override_cannot_use_another_users_sponsored_credential(
     refused = await _launch(client, job_ids=[job_id])
     assert refused.status_code == 409, refused.text
     assert "credential owner" in refused.json()["detail"]["message"]
+
+
+async def test_the_legacy_round_route_lists_every_published_report_by_default(
+    client,
+    session,
+    users,
+    two_publications,  # noqa: F811 (the imported fixture)
+) -> None:
+    """With no `limit`, a round's list holds all its published reports, past the old
+    default of 50, so the Analyze picker can offer each one."""
+    from datetime import timedelta
+
+    from test_dataset_reads_api import _stored_round
+
+    await _set_up(client)
+    stored = await _stored_round(session, two_publications["alpha"])
+    launched = await _launch(client, round_id=stored.round_id)
+    assert launched.status_code == 201, launched.text
+    queued = await session.get(Analysis, UUID(launched.json()["analysis_id"]))
+    assert queued is not None
+    for n in range(51):
+        session.add(
+            Analysis(
+                target_kind=queued.target_kind,
+                round_id=queued.round_id,
+                round_revision=queued.round_revision,
+                membership_digest=queued.membership_digest,
+                manifest_digest="sha256:" + "a" * 64,
+                file_count=1,
+                unpacked_bytes=1,
+                producer="run-analysis@1",
+                submitted_by=OWNER,
+                created_at=queued.created_at - timedelta(minutes=n + 1),
+            )
+        )
+    await session.commit()
+
+    listed = await client.get(
+        f"/rounds/{stored.round_id}/analyses", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()) == 51

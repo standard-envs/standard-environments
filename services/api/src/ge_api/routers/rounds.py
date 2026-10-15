@@ -107,7 +107,9 @@ async def list_round_analyses(
     principal: CurrentUser,
     session: DbSession,
     round_id: UUID,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    # Security review (PR 973), shown invalid: no cap without a measured need.
+    # Each row is a launched or uploaded analysis; list_analyses reads pages of 50.
+    limit: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[AnalysisRead]:
     """Every signed-in member reads every round analysis, as the leaderboard; this route
     predates in-app runs, so it lists published reports only, each with its files."""

@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-run-details"
+  at: "2026-10-15T18:10:56Z"
+  kind: reread
+  status: pass
+  method: "Read task history sections against TaskRunExpansion, CompletedRunsTable, FourRowScroll and run projection changes."
+  details: "Four visible history rows, per-trial scores and matching configuration disclosure."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/task-run-details"
+  at: "2026-10-15T18:10:56Z"
+  kind: reread
+  status: pass
+  method: "Read task history sections against TaskRunExpansion, CompletedRunsTable, FourRowScroll and run projection changes."
+  details: "Four visible history rows, per-trial scores and matching configuration disclosure."

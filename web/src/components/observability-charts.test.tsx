@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -63,4 +63,36 @@ it("exposes distribution labels and evidence links outside an image role", async
   await user.tab();
   expect(document.activeElement).toHaveAttribute("aria-describedby", within(chart).getByRole("tooltip").id);
   expect(within(chart).getByRole("link", { name: "org/task: 2" })).toHaveAttribute("href", "/trials/trial-one");
+});
+
+it("draws an uncolored distribution's box, median and points neutral, keeping blue for links", () => {
+  const execution: ExecutionMetrics = {
+    execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,
+    configuration: {}, harness: "codex", model: "model", outcome: "scored", reward: 1,
+    metrics: {}, tools: {}, findings: {}, criteria: [], trace_status: "unavailable",
+  };
+  render(<Distribution groups={[{ label, executions: [execution] }]} value={() => 2} label="Cost" />);
+  const chart = screen.getByRole("group", { name: "Cost distribution" });
+  const marks = [...chart.querySelectorAll("rect, circle")].map((m) => m.getAttribute("fill"));
+  expect(marks.length).toBeGreaterThan(1);
+  for (const fill of marks) expect(fill).not.toBe("var(--accent)");
+});
+
+it("pins a label's full-text tooltip to the viewport, so a scrolling panel cannot clip it", async () => {
+  render(<Bars rows={[{ label, value: 1 }]} />);
+  const user = userEvent.setup();
+  await user.hover(screen.getByText("Model"));
+  const tooltip = screen.getByRole("tooltip");
+  expect(tooltip).toHaveClass("fixed");
+  expect(tooltip).toHaveStyle({ left: "0px", top: "-8px" });
+});
+
+it("moves a shown tooltip with its label when a panel scrolls", async () => {
+  render(<Bars rows={[{ label, value: 1 }]} />);
+  const user = userEvent.setup();
+  const name = screen.getByText("Model");
+  await user.hover(name);
+  vi.spyOn(name.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 12, top: 140 } as DOMRect);
+  fireEvent.scroll(window);
+  expect(screen.getByRole("tooltip")).toHaveStyle({ left: "12px", top: "132px" });
 });

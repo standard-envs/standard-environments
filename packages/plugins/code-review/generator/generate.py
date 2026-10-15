@@ -68,15 +68,54 @@ def _weight(table: dict, value, what: str) -> float:
     return float(table[str(value)])
 
 
-def rubric_rows(case: dict, bundle: dict, golden: dict) -> list[dict]:
-    """The case's golden issues as rubric rows: id, title, detail, place and weight."""
+def _same_as(comment: dict) -> list[str]:
+    """The ids a golden comment repeats: `same_as` holds one id or a list of them."""
+    found = comment.get("same_as") or []
+    return [found] if isinstance(found, str) else list(found)
+
+
+def rubric_rows(case: dict, bundle: dict, golden: dict, visible=None) -> list[dict]:
+    """The golden issues a reviewer can find, as rubric rows; `visible(path)` says whether a file
+    is in the case repository, and each `same_as` comment folds into the issues it repeats."""
     severity = bundle["weights"]["severity"]
-    return [
-        {"id": c["id"], "title": c["title"], "detail": c["comment"], "file": c["file"],
-         "line_start": c["line_start"], "line_end": c["line_end"],
-         "weight": _weight(severity, c["severity"], "severity")}
-        for c in golden["comments"]
-    ]  # fmt: skip
+    seen = [c for c in golden["comments"] if visible is None or visible(c["file"])]
+    rows = {
+        c["id"]: {"id": c["id"], "title": c["title"], "detail": c["comment"], "file": c["file"],
+                  "line_start": c["line_start"], "line_end": c["line_end"],
+                  "weight": _weight(severity, c["severity"], "severity")}
+        for c in seen if not _same_as(c)
+    }  # fmt: skip
+    for c in seen:
+        targets = _same_as(c)
+        for target in targets:
+            if target not in rows:
+                raise GenerationError(
+                    f"{c['id']}: same_as names {target}, which is not a graded issue"
+                )
+            row = rows[target]
+            # A comment spanning several issues adds no text, or each criterion would match both.
+            if len(targets) == 1:
+                row["detail"] += f"\n\nAlso reported as: {c['comment']}"
+            row["weight"] = max(row["weight"], _weight(severity, c["severity"], "severity"))
+    return list(rows.values())
+
+
+def reviewed_paths(repo: Path) -> set[str]:
+    """Every file in the case repository's base or head commit: what a reviewer can open."""
+    listed = _git(repo, "ls-tree", "-r", "--name-only", "HEAD~1") + _git(
+        repo, "ls-tree", "-r", "--name-only", "HEAD"
+    )
+    return set(listed.splitlines())
+
+
+def case_rows(case: dict, bundle: dict, golden: dict, *, work: Path, archives: Path | None,
+              source: Path = REPO_ROOT) -> list[dict]:
+    """The case's rubric rows, graded only where its frozen repository (the published archive,
+    else a fresh snapshot) holds the file, so a later exclude.txt edit cannot move them."""
+    repo = work / case["slug"] / REPO_DIR
+    build_repo(case, repo, archives, source)
+    paths = reviewed_paths(repo)
+    return rubric_rows(case, bundle, golden, visible=paths.__contains__)
 
 
 def check_sealing(case: dict, bundle: dict) -> None:
@@ -714,13 +753,16 @@ a LiteLLM model id, `REWARDKIT_MODEL` its model. Pick one from another family th
 
 
 def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, out: Path,
-                    work: Path, archives: Path | None = None, source: Path = REPO_ROOT) -> Path:  # fmt: skip
-    """Write one team task folder under out; returns it."""
+                    work: Path, archives: Path | None = None, source: Path = REPO_ROOT,
+                    built: bool = False) -> Path:  # fmt: skip
+    """Write one team task folder under out; returns it. `built` says case_rows already built
+    the case repository under work, so it is not built again."""
     if not rows:
         raise GenerationError(f"{case['slug']}: no golden issue to grade against")
     slug = case["slug"]
     repo = work / slug / REPO_DIR
-    build_repo(case, repo, archives, source)
+    if not built:
+        build_repo(case, repo, archives, source)
     base, head = (_git(repo, "rev-parse", ref).strip() for ref in ("HEAD~1", "HEAD"))
     diff = _git(repo, "diff", "--no-ext-diff", "--no-textconv", base, head).encode()
     reviewer_msg, validator_msg = orchestrator_messages(
@@ -865,9 +907,9 @@ def generate(args) -> list[Path]:
         check_sealing(case, b)
         if problems := lint_intent(intent):
             raise GenerationError(f"intent of {case['slug']} fails its lint: {problems}")
-        rows = rubric_rows(case, b, golden)
+        rows = case_rows(case, b, golden, work=args.work, archives=args.archives)
         task = write_team_task(case=case, bundle=b, rows=rows, intent=intent, out=args.out,
-                               work=args.work, archives=args.archives)  # fmt: skip
+                               work=args.work, archives=args.archives, built=True)  # fmt: skip
         tasks.append(task)
         if case["slug"] in b.get("llm_judge", {}).get("cases", []):
             tasks.append(write_llm_judge_task(task, case=case, bundle=b, rows=rows))

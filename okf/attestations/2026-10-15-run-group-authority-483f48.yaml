@@ -1,0 +1,19 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/run-group-authority"
+  at: "2026-10-15T18:53:43Z"
+  kind: reread
+  status: pass
+  method: "Read the Two axes section against _run_group_reads lineage_job_slots, current_job_slots, metric_jobs, retained_jobs and authority consumers; reviewed non-null key constraints. Other parts of the note were not re-verified."
+  details: "Use composite-key membership for retained metric authority without changing the slot-count rule."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/run-group-authority"
+  at: "2026-10-15T18:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched retained, metric and run-group references and checked the shared read diff. Submission and private membership rules are unchanged; these notes were not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/run-group-authority"
+  at: "2026-10-15T18:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched retained, metric and run-group references and checked the shared read diff. Submission and private membership rules are unchanged; these notes were not read in full."

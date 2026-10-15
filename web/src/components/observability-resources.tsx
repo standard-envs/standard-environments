@@ -18,7 +18,7 @@ type BarFormat = { money?: boolean; scale?: number; unit?: string; show?: (value
     number-plus-unit label, and the tooltip keeps the exact value beside it. */
 function statBars(groups: Group[], stat: (rows: ExecutionMetrics[]) => { value: number | null; covered: number; eligible: number }, { money = false, scale = 1, unit = "", show }: BarFormat = {}) {
   return <Bars money={money} maximum={scale === 100 ? 100 : undefined} rows={groups.flatMap((g) => { const m = stat(g.executions); if (m.value == null) return []; const v = m.value * scale; return [{
-    id: g.id, label: g.label, value: v, color: g.color ?? COLORS[0],
+    id: g.id, label: g.label, value: v, color: g.color,
     display: `${show ? show(v) : `${format(v, money)}${unit}`} · ${covered(m)}`, detail: `${g.label}: ${show ? `${show(v)} (${v}${unit})` : `${v}${unit}`} · ${covered(m)}`,
   }]; })} />;
 }

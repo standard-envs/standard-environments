@@ -475,3 +475,107 @@ def test_the_llm_judge_table_needs_weights_summing_to_one_and_known_cases():
         GEN.check_llm_judge(halved, cases)
     with pytest.raises(GEN.GenerationError, match="nope"):
         GEN.check_llm_judge({**BUNDLE, "llm_judge": {**lj, "cases": ["nope"]}}, cases)
+
+
+# --- golden rows: what is graded -----------------------------------------------------------
+
+
+def _rows(slug: str, work: Path) -> dict[str, dict]:
+    """A shipped case's rubric rows by short id (g01, g02...), from its published archive."""
+    case, golden, _ = GEN.load_case(GENERATOR / "cases" / slug)
+    rows = GEN.case_rows(case, BUNDLE, golden, work=work, archives=GEN.OUT)
+    return {r["id"].rsplit("-", 1)[1]: r for r in rows}
+
+
+def _comment(slug: str, short: str) -> dict:
+    """One golden comment of a shipped case by short id."""
+    golden = json.loads((GENERATOR / "cases" / slug / "golden.json").read_text())
+    return next(c for c in golden["comments"] if c["id"].endswith(f"-{short}"))
+
+
+def test_a_golden_comment_on_a_path_the_snapshot_strips_is_not_graded(tmp_path):
+    """Analyze, 2026-10-15: ge-d02's g04 and g06 cite okf/runbooks/, which exclude.txt removes from
+    the reviewed tree; no reviewer can find them, so they capped d02's recall at three of five."""
+    assert sorted(_rows("ge-d02", tmp_path)) == ["g01", "g03", "g05"]
+    assert "g07" not in _rows("ge-x766", tmp_path) and "g06" not in _rows("ge-x632", tmp_path)
+
+
+def test_a_comment_marked_same_as_folds_into_the_issue_it_repeats(tmp_path):
+    """Two bots on one defect are one criterion: the kept row has both texts, the higher weight."""
+    rows = _rows("ge-x766", tmp_path)
+    assert "g06" not in rows and "g08" not in rows
+    assert _comment("ge-x766", "g06")["comment"] in rows["g02"]["detail"]
+    assert rows["g02"]["weight"] == float(BUNDLE["weights"]["severity"]["High"])
+    assert sorted(_rows("ge-d04", tmp_path)) == ["g01", "g02", "g03", "g04", "g05", "g06"]
+
+
+def test_a_comment_that_bundles_two_defects_folds_into_each(tmp_path):
+    """ge-d07 g01 bundles the defects g03 (Escape on hover) and g04 (second click) each state."""
+    rows = _rows("ge-d07", tmp_path)
+    assert "g01" not in rows
+    # Codex P1: its text names both defects, so adding it to each would let one match the other.
+    text = _comment("ge-d07", "g01")["comment"]
+    assert text not in rows["g03"]["detail"] and text not in rows["g04"]["detail"]
+    assert rows["g03"]["detail"] == _comment("ge-d07", "g03")["comment"]
+
+
+def test_same_as_naming_no_graded_issue_is_refused(tmp_path):
+    """A typo or a fold into a stripped comment would silently drop a defect, so it is refused."""
+    case, golden, _ = GEN.load_case(GENERATOR / "cases" / "ge-d02")
+    golden["comments"][0]["same_as"] = "pr-720-g04"  # g04 is on a stripped path
+    refused = "same_as names pr-720-g04, which is not a graded issue"
+    with pytest.raises(GEN.GenerationError, match=refused):
+        GEN.case_rows(case, BUNDLE, golden, work=tmp_path, archives=GEN.OUT)
+
+
+def test_every_shipped_golden_file_matches_its_schema():
+    """Review (2026-10-15): golden.schema.json forbade `same_as`, which five cases now carry."""
+    import jsonschema
+
+    schema = json.loads((PACKAGE / "src/review_core/contracts/golden.schema.json").read_text())
+    for golden in sorted((GENERATOR / "cases").glob("*/golden.json")):
+        jsonschema.validate(json.loads(golden.read_text()), schema)
+
+
+def test_what_is_graded_comes_from_the_frozen_archive_not_todays_excludes(tmp_path, monkeypatch):
+    """Codex P2: a published case rebuilds from its archive, so an exclude.txt edit must not move
+    its criteria; with an empty exclude list d02 still grades only the files its archive holds."""
+    import snapshot
+
+    empty = tmp_path / "exclude.txt"
+    empty.write_text("")
+    monkeypatch.setattr(snapshot, "EXCLUDE", empty)
+
+    assert sorted(_rows("ge-d02", tmp_path)) == ["g01", "g03", "g05"]
+
+
+def test_a_more_severe_duplicate_raises_the_kept_criterions_weight():
+    """Review: no shipped pair folds a higher severity into a lower one, so this builds one."""
+    case, golden, _ = GEN.load_case(GENERATOR / "cases" / "ge-d07")
+    first, second = golden["comments"][1], golden["comments"][2]
+    first["severity"], second["severity"], second["same_as"] = "Medium", "High", first["id"]
+    golden["comments"] = [first, second]
+
+    (row,) = GEN.rubric_rows(case, BUNDLE, golden)
+
+    high = float(BUNDLE["weights"]["severity"]["High"])
+    assert row["id"] == first["id"] and row["weight"] == high
+
+
+def test_generation_builds_each_case_repository_once(tmp_path, monkeypatch):
+    """Review: grading and task writing used to build the same repository twice per case."""
+    built = []
+    real = GEN.build_repo
+    def counted(*args, **kwargs):
+        """Record the case, then build as before."""
+        built.append(args[0]["slug"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(GEN, "build_repo", counted)
+
+    out = tmp_path / "out"
+    work = tmp_path / "work"
+    argv = ["--out", str(out), "--work", str(work), "--archives", str(GEN.OUT), "--only", "ge-d02"]
+    assert GEN.main(argv) == 0
+
+    assert built == ["ge-d02"]
