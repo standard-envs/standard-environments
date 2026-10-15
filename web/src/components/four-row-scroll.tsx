@@ -24,6 +24,7 @@ export function FourRowScroll({ children, label, viewportRef, onScroll }: { chil
     const observer = new ResizeObserver(measure);
     const table = element.querySelector("table");
     if (table) observer.observe(table);
+    observer.observe(element);
     return () => observer.disconnect();
   }, [children, ref]);
   return <div ref={ref} role="region" aria-label={label} tabIndex={0}

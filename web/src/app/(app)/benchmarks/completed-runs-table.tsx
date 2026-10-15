@@ -187,18 +187,18 @@ function RoundDetails({ run, onToggle, expanded, grouped = false }: { run: Run; 
 }
 
 /** Combine only proven matching configurations of the same task version. */
-function completedRunGroups(runs: readonly Run[], enabled: boolean): Run[][] {
+function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Run[]][] {
   const groups = new Map<string, Run[]>();
   for (const run of runs) {
     const configs = run.evaluationConfigurations ?? [];
     const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay, run.continuation])
+      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay, run.continuation, run.modelSampling, run.modelLoadSettings, run.modelParallelSlots])
       : run.jobId;
     const group = groups.get(key) ?? [];
     group.push(run);
     groups.set(key, group);
   }
-  return [...groups.values()];
+  return [...groups.entries()];
 }
 
 /** Completed runs as a table; with `showVersion`, a Version column names each run's version. */
@@ -254,7 +254,7 @@ export function CompletedRunsTable({
           </tr>
         </thead>
         <tbody>
-          {completedRunGroups(runs, groupRounds).map((members) => {
+          {completedRunGroups(runs, groupRounds).map(([groupKey, members]) => {
             const grouped = members.length > 1;
             const first = members[0];
             const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
@@ -265,7 +265,7 @@ export function CompletedRunsTable({
             const runtime = elapsedLabel(run.startedAt, run.finishedAt);
             const queued = elapsedLabel(run.submittedAt, run.startedAt);
             return (
-              <Fragment key={run.jobId}><tr className="border-b border-border-soft align-top">
+              <Fragment key={groupKey}><tr className="border-b border-border-soft align-top">
                 <td className="whitespace-nowrap px-3 py-2">
                   <time dateTime={date} suppressHydrationWarning>
                     {formatViewerTimestamp(date)}
@@ -320,17 +320,17 @@ export function CompletedRunsTable({
                   <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}</span>
                 </td>
                 <td className="px-3 py-2">
-                  <RoundDetails run={run} grouped={grouped} expanded={expanded.has(run.jobId)} onToggle={() => {
-                    if (!expanded.has(run.jobId)) onShowAllRounds?.();
+                  <RoundDetails run={run} grouped={grouped} expanded={expanded.has(groupKey)} onToggle={() => {
+                    if (!expanded.has(groupKey)) onShowAllRounds?.();
                     setExpanded((current) => {
                     const next = new Set(current);
-                    if (next.has(run.jobId)) next.delete(run.jobId); else next.add(run.jobId);
+                    if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
                     return next;
                   });
                   }} />
                 </td>
               </tr>
-              {expanded.has(run.jobId) && <tr data-round-expansion><td colSpan={headings.length} className="p-3">
+              {expanded.has(groupKey) && <tr data-round-expansion><td colSpan={headings.length} className="p-3">
                 <FourRowScroll label="All rounds">
                   {grouped ? <CompletedRunsTable runs={members} ariaLabel="Individual rounds" scrollContained /> : <table className="w-full text-left" aria-label="Round scores">
                     <thead className="sticky top-0 bg-panel"><tr><th>Round</th><th>Score</th><th>Details</th></tr></thead>

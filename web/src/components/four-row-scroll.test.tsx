@@ -2,10 +2,12 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FourRowScroll } from "./four-row-scroll";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** The viewport follows measured rows rather than a screen-height approximation. */
 it("fits the header and four rows while retaining later rows for scrolling", () => {
+  const observe = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe = observe; disconnect = vi.fn(); });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
   });
@@ -14,4 +16,5 @@ it("fits the header and four rows while retaining later rows for scrolling", () 
   </table></FourRowScroll>);
   expect(screen.getByRole("region", { name: "History" })).toHaveStyle({ maxHeight: "270px" });
   expect(screen.getAllByRole("row")).toHaveLength(9);
+  expect(observe).toHaveBeenCalledWith(screen.getByRole("region", { name: "History" }));
 });

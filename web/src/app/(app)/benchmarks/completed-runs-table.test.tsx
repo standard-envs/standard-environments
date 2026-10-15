@@ -219,8 +219,8 @@ afterEach(() => {
 function renderTable(table: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const reread = vi.spyOn(client, "invalidateQueries");
-  render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
-  return { client, reread };
+  const view = render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
+  return { client, reread, ...view };
 }
 
 /** Recorded effort takes precedence when the launch configuration left it unresolved. */
@@ -499,14 +499,18 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
   const user = userEvent.setup();
   const config = { digest: "same-config", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
   const first = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["t1"], trialRewards: { t1: 0 }, evaluationConfigurations: [config] });
-  renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[
+  const members: Run[] = [
     first, { ...first, jobId: "b", trialIds: ["t2"], trialRewards: { t2: 0.5 } },
     { ...first, jobId: "c", taskVersion: 5 }, { ...first, jobId: "d", evaluationConfigurationUnresolvedCount: 1 },
-  ]} />);
+    { ...first, jobId: "e", modelSampling: { temperature: 0.7 } },
+  ];
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={members} />);
   const table = screen.getByRole("table", { name: "Grouped runs" });
-  expect(within(table).getAllByRole("row")).toHaveLength(4);
+  expect(within(table).getAllByRole("row")).toHaveLength(5);
   expect(within(table).getByText("2 rounds")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
   await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
   expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(3);
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
 });
