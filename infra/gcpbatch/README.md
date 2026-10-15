@@ -249,3 +249,24 @@ budget (`placement_total_seconds`) pauses, and `quota_hold_total_seconds`
 (default 4 h) bounds the hold before the attempt fails as
 `capacity_unavailable`. Raise `CPUS_ALL_REGIONS` in the console to widen the
 wave; the cap (32 vCPUs) allows eight n2-standard-4 VMs at once.
+
+### Source dependency mirror
+
+`google_artifact_registry_repository.source_mirror` stores Docker Hub dependencies
+in the `ge-source-mirror` remote repository without an age-based cleanup policy.
+Set `GE_RUNNER__SOURCE_IMAGE_MIRRORS` to
+`{"docker.io":"us-east1-docker.pkg.dev/<project>/ge-source-mirror"}` on the control
+plane. New source-build admissions freeze that address with the approved digest;
+existing jobs keep their frozen references. GCP Batch environment and verifier images pull
+from Artifact Registry using the runner's existing reader identity. Local Docker
+operators must configure their Docker client's Artifact Registry credentials before
+enabling this mapping. Local source builds retain credentials only for configured
+mirror hosts; worker credentials are not granted to new repositories.
+Private GCP Batch mirrors must use the runner's configured Artifact Registry host
+and grant its service account read access; this setting does not configure authentication
+for another private registry host.
+
+The repository caches requested manifests and layers on first use. Prewarm needed
+platforms by pulling the digest from the mirror on Cloud Build; Macs are not part
+of this production path. This changes task dependencies, not the platform's
+separately pinned BuildKit bootstrap image.
