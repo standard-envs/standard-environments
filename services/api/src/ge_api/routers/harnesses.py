@@ -140,6 +140,7 @@ async def upload(
     storage: Storage,
     request: Request,
     services: CoreServices,
+    settings: ApiConfig,
 ) -> HarnessVersion:
     """Bound body ingress separately, then admit archive work without waiting."""
     with _admit(_UPLOAD_SLOTS, _UPLOAD_USERS, principal.user_id):
@@ -163,6 +164,7 @@ async def upload(
                     principal.user_id,
                     files,
                     platform_key_prefix=services.settings.identity.api_key_prefix,
+                    settings=settings,
                 )
             except (ValueError, UnicodeError) as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -414,6 +416,7 @@ async def import_repository(
     github: Github,
     body: RepositoryImport,
     services: CoreServices,
+    settings: ApiConfig,
 ) -> HarnessVersion:
     """Import a repository commit through the same packaging path as CLI push."""
     # Repository import has one HTTP caller; authorization, packaging and ingestion
@@ -466,6 +469,7 @@ async def import_repository(
             source=source,
             revision=revision,
             platform_key_prefix=services.settings.identity.api_key_prefix,
+            settings=settings,
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc

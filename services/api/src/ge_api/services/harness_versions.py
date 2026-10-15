@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,6 +11,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import HarnessVersion, RepoSource
+from ge_api.db.tables.harness_library import HarnessReservation
+from ge_api.services.harness_quota import lock_owner, reserve
 from ge_api.services.harness_workers import source_operation, source_thread
 from ge_api.services.repo_sources import (
     SourceUnavailable,
@@ -31,15 +34,31 @@ async def ingest(
     source: RepoSource | None = None,
     revision: str | None = None,
     platform_key_prefix: str | None = None,
+    settings: ApiSettings | None = None,
 ) -> HarnessVersion:
     """Store source once, then index the exact bytes under the caller's ownership."""
     provenance = f"{source.source_id}:{revision}" if source else "upload"
     metadata = await source_thread(manifest, files)
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
     archive = await source_thread(pack, files)
+    digest = "sha256:" + (await source_thread(hashlib.sha256, archive)).hexdigest()
+    existing = await reserve(
+        session,
+        owner,
+        metadata.name,
+        digest,
+        provenance,
+        len(archive),
+        settings or ApiSettings(),
+    )
+    if existing is not None:
+        return existing
     stored = await source_operation(
         storage.put_bytes(archive, content_type="application/gzip")
     )
+    if stored.digest != digest or stored.size_bytes != len(archive):
+        raise ValueError("Stored harness archive differs from reserved content")
+    await lock_owner(session, owner)
     await session.execute(
         insert(HarnessVersion)
         .values(
@@ -68,6 +87,14 @@ async def ingest(
         )
     )
     assert row is not None
+    await session.execute(
+        sa.delete(HarnessReservation).where(
+            HarnessReservation.owner_id == owner,
+            HarnessReservation.name == metadata.name,
+            HarnessReservation.digest == digest,
+            HarnessReservation.provenance == provenance,
+        )
+    )
     await session.commit()
     return row
 

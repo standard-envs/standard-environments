@@ -250,6 +250,18 @@ async def test_import_downloads_one_archive_and_enforces_tree(
     from ge_api.services.harness_versions import version_files
 
     row = await session.get(HarnessVersion, UUID(response.json()["version_id"]))
+    original_settings = api_app.state.api_settings
+    api_app.state.api_settings = original_settings.model_copy(
+        update={"harness_max_versions": 1}
+    )
+    github.head_commit.return_value = "b" * 40
+    try:
+        refused = await client.post("/harnesses/imports", headers=headers, json=body)
+        assert refused.status_code == 409, refused.text
+        assert "1 versions" in refused.json()["detail"]
+    finally:
+        api_app.state.api_settings = original_settings
+        github.head_commit.return_value = "a" * 40
     imported = await version_files(bundle_storage, row)
     assert "run.sh" in imported.executables
     from ge_api.services import harness_versions

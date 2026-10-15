@@ -423,9 +423,12 @@ async def test_cancelled_cas_write_retains_admission_without_publishing(
     from threading import Event
     from unittest.mock import AsyncMock
 
+    from ge_api.services import harness_versions
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.harness_package import pack
 
+    reserve = AsyncMock(return_value=None)
+    monkeypatch.setattr(harness_versions, "reserve", reserve)
     storage = LocalFileStorage(tmp_path / "cas")
     session = SimpleNamespace(execute=AsyncMock(), commit=AsyncMock())
     started = asyncio.Event()
@@ -473,6 +476,7 @@ async def test_cancelled_cas_write_retains_admission_without_publishing(
             release.set()
             with pytest.raises(asyncio.CancelledError, match="original cancellation"):
                 await asyncio.wait_for(task, 2)
+            reserve.assert_awaited_once()
             session.execute.assert_not_awaited()
             session.commit.assert_not_awaited()
             assert not harnesses._SOURCE_USERS

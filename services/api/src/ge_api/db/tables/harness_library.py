@@ -35,3 +35,24 @@ class HarnessVersion(Base):
     upstream_url: Mapped[str | None] = mapped_column(sa.Text)
     upstream_revision: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
+
+
+class HarnessReservation(Base):
+    """Durable quota for a save whose CAS write has not been indexed yet."""
+
+    __tablename__ = "harness_reservations"
+    __table_args__ = (
+        sa.UniqueConstraint("owner_id", "name", "digest", "provenance"),
+        digest_check("digest"),
+        sa.Index("ix_harness_reservations_owner", "owner_id"),
+    )
+    reservation_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, default=uuid4
+    )
+    owner_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    provenance: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)

@@ -339,3 +339,10 @@
   status: unknown
   method: "Dependency-only: Read the three merge conflict regions and migration graph; preserved both UI paragraphs and model exports. Verified 15 focused migration/API tests; the rest of both architecture notes was not re-read."
   details: "Reconcile main without dropping harness or metrics documentation; chain the unmerged harness migration after f6b8a02d913c and preserve f36b7a91c204 as the runtime head."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T14:29:56Z"
+  kind: reread
+  status: pass
+  method: "Read new quota model/migration, reservation accounting, shared ingestion and both HTTP save callers against the quota paragraph. Checked concurrent independent sessions, cancelled/failed write retry, existing-data preservation, configured HTTP limits and migration round trips; unrelated source browsing was not re-read."
+  details: "Default to 10 retained versions and 1 GiB per owner; reserve capacity durably before CAS writes with no database transaction held during storage, retain failed-write charges and reuse exact retries."
