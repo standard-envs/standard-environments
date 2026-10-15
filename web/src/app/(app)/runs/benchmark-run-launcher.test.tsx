@@ -1487,8 +1487,12 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
-  it("launches over a custom benchmark and links to its runs", async () => {
+  it.each([false, true, "reset"])("launches a custom benchmark with explicit active skill choice (%s)", async (useActiveSkill) => {
     const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+    vi.mocked(skillOverlaysApi.fetchSkillOverlays).mockResolvedValue([{
+      overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110", label: "Replacement skill",
+      folders: ["review"], fileCount: 1, manifestDigest: "sha256:overlay", createdAt: "2026-10-14T00:00:00Z",
+    }]);
     const fetchTasks = vi.spyOn(datasetApi, "fetchCorpusTaskPage");
     stubAgentRoster({
       items: [rosterEntry()],
@@ -1517,6 +1521,16 @@ describe("BenchmarkRunLauncher", () => {
     fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    const activeSkill = screen.getByRole("checkbox", { name: /Use my active skill revision/ });
+    expect(activeSkill).not.toBeChecked();
+    if (useActiveSkill) await user.click(activeSkill);
+    if (useActiveSkill === "reset") {
+      await user.selectOptions(screen.getByRole("combobox", { name: "Prompts" }),
+        await screen.findByRole("option", { name: /Replacement skill/ }));
+      expect(screen.queryByRole("checkbox", { name: /Use my active skill revision/ })).toBeNull();
+      await user.selectOptions(screen.getByRole("combobox", { name: "Prompts" }), "");
+      expect(screen.getByRole("checkbox", { name: /Use my active skill revision/ })).not.toBeChecked();
+    }
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
@@ -1528,6 +1542,7 @@ describe("BenchmarkRunLauncher", () => {
       "href",
       `/benchmarks/custom/${benchmarkId}?view=runs&group=63e9790c-66c5-489b-90de-09fe18ed07fa`,
     );
+    expect(submit.mock.calls[0]?.[0].run.useActiveSkill).toBe(useActiveSkill === true ? true : undefined);
     expect(fetchTasks).not.toHaveBeenCalled();
   });
 

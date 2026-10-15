@@ -452,6 +452,10 @@ async def enqueue_trial_analysis(
     )
     wrapper = wrapper_reference(f"analysis-{job_id}")
     config = _config(wrapper, agent=agent, model=launch_model)
+    from ge_api.services.visibility import private_job
+
+    if trial.owner_only or (target_job is not None and private_job(target_job)):
+        config["owner_only"] = True
     if channel is not None:
         config["gateway_channel"] = channel.as_mapping()
     job = JobSubmission(
@@ -724,6 +728,10 @@ async def prepare_trial_analysis(
     source_job = await _load_job(session, trial.job_id)
     if source_job is None or source_job.output_dir is None:
         raise TrialAnalysisRefused("analysis source job is unavailable")
+    from ge_api.services.visibility import private_job
+
+    if trial.owner_only or private_job(source_job):
+        job.harbor_job_config = {**job.harbor_job_config, "owner_only": True}
     wrapper = resolve_task_path(
         wrapper_reference(f"analysis-{analysis_job_id}"), bundle_root
     )

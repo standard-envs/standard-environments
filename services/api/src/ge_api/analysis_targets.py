@@ -10,6 +10,7 @@ class AnalysisTarget(StrEnum):
     RUN_GROUP = "run_group"
     JOBS = "jobs"
     COMPARISON = "comparison"
+    REFINEMENT = "refinement"
 
 
 class AnalysisStatus(StrEnum):

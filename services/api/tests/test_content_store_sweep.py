@@ -577,24 +577,29 @@ async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
     from unittest.mock import Mock
 
     from ge_api.services.content_store_sweep import configured_content_stores
-    from ge_core.config import Settings
+    from ge_core.config import Settings, StorageSettings
 
     monkeypatch.setattr(
         "ge_core.gcp_batch.credentials.worker_credentials", lambda _: object()
     )
-    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=Mock()))
+    client = Mock()
+    monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
     settings = Settings(
+        storage=StorageSettings(http_pool_size=1000),
         gcpbatch={
             "project": "project",
             "bucket": "project-batch",
             "worker_service_account": "ge-batch-worker@project.iam.gserviceaccount.com",
             "legacy_trees_migrated": migrated,
-        }
+        },
     )
 
     names = [name async for name, _ in configured_content_stores(settings, Mock())]
 
     assert len(names) == stores and names[0] == "default"
+    prefix, adapter = client._http.mount.call_args.args
+    assert prefix == "https://"
+    assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
 
 
 def _report_row(manifest_digest: str, status: str = "ready") -> Analysis:

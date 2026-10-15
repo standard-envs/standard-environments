@@ -468,3 +468,106 @@ async def test_small_retained_revisions_survive_current_membership_growth(
     monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", 3)
     response = await _read(client, benchmark)
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("endpoint", ["rounds", "leaderboard"])
+@pytest.mark.parametrize("marker", ["group", "trial", "job", "overlay_job"])
+async def test_benchmark_aggregates_preserve_private_execution_scope(
+    client, session, users, endpoint, marker
+):
+    """Peer admins retain ordinary scores but cannot aggregate private evidence."""
+    benchmark, tasks = await _benchmark(session, 1)
+    ordinary = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, ordinary, tasks[0], reward=0.8)
+    private = await _launch(session, benchmark, tasks, tasks)
+    job, trial = await _trial(
+        session, private, tasks[0], reward=0.2, cost=19.0, tokens=(999, 33, 444)
+    )
+    if marker == "group":
+        private.owner_only = True
+    elif marker == "trial":
+        trial.owner_only = True
+    else:
+        job.harbor_job_config = (
+            {"owner_only": True}
+            if marker == "job"
+            else {"skill_overlay": {"owner_only": True}}
+        )
+    await session.commit()
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/{endpoint}"
+    owner = await client.get(path, headers=as_user(OWNER))
+    peer = await client.get(path, headers=as_user(ADMIN))
+    assert owner.status_code == peer.status_code == 200
+    assert str(trial.trial_id) not in peer.text
+    assert str(job.job_id) not in peer.text
+    if endpoint == "rounds":
+        assert owner.json()["total"] == 2
+        assert peer.json()["total"] == 1
+        assert peer.json()["items"][0]["group_id"] == str(ordinary.group_id)
+        assert peer.json()["items"][0]["score"] == pytest.approx(0.8)
+        filtered = await client.get(
+            path, headers=as_user(ADMIN), params={"group_id": str(private.group_id)}
+        )
+        assert filtered.json()["items"] == []
+        assert filtered.json()["unattributed_failures"] == []
+        later = await client.get(path, headers=as_user(ADMIN), params={"offset": 1})
+        assert later.json()["total"] == 1 and later.json()["items"] == []
+    else:
+        assert owner.json()["items"][0]["mean_score"] == pytest.approx(0.5)
+        assert peer.json()["items"][0]["mean_score"] == pytest.approx(0.8)
+        assert len(peer.json()["items"][0]["evidence"]) == 1
+
+
+async def test_private_groups_do_not_disclose_leaderboard_revision_metadata(
+    client, session, users
+):
+    """Hidden groups cannot disclose historical membership or unresolved group IDs."""
+    benchmark, tasks = await _benchmark(session, 2)
+    private = await _launch(session, benchmark, tasks[:1], tasks[:1])
+    private.owner_only = True
+    unknown = await _group(session, benchmark, tasks[:1])
+    unknown.owner_only = True
+    await session.commit()
+    owner = await _read(client, benchmark)
+    peer = await _read(client, benchmark, ADMIN)
+    assert len(owner.json()["revisions"]) == 2
+    assert owner.json()["unresolved_group_ids"] == [str(unknown.group_id)]
+    assert len(peer.json()["revisions"]) == 1
+    assert peer.json()["unresolved_group_ids"] == []
+    assert str(private.group_id) not in peer.text
+    historical = next(
+        r["digest"] for r in owner.json()["revisions"] if not r["current"]
+    )
+    assert (
+        await _read(client, benchmark, ADMIN, revision=historical)
+    ).status_code == 404
+
+
+@pytest.mark.parametrize("marker", ["group", "trial", "job", "overlay_job"])
+async def test_private_unconfigured_failures_do_not_leak_through_rounds(
+    client, session, users, marker
+):
+    """Failure-only groups retain the same evidence policy as scored rounds."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    job, trial = await _trial(session, group, tasks[0], failed=True, configured=False)
+    if marker == "group":
+        group.owner_only = True
+    elif marker == "trial":
+        trial.owner_only = True
+    else:
+        job.harbor_job_config = (
+            {"owner_only": True}
+            if marker == "job"
+            else {"skill_overlay": {"owner_only": True}}
+        )
+    await session.commit()
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/rounds"
+    owner = await client.get(path, headers=as_user(OWNER))
+    peer = await client.get(path, headers=as_user(ADMIN))
+    assert owner.status_code == peer.status_code == 200
+    assert owner.json()["unattributed_failures"] == [
+        {"group_id": str(group.group_id), "failed_trials": 1}
+    ]
+    assert peer.json()["unattributed_failures"] == []
+    assert peer.json()["total"] == 0

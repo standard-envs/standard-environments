@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T21:52:37Z"
+  kind: reread
+  status: pass
+  method: "Read run-group submit, launch persistence, child job configuration, source-kind staging and focused API tests"
+  details: "Added HTTP route coverage for active benchmark overlay opt-in versus omitted opt-in, including persisted group and child job configuration. Resolver-removal mutation fails opt-in assertion; unchanged route passes. Source-kind precedence is spelled out in place; no migration, live provider or deployment validation."

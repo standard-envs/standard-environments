@@ -44,6 +44,7 @@ from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
@@ -616,13 +617,23 @@ async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
     await _trial(session, group, tasks[0], reward=1.0)
 
     private = eligible_round_trials(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
+        private_group_scope(
+            benchmark.benchmark_id,
+            benchmark.owner_id,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        )
     )
     public = eligible_round_trials(community_scope(uuid4()))
 
     assert await session.scalar(sa.select(sa.func.count()).select_from(private)) == 1
     assert await session.scalar(sa.select(sa.func.count()).select_from(public)) == 0
-    rounds = await custom_benchmark_rounds(session, benchmark, limit=10, offset=0)
+    rounds = await custom_benchmark_rounds(
+        session,
+        benchmark,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        limit=10,
+        offset=0,
+    )
     assert rounds.total == 1
 
 

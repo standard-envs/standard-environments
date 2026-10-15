@@ -1,0 +1,14 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:30:25Z"
+  kind: reread
+  status: pass
+  method: "Reread trial privacy and stream-resolution paragraphs in dataset-loading-pipeline and private execution evidence paragraph in Task QA against trial_stream resolution and local/relay regressions; other sections not reread."
+  details: "Document private job/trial checks before output I/O for UUID/live references and two-VM name aliases."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:30:25Z"
+  kind: reread
+  status: pass
+  method: "Reread trial privacy and stream-resolution paragraphs in dataset-loading-pipeline and private execution evidence paragraph in Task QA against trial_stream resolution and local/relay regressions; other sections not reread."
+  details: "Document private job/trial checks before output I/O for UUID/live references and two-VM name aliases."

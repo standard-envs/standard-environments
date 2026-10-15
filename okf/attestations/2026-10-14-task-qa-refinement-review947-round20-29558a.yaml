@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:06:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cohort, ownership and run_groups/retry references in impact-named notes; did not reread whole notes. Production diff adds docstrings only; positive UI activation coverage changes no runtime behavior."
+  details: "Document touched cohort/listing functions and regression purpose; add mutation-verified UI activation coverage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:06:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cohort, ownership and run_groups/retry references in impact-named notes; did not reread whole notes. Production diff adds docstrings only; positive UI activation coverage changes no runtime behavior."
+  details: "Document touched cohort/listing functions and regression purpose; add mutation-verified UI activation coverage."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:06:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cohort, ownership and run_groups/retry references in impact-named notes; did not reread whole notes. Production diff adds docstrings only; positive UI activation coverage changes no runtime behavior."
+  details: "Document touched cohort/listing functions and regression purpose; add mutation-verified UI activation coverage."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:06:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cohort, ownership and run_groups/retry references in impact-named notes; did not reread whole notes. Production diff adds docstrings only; positive UI activation coverage changes no runtime behavior."
+  details: "Document touched cohort/listing functions and regression purpose; add mutation-verified UI activation coverage."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:06:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cohort, ownership and run_groups/retry references in impact-named notes; did not reread whole notes. Production diff adds docstrings only; positive UI activation coverage changes no runtime behavior."
+  details: "Document touched cohort/listing functions and regression purpose; add mutation-verified UI activation coverage."

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T14:10:20Z"
+  kind: reread
+  status: pass
+  method: "Read preparation replay and all refinement record call sites against frozen-context authorization and redacted history recovery."
+  details: "Idempotent preparation reauthorizes retained revision evidence after current context changes."

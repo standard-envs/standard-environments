@@ -2630,3 +2630,74 @@ async def test_trial_effort_projects_retained_config_without_exposing_kwargs(
         assert "secret" not in json.dumps(row)
         if viewer == STRANGER:
             assert "secret" not in detail.text
+
+
+@pytest.mark.parametrize("provenance", ["trial", "job"])
+async def test_native_analysis_retains_private_provenance_after_source_deletion(
+    client, session, corpus, tmp_path, api_app, provenance
+):
+    """Native analysis preserves source privacy through staging and ingest."""
+    from test_attempt_outcome_ingest import _trial_result
+
+    from ge_api.services.results import ingest_trial_result
+    from ge_api.services.visibility import private_job
+
+    trial = corpus["private_trial"]
+    source = await _retain(session, trial, tmp_path)
+    if provenance == "trial":
+        trial.owner_only = True
+    else:
+        source.harbor_job_config = {"skill_overlay": {"owner_only": True}}
+    await session.flush()
+    launched = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "noop"},
+        headers=as_user(RUNNER),
+    )
+    assert launched.status_code == 202, launched.text
+    job = await session.get(JobSubmission, UUID(launched.json()["job_id"]))
+    assert private_job(job)
+    assert "skill_overlay" not in job.harbor_job_config
+    job.harbor_job_config = {
+        key: value
+        for key, value in job.harbor_job_config.items()
+        if key != "owner_only"
+    }
+    await prepare_trial_analysis(
+        session,
+        job,
+        bundle_root=tmp_path / "analysis-bundles",
+        storage=api_app.state.services.storage,
+    )
+    assert private_job(job)
+    assert (
+        await client.get(f"/jobs/{job.job_id}", headers=as_user("dev-admin"))
+    ).status_code == 404
+    derived_id = uuid4()
+    session.add(Job(job_id=job.job_id))
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        _trial_result(derived_id, usage=1, rewards={"reward": 1}),
+        job_id=job.job_id,
+        submitted_by=RUNNER,
+    )
+    derived = await session.get(Trial, derived_id)
+    assert derived.owner_only
+    assert (
+        await client.get(f"/trials/{derived_id}", headers=as_user(RUNNER))
+    ).status_code == 200
+    listed = await client.get("/trials", headers=as_user("dev-admin"))
+    assert str(derived_id) not in _ids(listed.json())
+    await session.delete(source)
+    await session.flush()
+    assert private_job(job)
+    await session.delete(job)
+    await session.flush()
+    await session.refresh(derived)
+    assert derived.job_id is None
+    for suffix in ("", "/files"):
+        response = await client.get(
+            f"/trials/{derived_id}{suffix}", headers=as_user("dev-admin")
+        )
+        assert response.status_code == 404, response.text

@@ -298,7 +298,11 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
 
     assert contributor.status_code == 403
     assert borrowed.status_code == 422
-    assert [p["plugin"] for p in listed.json()] == ["run-analysis", "task-qa"]
+    assert [p["plugin"] for p in listed.json()] == [
+        "run-analysis",
+        "task-qa",
+        "trace-to-skill",
+    ]
     assert listed.json()[1]["conversational"] is True
     assert listed.json()[1]["launch"] == "admins"
     assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
@@ -357,6 +361,29 @@ async def test_a_saved_pick_reads_back_as_saved(client, session, users) -> None:
         "credential_id": credential_id,
     }
     assert not {"gateway", "exact", "harness_version", "compaction"} & set(read)
+
+
+async def test_operator_cancels_private_analysis_without_read_access(
+    client, session, users
+) -> None:
+    """An admin can stop private plugin spending without receiving its metadata."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(analysis_id))
+    row.owner_only = True
+    await session.commit()
+    path = f"/analyses/{analysis_id}"
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+    denied = await client.post(path + "/operator-cancel", headers=as_user(OWNER))
+    assert denied.status_code == 403
+    response = await client.post(path + "/operator-cancel", headers=as_user(ADMIN))
+    assert response.status_code == 202, response.text
+    assert response.json() == {"accepted": True}
+    await session.refresh(row)
+    assert row.status == "cancelled"
+    assert row.ended_at is not None
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
 
 
 async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
@@ -1334,3 +1361,38 @@ async def test_conversational_settings_refuse_missing_adapter(
     )
     assert saved.status_code == 422
     assert saved.json()["detail"] == "claude-code cannot run plugins yet; choose codex"
+
+
+async def test_private_override_cannot_use_another_users_sponsored_credential(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Sponsor consent to shipped plugins does not authorize private instructions."""
+    from test_skill_overlays_api import _skills, _upload
+
+    from ge_api.services import skill_refinement
+
+    await _set_up(client)
+    job = await _job(session, OWNER)
+    job_id = job.job_id
+    await session.commit()
+    uploaded = await _upload(client, _skills(tmp_path / "private-skill"), user=OWNER)
+    overlay_id = UUID(uploaded.json()["overlay_id"])
+    shipped = await _launch(client, job_ids=[job_id])
+    assert shipped.status_code == 201, shipped.text
+    queued = await session.get(Analysis, UUID(shipped.json()["analysis_id"]))
+    queued.skill_overlay_id = overlay_id
+    await session.flush()
+    assert "credential owner" in await plugin_runs.queued_run_refusal(
+        session, queued, "run-analysis"
+    )
+
+    async def active(*args):
+        """Select the launcher's own adopted private skill."""
+        return overlay_id
+
+    queued.status = AnalysisStatus.FAILED
+    await session.commit()
+    monkeypatch.setattr(skill_refinement, "active_plugin_overlay", active)
+    refused = await _launch(client, job_ids=[job_id])
+    assert refused.status_code == 409, refused.text
+    assert "credential owner" in refused.json()["detail"]["message"]

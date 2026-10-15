@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T14:36:30Z"
+  kind: reread
+  status: pass
+  method: "Read aggregate lineage, snapshot, pagination and failure paths against principal-aware group/trial/job privacy predicates; read Task QA ownership note and README scope."
+  details: "Document owner-only benchmark aggregate evidence and metadata filtering while preserving ordinary admin access."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T14:36:30Z"
+  kind: reread
+  status: pass
+  method: "Read aggregate lineage, snapshot, pagination and failure paths against principal-aware group/trial/job privacy predicates; read Task QA ownership note and README scope."
+  details: "Document owner-only benchmark aggregate evidence and metadata filtering while preserving ordinary admin access."

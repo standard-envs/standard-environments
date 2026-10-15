@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables.jobs import JobSubmission
 from ge_api.db.tables.run_groups import RunGroup
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -83,6 +84,7 @@ from ge_api.services.run_groups import (
     finalize_run_group,
     launch_record,
     list_run_groups,
+    operator_cancel_run_group,
     prepare_run_group,
     read_run_group,
     read_run_group_cohort,
@@ -462,6 +464,9 @@ async def submit_group(
     prepared = await prepare_run_group(session, principal, body)
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
+    from ge_api.services.skill_refinement import benchmark_skill_default
+
+    body = await benchmark_skill_default(session, principal, body)
     # One launch freezes one release per harness, so every child runs the same.
     frozen_versions = await freeze_launch_versions(
         session,
@@ -589,12 +594,9 @@ async def create_run_group_comparison(
             image_liveness,
         )
     if proposal is not None:
-        proposal.result = {
-            **proposal.result,
-            "comparison_id": str(result.comparison_id),
-            "benchmark_id": str(result.groups[0].custom_benchmark_id),
-            "group_ids": [str(group.group_id) for group in result.groups],
-        }
+        from ge_api.services.task_qa_proposals import record_experiment_result
+
+        await record_experiment_result(session, proposal, result)
     return result
 
 
@@ -630,6 +632,12 @@ async def submit_comparison(
         return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
     if any(entry.replayed for entry in prepared):
         raise RunGroupRefused("idempotency key belongs to another run intent")
+    from ge_api.services.skill_refinement import benchmark_skill_default
+
+    siblings = [
+        await benchmark_skill_default(session, principal, sibling)
+        for sibling in siblings
+    ]
     # One sandbox for all, so it is resolved once and a publish starts at most once.
     if len({sibling.run.sandbox.model_dump_json() for sibling in siblings}) != 1:
         raise RunGroupRefused("compared versions must run on one lane and sandbox")
@@ -781,7 +789,11 @@ async def submit_comparison(
             )
         # Run again replays the comparison from its totals, not each sibling's share.
         group.launch_request = launch_record(
-            body.selection.mode, body.runs[index - 1], rerun_of
+            body.selection.mode,
+            body.runs[index - 1].model_copy(
+                update={"skill_overlay_id": sibling.run.skill_overlay_id}
+            ),
+            rerun_of,
         )
         created.append(group)
         jobs.extend(children)
@@ -1021,3 +1033,15 @@ async def cancel_run_group_route(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+
+
+@router.post("/{group_id}/operator-cancel", status_code=status.HTTP_202_ACCEPTED)
+async def operator_cancel_run_group_route(
+    principal: Admin, session: DbSession, group_id: UUID
+) -> dict[str, bool]:
+    """Cancel a group's current work without exposing its children or evidence."""
+    try:
+        await operator_cancel_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(status_code=404, detail="no run group") from exc
+    return {"accepted": True}

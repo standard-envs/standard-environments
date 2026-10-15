@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:24:21Z"
+  kind: reread
+  status: pass
+  method: "Read plugin admission, Settings diagnostic gates and refinement worker order against overlay deduplication, comparison source authorization and bounded inventory scanning; other runtime sections not revalidated."
+  details: "154 API tests and 52 worker activity tests passed serially. Before fixes, 19 regressions failed and 32 controls passed; removing refinement target substitution makes the new worker test fail. No migration or live execution."

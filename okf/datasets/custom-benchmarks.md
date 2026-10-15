@@ -356,6 +356,10 @@ the push first binds the new version to the superseded one's images it still nam
 
 ## Runs
 
+Runs using private Task QA skill revisions retain owner-only groups and execution
+evidence. The ordinary admin override does not expose those revisions through
+benchmark run details, trial artifacts or derived reports.
+
 A run group names exactly one task source: `dataset_id` or `custom_benchmark_id`
 (`ck_run_groups_one_task_source`, added `NOT VALID` then validated after a
 commit so the scan of existing rows blocks no writes, and a validator on the
@@ -439,6 +443,16 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 
 ## Deleting a benchmark
 
+Deletion refuses linked queued Task QA refinements before issuing a preview token
+or purging artifacts; cancel the induction or wait for completion first.
+Validated deletion admission persists `deletion_started_at` before artifact purging.
+Ordinary launch and membership-write admission reject this fence through
+`require_live`; locking reads refresh cached benchmark rows before checking it.
+Task QA activation checks this fence under the source benchmark lock, so a partial
+purge, cancellation or database disconnect cannot activate a revision from ambiguous
+evidence. A fresh deletion preview and confirmation retry cleanup; failed attempts
+retain the fence. Invalid confirmations roll back without fencing the benchmark.
+Downgrade refuses a retained fence rather than silently reopening activation.
 The confirmation body retains the `BenchmarkDeletionConfirm` OpenAPI component
 name and its required preview token of 1–100 characters.
 
@@ -461,7 +475,11 @@ evaluation-config digest and one attempt number; nothing is stored, so it writes
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root
 job, because `run_group_jobs` holds only each task's initial job and an agent retry job
-is not a member. Only the owner's (or an admin's view of the owner's) groups count. A
+is not a member. Only the owner's (or an admin's view of the owner's) groups count.
+Owner-only groups, trials and marked execution jobs remain visible only to their
+submitter, including for peer admins. The viewer predicate runs before lineage
+selection and round numbering, so scores, totals, pagination and unattributed
+failures use the same authorized evidence across execution lanes. A
 trial counts in a slot when its digest is the member's pinned one or the draft revision
 that same group recorded for the slot, so a draft trial never joins another group. This
 scope stays exact on purpose, unlike the public leaderboard's version-based match
@@ -656,7 +674,11 @@ lane. Deleting a benchmark releases its snapshots. Stored computed byte counts
 avoid decoding retained documents for quota accounting. The writer and reader share
 `snapshot_digest` for this identity. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
-launch, using typed run-group task slots collected by `_snapshot_evidence`; unresolved groups are disclosed and remain available in Run scores.
+launch, using typed run-group task slots collected by `_snapshot_evidence`; visible
+unresolved groups remain available in Run scores. Owner-only groups are excluded
+before snapshot reconstruction, so their historical membership and unresolved IDs
+are not disclosed to peer admins. Scoring applies the same trial/job privacy predicate
+as Run scores before cross-launch ranking or evidence serialization.
 
 Leaderboard settings use `GET`/`PUT /custom-benchmarks/{id}/leaderboard/settings`.
 Null `custom_benchmarks.leaderboard_task_ids` follows all current tasks; an explicit
@@ -670,7 +692,8 @@ previous and new nonempty task sets under existing snapshot quotas, without crea
 runs or changing benchmark membership. Saving updates the benchmark modification
 timestamp and reuses its single bounded membership read. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
-only for run evidence or the requested revision.
+only for run evidence or the requested revision. Snapshots referenced exclusively
+by hidden owner-only groups are omitted from history and direct historical reads.
 Settings reads/writes share leaderboard admission, deadline and response limits;
 task choices use the same bounded SQL reads. Capacity or deadline refusal is documented
 as 503; deadline responses include Retry-After: 1.

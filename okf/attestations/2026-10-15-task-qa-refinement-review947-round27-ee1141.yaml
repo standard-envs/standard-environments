@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read refinement staging contract against batched CAS reads and ordering regression; inspected existing decision schema and callers."
+  details: "Document bounded parallel excerpts with deterministic order and original errors."

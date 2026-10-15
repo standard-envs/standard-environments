@@ -59,6 +59,9 @@ class CustomBenchmark(Base):
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
     leaderboard_task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    deletion_started_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     archived_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False

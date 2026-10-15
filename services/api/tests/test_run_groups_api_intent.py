@@ -2271,25 +2271,48 @@ async def _finish(session, group: dict) -> None:
 
 
 async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, tmp_path, monkeypatch
 ) -> None:
     """Run again on one sibling launches every sibling again, linked under a new
     comparison and sharing its total concurrency as the first launch did."""
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
+    comparison_body = _comparison(
+        request,
+        "compare-rerun",
+        {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
+        {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 4},
+    )
+    from test_skill_overlays_api import _skills, _upload
+
+    from ge_api.services import skill_refinement
+
+    await session.commit()
+    uploaded = await _upload(client, _skills(tmp_path / "skills"), user=USER)
+    assert uploaded.status_code == 201, uploaded.text
+    overlay_id = UUID(uploaded.json()["overlay_id"])
+    active = overlay_id
+
+    async def resolve_active(db, principal, body):
+        """Model the active pointer changing while retaining explicit saved overlays."""
+        if body.run.skill_overlay_id or active is None:
+            return body
+        return body.model_copy(
+            update={"run": body.run.model_copy(update={"skill_overlay_id": active})}
+        )
+
+    monkeypatch.setattr(skill_refinement, "benchmark_skill_default", resolve_active)
     created = await client.post(
         "/run-groups/comparisons",
-        json=_comparison(
-            request,
-            "compare-rerun",
-            {"harness_versions": {"codex": "0.156.1"}, "max_concurrency": 4},
-            {"harness_versions": {"codex": "0.154.0"}, "max_concurrency": 4},
-        ),
+        json=comparison_body,
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
     first, second = created.json()["groups"]
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored.launch_request["run"]["skill_overlay_id"] == str(overlay_id)
+    active = None
     running = await client.post(
         f"/run-groups/{second['group_id']}/rerun",
         json={"idempotency_key": "compare-rerun-early"},
@@ -2329,6 +2352,10 @@ async def test_run_again_of_a_comparison_sibling_reruns_the_whole_comparison(
         )
     )
     assert [group.max_concurrency for group in siblings] == [2, 2]
+    assert all(
+        group.launch_request["run"]["skill_overlay_id"] == str(overlay_id)
+        for group in siblings
+    )
     assert rerun["group_id"] == str(siblings[1].group_id)
     assert replayed.json()["group_id"] == rerun["group_id"]
     assert await _group_count(session) == 4

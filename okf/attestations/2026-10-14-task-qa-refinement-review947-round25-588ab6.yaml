@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:44Z"
+  kind: reread
+  status: pass
+  method: "Reread refinement discovery/evaluation/privacy, group cancellation and native analysis paragraphs against changed routes, privacy propagation and picker code; other sections not reread."
+  details: "Document bounded discovery, eligible evaluation targets, metadata-free operator stops and durable native-analysis privacy."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:44Z"
+  kind: reread
+  status: pass
+  method: "Reread refinement discovery/evaluation/privacy, group cancellation and native analysis paragraphs against changed routes, privacy propagation and picker code; other sections not reread."
+  details: "Document bounded discovery, eligible evaluation targets, metadata-free operator stops and durable native-analysis privacy."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:44Z"
+  kind: reread
+  status: pass
+  method: "Reread refinement discovery/evaluation/privacy, group cancellation and native analysis paragraphs against changed routes, privacy propagation and picker code; other sections not reread."
+  details: "Document bounded discovery, eligible evaluation targets, metadata-free operator stops and durable native-analysis privacy."

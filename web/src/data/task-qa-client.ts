@@ -40,6 +40,7 @@ export interface QaSession {
   artifacts: { path: string; format: string; atif_status?: "converted" | "failed" | "unavailable" }[];
 }
 export interface QaExperiment {
+  kind?: "skill_refinement";
   prompt_diffs: { path: string; diff: string }[];
   task_ids: string[];
   affected_task_ids: string[];

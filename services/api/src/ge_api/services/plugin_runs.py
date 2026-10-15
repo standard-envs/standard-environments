@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     CompletedRound,
     PluginSettings,
+    SkillOverlay,
     UserCredential,
 )
 from ge_api.services.analyses import (
@@ -172,6 +173,19 @@ async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
     return True
 
 
+async def _override_credential_refusal(
+    session: AsyncSession, overlay_id: UUID | None, credential_id: UUID
+) -> str | None:
+    """Private replacement instructions require the credential owner's own overlay."""
+    if overlay_id is None:
+        return None
+    overlay = await session.get(SkillOverlay, overlay_id)
+    credential = await session.get(UserCredential, credential_id)
+    if overlay is None or credential is None or overlay.owner_id != credential.user_id:
+        return "private plugin overrides must belong to the credential owner"
+    return None
+
+
 async def queued_run_refusal(
     session: AsyncSession, analysis: Analysis, name: str
 ) -> str | None:
@@ -193,7 +207,9 @@ async def queued_run_refusal(
     assert row is not None
     if analysis.credential_id is None or row.credential_id != analysis.credential_id:
         return "an admin withdrew the credential this run was queued with"
-    return None
+    return await _override_credential_refusal(
+        session, analysis.skill_overlay_id, analysis.credential_id
+    )
 
 
 async def launch_options(
@@ -407,8 +423,18 @@ async def launch_plugin_run(
         error := recommendation_followup_error(spec, previous)
     ):
         raise PluginRunRefused(error, code="same_run")
+    from ge_api.services.skill_refinement import active_plugin_overlay
+
+    overlay_id = await active_plugin_overlay(
+        session, principal, found.name, found.version
+    )
     active = await _active_launch(
-        session, spec, principal, found.name, previous_analysis_id
+        session,
+        spec,
+        principal,
+        found.name,
+        previous_analysis_id,
+        overlay_id=overlay_id,
     )
     if active is not None:
         return active
@@ -462,7 +488,19 @@ async def launch_plugin_run(
     await session.refresh(credential)
     if credential_health(credential) not in RUNNABLE_HEALTH:
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+    refusal = await _override_credential_refusal(
+        session, overlay_id, credential.credential_id
+    )
+    if refusal:
+        raise PluginRunRefused(refusal, code="credential_unusable")
+    from ge_api.services.analyses import target_owner_only
+
     analysis = Analysis(
+        owner_only=target_owner_only(target)
+        or overlay_id is not None
+        or (previous is not None and previous.owner_only)
+        or spec.kind == AnalysisTarget.REFINEMENT,
+        skill_overlay_id=overlay_id,
         analysis_id=uuid4(),
         target_kind=spec.kind,
         group_id=spec.group_id,
@@ -482,7 +520,10 @@ async def launch_plugin_run(
         if previous
         else True,
     )
-    if spec.kind == AnalysisTarget.COMPARISON:
+    if overlay_id is not None or spec.kind in (
+        AnalysisTarget.COMPARISON,
+        AnalysisTarget.REFINEMENT,
+    ):
         analysis.public_inputs = False
     if isinstance(target, CompletedRound):
         place_round(analysis, target, None)
@@ -506,13 +547,16 @@ async def _active_launch(
     principal: Principal,
     name: str,
     previous_analysis_id: UUID | None = None,
+    *,
+    overlay_id: UUID | None = None,
 ) -> Analysis | None:
     """The caller's queued launch of plugin *name* on exactly *spec*, locked so two
     clicks cannot both start one; a second click returns it."""
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.
     named = (
-        spec.round_id
+        spec.refinement_id
+        or spec.round_id
         or spec.group_id
         or ",".join(sorted(map(str, spec.analysis_ids or spec.job_ids)))
     )
@@ -520,6 +564,23 @@ async def _active_launch(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"plugin-run:{name}:{principal.user_id}:{spec.kind}:{named}"},
     )
+    if spec.kind == AnalysisTarget.REFINEMENT:
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+
+        refinement = await session.get(SkillRefinement, spec.refinement_id)
+        linked = (
+            await session.get(Analysis, refinement.analysis_id)
+            if refinement and refinement.analysis_id
+            else None
+        )
+        if linked and linked.status in {
+            AnalysisStatus.FAILED,
+            AnalysisStatus.CANCELLED,
+        }:
+            raise PluginRunRefused(
+                "Create a revision to run refinement again", code="refinement_finished"
+            )
+        return linked
     candidates = await session.scalars(
         sa.select(Analysis)
         .where(
@@ -529,6 +590,7 @@ async def _active_launch(
             Analysis.round_id.is_not_distinct_from(spec.round_id),
             Analysis.group_id.is_not_distinct_from(spec.group_id),
             Analysis.status == AnalysisStatus.QUEUED,
+            Analysis.skill_overlay_id.is_not_distinct_from(overlay_id),
             Analysis.previous_analysis_id.is_not_distinct_from(previous_analysis_id),
             Analysis.baseline_analysis_id.is_not_distinct_from(
                 spec.baseline_analysis_id

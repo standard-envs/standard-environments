@@ -114,6 +114,8 @@ cache, not job admission: bursts above it can still run, but excess connections
 are closed on return. SDK retries and existing operation limits are unchanged.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
+Regression checks verify a capacity of 1000 on the actual HTTPS adapters of
+application storage, KMS vault objects and the Batch-bucket sweep client.
 
 Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
 backoff. Provider 5xx and 429 answers, and transport failures (a requests

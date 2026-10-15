@@ -89,3 +89,17 @@
   status: pass
   method: "Read leaderboard budgets and exact-version sentences against benchmark_leaderboard JSON join, ReadBudget and the large historical membership regression; other sections not reread."
   details: "Exact membership uses one JSON parameter for large historical sets."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T16:10:18Z"
+  kind: reread
+  status: pass
+  method: "Read the runtime schema head paragraph against schema_revision.py and the migration parent e947b955d610; other paragraphs not reread."
+  details: "Selection migration follows the merged Task QA schema."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T16:12:13Z"
+  kind: reread
+  status: pass
+  method: "Read historical settings paragraphs against snapshot visibility predicates and main owner-only evidence tests; other sections not reread."
+  details: "Retained history respects owner-only group visibility after main integration."

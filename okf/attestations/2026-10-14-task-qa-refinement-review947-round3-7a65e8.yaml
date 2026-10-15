@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:10:32Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement lifecycle, runtime and ownership sections against admission, queued worker refusal, CAS collection and UI polling; unchanged runtime harness details were not revalidated."
+  details: "Private overlays require credential-owner agreement at admission and execution; missing or corrupt retained artifact reads are isolated and retryable, with review controls gated until recovery."

@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:34:36Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA evidence staging and TM-30 row/acceptance at security-threat-model.md476,607-612 against plugin_exec credential-bearing egress and plugin admission ownership guard. Other threat rows/runtime claims were not revalidated."
+  details: "Document existing shipped-plugin evidence prompt-injection acceptance through Nov 12, 2026, distinct from prohibited cross-owner private bundles; add target-picker ownership/registered-path integration proof."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:34:36Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA evidence staging and TM-30 row/acceptance at security-threat-model.md476,607-612 against plugin_exec credential-bearing egress and plugin admission ownership guard. Other threat rows/runtime claims were not revalidated."
+  details: "Document existing shipped-plugin evidence prompt-injection acceptance through Nov 12, 2026, distinct from prohibited cross-owner private bundles; add target-picker ownership/registered-path integration proof."

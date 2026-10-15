@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T21:10:26Z"
+  kind: reread
+  status: pass
+  method: "Read broker refinement list/detail authorization and HTTP recovery projection against the Task QA note. Verified revoked-objective leak before fix; ran 58 serial refinement API/broker-tool tests after, including healthy sibling readability and non-404 failure propagation. Other architecture/deployment claims were not revalidated."
+  details: "Reauthorize each listed frozen refinement context before returning its objective; denied owned rows expose only ID/status/unavailable metadata."

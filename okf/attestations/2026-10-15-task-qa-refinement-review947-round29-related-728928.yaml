@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:56Z"
+  kind: reread
+  status: pass
+  method: "Read analysis visibility/follow-up and operator cancellation sections against analysis routes, inheritance and existing job/group cancellation contracts."
+  details: "Analysis operator cancellation extends existing metadata-free operator stops; follow-ups retain predecessor privacy."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:56Z"
+  kind: reread
+  status: pass
+  method: "Read analysis visibility/follow-up and operator cancellation sections against analysis routes, inheritance and existing job/group cancellation contracts."
+  details: "Analysis operator cancellation extends existing metadata-free operator stops; follow-ups retain predecessor privacy."

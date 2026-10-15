@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T19:40:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read Skill refinement section against refresh routes, staging count and rollback code; other sections not re-read."
+  details: "Read-only GET, explicit automatic POST reconciliation, per-revision validation, early excerpt cap and visible cross-version fallback."

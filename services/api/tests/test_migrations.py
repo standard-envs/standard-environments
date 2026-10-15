@@ -2916,6 +2916,11 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
         ("skill2env_sources", "snapshot"),
+        ("skill_activations", "history"),
+        ("skill_refinements", "candidate"),
+        ("skill_refinements", "context"),
+        ("skill_refinements", "feedback"),
+        ("skill_refinements", "target"),
         # QA retains whole request, event, proposal and native-usage documents.
         # Status, lease, ownership and ordering remain relational; SQL reads no JSON.
         ("task_qa_events", "payload"),

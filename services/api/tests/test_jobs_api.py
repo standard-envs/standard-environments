@@ -9735,3 +9735,33 @@ async def test_gateway_effort_refuses_changed_catalog_before_creating_job(
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
         == before
     )
+
+
+async def test_operator_cancel_does_not_disclose_private_job(client, session, users):
+    """Admins can stop private spend without obtaining the job read projection."""
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        harbor_job_config={
+            "skill_overlay": {"owner_only": True},
+            "private": "hidden instructions",
+        },
+        status=RunStatus.RUNNING,
+        last_error="hidden details",
+    )
+    session.add(job)
+    await session.flush()
+    path = f"/jobs/{job.job_id}"
+    assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+    denied = await client.post(
+        path + "/operator-cancel", headers=as_user("dev-reviewer")
+    )
+    assert denied.status_code == 403
+    assert job.cancel_requested_at is None
+    response = await client.post(
+        path + "/operator-cancel", headers=as_user("dev-admin")
+    )
+    assert response.status_code == 202, response.text
+    assert response.json() == {"accepted": True}
+    await session.refresh(job)
+    assert job.cancel_requested_at is not None
+    assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404

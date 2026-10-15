@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:51:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the refinement lifecycle, plugin-run storage/admission sections and report-access passage against the review fixes; other sections were not re-read."
+  details: "Documented streamed traces, complete baseline inputs, summary-only outcomes, explicit benchmark opt-in, private-derived report access, version fallback and Settings recovery."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:51:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the refinement lifecycle, plugin-run storage/admission sections and report-access passage against the review fixes; other sections were not re-read."
+  details: "Documented streamed traces, complete baseline inputs, summary-only outcomes, explicit benchmark opt-in, private-derived report access, version fallback and Settings recovery."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:51:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the refinement lifecycle, plugin-run storage/admission sections and report-access passage against the review fixes; other sections were not re-read."
+  details: "Documented streamed traces, complete baseline inputs, summary-only outcomes, explicit benchmark opt-in, private-derived report access, version fallback and Settings recovery."

@@ -201,6 +201,9 @@ class Trial(Base):
         sa.Uuid, sa.ForeignKey("jobs.job_id", ondelete="SET NULL"), index=True
     )
 
+    owner_only: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     trial_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     trial_uri: Mapped[str | None] = mapped_column(sa.Text)
 
