@@ -404,6 +404,12 @@ reason = "deleting a draft runs the owner-bound run deletion above, which frees 
 # file runs and how many uses it covers; one more use in that file fails the guard.
 
 [[outside]]
+path = "okf/attestations/2026-10-15-shared-step-regrade-99ad3d.yaml"
+names = ["/tmp"]
+uses = 2
+reason = "historical attestation quotes Harbor's excluded container paths; both mentions describe exclusions and cause no host writes"
+
+[[outside]]
 path = "images/batch-runner/Dockerfile"
 names = ["/tmp"]
 uses = 11
