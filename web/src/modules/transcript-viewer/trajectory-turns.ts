@@ -179,13 +179,24 @@ export function segmentTimeline(
 }
 
 /** Rows that stay one line until opened; every other row shows its prose in full. */
-const ONE_LINE_KINDS: ReadonlySet<string> = new Set(["setup", "tool", "reasoning", "output"]);
+const ONE_LINE_KINDS: ReadonlySet<TranscriptStep["kind"]> = new Set([
+  "setup",
+  "tool",
+  "reasoning",
+  "output",
+]);
+// Markdown mounts in 22 s at 500 KB vs 0.4 s at 5 MB as plain text (Chrome, dev
+// build); longer prose is shown whole as plain text.
+export const PROSE_MARKDOWN_MAX_CHARS = 64 * 1024;
+/** Placeholder lines for that plain-text box (`max-h-[40em]` at 12px, in 32 px rows). */
+const LONG_PROSE_BOX_LINES = 15;
 /** The prose column's width in characters (`max-w-[74ch]`), for wrapped lines. */
 const PROSE_COLUMN = 74;
 
 /** Lines a row shows before it mounts: its header, plus its prose's breaks and wraps. */
 function rowLines(step: TranscriptStep): number {
   if (ONE_LINE_KINDS.has(step.kind) || !step.detail) return 1;
+  if (step.detail.length > PROSE_MARKDOWN_MAX_CHARS) return 1 + LONG_PROSE_BOX_LINES;
   let breaks = 0;
   for (let at = step.detail.indexOf("\n"); at >= 0; at = step.detail.indexOf("\n", at + 1)) {
     breaks += 1;

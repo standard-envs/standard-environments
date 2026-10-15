@@ -2659,9 +2659,8 @@ class _JsonTokens:
 
     def _string(self) -> str:
         """One quoted string, joined from parts so a long message is copied once."""
-        # A string is held whole because the scrubber matches secrets across it; the
-        # download streams everything between strings. No size refusal, slot or deadline
-        # is kept: a direct download is always whole.
+        # Held whole because the scrubber matches secrets across a string; everything
+        # between strings streams, and a direct download has no size refusal or slot.
         parts: list[str] = []
         start = self._pos
         index = start + 1

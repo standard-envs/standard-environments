@@ -8,7 +8,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { redactSecrets } from "@/lib/atif";
-import { outlineTrajectory, segmentTimeline, type SegmentPart } from "./trajectory-turns";
+import {
+  PROSE_MARKDOWN_MAX_CHARS,
+  outlineTrajectory,
+  segmentTimeline,
+  type SegmentPart,
+} from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -124,10 +129,6 @@ function useRedacted(text: string): string {
   // render path; collapsed rows never pay it.
   return useMemo(() => redactSecrets(text), [text]);
 }
-
-// Markdown mounts in 22 s at 500 KB vs 0.4 s at 5 MB as plain text (Chrome, dev
-// build); longer prose is shown whole as plain text.
-const PROSE_MARKDOWN_MAX_CHARS = 64 * 1024;
 
 /** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long. */
 const ProseText = memo(function ProseText({ text }: { text: string }) {

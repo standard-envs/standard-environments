@@ -203,6 +203,15 @@ describe("segmentTimeline", () => {
     expect(slices[0]!.kind === "output" && slices[0]!.steps.length).toBe(3);
   });
 
+  it("sizes long prose by the scrolling box it renders in", () => {
+    const long = "word ".repeat(40_000) + "\n".repeat(5_000);
+    const [segment] = segmentTimeline(
+      outlineTrajectory([step({ id: "a", kind: "think", detail: long })]).turns,
+      200,
+    );
+    expect(segment!.lineCount).toBeLessThan(30);
+  });
+
   it("sizes a message row's placeholder by the prose it shows", () => {
     const prose = Array.from({ length: 10 }, (_, i) => `paragraph ${i}`).join("\n\n");
     const steps = [
