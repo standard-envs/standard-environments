@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -38,6 +39,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupTask,
+    Task,
     Trial,
     User,
 )
@@ -63,7 +65,12 @@ from ge_api.services.platform_spend import (
     PLATFORM_SPEND_REFUSAL,
     group_spends_platform,
 )
-from ge_api.services.regrade import RegradeEligibilityUnavailable
+from ge_api.services.regrade import (
+    RegradeEligibilityUnavailable,
+    stored_task_toml,
+    task_regrade_refusal_reason,
+    task_toml_regrade_reasons,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -71,6 +78,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
@@ -206,8 +214,12 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     return sa.and_(
         _operator_retry_candidates(group),
         JobSubmission.failure_stage == "grader",
-        # Graded in place: Harbor cannot regrade the task, so Retry reruns it whole.
-        ~JobSubmission.sandbox_graded_in_place,
+        # Graded in place: only its kept trial regrades, by Harbor's rule per trial;
+        # its output ref is the in-place agent tree, which no grader job follows.
+        sa.or_(
+            ~JobSubmission.sandbox_graded_in_place,
+            sa.exists().where(Trial.job_id == JobSubmission.job_id),
+        ),
         ran_for_one_slot,
         sa.or_(
             output_ref_alone,
@@ -215,6 +227,61 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
             sa.exists().where(Trial.job_id == JobSubmission.job_id),
         ),
     )
+
+
+async def _refused_in_place_regrades(
+    session: AsyncSession,
+    group: RunGroup,
+    group_id: UUID,
+    current_join: sa.ColumnElement[bool],
+    storage: ObjectStorage,
+) -> int:
+    """How many in-place slots the Regrade count holds whose trial Harbor's rule
+    refuses (a shared step with no record), so the panel offers none of them."""
+    kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
+    rows = await session.execute(
+        # One trial per job, the one the press grades (`_regrade_trial_id`).
+        sa.select(kept, Task)
+        .distinct(JobSubmission.job_id)
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(RunGroupAttemptExecution, current_join)
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .join(kept, kept.job_id == JobSubmission.job_id)
+        .join(Task, Task.task_id == kept.task_id)
+        .where(
+            RunGroupAttemptExecution.group_id == group_id,
+            JobSubmission.sandbox_graded_in_place,
+            _operator_regrade_candidates(group),
+        )
+        .order_by(JobSubmission.job_id, kept.trial_id)
+    )
+    pairs = list(rows.tuples())
+    # One concurrent read per distinct bundle, never one serial read per slot.
+    tasks = {task.archive_digest: task for _, task in pairs}
+    texts = dict(
+        zip(
+            tasks,
+            await asyncio.gather(
+                *(stored_task_toml(task, storage=storage) for task in tasks.values()),
+                return_exceptions=True,
+            ),
+            strict=True,
+        )
+    )
+    refused = 0
+    for trial, task in pairs:
+        text = texts[task.archive_digest]
+        if isinstance(text, (RegradeEligibilityUnavailable, TaskStorageUnreachable)):
+            continue  # unreadable now: offered, and the press names the reason
+        if isinstance(text, BaseException):
+            raise text
+        reasons = task_toml_regrade_reasons(task, text, trial.harbor_payload)
+        if task_regrade_refusal_reason(reasons) is not None:
+            refused += 1
+    return refused
 
 
 @dataclass(frozen=True, slots=True)
@@ -574,6 +641,7 @@ async def read_run_group_operator_retry_state(
     session: AsyncSession,
     group_id: UUID,
     principal: Principal,
+    storage: ObjectStorage,
 ) -> GroupOperatorRetryStateRead:
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
@@ -621,6 +689,9 @@ async def read_run_group_operator_retry_state(
         recoverable_count,
         regradable_count,
     ) = (int(value) for value in row)
+    regradable_count -= await _refused_in_place_regrades(
+        session, group, group_id, current_join, storage
+    )
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
         job_id: count
@@ -820,7 +891,7 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
     if source.sandbox_graded_in_place:
-        return False  # graded in place because Harbor cannot regrade its task
+        return False  # its output ref is the in-place agent tree; its trial regrades
     if _is_grading_replacement(source.harbor_job_config):
         return True  # a regrade is single-slot by construction
     targets = source.harbor_job_config.get("agents")

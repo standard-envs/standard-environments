@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor.trial.container_state import write_record
 from run_groups_api_support import (
     USER,
     _benchmark,
@@ -223,8 +225,8 @@ async def test_regrade_of_a_run_that_kept_only_its_output_ref_builds_the_cas_reg
 async def test_regrade_is_not_offered_for_a_job_graded_in_place(
     client, session, users
 ) -> None:
-    """Review (Gitar, PR 840): Harbor cannot regrade a task graded in place, so its
-    grading failure is offered Retry failed only, never Regrade."""
+    """Review (Gitar, PR 840): an in-place job that kept no trial has no recorded run
+    to grade (its output ref is the in-place agent tree), so only Retry is offered."""
     group_id, _tasks, jobs = await _group(
         client, session, count=1, key="regrade-in-place"
     )
@@ -235,6 +237,210 @@ async def test_regrade_is_not_offered_for_a_job_graded_in_place(
 
     state = await _state(client, group_id)
     assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+async def test_a_job_graded_in_place_regrades_through_its_trial(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """Codex review, PR 978: an in-place job that kept its trial is offered Regrade,
+    which grades that trial by Harbor's own rule (a grader job, no agent)."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-in-place-trial", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    response = await _regrade(client, group_id, "regrade-in-place-trial-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    regrade = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert regrade.retry_of_trial_id == trial.trial_id
+    assert not regrade.sandbox_graded_in_place
+
+
+async def test_an_in_place_trial_harbor_refuses_is_not_offered_regrade(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """Codex review, PR 978: a legacy in-place trial whose shared steps kept no
+    container record is refused by Harbor's rule, so the panel offers Retry only."""
+    root = write_bundle(tmp_path / "shared-bundle")
+    (root / "task.toml").write_text(
+        (root / "task.toml").read_text()
+        + '\n[[steps]]\nname = "security"\n[steps.verifier]\n'
+        'environment_mode = "shared"\n'
+    )
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, root)).task
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-in-place-legacy",
+        archive=stored.archive_digest or "",
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial.harbor_payload = {
+        "agent_result": None,
+        "step_results": [{"step_name": "security", "agent_result": {}}],
+    }
+    # A Harbor retry inside the job leaves a second trial; the slot still counts once.
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=trial.job_id,
+            trial_name=f"{trial.trial_name}-retry",
+            task_id=trial.task_id,
+            task_name=trial.task_name,
+            task_digest=trial.task_digest,
+            agent_name=trial.agent_name,
+            submitted_by=trial.submitted_by,
+            credential_source=trial.credential_source,
+            harbor_payload=trial.harbor_payload,
+        )
+    )
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+async def test_an_in_place_shared_trial_with_its_record_is_offered_regrade(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """A shared-step trial that kept its container record is offered Regrade by the
+    panel and queued as a grading job, as Harbor's rule allows."""
+    root = write_bundle(tmp_path / "shared-bundle")
+    (root / "task.toml").write_text(
+        (root / "task.toml").read_text()
+        + '\n[[steps]]\nname = "security"\n[steps.verifier]\n'
+        'environment_mode = "shared"\n'
+    )
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, root)).task
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-in-place-recorded",
+        archive=stored.archive_digest or "",
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial_dir = Path(jobs[0].output_dir) / trial.trial_name
+    step = trial_dir / "steps" / "security"
+    step.mkdir(parents=True)
+    (trial_dir / "agent").rename(step / "agent")
+    (trial_dir / "artifacts").rename(step / "artifacts")
+    answer = tmp_path / "answer.txt"
+    answer.write_text("42\n")
+    archive = tmp_path / "changed.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(answer, arcname="app/answer.txt")
+    write_record(archive, step / "state", [], time=1760550000)
+    trial.harbor_payload = {
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": "security",
+                "agent_result": {},
+                "container_state": {"path": "steps/security/state", "entries": 1},
+            }
+        ],
+    }
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    response = await _regrade(client, group_id, "regrade-in-place-recorded-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    regrade = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert regrade.retry_of_trial_id == trial.trial_id
+
+
+async def test_retry_state_reads_each_task_bundle_once(
+    client, session, users, tmp_path, bundle_storage, monkeypatch
+) -> None:
+    """Review, PR 978: the panel polls retry-state, so in-place slots sharing a
+    bundle read its task.toml once, not once per slot."""
+    from ge_api.services import regrade
+
+    root = write_bundle(tmp_path / "shared-bundle")
+    (root / "task.toml").write_text(
+        (root / "task.toml").read_text()
+        + '\n[[steps]]\nname = "security"\n[steps.verifier]\n'
+        'environment_mode = "shared"\n'
+    )
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, root)).task
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key="regrade-in-place-reads",
+        archive=stored.archive_digest or "",
+    )
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        job.sandbox_graded_in_place = True
+        trial = _keep_trial(session, job, task, tmp_path)
+        trial.harbor_payload = {
+            "agent_result": None,
+            "step_results": [{"step_name": "security", "agent_result": {}}],
+        }
+    await session.flush()
+    reads: list[str] = []
+    real = regrade.read_bundle_files
+
+    async def counted(storage, digest, names):
+        reads.append(digest)
+        return await real(storage, digest, names)
+
+    monkeypatch.setattr(regrade, "read_bundle_files", counted)
+
+    state = await _state(client, group_id)
+
+    assert (state["retryable_count"], state["regradable_count"]) == (2, 0)
+    assert reads == [stored.archive_digest]
+
+
+async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
+    client, session, users, tmp_path
+) -> None:
+    """An unreadable bundle is an outage, not a refusal: the poll still answers and
+    still offers the slot, and the press then names the read failure."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-in-place-unreadable",
+        archive="sha256:" + "e" * 64,
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    response = await _regrade(client, group_id, "regrade-in-place-unreadable-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert "eligibility is unavailable" in response.text
 
 
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(

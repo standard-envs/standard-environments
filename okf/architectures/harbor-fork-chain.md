@@ -128,7 +128,9 @@ To change the pin:
    instead of the envelope's first 200 characters), and the 2026-10-13 move to
    `bbc54537`, the first `patched/v0.24.0` stack (upstream Harbor 0.24.0 and RewardKit
    0.2.1; see "Harbor 0.24 pin" in harbor-harness-matrix.md), and the 2026-10-14 move to
-   `59a06495`, harbor-patches#31 (antigravity-cli runs every step of a multi-step task).)
+   `59a06495`, harbor-patches#31 (antigravity-cli runs every step of a multi-step task), and the
+   2026-10-15 move to `c507634d`, harbor-patches#32 (a shared-mode verifier regrades in a
+   container rebuilt from the trial's container state records).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

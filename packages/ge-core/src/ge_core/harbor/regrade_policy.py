@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
+from pathlib import PurePosixPath
 from typing import Any
 
 from harbor.models.task.config import TaskConfig
-from harbor.models.task.verifier_mode import (
-    VerifierEnvironmentMode,
-    resolve_step_verifier_mode,
-    resolve_task_verifier_mode,
-)
+from harbor.models.trial.result import ContainerStateRecord, StepResult, TrialResult
+from harbor.trial.regrade import container_state_problem
+from pydantic import ValidationError
 
 from ge_core.task_tree import TaskPath
 
@@ -54,14 +53,39 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
     return found
 
 
+def recorded_state_paths(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    """Each container state folder a trial's result names, relative to the trial:
+    the trial's own and every step's (Harbor's `container_state.path`)."""
+    records = [payload.get("container_state")]
+    steps = payload.get("step_results")
+    if isinstance(steps, list):
+        records += [s.get("container_state") for s in steps if isinstance(s, Mapping)]
+    return tuple(
+        str(r["path"])
+        for r in records
+        if isinstance(r, Mapping) and isinstance(r.get("path"), str)
+    )
+
+
 def recorded_trial_complete(
-    trial_dir: TaskPath, recorded_steps: Sequence[str] | None = None
+    trial_dir: TaskPath, recorded: Mapping[str, Any] | None = None
 ) -> bool:
     """A recorded trial Harbor's regrade can replay: its config and result, an
-    `agent/` folder and artifacts manifest in every unit, one per *recorded_steps*."""
+    `agent/` folder and artifacts manifest per unit, and each named state manifest."""
     units = recorded_units(trial_dir)
+    recorded_steps = recorded_step_names(recorded) if recorded is not None else ()
     if recorded_steps and sorted(units) != sorted(recorded_steps):
         return False
+    states = recorded_state_paths(recorded) if recorded is not None else ()
+    for state in states:
+        parts = PurePosixPath(state).parts
+        if not parts or PurePosixPath(state).is_absolute() or ".." in parts:
+            return False
+        folder = trial_dir
+        for part in parts:
+            folder = folder / part
+        if not (folder / "manifest.json").is_file():
+            return False
     return (
         (trial_dir / "config.json").is_file()
         and (trial_dir / "result.json").is_file()
@@ -84,38 +108,58 @@ def recorded_step_names(payload: Mapping[str, Any]) -> tuple[str, ...]:
     )
 
 
+def _recorded_view(payload: Mapping[str, Any]) -> TrialResult:
+    """The parts of a recorded trial's result Harbor's container-state rule reads,
+    built without validating the rest of a payload that older Harbor versions wrote."""
+
+    def record(value: object) -> ContainerStateRecord | None:
+        """A stored container record, or None when the trial kept none or a
+        malformed one (then it is refused as missing, never a 503)."""
+        if not isinstance(value, Mapping):
+            return None
+        try:
+            return ContainerStateRecord.model_validate(value)
+        except ValidationError:
+            return None
+
+    steps = payload.get("step_results")
+    return TrialResult.model_construct(
+        container_state=record(payload.get("container_state")),
+        step_results=(
+            [
+                StepResult.model_construct(
+                    step_name=str(step.get("step_name")),
+                    container_state=record(step.get("container_state")),
+                )
+                for step in steps
+                if isinstance(step, Mapping)
+            ]
+            if isinstance(steps, list)
+            else None
+        ),
+    )
+
+
 def harbor_regrade_refusal(
-    task_toml: str, recorded_steps: Sequence[str] | None = None
+    task_toml: str, recorded: Mapping[str, Any] | None = None
 ) -> str | None:
-    """Why Harbor's regrade cannot verify this task from recorded artifacts, or None:
-    Harbor's `check_task_regradable`, and with *recorded_steps* its same-steps rule."""
+    """Why Harbor's regrade cannot grade *recorded* (a trial's result payload) with
+    this task, or None: Harbor's own same-steps and container-state rules."""
     try:
         config = TaskConfig.model_validate_toml(task_toml)
     except Exception as exc:  # Harbor raises TOML and validation errors alike
         return f"task.toml is not a valid Harbor task: {exc}"
+    if recorded is None:
+        return None
     names = [step.name for step in config.steps or []]
-    if recorded_steps is not None and list(recorded_steps) != names:
+    recorded_steps = list(recorded_step_names(recorded))
+    if recorded_steps != names:
         return (
             f"task steps {names or 'none'} differ from the recorded trial's "
-            f"{list(recorded_steps) or 'none'}; Harbor replays the same ordered steps"
+            f"{recorded_steps or 'none'}; Harbor replays the same ordered steps"
         )
-    if config.steps:
-        shared = [
-            step.name
-            for step in config.steps
-            if resolve_step_verifier_mode(config, step)
-            != VerifierEnvironmentMode.SEPARATE
-        ]
-        if shared:
-            return (
-                "shared-mode verifier step(s) "
-                f"{', '.join(shared)} need the live agent container; regrade needs "
-                'environment_mode = "separate" for every step'
-            )
-        return None
-    if resolve_task_verifier_mode(config) != VerifierEnvironmentMode.SEPARATE:
-        return (
-            "task verifier resolves to shared mode; regrade needs "
-            '[verifier] environment_mode = "separate" to grade from recorded artifacts'
-        )
-    return None
+    # Replaying the agent's filesystem before a shared verifier is the live run's own
+    # trust: at launch that verifier already grades in the agent's container with the
+    # judge credential (two-vm-gcp-batch.md), and a regrade uses the run owner's
+    # credential (Codex review, PR 978).
+    return container_state_problem(config, _recorded_view(recorded))

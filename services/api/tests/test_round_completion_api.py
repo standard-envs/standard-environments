@@ -23,14 +23,16 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    Task,
     Trial,
     TrialReward,
     UserCredential,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.run_groups import RunGroupAttemptExecution
+from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_groups import execution_snapshot
-from ge_api.testing import as_user
+from ge_api.testing import as_user, write_bundle
 from ge_core.harbor.provider_support import compaction_setting_for
 from ge_core.models.credential import (
     CredentialKind,
@@ -40,6 +42,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 OTHER = "dev-reviewer"
@@ -1212,11 +1215,30 @@ async def test_completion_refuses_a_judge_credential_the_caller_does_not_own(
     assert "your live credentials" in response.json()["detail"]
 
 
+@pytest.fixture
+async def stored_bundle(session, users, bundle_storage, tmp_path) -> str:
+    """The archive digest of one really stored single-step task bundle."""
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    result = await ingest_bundle(
+        session, bundle_storage, contributor, write_bundle(tmp_path / "bundle")
+    )
+    assert result.task.archive_digest is not None
+    return result.task.archive_digest
+
+
 async def _ungraded_trial(
-    session, ungraded: JobSubmission, *, task_digest: str
+    session,
+    ungraded: JobSubmission,
+    *,
+    task_digest: str,
+    archive: str,
+    agent_payload: dict[str, object] | None = None,
 ) -> Trial:
-    """The caller's trial whose agent finished but whose grading failed."""
+    """The caller's trial whose agent finished but whose grading failed; its task
+    keeps the stored bundle *archive*, whose task.toml decides regrade eligibility."""
     ungraded.status = RunStatus.FAILED
+    task = await session.get(Task, ungraded.task_id)
+    task.archive_digest = archive
     # A docker run's tree stays on the worker; ingest records its digest on the trial.
     ungraded.output_dir = f"/data/runs/docker/{ungraded.job_id}/jobs/{ungraded.job_id}"
     session.add(
@@ -1249,7 +1271,7 @@ async def _ungraded_trial(
         credential_source=CredentialSource.BYO_API_KEY,
         harbor_payload={
             "_ge_evidence_authority": "batch_attested",
-            "agent_result": {"n_input_tokens": 1200},
+            **(agent_payload or {"agent_result": {"n_input_tokens": 1200}}),
         },
     )
     session.add(trial)
@@ -1258,14 +1280,17 @@ async def _ungraded_trial(
 
 
 async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, stored_bundle
 ) -> None:
     """2026-10-08 (codebase-navigation): the agent finished and only grading
     failed, so the caller's own trial is regraded rather than run again."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     ungraded = children[1]
     trial = await _ungraded_trial(
-        session, ungraded, task_digest=await _task_digest(session, ungraded.task_id)
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
     )
 
     response = await client.get(
@@ -1280,15 +1305,182 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     ]
 
 
-async def test_a_task_whose_regrade_is_already_running_is_neither_planned_nor_rerun(
+async def _two_step_archive(session, bundle_storage, tmp_path, mode: str) -> str:
+    """A stored task with `security` and `validator` steps whose verifiers run in
+    *mode*, the shape of the code-review team tasks."""
+    root = write_bundle(tmp_path / f"{mode}-bundle")
+    steps = "".join(
+        f'\n[[steps]]\nname = "{name}"\n[steps.verifier]\nenvironment_mode = "{mode}"\n'
+        for name in ("security", "validator")
+    )
+    (root / "task.toml").write_text((root / "task.toml").read_text() + steps)
+    contributor = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    task = (await ingest_bundle(session, bundle_storage, contributor, root)).task
+    assert task.archive_digest is not None
+    return task.archive_digest
+
+
+_STEPS_RECORDED = {
+    "agent_result": None,
+    "step_results": [
+        {"step_name": "security", "agent_result": {"n_input_tokens": 600}},
+        {"step_name": "validator", "agent_result": {"n_input_tokens": 600}},
+    ],
+}
+
+
+async def test_a_multi_step_trial_whose_agents_finished_is_planned_as_a_regrade(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path
+) -> None:
+    """Codex review, PR 978: Harbor records a multi-step trial's agent results per
+    step and leaves the top level null, so the round reads every step's."""
+    archive = await _two_step_archive(session, bundle_storage, tmp_path, "separate")
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=archive,
+        agent_payload=_STEPS_RECORDED,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == [
+        {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
+    ]
+
+
+async def test_a_legacy_shared_step_trial_is_run_again_not_regraded(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path
+) -> None:
+    """Codex review, PR 978: a trial whose shared steps kept no container record
+    cannot be regraded (Harbor's rule), so the round runs the task again."""
+    archive = await _two_step_archive(session, bundle_storage, tmp_path, "shared")
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=archive,
+        agent_payload=_STEPS_RECORDED,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+    assert str(ungraded.task_id) in response.text
+
+
+async def test_an_unreadable_task_bundle_answers_503_not_a_rerun(
     client, session, users, fake_catalogs
+) -> None:
+    """Review, PR 978: a bundle the planner cannot read is an outage to retry, so
+    the page answers 503 rather than failing or planning the task as a rerun."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive="sha256:" + "e" * 64,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 503, response.text
+
+
+async def test_round_planning_reads_each_task_bundle_once(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review, PR 978: a round may plan hundreds of tasks, so trials sharing a
+    bundle read its task.toml once, concurrently, not once per trial in turn."""
+    from ge_api.services import regrade
+
+    archive = await _two_step_archive(session, bundle_storage, tmp_path, "shared")
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    for child in children[1:]:
+        await _ungraded_trial(
+            session,
+            child,
+            task_digest=await _task_digest(session, child.task_id),
+            archive=archive,
+            agent_payload=_STEPS_RECORDED,
+        )
+    reads: list[str] = []
+    real = regrade.read_bundle_files
+
+    async def counted(storage, digest, names):
+        reads.append(digest)
+        return await real(storage, digest, names)
+
+    monkeypatch.setattr(regrade, "read_bundle_files", counted)
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(children[1].submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+    assert reads == [archive]
+
+
+async def test_a_multi_step_trial_with_an_unfinished_step_is_run_again(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path
+) -> None:
+    """A step whose agent recorded no result leaves nothing to grade, so the round
+    runs the task again rather than regrading it."""
+    archive = await _two_step_archive(session, bundle_storage, tmp_path, "separate")
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    unfinished = {
+        "agent_result": None,
+        "step_results": [
+            _STEPS_RECORDED["step_results"][0],
+            {"step_name": "validator", "agent_result": None},
+        ],
+    }
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=archive,
+        agent_payload=unfinished,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+
+
+async def test_a_task_whose_regrade_is_already_running_is_neither_planned_nor_rerun(
+    client, session, users, fake_catalogs, stored_bundle
 ) -> None:
     """`retry-grading` hands back an active replacement, so planning
     that task again made the panel count a regrade it never launched."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     ungraded = children[1]
     trial = await _ungraded_trial(
-        session, ungraded, task_digest=await _task_digest(session, ungraded.task_id)
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
     )
     session.add(
         JobSubmission(
@@ -1316,14 +1508,17 @@ async def test_a_task_whose_regrade_is_already_running_is_neither_planned_nor_re
 
 
 async def test_a_trial_whose_primary_grade_errored_is_regraded(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, stored_bundle
 ) -> None:
     """Codex on #784: a scored secondary dimension beside an errored `reward` is not a
     complete grade on the leaderboard, so the task is regraded, not re-run."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     ungraded = children[1]
     trial = await _ungraded_trial(
-        session, ungraded, task_digest=await _task_digest(session, ungraded.task_id)
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
     )
     session.add_all(
         [
@@ -1356,13 +1551,15 @@ async def test_a_trial_whose_primary_grade_errored_is_regraded(
 
 
 async def test_a_trial_of_an_older_task_revision_is_re_run_not_regraded(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, stored_bundle
 ) -> None:
     """Review 2026-10-08: retry-grading refuses evidence for another task digest,
     so planning that trial as a regrade left its task unfinishable."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     ungraded = children[1]
-    await _ungraded_trial(session, ungraded, task_digest="sha256:" + "7" * 64)
+    await _ungraded_trial(
+        session, ungraded, task_digest="sha256:" + "7" * 64, archive=stored_bundle
+    )
 
     response = await client.get(
         _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)

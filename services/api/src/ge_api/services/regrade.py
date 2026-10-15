@@ -15,7 +15,7 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import read_bundle_files
-from ge_core.harbor.regrade_policy import harbor_regrade_refusal, recorded_step_names
+from ge_core.harbor.regrade_policy import harbor_regrade_refusal
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -49,22 +49,16 @@ def regrade_reasons(
     return reasons
 
 
-async def stored_task_regrade_reasons(
-    task: Task, *, storage: ObjectStorage, recorded_steps: Sequence[str] | None = None
-) -> list[str]:
-    """Read the immutable task's task.toml and apply Harbor's regrade rule, matching
-    *recorded_steps* (a trial's step names) when given."""
+async def stored_task_toml(task: Task, *, storage: ObjectStorage) -> str | None:
+    """The immutable task's task.toml text, or None when it has no bundle or none;
+    an unreadable bundle raises, an outage as `TaskStorageUnreachable`."""
     if task.archive_digest is None:
-        return ["task has no stored bundle"]
+        return None
     try:
         with task_storage_reachable(storage):
             files = await read_bundle_files(storage, task.archive_digest, ["task.toml"])
-        if "task.toml" not in files:
-            return ["task bundle has no task.toml"]
-        refusal = harbor_regrade_refusal(
-            files["task.toml"].decode("utf-8"), recorded_steps
-        )
-        return [refusal] if refusal is not None else []
+        raw = files.get("task.toml")
+        return raw.decode("utf-8") if raw is not None else None
     except TaskStorageUnreachable:
         # An outage, not an ineligible task: a submit answers 503 to retry.
         raise
@@ -72,6 +66,28 @@ async def stored_task_regrade_reasons(
         raise RegradeEligibilityUnavailable(
             "stored task regrade eligibility is unavailable"
         ) from exc
+
+
+def task_toml_regrade_reasons(
+    task: Task, task_toml: str | None, recorded: Mapping[str, Any] | None = None
+) -> list[str]:
+    """Harbor's regrade rule for *task* given its stored task.toml text."""
+    if task.archive_digest is None:
+        return ["task has no stored bundle"]
+    if task_toml is None:
+        return ["task bundle has no task.toml"]
+    refusal = harbor_regrade_refusal(task_toml, recorded)
+    return [refusal] if refusal is not None else []
+
+
+async def stored_task_regrade_reasons(
+    task: Task, *, storage: ObjectStorage, recorded: Mapping[str, Any] | None = None
+) -> list[str]:
+    """Read the immutable task's task.toml and apply Harbor's regrade rule to
+    *recorded* (a trial's result payload) when given."""
+    return task_toml_regrade_reasons(
+        task, await stored_task_toml(task, storage=storage), recorded
+    )
 
 
 def task_regrade_refusal_reason(reasons: list[str]) -> str | None:
@@ -108,12 +124,11 @@ async def regrade_task_choices(
         .where(Task.org == own.org, Task.name == own.name, visible_to(principal))
         .order_by(Task.version.desc())
     )
-    steps = recorded_step_names(trial.harbor_payload)
     choices: list[RegradeTaskChoice] = []
     for task in versions:
         try:
             reasons = await stored_task_regrade_reasons(
-                task, storage=storage, recorded_steps=steps
+                task, storage=storage, recorded=trial.harbor_payload
             )
         except RegradeEligibilityUnavailable:
             # The trial's own version answers as before; an unreadable sibling is

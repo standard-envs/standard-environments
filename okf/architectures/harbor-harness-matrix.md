@@ -363,8 +363,9 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `59a06495`
-(fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14). What moved:
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `c507634d`
+(fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
+2026-10-15). What moved:
 
 - 2026-10-14, harbor-patches#31: antigravity-cli runs every step of a multi-step task.
   A multi-step trial installs the agent once and calls `run()` per step; step one's

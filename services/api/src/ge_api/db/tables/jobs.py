@@ -432,8 +432,8 @@ class JobSubmission(Base):
     sandbox_vcpus: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
     sandbox_disk_gib: Mapped[int | None] = mapped_column(sa.Integer)
-    #: The task cannot be regraded (`[[steps]]` or a shared verifier), so the
-    #: `gcpbatch` agent phase grades in place and no grader job follows.
+    #: A `[[steps]]` or shared-verifier task: the `gcpbatch` agent phase grades in
+    #: place and no grader job follows; its trial regrades later as a grader phase.
     sandbox_graded_in_place: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )

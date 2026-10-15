@@ -1,0 +1,140 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:02Z"
+  kind: reread
+  status: pass
+  method: "Read the edited retry-grading bullet and the Where run files live paragraph against regrade_policy.harbor_regrade_refusal, services/regrade.stored_task_regrade_reasons, jobs.retry_grading_job (admit_version, task_id default), routers/trials.retry_trial_grading, run_group_retries and benchmarks-index.tsx, and harbor-patches PR 32's container_state.py and regrade.py; test_a_shared_step_with_its_container_record_is_regradable fails on main and passes here. The rest of the note was not re-read."
+  details: "Regrade eligibility now calls Harbor's container_state_problem (shared steps need the trial's container state records); the records (state/, steps/<name>/state/) are described and added to Where run files live; #958's stale other_versions/_admit_other_version/default text corrected."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:03Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against regrade.regrade_reasons (launch rule unchanged), jobs.retry_grading_job (no sandbox_graded_in_place copied to a grading retry) and harbor-patches PR 32's MultiStepRegradeTrial replay; the rest of the note was not re-read."
+  details: "A multi-step or shared-mode task is still graded in place at launch; its regrade runs as a grader phase that replays the trial's container state records."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:56:27Z"
+  kind: reread
+  status: pass
+  method: "Read the pin-history step against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin c507634d; the rest of the note was not re-read."
+  details: "Pin history gains the 2026-10-15 move to c507634d (harbor-patches#32)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:17:53Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against harbor container_state.excluded_paths (c507634d), round_completion._regradable, run_group_retries._operator_regrade_candidates and regrade_policy.recorded_trial_complete; new tests fail before and pass after. The rest of the note was not re-read."
+  details: "Codex review PR 978: state records list the exact exclusions (mounts, /logs, /tmp, /var/tmp, /root, /home/*); round planning reads step_results; run-group Regrade offers an in-place job that kept its trial; evidence completeness needs each named state manifest; the GPU paragraph no longer says an in-place task cannot be regraded."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:17:54Z"
+  kind: reread
+  status: pass
+  method: "Read against regrade_policy.harbor_regrade_refusal and run_group_retries._operator_regrade_candidates; the rest was not re-read."
+  details: "A pre-2026-10-15 trial regrades only when no step grades in shared mode (Harbor judges the whole task); run-group Regrade offers an in-place job that kept its trial."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:17:55Z"
+  kind: reread
+  status: pass
+  method: "Read against packages/ge-core/pyproject.toml; the rest was not re-read."
+  details: "The Harbor 0.24 pin paragraph names c507634d."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:17:56Z"
+  kind: reread
+  status: pass
+  method: "Read against packages/ge-core/pyproject.toml; the rest was not re-read."
+  details: "The preview names the main Harbor pin c507634d."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:17:57Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences against regrade_policy and regrade.regrade_reasons; the rest was not re-read."
+  details: "Separate-mode steps are no longer what makes regrade possible; gcpbatch grades every multi-step task in place and its trial regrades later."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:18:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for graded_in_place, GRADED_IN_PLACE and regrade; no claim rests on the comment. The rest was not read."
+  details: "Named only because gcp_batch/manifest.py changed: the GRADED_IN_PLACE comment now says the trial regrades later; no code changed there."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:18:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for graded_in_place, GRADED_IN_PLACE and regrade; no claim rests on the comment. The rest was not read."
+  details: "Named only because gcp_batch/manifest.py changed: the GRADED_IN_PLACE comment now says the trial regrades later; no code changed there."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:18:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for graded_in_place, GRADED_IN_PLACE and regrade; no claim rests on the comment. The rest was not read."
+  details: "Named only because gcp_batch/manifest.py changed: the GRADED_IN_PLACE comment now says the trial regrades later; no code changed there."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:32:46Z"
+  kind: reread
+  status: pass
+  method: "Read against round_completion._regradable and run_group_retries._refused_in_place_regrades; test_a_legacy_shared_step_trial_is_run_again_not_regraded and test_an_in_place_trial_harbor_refuses_is_not_offered_regrade fail before and pass after. The rest was not re-read."
+  details: "Round planning and the run-group Regrade count apply Harbor's rule to the trial's own version first (own_version_regrade_refusal)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:33:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for completion, regrade and round; the note does not describe the round-completion route's internals. The rest was not read."
+  details: "Named only because routers/datasets.py now passes services.storage to round_completion; the route's request, response and refusals are unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:58:48Z"
+  kind: reread
+  status: pass
+  method: "Read against regrade.regrade_reasons and regrade_policy.harbor_regrade_refusal; searched okf and web for links to the old heading anchor (none). The rest was not re-read."
+  details: "The one-phase section's heading and opening no longer call these tasks unregradable: they grade in place at launch, and since 2026-10-15 a recorded trial regrades later."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:58:49Z"
+  kind: reread
+  status: pass
+  method: "Read against run_group_retries._refused_in_place_regrades and routers/datasets.get_round_completion; test_retry_state_reads_each_task_bundle_once and test_an_unreadable_task_bundle_answers_503_not_a_rerun fail before and pass after. The rest was not re-read."
+  details: "The GPU paragraph names multi-step and shared-verifier tasks without calling them unregradable; retry-state reads each bundle once; the round page answers 503 on an unreadable bundle."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T20:16:39Z"
+  kind: reread
+  status: pass
+  method: "Searched services and packages for own_version_regrade_refusal (no callers) and read round_completion._regradable and run_group_retries._refused_in_place_regrades. The rest was not re-read."
+  details: "The round/run-group sentence names the helpers that apply Harbor's rule (stored_task_toml then task_toml_regrade_reasons); the unused own_version_regrade_refusal is gone."
