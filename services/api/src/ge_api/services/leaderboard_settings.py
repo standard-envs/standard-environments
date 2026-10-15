@@ -6,7 +6,13 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, RunGroup, Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    RunGroup,
+    RunGroupTaskRevision,
+    Task,
+)
 from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import (
     BenchmarkLeaderboardSettings,
@@ -131,15 +137,24 @@ async def write_settings(
     source_ids = {benchmark.leaderboard_source_group_id, body.source_group_id} - {None}
     if source_ids:
         # Task deletion takes benchmark locks before group locks; keep that order.
-        await session.execute(
-            sa.select(RunGroup.group_id)
-            .where(
-                RunGroup.group_id.in_(source_ids),
-                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                RunGroup.submitted_by == benchmark.owner_id,
-                run_group_evidence_allowed(principal),
+        locked_sources = (
+            await session.scalars(
+                sa.select(RunGroup.group_id)
+                .where(
+                    RunGroup.group_id.in_(source_ids),
+                    RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+                    RunGroup.submitted_by == benchmark.owner_id,
+                    run_group_evidence_allowed(principal),
+                )
+                .order_by(RunGroup.group_id)
+                .with_for_update()
             )
-            .order_by(RunGroup.group_id)
+        ).all()
+        # Unpublished draft deletion removes overrides without locking their groups.
+        await session.execute(
+            sa.select(RunGroupTaskRevision.group_id)
+            .where(RunGroupTaskRevision.group_id.in_(locked_sources))
+            .order_by(RunGroupTaskRevision.group_id, RunGroupTaskRevision.task_id)
             .with_for_update()
         )
     budget = ReadBudget()

@@ -695,7 +695,9 @@ The owner or an admin can edit live benchmarks; archived settings are read-only.
 The save token covers current membership, saved-source task versions, source,
 matching mode and saved selection. A separate source token protects the chosen
 group between preview and save. Saves lock both previous and selected visible
-source groups before validation until commit, matching deletion lock order.
+source groups and their existing draft-override rows before validation until commit.
+This serializes task removal and unpublished-draft deletion without locking draft
+rows; a deletion that wins first causes the old settings or source token to fail.
 Unrelated new launches do not invalidate edits;
 changed source versions or saved settings return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
