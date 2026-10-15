@@ -219,8 +219,8 @@ afterEach(() => {
 function renderTable(table: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const reread = vi.spyOn(client, "invalidateQueries");
-  render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
-  return { client, reread };
+  const view = render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
+  return { client, reread, ...view };
 }
 
 /** Recorded effort takes precedence when the launch configuration left it unresolved. */
@@ -481,4 +481,62 @@ it("formats elapsed durations spanning days", () => {
     startedAt: "2026-10-12T21:05:00Z", finishedAt: "2026-10-14T06:47:06Z",
   })]} />);
   expect(screen.getByText("33:42:06")).toBeInTheDocument();
+});
+
+/** Each retained trial keeps its own grade and can expand into round rows. */
+it("shows round scores and opens all rounds from the row menu", async () => {
+  const user = userEvent.setup();
+  renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[run({ trialIds: ["trial-a", "trial-b"], trialRewards: { "trial-a": 0, "trial-b": 0.55 } })]} />);
+  expect(screen.getByRole("link", { name: "Trial 1 · 0.00" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Trial 2 · 0.55" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Actions for run/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  expect(screen.getByRole("region", { name: "All rounds" })).toBeInTheDocument();
+});
+
+/** Separate jobs with identical recorded task/configuration share a disclosure row. */
+it("aggregates matching jobs while keeping versions and unknown configurations apart", async () => {
+  const user = userEvent.setup();
+  const config = { digest: "same-config", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["t1"], trialRewards: { t1: 0 }, evaluationConfigurations: [config] });
+  const members: Run[] = [
+    first, { ...first, jobId: "b", trialIds: ["t2"], trialRewards: { t2: 0.5 } },
+    { ...first, jobId: "c", taskVersion: 5 }, { ...first, jobId: "d", evaluationConfigurationUnresolvedCount: 1 },
+    { ...first, jobId: "different-config", evaluationConfigurations: [{ ...config, digest: "other-config", reasoningEffort: "high" }] },
+    { ...first, jobId: "e", modelSampling: { temperature: 0.7 } },
+    { ...first, jobId: "f", trialIds: ["t3"], modelLoadSettings: { speculative_decoding: "auto", gpu_memory_mode: "balanced" }, modelParallelSlots: 8 },
+  ];
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds moreRoundsAvailable runs={members} />);
+  const table = screen.getByRole("table", { name: "Grouped runs" });
+  expect(within(table).getAllByRole("row")).toHaveLength(6);
+  expect(within(table).getByText("3 loaded rounds")).toBeInTheDocument();
+  expect(within(table).getByText("1.00 · partial history")).toBeInTheDocument();
+  expect(within(table).getByText("$0.00 · partial history")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
+  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  // Jobs a, b and f match; speed-only differences do not split f from the group.
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(5);
+});
+
+/** A singleton can request older matching rounds before their page has loaded. */
+it("offers all rounds for a paginated singleton and omits first-job aggregate tooltips", async () => {
+  const user = userEvent.setup();
+  const load = vi.fn();
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: { skill_overlay: "same-content" }, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 1, jobId: "one", trialIds: ["one-trial"], costUsd: 1, modelParallelSlots: 8, skillOverlay: { overlayId: "upload-one", label: "first upload", folders: ["review"], manifestDigest: "same-content" }, evaluationConfigurations: [config] });
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="History" groupRounds moreRoundsAvailable onShowAllRounds={load} runs={[first]} />);
+  await user.click(screen.getByRole("button", { name: /Actions for run/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  expect(load).toHaveBeenCalledOnce();
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2, skillOverlay: { ...first.skillOverlay!, overlayId: "upload-two", label: "second upload" } }, { ...first, jobId: "different-skills", evaluationConfigurations: [{ ...config, digest: "different-skill-config", agentOptions: { skill_overlay: "different-content" } }], trialIds: ["different-skill-trial"], costUsd: 4, skillOverlay: { ...first.skillOverlay!, manifestDigest: "different-content" } }, { ...first, jobId: "non-owned", trialIds: ["non-owned-trial"], costUsd: 3, skillOverlay: undefined }]} /></QueryClientProvider>);
+  expect(screen.getByRole("table", { name: "Individual rounds" })).toBeInTheDocument();
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
+  expect(screen.getByText("$6.00")).not.toHaveAttribute("title");
+  const aggregate = screen.getByText("3 rounds").closest("tr")!;
+  expect(within(aggregate).queryByText(/lanes 8/)).not.toBeInTheDocument();
+  expect(within(aggregate).queryByText(/first upload/)).not.toBeInTheDocument();
+  expect(screen.getByText("3 rounds")).not.toHaveAttribute("title");
+  expect(screen.getByText("3 rounds")).not.toHaveAttribute("aria-label");
 });

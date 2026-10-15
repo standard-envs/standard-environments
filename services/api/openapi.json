@@ -18787,6 +18787,23 @@
             },
             "title": "Trial Ids",
             "type": "array"
+          },
+          "trial_rewards": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Trial Rewards",
+            "type": "object"
           }
         },
         "required": [

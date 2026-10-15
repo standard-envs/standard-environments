@@ -918,6 +918,10 @@ async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
     """
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
     assert row["trial_ids"] == [str(corpus["succeeded_trial"].trial_id)]
+    assert (
+        row["trial_rewards"][str(corpus["succeeded_trial"].trial_id)]
+        == row["best_reward"]
+    )
 
 
 async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> None:
@@ -1056,7 +1060,23 @@ async def test_batch_lists_one_graded_run_page_per_task(
         submitted_by=RUNNER,
         rewards={"reward": 0.8},
     )
-    for trial in (corpus["succeeded_trial"], second_trial, third_trial):
+    restricted_trial = await _trial(
+        session,
+        job=third,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.1},
+    )
+    restricted_trial.owner_only = True
+    third_stats = await session.get(Job, third.job_id)
+    third_stats.n_total_trials = 2
+    third_stats.n_completed_trials = 2
+    for trial in (
+        corpus["succeeded_trial"],
+        second_trial,
+        third_trial,
+        restricted_trial,
+    ):
         trial.finished_at = NOW
         trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
     await session.flush()
@@ -1091,6 +1111,10 @@ async def test_batch_lists_one_graded_run_page_per_task(
     assert public_digest == _public_config_digest(third_trial.evaluation_config)
     assert public_digest != third_trial.evaluation_config_digest
     assert benchmark_page["items"][0]["evaluation_configuration_unresolved_count"] == 0
+    assert benchmark_page["items"][0]["trial_rewards"] == {
+        str(third_trial.trial_id): 0.8,
+        str(restricted_trial.trial_id): 0.1,
+    }
 
     hidden = await client.post(
         "/runs/by-tasks",
@@ -1118,6 +1142,9 @@ async def test_batch_lists_one_graded_run_page_per_task(
     ][0]["digest"]
     assert stranger_digest == _public_config_digest(third_trial.evaluation_config)
     assert stranger_digest != third_trial.evaluation_config_digest
+    assert public.json()["tasks"][0]["items"][0]["trial_rewards"] == {
+        str(third_trial.trial_id): 0.8,
+    }
 
 
 async def test_batch_rejects_an_unbounded_hydration_product(client) -> None:
@@ -2439,3 +2466,86 @@ async def test_run_prefers_job_scoped_retained_receipt_without_allocating_trials
     assert trial.cost_usd is None
     assert trial.n_input_tokens is None
     assert row["best_reward"] == 0.8
+
+
+async def test_run_keeps_each_trials_own_score(client, session, corpus) -> None:
+    """A zero-scoring round must not inherit the run's best reward."""
+    trial = await _trial(
+        session,
+        job=corpus["private_succeeded"],
+        task=corpus["private_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.0},
+    )
+    await session.flush()
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["best_reward"] > 0
+    assert row["trial_rewards"][str(trial.trial_id)] == 0.0
+    assert len(row["trial_rewards"]) == 2
+
+
+async def test_run_hides_restricted_trial_scores(
+    client, session, corpus, api_app, monkeypatch
+) -> None:
+    """Public run access does not expose an owner-only trial's individual score."""
+    trial = await _trial(
+        session,
+        job=corpus["bench_failed"],
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.25},
+    )
+    trial.owner_only = True
+    readable = await _trial(
+        session,
+        job=corpus["bench_failed"],
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.75},
+    )
+    corpus["bench_failed"].status = RunStatus.SUCCEEDED
+    stats = await session.get(Job, corpus["bench_failed"].job_id)
+    stats.n_total_trials = stats.n_completed_trials = 2
+    stats.n_errored_trials = 0
+    for retained in (trial, readable):
+        retained.finished_at = NOW
+        retained.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    await session.flush()
+    from ge_api.deps import get_optional_user
+
+    def anonymous_user() -> None:
+        """Bypass the dev fixture's default identity for this anonymous request."""
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setitem(api_app.dependency_overrides, get_optional_user, anonymous_user)
+        anonymous = await client.get("/runs")
+    assert anonymous.status_code == 200
+    assert _row(anonymous.json(), corpus["bench_failed"])["trial_rewards"] == {
+        str(readable.trial_id): 0.75,
+    }
+    stranger = _row(await _page(client, STRANGER), corpus["bench_failed"])
+    assert str(trial.trial_id) in stranger["trial_ids"]
+    assert str(trial.trial_id) not in stranger["trial_rewards"]
+    owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
+    assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
+
+
+async def test_trial_scores_bind_large_inventory_as_one_array() -> None:
+    """Large histories must not consume one PostgreSQL bind per retained trial."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.runs import trial_reward_summaries
+
+    result = MagicMock()
+    result.all.return_value = []
+    session = AsyncMock()
+    session.execute.return_value = result
+    await trial_reward_summaries(session, [uuid4() for _ in range(33000)])
+    statement = session.execute.call_args.args[0]
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
+    )
+    assert len(compiled.params) == 1

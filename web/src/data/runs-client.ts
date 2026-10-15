@@ -210,6 +210,7 @@ const runWireSchema = z.object({
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
   submitted_by: z.string().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
+  trial_rewards: z.record(z.string(), z.number().nullable()).default({}),
   evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
   evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
@@ -281,6 +282,7 @@ export interface Run {
   /** Who submitted it. Compared against the viewer to decide "own run". */
   readonly submittedBy: string | null;
   readonly trialIds: readonly string[];
+  readonly trialRewards?: Readonly<Record<string, number | null>>;
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
   readonly evaluationConfigurationUnresolvedCount?: number;
 }
@@ -488,6 +490,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
+    trialRewards: wire.trial_rewards,
     evaluationConfigurations: wire.evaluation_configurations.map(
       evaluationConfigurationFromWire,
     ),
