@@ -32,6 +32,7 @@
     },
     {
       "id": "pr-703-g03",
+      "same_as": "pr-703-g01",
       "comment": "Publish the dump and manifest as one atomic generation\n\nIf the process is interrupted after the first `mv`, or the second `mv` fails (for example, because `ge.json` is locked or has become a directory), the previous good dump has already been destroyed while its old manifest remains. This contradicts the promised failed-run behavior and can leave the only local backup paired with the wrong hash and Alembic head; publish both files through a generation directory or another single atomic pointer swap.",
       "title": "Publish the dump and manifest as one atomic generation",
       "severity": "Medium",
@@ -45,6 +46,7 @@
     },
     {
       "id": "pr-703-g04",
+      "same_as": "pr-703-g02",
       "comment": "Verify existing CAS files instead of blindly skipping them\n\nAfter the first copy, any truncated or bit-rotted local CAS file remains indefinitely because `--no-clobber` treats an existing destination as an item to skip, allowing this command to report success without repairing or rejecting the bad backup. The gcloud reference explicitly says this flag does not overwrite existing destination files and prints them as skipped; add checksum verification for existing objects so a corrupt local copy fails the night or is safely replaced.",
       "title": "Verify existing CAS files instead of blindly skipping them",
       "severity": "Medium",

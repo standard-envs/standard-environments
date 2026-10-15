@@ -2,7 +2,7 @@
   {
     "id": "pr-703-g01",
     "title": "Dump and manifest can disagree",
-    "detail": "Dump and manifest can disagree\n\nIf the Mac stops after `ge.dump` is replaced but before `ge.json` is replaced, the only dump is paired with last night\u2019s size, hash, and Alembic head. Cleanup removes the new manifest, and the next run does not check the pair. Keep the previous matching pair until both new files can be published or recovered together.",
+    "detail": "Dump and manifest can disagree\n\nIf the Mac stops after `ge.dump` is replaced but before `ge.json` is replaced, the only dump is paired with last night\u2019s size, hash, and Alembic head. Cleanup removes the new manifest, and the next run does not check the pair. Keep the previous matching pair until both new files can be published or recovered together.\n\nAlso reported as: Publish the dump and manifest as one atomic generation\n\nIf the process is interrupted after the first `mv`, or the second `mv` fails (for example, because `ge.json` is locked or has become a directory), the previous good dump has already been destroyed while its old manifest remains. This contradicts the promised failed-run behavior and can leave the only local backup paired with the wrong hash and Alembic head; publish both files through a generation directory or another single atomic pointer swap.",
     "file": "infra/db-dumps/dump.sh",
     "line_start": 106,
     "line_end": 107,
@@ -11,25 +11,7 @@
   {
     "id": "pr-703-g02",
     "title": "Damaged CAS copies stay damaged",
-    "detail": "Damaged CAS copies stay damaged\n\nIf a local CAS file is truncated or damaged, `--no-clobber` skips it because its name already exists. The nightly run can then report a successful copy without checking the file\u2019s bytes against its content-based name. Check existing files and repair bad copies so the Mac does not keep a damaged backup.",
-    "file": "infra/db-dumps/nightly.sh",
-    "line_start": 32,
-    "line_end": 32,
-    "weight": 1.0
-  },
-  {
-    "id": "pr-703-g03",
-    "title": "Publish the dump and manifest as one atomic generation",
-    "detail": "Publish the dump and manifest as one atomic generation\n\nIf the process is interrupted after the first `mv`, or the second `mv` fails (for example, because `ge.json` is locked or has become a directory), the previous good dump has already been destroyed while its old manifest remains. This contradicts the promised failed-run behavior and can leave the only local backup paired with the wrong hash and Alembic head; publish both files through a generation directory or another single atomic pointer swap.",
-    "file": "infra/db-dumps/dump.sh",
-    "line_start": 106,
-    "line_end": 107,
-    "weight": 1.0
-  },
-  {
-    "id": "pr-703-g04",
-    "title": "Verify existing CAS files instead of blindly skipping them",
-    "detail": "Verify existing CAS files instead of blindly skipping them\n\nAfter the first copy, any truncated or bit-rotted local CAS file remains indefinitely because `--no-clobber` treats an existing destination as an item to skip, allowing this command to report success without repairing or rejecting the bad backup. The gcloud reference explicitly says this flag does not overwrite existing destination files and prints them as skipped; add checksum verification for existing objects so a corrupt local copy fails the night or is safely replaced.",
+    "detail": "Damaged CAS copies stay damaged\n\nIf a local CAS file is truncated or damaged, `--no-clobber` skips it because its name already exists. The nightly run can then report a successful copy without checking the file\u2019s bytes against its content-based name. Check existing files and repair bad copies so the Mac does not keep a damaged backup.\n\nAlso reported as: Verify existing CAS files instead of blindly skipping them\n\nAfter the first copy, any truncated or bit-rotted local CAS file remains indefinitely because `--no-clobber` treats an existing destination as an item to skip, allowing this command to report success without repairing or rejecting the bad backup. The gcloud reference explicitly says this flag does not overwrite existing destination files and prints them as skipped; add checksum verification for existing objects so a corrupt local copy fails the night or is safely replaced.",
     "file": "infra/db-dumps/nightly.sh",
     "line_start": 32,
     "line_end": 32,

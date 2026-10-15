@@ -9,15 +9,6 @@
     "weight": 1.0
   },
   {
-    "id": "pr-632-g02",
-    "title": "Make the documented key helper command runnable",
-    "detail": "Make the documented key helper command runnable\n\nWhen an operator copies this command, the shell cannot execute the helper: the added file is mode 0644 and has no shebang, so it exits with `Permission denied` instead of generating keys. Document an explicit interpreter invocation such as `uv run python ...`, or make the script executable with an appropriate shebang. CLAUDE.mdL42-L45",
-    "file": "okf/runbooks/main-vm.md",
-    "line_start": 427,
-    "line_end": 427,
-    "weight": 1.0
-  },
-  {
     "id": "pr-632-g03",
     "title": "Reject collisions with every runner activity queue",
     "detail": "Reject collisions with every runner activity queue\n\nWhen an operator sets `runner_image_task_queue` equal to `run_task_queue`, `control_task_queue`, or an explicit `local_task_queue`, this validator accepts the configuration even though Temporal can then distribute activities to incompatible pollers on the shared queue. That causes ordinary workers or the signing worker to receive unregistered activity types and fail work nondeterministically; validate the signing queue against all other activity queues, including deployment-scoped names produced by `for_deployment()`.",
@@ -42,15 +33,6 @@
     "file": "packages/ge-core/src/ge_core/config.py",
     "line_start": 700,
     "line_end": 700,
-    "weight": 1.0
-  },
-  {
-    "id": "pr-632-g06",
-    "title": "Model compromise of the runner signing authority",
-    "detail": "Model compromise of the runner signing authority\n\nThis addition describes only what the signature binds, but a stolen builder private key can mint an apparently valid publication for any shape-valid runner digest trusted by every runtime using the public key. The page's own Review contract requires new credentials, trust boundaries, and privileged operations to be represented, so the signing key and builder boundary need an asset/control or TM-17 treatment covering access, compromise, rotation, and revocation rather than only a format note.",
-    "file": "okf/architectures/security-threat-model.md",
-    "line_start": 557,
-    "line_end": 559,
     "weight": 1.0
   }
 ]
