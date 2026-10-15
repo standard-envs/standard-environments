@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read schema readiness paragraph against the newly merged analysis-usage and harness migration graph and runtime head."
   details: "The leaderboard selection migration now follows b955d610a015 and remains the only head."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T15:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the settings paragraph against the stable section branches and regression tests in custom-benchmark-leaderboard.tsx and its test; other sections not reread."
+  details: "Background score errors and recovery preserve the open settings editor."

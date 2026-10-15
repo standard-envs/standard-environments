@@ -27,6 +27,7 @@ function mount(data: object = settings, refuse = false) {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** Verify the editor saves only the selected tasks and concurrency token. */
 it("saves only the selected tasks and concurrency token", async () => {
   const { fetch, saved } = mount();
   fireEvent.click(await screen.findByLabelText("Selected tasks"));
@@ -37,6 +38,7 @@ it("saves only the selected tasks and concurrency token", async () => {
   expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
 });
 
+/** Verify the editor restores all-current mode with null rather than a frozen list. */
 it("restores all-current mode with null rather than a frozen list", async () => {
   const { fetch, saved } = mount({ ...settings, task_ids: [ID] });
   fireEvent.click(await screen.findByLabelText("All current tasks"));
@@ -45,6 +47,7 @@ it("restores all-current mode with null rather than a frozen list", async () => 
   expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)).task_ids).toBeNull();
 });
 
+/** Verify the editor does not save on cancel and rejects an empty explicit selection. */
 it("does not save on cancel and rejects an empty explicit selection", async () => {
   const { fetch, close } = mount();
   fireEvent.click(await screen.findByLabelText("Selected tasks"));
@@ -55,6 +58,7 @@ it("does not save on cancel and rejects an empty explicit selection", async () =
   expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
 });
 
+/** Verify the editor preserves unsaved selections when a save is refused. */
 it("preserves unsaved selections when a save is refused", async () => {
   const { saved } = mount(settings, true);
   fireEvent.click(await screen.findByLabelText("Selected tasks"));
@@ -66,6 +70,7 @@ it("preserves unsaved selections when a save is refused", async () => {
   expect(saved).not.toHaveBeenCalled();
 });
 
+/** Verify the editor filters the task checklist without dropping hidden selections. */
 it("filters the task checklist without dropping hidden selections", async () => {
   const { fetch, saved } = mount();
   fireEvent.click(await screen.findByLabelText("Selected tasks"));
@@ -76,6 +81,7 @@ it("filters the task checklist without dropping hidden selections", async () => 
   expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)).task_ids).toEqual([ID, SECOND]);
 });
 
+/** Verify the editor keeps the opened token and edits when settings refetch in the background. */
 it("keeps the opened token and edits when settings refetch in the background", async () => {
   const data = { ...settings };
   const { fetch, saved, client } = mount(data);
@@ -90,6 +96,7 @@ it("keeps the opened token and edits when settings refetch in the background", a
 });
 
 
+/** Verify the editor waits for fresh settings on reopen instead of freezing cached selection. */
 it("waits for fresh settings on reopen instead of freezing cached selection", async () => {
   const data = { ...settings, task_ids: null as string[] | null };
   const { view, content } = mount(data);
@@ -101,4 +108,15 @@ it("waits for fresh settings on reopen instead of freezing cached selection", as
   await waitFor(() => expect(screen.getByLabelText("Selected tasks")).toBeChecked());
   expect(screen.getByLabelText(/Alpha/)).toBeChecked();
   expect(screen.getByLabelText(/Beta/)).not.toBeChecked();
+});
+
+/** Prevent edits and save requests for archived benchmarks. */
+it("renders archived settings read-only", async () => {
+  const { fetch } = mount({ ...settings, archived: true });
+  expect(await screen.findByText("This benchmark is archived; settings are read-only.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Selected tasks")).toBeDisabled();
+  const save = screen.getByRole("button", { name: "Save and recalculate" });
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
 });

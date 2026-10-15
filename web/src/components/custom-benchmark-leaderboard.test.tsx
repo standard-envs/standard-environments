@@ -179,3 +179,30 @@ it("closes a successful settings save when the score refresh fails", async () =>
   expect(screen.queryByRole("button", { name: "Save and recalculate" })).not.toBeInTheDocument();
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
 });
+
+/** Keep unsaved edits and their token through a failed score poll and recovery. */
+it("preserves settings edits when background scores fail and recover", async () => {
+  let offline = false;
+  const fetch = mount((url) => {
+    if (url.endsWith("/leaderboard/settings")) return { version: offline ? OLD : CURRENT, task_ids: null, tasks: [{ task_id: ID, task_name: "task", task_digest: CURRENT }], archived: false };
+    if (offline) throw new Error("poll offline");
+    return page();
+  });
+  await screen.findAllByText("0.1400");
+  fireEvent.click(screen.getByRole("button", { name: "Leaderboard settings" }));
+  fireEvent.click(await screen.findByLabelText("Selected tasks"));
+  fireEvent.change(screen.getByLabelText("Find leaderboard tasks"), { target: { value: "task" } });
+  const input = screen.getByLabelText("Find leaderboard tasks");
+  offline = true;
+  await act(() => fetch.client.invalidateQueries({ predicate: (query) => query.queryKey.at(-1) !== "settings" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("poll offline");
+  expect(screen.getByLabelText("Find leaderboard tasks")).toBe(input);
+  expect(input).toHaveValue("task");
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findAllByText("0.1400");
+  expect(screen.getByLabelText("Find leaderboard tasks")).toBe(input);
+  fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
+  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)).version).toBe(CURRENT);
+});

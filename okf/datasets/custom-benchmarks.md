@@ -676,6 +676,7 @@ task choices use the same bounded SQL reads. Capacity or deadline refusal is doc
 as 503; deadline responses include Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
+Background score errors and recovery retain the open editor, its edits and its version token.
 
 The current selected revision opens by default; historical revisions remain selectable.
 Choosing Current resumes tracking live membership, and an out-of-range page keeps

@@ -69,17 +69,17 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
     }} />}
   </div>;
-  if (query.isPending) return <>{settings}<p className="p-4 text-muted">Loading leaderboard…</p></>;
+  if (query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError) {
     return (
-      <div className="p-4">
+      <section aria-label="Overall leaderboard" className="space-y-4 p-4">
         {settings}
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
         <button onClick={() => void query.refetch()}>Try again</button>
         {revision !== null || offset > 0 ? (
           <button className="ml-4" onClick={() => { setRevision(null); setOffset(0); }}>Show current revision</button>
         ) : null}
-      </div>
+      </section>
     );
   }
   const data = query.data;
