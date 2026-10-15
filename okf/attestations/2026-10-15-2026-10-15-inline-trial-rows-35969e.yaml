@@ -54,3 +54,10 @@
   status: pass
   method: "Read grouped menu placement against CompletedRunsTable and its owner/non-owner regression; unrelated outcome and benchmark lifecycle sections were not re-read."
   details: "Grouped summaries have no stacked job menus; each real job offers its owned-run menu on its first trial row, while single-job summaries retain one menu."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:42:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for generator, case_rows, reviewed_paths and archive; formatter changes only declaration wrapping and one blank line, so the body was not re-read."
+  details: "Baseline-only Ruff formatting repairs; generator behavior and source archive rules are unchanged."
