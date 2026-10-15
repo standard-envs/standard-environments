@@ -5,3 +5,9 @@
   status: pass
   method: "Read retained rubric section against authoring_criteria.py, authoring schemas, criteria-list rendering and actual generated analysis eval rubrics; tested shared task and draft projection and workspace endpoint. Other sections were not re-verified."
   details: "Valid rubric scales, signed penalties and unsupported editor aggregations retain read-only criteria and original TOML instead of failing workspace reads."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:42:31Z"
+  kind: reread
+  status: pass
+  method: "Read the criteria projection note against JudgeTomlConfig validation and both projection paths. Direct installed-model probes confirm nonempty criterion lists and required descriptions reject before projection. Only docstring and validation-boundary comments changed; unrelated sections not reread."

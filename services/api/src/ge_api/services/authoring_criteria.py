@@ -375,6 +375,7 @@ def _source_judge_criteria(
 
 
 def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
+    """Validate judge scoring and keep unsupported editor forms read-only."""
     raw = tomllib.loads(source)
     judge_table = raw.get("judge")
     criterion_tables = raw.get("criterion")
@@ -385,6 +386,8 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     # The pinned RewardKit refuses unknown keys at discovery; refuse them here first.
     from rewardkit.models import JudgeTomlConfig
 
+    # RewardKit requires nonempty criteria and each description before either path;
+    # empty-list and missing-description fallbacks would bypass that contract.
     validated = JudgeTomlConfig.model_validate(raw)
     if (
         validated.scoring.aggregation.replace("-", "_") == "required_pass"
