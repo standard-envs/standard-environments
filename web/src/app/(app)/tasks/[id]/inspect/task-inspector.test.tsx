@@ -232,6 +232,25 @@ describe("TaskInspector", () => {
     expect(screen.queryByText(/weight/i)).toBeNull();
   });
 
+  it.each(["standard", "hero"])("shows supported weights in a mixed %s inspector", async (view) => {
+    /** Check each row, not only the mixed rubric column heading. */
+    const task = inspection();
+    const supported = { ...task.criteria.criteria[0], editable: true };
+    const advanced = { ...supported, id: "advanced", editable: false, statement: "Advanced rubric", weight: -1 };
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue({ ...task, criteria: { ...task.criteria, aggregation: "reported", criteria: [supported, advanced] } });
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    if (view === "hero") {
+      renderHeroInspector();
+      await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+    } else renderInspector();
+    const advancedCopy = await screen.findByText("Advanced rubric");
+    const supportedCopy = screen.getByText("Every entry is reconciled");
+    const supportedRow = view === "hero" ? supportedCopy.parentElement!.parentElement! : supportedCopy.closest("li")!;
+    const advancedRow = view === "hero" ? advancedCopy.parentElement!.parentElement! : advancedCopy.closest("li")!;
+    expect(within(supportedRow).getByText(view === "hero" ? "2" : "weight 2")).toBeVisible();
+    expect(within(advancedRow).queryByText(view === "hero" ? "-1" : "weight -1")).toBeNull();
+  });
+
   it("feeds alternate renderers the same task, manifest, runs, and permissions", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);

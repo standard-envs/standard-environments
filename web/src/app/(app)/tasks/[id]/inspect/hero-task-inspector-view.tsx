@@ -34,7 +34,7 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskFile } from "@/data/hooks";
-import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
+import { aggregationLabel, criterionKey, criterionShowsWeight } from "@/lib/criterion-key";
 import { readTaskToml } from "@/lib/task-toml";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
@@ -234,9 +234,10 @@ function fileKind(path: string): string {
 
 function ExplorerLoading() { return <div className={styles.loadingRows}>{[0, 1, 2, 3, 4].map((row) => <span key={row} style={{ width: `${88 - row * 7}%` }} />)}</div>; }
 
+/** Show validity checks and criteria with weights only where their scoring policy permits. */
 function EvaluationWorkspace({ task }: { task: TaskInspection }) {
   const gate = task.gate;
-  const showWeights = task.criteria.aggregation !== "reported";
+  const showWeights = task.criteria.criteria.some((criterion) => criterionShowsWeight(criterion, task.criteria.aggregation));
   return (
     <div className={styles.workspace}>
       <div className={styles.workspaceHead}><SectionIntro number="03" eyebrow="Quality control" title="Evaluation architecture" description="Validity signals and success criteria in one decision surface." /><Chip color="accent" variant="soft"><Chip.Label>{aggregationLabel(task.criteria.aggregation).replaceAll("_", " ")}</Chip.Label></Chip></div>
@@ -246,7 +247,7 @@ function EvaluationWorkspace({ task }: { task: TaskInspection }) {
       </div>
       <section className={styles.criteriaSection}>
         <div className={styles.criteriaHeading}><div><small>{showWeights ? "WEIGHTED RUBRIC" : "VERIFIER RUBRIC"}</small><h3>{task.criteria.criteria.length} success criteria</h3></div>{showWeights ? <span>Weight</span> : null}</div>
-        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterionKey(criterion)} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div>{showWeights ? <div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div> : null}</div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose structured criteria." />}
+        {task.criteria.criteria.length ? task.criteria.criteria.map((criterion, index) => <div key={criterionKey(criterion)} className={styles.criterionRow} style={{ "--delay": `${index * 35}ms` } as React.CSSProperties}><span className={styles.criterionIndex}>{String(index + 1).padStart(2, "0")}</span><div className={styles.criterionCopy}><div><Chip color={criterion.kind === "judge" ? "accent" : "default"} size="sm"><Chip.Label>{criterion.kind}</Chip.Label></Chip>{criterion.dimension ? <span>{criterion.dimension}</span> : null}</div><p>{criterion.statement}</p></div>{criterionShowsWeight(criterion, task.criteria.aggregation) ? <div className={styles.weight}><strong>{criterion.weight}</strong><span><i style={{ width: `${Math.min(100, criterion.weight * 28)}%` }} /></span></div> : null}</div>) : <EmptyCopy icon={<ShieldCheck />} title="No projected criteria" body="This task version does not expose structured criteria." />}
       </section>
     </div>
   );

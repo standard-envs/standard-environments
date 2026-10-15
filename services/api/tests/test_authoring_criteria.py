@@ -1333,3 +1333,73 @@ async def test_draft_preserves_non_utf8_source_rubric_as_diagnostic(
     assert projection.criteria == ()
     assert projection.rubric_documents[0].path == "tests/rubric.json"
     assert "not UTF-8" in projection.rubric_documents[0].content
+
+
+@pytest.mark.parametrize("kind", ["binary", "likert", "numeric"])
+@pytest.mark.parametrize("operation", ["update", "remove"])
+async def test_derived_judge_identity_supports_draft_mutations(
+    session, users, bundle_storage, kind, operation
+) -> None:
+    """Unnamed criteria use runtime identities for projection and edits."""
+    from ge_api.services.authoring_criteria import (
+        read_draft_criteria,
+        remove_draft_criterion,
+        update_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name=f"derived-{kind}-{operation}"
+    )
+    path = "tests/rubric/recall/judge.toml"
+    source = f'''[judge]
+timeout = 600
+[[criterion]]
+description = "Unnamed target"
+type = "{kind}"
+points = 5
+min = 0
+max = 10
+[[criterion]]
+id = "neighbour"
+description = "Keep this neighbour"
+type = "binary"
+'''
+    written = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        path,
+        source,
+        expected_revision=draft.current_revision_id,
+    )
+    projected = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+    target = projected.criteria[0]
+    assert target.editable
+    if operation == "update":
+        result = await update_draft_criterion(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            target.id,
+            expected_revision=written.current_revision_id,
+            statement="Updated target",
+            weight=2,
+        )
+        assert result.criteria[0].statement == "Updated target"
+        assert result.criteria[0].weight == 2
+    else:
+        result = await remove_draft_criterion(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            target.id,
+            expected_revision=written.current_revision_id,
+        )
+        assert len(result.criteria) == 1
+    assert result.criteria[-1].id == "neighbour"
+    assert result.criteria[-1].statement == "Keep this neighbour"

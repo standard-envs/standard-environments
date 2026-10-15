@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
-import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
+import { aggregationLabel, criterionKey, criterionShowsWeight } from "@/lib/criterion-key";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
 import { displayModelName } from "@/lib/self-hosted";
@@ -319,6 +319,7 @@ function Environment({
   );
 }
 
+/** Render task criteria with each row’s supported weight visibility. */
 function Criteria({ task }: { task: TaskInspection }) {
   if (task.criteria.criteria.length === 0) {
     return (
@@ -338,7 +339,7 @@ function Criteria({ task }: { task: TaskInspection }) {
             <Chip tone={criterion.kind === "judge" ? "accent" : "neutral"}>
               {criterion.kind}
             </Chip>
-            {task.criteria.aggregation !== "reported" ? <span className="font-mono text-[11px] text-faint">
+            {criterionShowsWeight(criterion, task.criteria.aggregation) ? <span className="font-mono text-[11px] text-faint">
               weight {criterion.weight}
             </span> : null}
             {criterion.dimension ? (

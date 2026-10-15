@@ -185,7 +185,7 @@ export const criteriaWireSchema = z.object({
       dimension: z.string(),
       function: z.string().min(1),
       config: z.record(z.string(), jsonValue),
-      weight: z.number().nonnegative(),
+      weight: z.number().finite(),
       rubric: rubricWireSchema.nullable(),
       shared: z.boolean(),
       editable: z.boolean().default(true),

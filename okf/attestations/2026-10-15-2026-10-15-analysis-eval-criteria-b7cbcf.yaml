@@ -1,0 +1,43 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:29:36Z"
+  kind: reread
+  status: pass
+  method: "Read retained rubric section against authoring_criteria.py, authoring schemas, criteria-list rendering and actual generated analysis eval rubrics; tested shared task and draft projection and workspace endpoint. Other sections were not re-verified."
+  details: "Valid rubric scales, signed penalties and unsupported editor aggregations retain read-only criteria and original TOML instead of failing workspace reads."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:42:31Z"
+  kind: reread
+  status: pass
+  method: "Read the criteria projection note against JudgeTomlConfig validation and both projection paths. Direct installed-model probes confirm nonempty criterion lists and required descriptions reject before projection. Only docstring and validation-boundary comments changed; unrelated sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:48:55Z"
+  kind: reread
+  status: pass
+  method: "Read shared rubric projection and weight-display paragraphs against pinned RewardKit criterion construction/weight validation, source-only shared config, and per-criterion weight visibility in list and both inspectors. API and UI regressions fail before fixes and pass afterward. Other sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read retained source TOML wording against companion reward.toml inclusion and exact path/content assertions for all three generated analysis fixtures. No runtime changes; removing the inclusion clause is mutation-checked. Other sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:54:50Z"
+  kind: reread
+  status: pass
+  method: "Read mixed-weight visibility contract against unchanged list and both inspector renderers. Strengthened row-level weight visibility and input assertions; inverted hero row condition fails the regression. Added callback documentation. Other sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T20:02:04Z"
+  kind: reread
+  status: pass
+  method: "Read retained benchmark rubrics against both inspector renderers; added function documentation only, weight policy unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T20:14:39Z"
+  kind: reread
+  status: pass
+  method: "Read signed-weight task/draft browser parsing and runtime-derived TOML mutation identity against retained rubric contract; verified 101 API and 73 web tests including fail-before regressions."
