@@ -2373,6 +2373,31 @@ describe("useWorkspace with a live trial", () => {
     expect(fetchGrade).not.toHaveBeenCalled();
   });
 
+  it("keeps a fatal disconnect over buffered steps instead of a later running preview", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "step",
+        id: 1,
+        data: { step_id: 1, source: "agent", message: "buffered answer" },
+      });
+      throw new streamApi.TrialStreamError("stream refused", 403, false);
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await act(async () => Promise.resolve());
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+
+    const steps = mounted.result.current.transcript?.steps ?? [];
+    expect(steps.some((step) => step.detail?.includes("buffered answer"))).toBe(true);
+    expect(steps.at(-1)?.name).toBe("Live stream disconnected");
+
+    mounted.unmount();
+    vi.useRealTimers();
+  });
+
   it("backs off repeated state-only reconnects instead of retrying at 10 Hz", async () => {
     vi.useFakeTimers();
     const stream = vi

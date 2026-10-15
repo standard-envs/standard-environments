@@ -70,3 +70,9 @@
   kind: reread
   status: pass
   method: "Re-read the corrected sentence against relay_final_trajectory (REFUSED when credential_scrubber raises) and _authoritative_or_projected_trajectory (sealed document, no fold)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T14:03:21Z"
+  kind: reread
+  status: pass
+  method: "Read the masking sentences against get_trial_projected_transcript (masks stored and fresh rows) and projected_transcript (masks the stored hit and the fold)."

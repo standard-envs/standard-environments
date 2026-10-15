@@ -190,7 +190,8 @@ const ONE_LINE_KINDS: ReadonlySet<TranscriptStep["kind"]> = new Set([
 export const PROSE_MARKDOWN_MAX_CHARS = 64 * 1024;
 /** Placeholder lines for that plain-text box (`max-h-[40em]` at 12px, in 32 px rows). */
 const LONG_PROSE_BOX_LINES = 15;
-/** The prose column's width in characters (`max-w-[74ch]`), for wrapped lines. */
+/** The prose column's width in characters (`max-w-[74ch]`), for wrapped lines; raw
+ *  output runs wider, so wrapping it here over-reserves rather than collapsing. */
 const PROSE_COLUMN = 74;
 
 /** Lines a row shows before it mounts: its header, plus its prose's breaks and wraps. */
@@ -204,14 +205,22 @@ function rowLines(step: TranscriptStep): number {
   return 1 + breaks + Math.ceil(step.detail.length / PROSE_COLUMN);
 }
 
-/** Lines an inline output slice shows: every newline inside its chunks, plus an open last line. */
+/** Lines an inline output slice shows: each line across its chunks, wrapped, plus an open last line. */
 function shownLines(steps: readonly TranscriptStep[]): number {
-  let breaks = 0;
+  let lines = 0;
+  let column = 0;
   for (const step of steps) {
     const text = step.payload ?? step.detail;
-    for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) breaks += 1;
+    let start = 0;
+    for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", start)) {
+      lines += Math.max(1, Math.ceil((column + at - start) / PROSE_COLUMN));
+      column = 0;
+      start = at + 1;
+    }
+    column += text.length - start;
   }
-  return endsLine(steps[steps.length - 1]!) ? Math.max(1, breaks) : breaks + 1;
+  const open = endsLine(steps[steps.length - 1]!) ? 0 : Math.max(1, Math.ceil(column / PROSE_COLUMN));
+  return Math.max(1, lines + open);
 }
 
 /** Whether a raw chunk's shown text ends its line. */

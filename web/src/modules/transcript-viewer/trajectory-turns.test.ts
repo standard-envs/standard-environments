@@ -190,7 +190,8 @@ describe("segmentTimeline", () => {
       step({ id: `o${i}`, kind: "output", detail: i % 100 === 99 ? "x\n" : "x" }),
     );
     const segments = segmentTimeline(outlineTrajectory(steps).turns, 200);
-    expect(segments.map((s) => s.lineCount)).toEqual([2, 2, 2, 2, 2]);
+    // Two 100-character lines per segment, each wrapping to two at the 74ch column.
+    expect(segments.map((s) => s.lineCount)).toEqual([4, 4, 4, 4, 4]);
   });
 
   it("falls back to the last line end before the budget when none follows it", () => {
@@ -201,6 +202,18 @@ describe("segmentTimeline", () => {
     expect(shown(segments)).toEqual(steps.map((s) => s.id));
     const slices = segments.flatMap((s) => s.parts.flatMap((p) => p.groups));
     expect(slices[0]!.kind === "output" && slices[0]!.steps.length).toBe(3);
+  });
+
+  it("sizes raw output by its wrapped lines, not only its newlines", () => {
+    const minified = "x".repeat(74 * 1_000);
+    const [segment] = segmentTimeline(
+      outlineTrajectory([
+        step({ id: "a", kind: "output", detail: minified }),
+        step({ id: "b", kind: "output", detail: "short\n" }),
+      ]).turns,
+      200,
+    );
+    expect(segment!.lineCount).toBeGreaterThanOrEqual(1_000);
   });
 
   it("sizes long prose by the scrolling box it renders in", () => {

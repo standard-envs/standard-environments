@@ -1277,18 +1277,22 @@ async def get_trial_projected_transcript(
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step (181): its stored row (SN-U7b), else projected once and stored."""
     known, projected = await _stored_trial_projection(session, principal, trial_id)
-    if not known:
-        job_id = await session.scalar(
-            sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
+    # Stored rows are masked on read too: a row an earlier first view kept had only
+    # the shape-based scrub.
+    job_id = await session.scalar(
+        sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
+    )
+    scrubber = await transcript_projection.run_scrubber(
+        session, services.secrets, job_id
+    )
+    if scrubber is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcript withheld: the run's credentials cannot be masked",
         )
-        scrubber = await transcript_projection.run_scrubber(
-            session, services.secrets, job_id
-        )
-        if scrubber is None:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="transcript withheld: the run's credentials cannot be masked",
-            )
+    if known:
+        projected = transcript_projection.masked_projection(projected, scrubber)
+    else:
         resolved = await _resolve_trial_artifacts(
             session,
             principal,

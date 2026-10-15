@@ -102,7 +102,8 @@ async def projected_transcript(
     if trial_id is not None:
         known, projected = await stored_projection(session, trial_id)
         if known:
-            return projected
+            # Masked on read too: a row an earlier view kept had only the shape scrub.
+            return masked_projection(projected, scrubber)
     projected = masked_projection(await run_in_projection_slot(compute), scrubber)
     if trial_id is not None:
         await record_projection(session, trial_id, projected)

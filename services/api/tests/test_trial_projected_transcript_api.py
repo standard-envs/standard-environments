@@ -700,6 +700,53 @@ async def test_projection_masks_the_runs_opaque_credential(
     assert row is not None and secret not in json.dumps(row.document)
 
 
+async def test_a_row_stored_unmasked_is_masked_when_read(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A row an earlier first view stored without the exact scrub is masked on read."""
+    import json
+
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_api.services.transcript_projection import record_projection
+    from ge_api.services.trial_artifacts import (
+        ProjectedTranscriptAgent,
+        ProjectedTranscriptRead,
+    )
+
+    task = await _task(session, name="goose-stored-opaque")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    secret = "opaqueVendorCredential-" + "Hv5Ks1Qe8Wu3Ja6Mf0Ty"
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [secret]
+    )
+    stored = ProjectedTranscriptRead(
+        schema_version="ATIF-v1.7-preview",
+        agent=ProjectedTranscriptAgent(
+            name="goose", version=None, model_name=None, extra={}
+        ),
+        steps=[{"step_id": 1, "source": "agent", "message": f"key {secret}"}],
+    )
+    await record_projection(session, trial.trial_id, stored)
+    await session.commit()
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert (
+        secret not in response.text
+        and "key " in json.loads(response.text)["steps"][0]["message"]
+    )
+
+
 def _trajectory_json(trial: Trial) -> Path:
     return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "trajectory.json"
 

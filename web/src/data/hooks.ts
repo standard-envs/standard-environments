@@ -1573,6 +1573,13 @@ export function useLiveTranscript(
               error instanceof TrialStreamError
                 ? error
                 : new Error("Live trial stream failed");
+            // A pending preview would overwrite the notice; its steps join it instead.
+            if (previewTimer !== undefined) clearTimeout(previewTimer);
+            previewTimer = undefined;
+            if (pending.length > 0) {
+              flushSteps();
+              latest = transcriptFromPreview(trialId, state, steps, "running");
+            }
             // A dead socket is a gap in our view, not a verdict on the trial.
             // Where steps already arrived, keep them and say the stream
             // stopped; only a stream that never produced anything surfaces as
