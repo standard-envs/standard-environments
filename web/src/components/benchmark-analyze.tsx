@@ -3,7 +3,7 @@
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
@@ -14,7 +14,7 @@ import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
+import { fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { configurationLabels } from "@/data/observability-labels";
 import { useIdentity } from "@/lib/identity";
@@ -23,37 +23,67 @@ import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
 
 const MAX_METRICS_RUNS = 8;
+const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration"] as const;
 
 interface Candidate {
   id: string;
   target: AnalysisTarget;
   label: string;
+  configurationLabel: string;
+  groupingKey: string;
+  tasks: string[];
+  completion: string;
   date: string;
   configuration: unknown;
 }
 
-/** Read authorized groups and registered public rounds, retaining configuration snapshots. */
+/** Admit only finished groups whose planned attempts all have scored results. */
+function completedGroup(group: RunGroup): boolean {
+  const p = group.progress, a = group.attempts;
+  return a.totalCount > 0 && a.scoredCount === a.totalCount
+    && p.queuedCount === 0 && p.runningCount === 0 && p.failedCount === 0 && p.cancelledCount === 0;
+}
+
+/** Name the immutable task version, distinguishing a recorded draft run from its base. */
+function taskLabel(child: RunGroup["children"][number]): string {
+  const version = child.taskVersion == null ? "version unavailable" : `v${child.taskVersion}`;
+  return `${child.taskName ?? "Task name unavailable"} · ${version}${child.draftRevisionSequence == null ? "" : ` · draft r${child.draftRevisionSequence}`}`;
+}
+
+/** Read completed groups and public rounds with their recorded task and configuration labels. */
 async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise<Candidate[]> {
   const rows: Candidate[] = [];
   let offset = 0;
   for (;;) {
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
-    rows.push(...page.items.filter(hasAnalyzableSlots).map((g) => ({
-      id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
-      label: g.targets.map((t) => `${displayModelName(t.modelName) ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; "),
-      date: g.createdAt,
-      configuration: { targets: g.targets, environment: g.environment, skillOverlay: g.skillOverlay, taskSetDigest: g.taskSetDigest },
-    })));
+    rows.push(...page.items.filter(completedGroup).map((g) => {
+      const tasks = g.children.map(taskLabel);
+      const configurationLabel = g.targets.map((t) => `${displayModelName(t.modelName) ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; ");
+      const taskSummary = tasks.length > 2 ? `${tasks.slice(0, 2).join("; ")} +${tasks.length - 2} tasks` : tasks.join("; ");
+      return {
+        id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
+        label: `${taskSummary} · ${configurationLabel}`, configurationLabel, tasks,
+        // Attempt count changes sample size, not identity; funding source is not model configuration.
+        // Keep judge settings separate because they change how those samples are scored.
+        groupingKey: JSON.stringify([g.targets.map((t) => [t.harness, t.harnessVersion ?? null, t.modelName, t.modelProvider, t.reasoningEffort, t.judge ?? null]), g.environment, g.skillOverlay, g.children.map((child) => [child.taskId, child.taskVersion ?? null, child.draftRevisionSequence ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]),
+        completion: `${g.attempts.scoredCount}/${g.attempts.totalCount} graded attempts`,
+        date: g.createdAt,
+        configuration: { targets: g.targets, environment: g.environment, skillOverlay: g.skillOverlay, taskSetDigest: g.taskSetDigest },
+      };
+    }));
     offset += page.items.length;
     if (!page.items.length || offset >= page.total) break;
   }
   if (source.kind === "dataset") {
     const page = await fetchAllDatasetLeaderboard(source.id, signal);
-    rows.push(...(page?.items ?? []).flatMap((r) => r.roundId ? [{
-      id: r.roundId, target: { kind: "round" as const, roundId: r.roundId },
-      label: `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: r.configuration.reasoningEffort })} · Round ${r.roundNumber}`,
-      date: r.completedAt, configuration: r.configuration,
-    }] : []));
+    rows.push(...(page?.items ?? []).flatMap((r) => {
+      const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: r.configuration.reasoningEffort })} · Round ${r.roundNumber}`;
+      return r.roundId ? [{
+        id: r.roundId, target: { kind: "round" as const, roundId: r.roundId },
+        label, configurationLabel: label, groupingKey: r.roundId, tasks: [], completion: `${r.taskCount} completed tasks`,
+        date: r.completedAt, configuration: r.configuration,
+      }] : [];
+    }));
   }
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -163,15 +193,40 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
   filter: string;
   select: (ids: string[], baseline?: string) => void;
 }) {
-  return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
-      <thead><tr><th>Select</th><th>Baseline</th><th>Run / configuration</th><th>Date</th><th>Analysis</th></tr></thead>
-      <tbody>{items.filter((c) => `${c.label} ${c.date}`.toLowerCase().includes(filter.toLowerCase())).map((c) => <tr key={c.id} className="border-t border-border-soft">
-        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} disabled={!selected.includes(c.id) && limit !== undefined && selectedCount >= limit} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
-        <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.id}`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
-        <td className="max-w-xl py-3"><div className="break-words">{c.label}</div><details className="text-xs text-muted"><summary>{c.target.kind === "round" ? "Round" : "Run group"} {c.id.slice(0, 8)} · configuration</summary><pre className="overflow-auto">{JSON.stringify(c.configuration, null, 2)}</pre></details></td>
-        <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
-      </tr>)}</tbody>
-    </table></div></details>;
+  const batches = new Map<string, Candidate[]>();
+  for (const item of items) {
+    const batch = batches.get(item.groupingKey) ?? [];
+    batch.push(item);
+    batches.set(item.groupingKey, batch);
+  }
+  /** Keep individual round selection and baseline controls available inside each batch. */
+  function roundRow(c: Candidate) {
+    return <tr key={c.id} className="border-t border-border-soft">
+        <td><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} disabled={!selected.includes(c.id) && limit !== undefined && selectedCount >= limit} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
+        <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
+        <td className="min-w-52 max-w-sm py-3 pr-4">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="max-w-xl py-3"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className="whitespace-nowrap px-2">{c.completion}</td>
+        <td className="whitespace-nowrap px-2"><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
+      </tr>;
+  }
+  const matching = [...batches.values()].filter((batch) => filter.toLowerCase().trim().split(/\s+/).every((term) => batch.some((c) => `${c.label} ${c.tasks.join(" ")} ${c.date}`.toLowerCase().includes(term))));
+  return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><p className="mt-2 text-xs text-muted">Only completed, graded rounds are shown. Matching model, harness, configuration and task versions share one row. Expand rounds to choose a baseline or individual rounds.</p><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
+    <thead><tr><th className="pr-3">Select</th><th className="pr-3">Baseline</th><th className="pr-3">Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th>Analysis</th></tr></thead>
+    <tbody>{matching.map((batch) => {
+      if (batch.length === 1) return roundRow(batch[0]);
+      const first = batch[0], ids = batch.map((c) => c.id);
+      const count = ids.filter((id) => selected.includes(id)).length;
+      const union = [...new Set([...selected, ...ids])];
+      return <tr key={first.groupingKey} className="border-t border-border-soft"><td colSpan={7} className="py-3">
+        <div className="flex items-start gap-4">
+          <input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} disabled={count < ids.length && limit !== undefined && union.length > limit} onChange={(event) => select(event.target.checked ? union : selected.filter((id) => !ids.includes(id)))} />
+          <div className="min-w-0 flex-1"><div>{first.configurationLabel}</div><div className="text-xs text-muted">{first.tasks.slice(0, 2).join("; ")}{first.tasks.length > 2 ? ` · +${first.tasks.length - 2} tasks` : ""}</div>
+            <details className="mt-2"><summary className="cursor-pointer">{batch.length} rounds</summary><p className="py-2 text-xs text-muted">{count} selected{baseline && ids.includes(baseline) ? ` · Baseline: ${new Date(batch.find((c) => c.id === baseline)!.date).toLocaleString()}` : ""}</p><table className="w-full text-left text-sm"><tbody>{batch.map(roundRow)}</tbody></table></details>
+          </div>
+        </div>
+      </td></tr>;
+    })}</tbody>
+  </table></div></details>;
+
 }
 
 /** Render measured dashboards and source reports for the selected runs. */
@@ -254,11 +309,70 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
   </>;
 }
 
+/** Observe preferences changed in another tab without sharing selections across benchmarks. */
+function subscribeSelection(listener: () => void) {
+  window.addEventListener("storage", listener);
+  window.addEventListener("ge-analyze-selection", listener);
+  return () => {
+    window.removeEventListener("storage", listener);
+    window.removeEventListener("ge-analyze-selection", listener);
+  };
+}
+
+/** Defer browser preferences until hydration. */
+function serverSelection(): null { return null; }
+
+/** Copy the shareable comparison fields into a URL or stored preference. */
+function copySelection(from: Pick<URLSearchParams, "getAll">, to: URLSearchParams) {
+  for (const field of SELECTION_FIELDS) from.getAll(field).forEach((value) => to.append(field, value));
+}
+
+/** Keep only comparison selection fields in browser preferences. */
+function rememberSelection(key: string, params: URLSearchParams) {
+  const saved = new URLSearchParams();
+  copySelection(params, saved);
+  try {
+    if (localStorage.getItem(key) === saved.toString()) return;
+    localStorage.setItem(key, saved.toString());
+    window.dispatchEvent(new Event("ge-analyze-selection"));
+  } catch { /* Selection still works when browser storage is unavailable. */ }
+}
+
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
 export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: BenchmarkSource; hasPrompts?: boolean }) {
   const router = useRouter();
   const { identity } = useIdentity();
-  const params = useSearchParams();
+  const urlParams = useSearchParams();
+  const storageKey = `ge.analyze-selection:${identity.userId}:${source.kind}:${source.id}`;
+  /** Read this identity and benchmark only; an unavailable store has no preference. */
+  const readSaved = useCallback(() => {
+    try { return localStorage.getItem(storageKey) ?? ""; } catch { return ""; }
+  }, [storageKey]);
+  const savedSelection = useSyncExternalStore(subscribeSelection, readSaved, serverSelection);
+  const params = useMemo(() => {
+    const restored = new URLSearchParams(urlParams.toString());
+    if (!restored.has("compare") && !restored.has("baseline") && savedSelection) {
+      const saved = new URLSearchParams(savedSelection);
+      copySelection(saved, restored);
+    }
+    return restored;
+  }, [urlParams, savedSelection]);
+  useEffect(() => {
+    if (savedSelection === null) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("compare") && !url.searchParams.has("baseline") && savedSelection) {
+      const saved = new URLSearchParams(savedSelection);
+      copySelection(saved, url.searchParams);
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [storageKey, savedSelection]);
+  const explicitSelection = new URLSearchParams();
+  copySelection(urlParams, explicitSelection);
+  const explicitSelectionText = explicitSelection.toString();
+  useEffect(() => {
+    const explicit = new URLSearchParams(explicitSelectionText);
+    if (explicit.has("compare")) rememberSelection(storageKey, explicit);
+  }, [storageKey, explicitSelectionText]);
   const requested = params.getAll("compare").filter(Boolean);
   const [filter, setFilter] = useState("");
   const [workspace, setWorkspace] = useState("metrics");
@@ -266,20 +380,31 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const list = useQuery({ queryKey: ["analyze-candidates", identity.userId, source], queryFn: ({ signal }) => candidates(source, signal) });
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const available = (list.data ?? []).filter((c) => selected.includes(c.id));
-  // A requested baseline the run list left out (a fully cancelled group) falls back to the first remaining run.
+  // Excluded or unavailable runs cannot remain the comparison baseline.
   const requestedBaseline = params.get("baseline") ?? selected[0];
-  const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id ?? requestedBaseline;
+  const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
   const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
   const chosen = (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   useEffect(() => {
-    // Write a fallback baseline back as select() would, dropping the replaced run's configuration.
-    if (!list.data || !params.has("baseline") || params.get("baseline") === baseline) return;
+    // Remove unavailable saved selections together with their baseline configuration.
+    if (!list.data || savedSelection === null) return;
+    const ids = available.map((c) => c.id);
+    const selectionChanged = params.has("compare") && requested.some((id) => !ids.includes(id));
+    const baselineChanged = params.has("baseline") && params.get("baseline") !== baseline;
+    if (!selectionChanged && !baselineChanged) return;
     const url = new URL(window.location.href);
-    url.searchParams.set("baseline", baseline);
-    url.searchParams.delete("baseline_configuration");
+    if (selectionChanged) {
+      url.searchParams.delete("compare");
+      if (ids.length) ids.forEach((id) => url.searchParams.append("compare", id));
+      else url.searchParams.set("compare", "");
+    }
+    if (baseline) url.searchParams.set("baseline", baseline);
+    else url.searchParams.delete("baseline");
+    if (baselineChanged) url.searchParams.delete("baseline_configuration");
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-  }, [list.data, params, baseline]);
+    rememberSelection(storageKey, url.searchParams);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey]);
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target, workspace],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis"),
@@ -330,6 +455,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     if (nextBase) url.searchParams.set("baseline", nextBase);
     else url.searchParams.delete("baseline");
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    rememberSelection(storageKey, url.searchParams);
   }
 
   /** Open the existing prompt editor with this report as explicit follow-up context. */
@@ -361,7 +487,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     <div className="flex flex-wrap items-center gap-3">
-      <input aria-label="Filter runs by model, harness or date" placeholder="Filter model, harness or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
       {workspace === "analysis" ? <><Button disabled={!chosen.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${chosen.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
       {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
@@ -377,7 +503,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {list.isPending ? <p>Loading runs…</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
-    {list.data?.length === 0 ? <p>No runs available to analyze yet.</p> : null}
+    {list.data?.length === 0 ? <p>No fully completed, graded runs available to compare yet.</p> : null}
     {workspace === "metrics" ? <p className="text-sm text-muted">Compare up to {MAX_METRICS_RUNS} runs at a time.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer runs to load Metrics. Your {available.length} selected runs are kept below; remove runs to continue.</p> : null}
     <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />

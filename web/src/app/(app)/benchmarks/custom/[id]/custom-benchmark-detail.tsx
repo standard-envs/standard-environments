@@ -393,11 +393,10 @@ function CustomBenchmarkDetailView({
                 devUserId={identity.userId}
                 onLaunched={(groups) => {
                   const url = new URL(window.location.href);
-                  url.searchParams.delete("compare");
-                  groups.forEach((group) => url.searchParams.append("compare", group.groupId));
-                  if (groups[0]) url.searchParams.set("baseline", groups[0].groupId);
+                  // New launches are unfinished; keep completed comparisons while showing progress.
+                  if (groups[0]) url.searchParams.set("group", groups[0].groupId);
                   window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-                  selectView("analyze");
+                  selectView("runs");
                 }}
                 readOnly={!editable}
               />

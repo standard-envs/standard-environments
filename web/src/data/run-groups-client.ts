@@ -56,6 +56,9 @@ export type OperatorRunGroupRetryReason =
 
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
+  task_name: z.string().nullable().optional().default(null),
+  task_version: z.number().int().positive().nullable().optional().default(null),
+  draft_revision_sequence: z.number().int().positive().nullable().optional().default(null),
   job_id: z.string().uuid(),
   current_job_id: z.string().uuid().nullable().optional().default(null),
   status: runStatusSchema,
@@ -271,6 +274,9 @@ export type SandboxPhase = "agent" | "grader";
 
 export interface RunGroupChild {
   readonly taskId: string;
+  readonly taskName?: string | null;
+  readonly taskVersion?: number | null;
+  readonly draftRevisionSequence?: number | null;
   readonly jobId: string;
   /** The one current execution behind `status`; null when several are current. */
   readonly currentJobId: string | null;
@@ -629,6 +635,9 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     })),
     children: wire.children.map((child) => ({
       taskId: child.task_id,
+      taskName: child.task_name,
+      taskVersion: child.task_version,
+      draftRevisionSequence: child.draft_revision_sequence,
       jobId: child.job_id,
       currentJobId: child.current_job_id ?? null,
       status: child.status,

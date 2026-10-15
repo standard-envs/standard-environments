@@ -91,6 +91,9 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     assert [child["task_id"] for child in group["children"]] == [
         str(task.task_id) for task in tasks[:3]
     ]
+    assert [
+        (child["task_name"], child["task_version"]) for child in group["children"]
+    ] == [(f"{task.org}/{task.name}", task.version) for task in tasks[:3]]
     assert len({child["job_id"] for child in group["children"]}) == 3
 
     stored = await session.get(RunGroup, UUID(group["group_id"]))

@@ -15997,6 +15997,7 @@
         "type": "object"
       },
       "RunGroupChildRead": {
+        "description": "One task and the immutable version or draft revision the group ran.",
         "properties": {
           "current_job_id": {
             "anyOf": [
@@ -16009,6 +16010,17 @@
               }
             ],
             "title": "Current Job Id"
+          },
+          "draft_revision_sequence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Sequence"
           },
           "error": {
             "anyOf": [
@@ -16058,6 +16070,28 @@
             "format": "uuid",
             "title": "Task Id",
             "type": "string"
+          },
+          "task_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Name"
+          },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Version"
           }
         },
         "required": [

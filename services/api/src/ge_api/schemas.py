@@ -1287,7 +1287,14 @@ class RunGroupLaneReadinessRead(BaseModel):
 
 
 class RunGroupChildRead(BaseModel):
+    """One task and the immutable version or draft revision the group ran."""
+
     task_id: UUID
+    #: Qualified org/name, matching Harbor trial task_name; a display label,
+    #: not a bare Task.name.
+    task_name: str | None = None
+    task_version: int | None = None
+    draft_revision_sequence: int | None = None
     job_id: UUID
     #: The one current execution behind `status`; None when several are current.
     current_job_id: UUID | None = None

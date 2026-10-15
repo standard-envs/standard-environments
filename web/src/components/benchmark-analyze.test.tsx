@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
@@ -19,9 +19,9 @@ const CANCELLED = "44444444-4444-4444-8444-444444444444";
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
 vi.mock("@/data/run-groups-client", async (importOriginal) => ({
   hasAnalyzableSlots: (await importOriginal<typeof import("@/data/run-groups-client")>()).hasAnalyzableSlots,
-  fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(4, 2)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
+  fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(6, 0)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
     groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
-    attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
+    attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskName: "code-review/ge-d02", taskVersion: id === SECOND ? 5 : 4, taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
   })) })),
 }));
 vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/run-observability")>(),
@@ -46,6 +46,7 @@ vi.mock("@/data/analyses-client", () => ({
 }));
 
 beforeEach(() => {
+  localStorage.clear();
   vi.clearAllMocks();
   vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
@@ -87,15 +88,15 @@ it("labels, filters and loads public rounds by their recorded configuration", as
   const label = "round-model · round-harness@2.3.4 · medium · Round 7";
   expect(await screen.findByText(label)).toBeInTheDocument();
   await user.click(screen.getByText(/Choose runs and baseline/));
-  const filter = screen.getByRole("textbox", { name: "Filter runs by model, harness or date" });
+  const filter = screen.getByRole("textbox", { name: "Filter runs by task, version, model, harness or date" });
   for (const term of ["round-model", "round-harness@2.3.4", "medium"]) {
     await user.clear(filter);
     await user.type(filter, term);
     expect(screen.getByText(label)).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: `Select ${roundId}` })).toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: `Select ${FIRST}` })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: new RegExp(roundId) })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: new RegExp(FIRST) })).not.toBeInTheDocument();
   }
-  await user.click(screen.getByRole("checkbox", { name: `Select ${roundId}` }));
+  await user.click(screen.getByRole("checkbox", { name: new RegExp(roundId) }));
   expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
   // Next rerenders search-param consumers after navigation; the history-only mock needs that signal.
   view.rerender(<BenchmarkAnalyze source={{ kind: "dataset", id: FIRST }} hasPrompts />);
@@ -171,7 +172,7 @@ it("loads selected reports, shows matched improvements, and launches one analysi
   mount();
   await screen.findByText(/1 matched tasks · 1 improved/);
   expect(fetchAnalysisFile).not.toHaveBeenCalled();
-  expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
@@ -187,7 +188,7 @@ it("leaves out a run group whose every slot was cancelled, even when the URL sel
   mount();
   await screen.findByText(/1 matched tasks · 1 improved/);
   expect(screen.getByText(/Choose runs and baseline · 2 selected/)).toBeInTheDocument();
-  expect(screen.queryByRole("radio", { name: `Baseline ${CANCELLED}` })).not.toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: new RegExp(CANCELLED) })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
@@ -198,7 +199,7 @@ it("moves the baseline to the first remaining run when the URL names a cancelled
   window.history.replaceState(null, "", `/?view=analyze&compare=${CANCELLED}&compare=${FIRST}&compare=${SECOND}&baseline=${CANCELLED}&baseline_configuration=stale`);
   mount();
   await screen.findByText(/1 matched tasks · 1 improved/);
-  expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
+  expect(screen.getByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
   // The fallback is written back like a manual baseline change: the old run's configuration no longer applies.
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("baseline")).toBe(FIRST));
   expect(new URLSearchParams(window.location.search).has("baseline_configuration")).toBe(false);
@@ -376,7 +377,7 @@ it("leaves an unticked run's id and report out of the export", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
   const user = userEvent.setup();
   mount();
-  expect(await screen.findByRole("checkbox", { name: `Select ${SECOND}` })).not.toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: new RegExp(SECOND) })).not.toBeChecked();
   await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [FIRST] }));
@@ -473,12 +474,13 @@ it.each(["custom", "dataset"] as const)("bounds aggregate Metrics selections for
   expect(fetchAnalyses).not.toHaveBeenCalled();
   const user = userEvent.setup();
   await user.click(screen.getByText(/Choose runs and baseline/));
-  expect(screen.getByRole("checkbox", { name: "Select selected-9" })).toBeDisabled();
-  await user.click(screen.getByRole("checkbox", { name: "Select selected-8" }));
+  await user.click(screen.getByText("10 rounds"));
+  expect(screen.getByRole("checkbox", { name: /selected-9/ })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: /selected-8/ }));
   view.rerender(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />);
   await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledTimes(8));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: "Select selected-8" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: /selected-8/ })).toBeDisabled();
   expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
 });
 
@@ -500,4 +502,150 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   expect(fetchAnalysisFile).not.toHaveBeenCalled();
   expect(fetchRunObservability).not.toHaveBeenCalled();
   expect(loadRunTraces).not.toHaveBeenCalled();
+});
+
+/** Failed or unfinished groups are not completed comparison candidates, even from saved URLs. */
+it("excludes failed and in-progress groups and removes their saved selections", async () => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind: "custom", id: FIRST });
+  vi.mocked(fetchRunGroups).mockResolvedValueOnce({ ...page, items: [page.items[0],
+    { ...page.items[1], progress: { ...page.items[1].progress, succeededCount: 0, failedCount: 6 }, attempts: { ...page.items[1].attempts, scoredCount: 0, failedCount: 6 } },
+    { ...page.items[2], progress: { ...page.items[2].progress, cancelledCount: 0, runningCount: 6 }, attempts: { ...page.items[2].attempts, scoredCount: 0 } },
+  ] });
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&compare=${CANCELLED}&baseline=${SECOND}`);
+  mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  expect(screen.queryByRole("checkbox", { name: new RegExp(SECOND) })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: new RegExp(CANCELLED) })).not.toBeInTheDocument();
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([FIRST]));
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(FIRST);
+});
+
+/** Task revisions are visible and searchable without inspecting UUIDs or raw JSON. */
+it("shows and filters the task versions actually run", async () => {
+  const user = userEvent.setup();
+  mount();
+  await screen.findByText(/Choose runs and baseline/);
+  expect(await screen.findByText("code-review/ge-d02 · v4")).toBeInTheDocument();
+  expect(screen.getByText("code-review/ge-d02 · v5")).toBeInTheDocument();
+  await user.type(screen.getByRole("textbox", { name: /Filter runs/ }), "ge-d02 v5");
+  expect(screen.queryByRole("checkbox", { name: new RegExp(FIRST) })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: new RegExp(SECOND) })).toBeInTheDocument();
+});
+
+it("restores selected runs and baseline when returning without selection parameters", async () => {
+  const user = userEvent.setup();
+  const view = mount();
+  await screen.findByText(/Choose runs and baseline · 2 selected/);
+  await user.click(screen.getByText(/Choose runs and baseline/));
+  await user.click(screen.getByRole("checkbox", { name: new RegExp(`Select .*${FIRST}`) }));
+  view.rerender(<BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} />);
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("baseline")).toBe(SECOND));
+  view.unmount();
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount();
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([SECOND]));
+  expect(new URLSearchParams(window.location.search).get("baseline")).toBe(SECOND);
+});
+
+it("remembers an explicitly empty selection without overriding a shared URL", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const view = mount();
+  await screen.findByText(/Choose runs and baseline · 0 selected/);
+  view.unmount();
+  window.history.replaceState(null, "", "/?view=analyze");
+  const restored = mount();
+  await waitFor(() => expect(new URLSearchParams(window.location.search).has("compare")).toBe(true));
+  expect(new URLSearchParams(window.location.search).get("compare")).toBe("");
+  restored.unmount();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${SECOND}&baseline=${SECOND}`);
+  mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([SECOND]);
+});
+
+
+it("combines matching completed rounds while separating harness and task versions", async () => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind: "custom", id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const items = [page.items[0], { ...page.items[0], groupId: "repeat-two", nAttempts: 1, targets: [{ ...page.items[0].targets[0], credentialSource: "byo_api_key" as const }] }, { ...page.items[0], groupId: "repeat-three", nAttempts: 3, targets: [{ ...page.items[0].targets[0], credentialSource: "platform" as const }] }, page.items[1],
+    { ...page.items[0], groupId: "other-harness", targets: [{ ...page.items[0].targets[0], harnessVersion: "2" }] }];
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const view = mount();
+  const user = userEvent.setup();
+  await screen.findByText(/Choose runs and baseline/);
+  await user.click(screen.getByText(/Choose runs and baseline/));
+  const combined = await screen.findByRole("checkbox", { name: /Select all 3 rounds/ });
+  await user.click(combined);
+  view.rerender(<BenchmarkAnalyze source={{ kind: "custom", id: FIRST }} />);
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([FIRST, "repeat-two", "repeat-three"]);
+  expect(screen.getByRole("checkbox", { name: /other-harness/ })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: new RegExp(`Select .*${SECOND}`) })).not.toBeChecked();
+  await user.click(screen.getByText("3 rounds"));
+  expect(screen.getByRole("checkbox", { name: /repeat-two/ })).toBeChecked();
+});
+
+
+it("does not save an automatic default or fight another tab's selection", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const view = mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("ge.analyze-selection:"))).toEqual([]);
+  view.unmount();
+  window.history.replaceState(null, "", `/?compare=${FIRST}&baseline=${FIRST}`);
+  mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  const key = Object.keys(localStorage).find((key) => key.startsWith("ge.analyze-selection:"))!;
+  const other = `compare=${SECOND}&baseline=${SECOND}`;
+  act(() => {
+    localStorage.setItem(key, other);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: other }));
+  });
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(other));
+  expect(new URLSearchParams(window.location.search).get("compare")).toBe(FIRST);
+});
+
+it("does not rewrite another tab's saved preference when this URL stays explicit", async () => {
+  mount();
+  await screen.findByText(/Choose runs and baseline · 2 selected/);
+  const key = Object.keys(localStorage).find((key) => key.startsWith("ge.analyze-selection:"))!;
+  const other = `compare=${SECOND}&baseline=${SECOND}`;
+  act(() => {
+    localStorage.setItem(key, other);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: other }));
+  });
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(other));
+});
+
+it.each(["custom", "dataset"] as const)("excludes unfinished, failed and partially scored groups in %s", async (kind) => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind, id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const scored = page.items[0];
+  const blocked = ["queuedCount", "runningCount", "failedCount", "cancelledCount"].map((field) => ({
+    ...scored, groupId: field, progress: { ...scored.progress, [field]: 1 },
+  }));
+  const empty = { ...scored, groupId: "empty", attempts: { ...scored.attempts, totalCount: 0, scoredCount: 0 } };
+  const partial = { ...scored, groupId: "partial", attempts: { ...scored.attempts, scoredCount: 5, unscoredCount: 1 } };
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [scored, ...blocked, empty, partial], total: 7 });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  mount(kind);
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  await userEvent.setup().click(screen.getByText(/Choose runs and baseline/));
+  expect(screen.getAllByRole("checkbox").filter((node) => node.getAttribute("aria-label")?.startsWith("Select "))).toHaveLength(1);
+});
+
+it("shows recorded draft revisions and explicit missing task metadata", async () => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind: "custom", id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const group = page.items[0];
+  const children = [{ ...group.children[0], draftRevisionSequence: 2 }, { ...group.children[0], taskId: SECOND, taskName: null, taskVersion: null }];
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [{ ...group, children }], total: 1 });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  await userEvent.setup().click(screen.getByText(/Choose runs and baseline/));
+  expect(screen.getByText("code-review/ge-d02 · v4 · draft r2")).toBeVisible();
+  expect(screen.getByText("Task name unavailable · version unavailable")).toBeVisible();
 });

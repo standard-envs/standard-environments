@@ -334,7 +334,11 @@ analysis reopens it; a terminal attempt permits a new run. Missing credentials o
 models are repaired inline. This control does not launch GE Analyze.
 
 GE Analyze has a shared benchmark tab for private groups and standard rounds.
-Checkbox selection and a baseline radio persist in the URL. Saved reports supply
+The picker lists run groups only after every planned attempt is graded and no current task is queued, running, failed or cancelled; this applies to both private and dataset groups on every execution lane. Failed and partial groups remain accessible through Runs. Completed public leaderboard rounds retain their existing eligibility. Group rows show immutable task names and versions, recorded draft revision numbers, configuration and graded-attempt coverage; task names and versions are searchable. UUIDs remain inside configuration details. Saved URLs drop excluded groups and choose an available baseline, or clear it when none remain.
+
+Completed launch groups with matching model, provider, harness/version, reasoning, judge settings, environment, skill overlay and immutable task/draft versions share a selector row; expanding it exposes each round and its baseline control. Attempt count and credential funding source do not split matching rounds. Public leaderboard rounds remain separate because their endpoint does not expose the task-version membership needed to establish a match.
+
+Checkbox selection and a baseline radio persist in the URL and browser storage scoped to user and benchmark. Returning without selection parameters restores the saved selection, including an empty selection; explicit comparison links take precedence. Excluded rounds are removed before restoring a baseline. Saved reports supply
 per-configuration usage, coverage, capabilities, tools, weaknesses and paired task
 deltas; unknown telemetry stays unknown. Comparisons of multiple baseline
 configurations require an explicit selection. Analyze selected launches individual
