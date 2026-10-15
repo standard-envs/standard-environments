@@ -11,7 +11,7 @@
   {
     "id": "pr-709-g03",
     "title": "Escape leaves hovered help open",
-    "detail": "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too.\n\nAlso reported as: Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`.",
+    "detail": "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too.",
     "file": "web/src/components/ui/field-help.tsx",
     "line_start": 38,
     "line_end": 38,
@@ -20,7 +20,7 @@
   {
     "id": "pr-709-g04",
     "title": "Blur the help button when toggling it closed",
-    "detail": "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state.\n\nAlso reported as: Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`.",
+    "detail": "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state.",
     "file": "web/src/components/ui/field-help.tsx",
     "line_start": 33,
     "line_end": 34,

@@ -33,7 +33,7 @@ for _path in (str(SRC), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from snapshot import build_case_repo, git_env, load_exclude  # noqa: E402
+from snapshot import build_case_repo, git_env  # noqa: E402
 
 from review_core.contracts.models import REVIEWERS  # noqa: E402
 
@@ -74,15 +74,11 @@ def _same_as(comment: dict) -> list[str]:
     return [found] if isinstance(found, str) else list(found)
 
 
-def rubric_rows(case: dict, bundle: dict, golden: dict) -> list[dict]:
-    """The case's golden issues as rubric rows: id, title, detail, place and weight.
-
-    A comment on a path exclude.txt strips is left out, since no reviewer can see it. A comment
-    marked `same_as` folds into each issue it repeats (its text added, the higher weight kept), so
-    one defect two bots reported is graded once."""
+def rubric_rows(case: dict, bundle: dict, golden: dict, visible=None) -> list[dict]:
+    """The golden issues a reviewer can find, as rubric rows; `visible(path)` says whether a file
+    is in the case repository, and each `same_as` comment folds into the issues it repeats."""
     severity = bundle["weights"]["severity"]
-    hidden = load_exclude()
-    seen = [c for c in golden["comments"] if not any(p.match(c["file"]) for p in hidden)]
+    seen = [c for c in golden["comments"] if visible is None or visible(c["file"])]
     rows = {
         c["id"]: {"id": c["id"], "title": c["title"], "detail": c["comment"], "file": c["file"],
                   "line_start": c["line_start"], "line_end": c["line_end"],
@@ -90,15 +86,36 @@ def rubric_rows(case: dict, bundle: dict, golden: dict) -> list[dict]:
         for c in seen if not _same_as(c)
     }  # fmt: skip
     for c in seen:
-        for target in _same_as(c):
+        targets = _same_as(c)
+        for target in targets:
             if target not in rows:
                 raise GenerationError(
                     f"{c['id']}: same_as names {target}, which is not a graded issue"
                 )
             row = rows[target]
-            row["detail"] += f"\n\nAlso reported as: {c['comment']}"
+            # A comment spanning several issues adds no text, or each criterion would match both.
+            if len(targets) == 1:
+                row["detail"] += f"\n\nAlso reported as: {c['comment']}"
             row["weight"] = max(row["weight"], _weight(severity, c["severity"], "severity"))
     return list(rows.values())
+
+
+def reviewed_paths(repo: Path) -> set[str]:
+    """Every file in the case repository's base or head commit: what a reviewer can open."""
+    listed = _git(repo, "ls-tree", "-r", "--name-only", "HEAD~1") + _git(
+        repo, "ls-tree", "-r", "--name-only", "HEAD"
+    )
+    return set(listed.splitlines())
+
+
+def case_rows(case: dict, bundle: dict, golden: dict, *, work: Path, archives: Path | None,
+              source: Path = REPO_ROOT) -> list[dict]:
+    """The case's rubric rows, graded only where its frozen repository (the published archive,
+    else a fresh snapshot) holds the file, so a later exclude.txt edit cannot move them."""
+    repo = work / case["slug"] / REPO_DIR
+    build_repo(case, repo, archives, source)
+    paths = reviewed_paths(repo)
+    return rubric_rows(case, bundle, golden, visible=paths.__contains__)
 
 
 def check_sealing(case: dict, bundle: dict) -> None:
@@ -887,7 +904,7 @@ def generate(args) -> list[Path]:
         check_sealing(case, b)
         if problems := lint_intent(intent):
             raise GenerationError(f"intent of {case['slug']} fails its lint: {problems}")
-        rows = rubric_rows(case, b, golden)
+        rows = case_rows(case, b, golden, work=args.work, archives=args.archives)
         task = write_team_task(case=case, bundle=b, rows=rows, intent=intent, out=args.out,
                                work=args.work, archives=args.archives)  # fmt: skip
         tasks.append(task)
