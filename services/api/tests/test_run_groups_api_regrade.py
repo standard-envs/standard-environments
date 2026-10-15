@@ -290,6 +290,21 @@ async def test_an_in_place_trial_harbor_refuses_is_not_offered_regrade(
         "agent_result": None,
         "step_results": [{"step_name": "security", "agent_result": {}}],
     }
+    # A Harbor retry inside the job leaves a second trial; the slot still counts once.
+    session.add(
+        Trial(
+            trial_id=uuid4(),
+            job_id=trial.job_id,
+            trial_name=f"{trial.trial_name}-retry",
+            task_id=trial.task_id,
+            task_name=trial.task_name,
+            task_digest=trial.task_digest,
+            agent_name=trial.agent_name,
+            submitted_by=trial.submitted_by,
+            credential_source=trial.credential_source,
+            harbor_payload=trial.harbor_payload,
+        )
+    )
     await session.flush()
 
     state = await _state(client, group_id)

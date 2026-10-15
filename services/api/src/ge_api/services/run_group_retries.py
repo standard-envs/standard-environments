@@ -237,7 +237,9 @@ async def _refused_in_place_regrades(
     refuses (a shared step with no record), so the panel offers none of them."""
     kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
     rows = await session.execute(
+        # One trial per job, the one the press grades (`_regrade_trial_id`).
         sa.select(kept, Task)
+        .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
         .join(RunGroupAttemptExecution, current_join)
         .join(
@@ -251,6 +253,7 @@ async def _refused_in_place_regrades(
             JobSubmission.sandbox_graded_in_place,
             _operator_regrade_candidates(group),
         )
+        .order_by(JobSubmission.job_id, kept.trial_id)
     )
     refused = 0
     for trial, task in rows.tuples():
