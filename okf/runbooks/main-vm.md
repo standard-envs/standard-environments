@@ -382,14 +382,15 @@ name the commit in their run titles; a Deploy run's `headSha` can be a newer `ma
 so read the commit it released from its log (`gh run view <id> --log`, the
 `"commit":"<sha>"` fields). A badge is not evidence: Migrate is proven by its log's
 repository head and `0 pending` or by its pending job deciding nothing changed, and Deploy
-by the released commit, by "nothing to release" for a merge that touches no path in
-`deploy_decide.DEPLOYABLE` (a prefix list, so Markdown under `packages/` still releases),
-or by `DEPLOY_PAUSED`. Report build, migrate, deploy and browser checks separately, and keep
+by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job
+skipped). Never infer a no-op from the merge's own paths: `pending` diffs everything since
+the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
 following a run that is still going.
 
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
 whether a newer merge's chain already superseded it, then act under the rules above: a
-failed Build images is re-run or followed by a dispatched Migrate, a failed migration
+chain stopped at CI or Build images restarts with a dispatched Migrate, which decides like
+a merge and builds any missing image in Deploy, a failed migration
 follows [approved migrations](approved-database-migrations.md) (a rerun of its failed run
 never starts Deploy, so dispatch Migrate), and a bad release is rolled back as described
 above.
