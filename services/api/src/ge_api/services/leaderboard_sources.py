@@ -80,11 +80,10 @@ async def task_sources(
             RunGroup.custom_benchmark_id == benchmark.benchmark_id,
             RunGroup.submitted_by == benchmark.owner_id,
             run_group_evidence_allowed(principal),
+            RunGroup.group_id == group_id,
         )
         .order_by(RunGroup.created_at.desc(), RunGroup.group_id, RunGroupTask.ordinal)
     )
-    if group_id is not None:
-        statement = statement.where(RunGroup.group_id == group_id)
     sources: dict[UUID, BenchmarkLeaderboardTaskSource] = {}
     for record in await budget.read(session, statement):
         gid, created, tid, digest, name = record[:5]
