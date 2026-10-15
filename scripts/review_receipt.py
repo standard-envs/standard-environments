@@ -1,16 +1,19 @@
-"""Whether a ce-code-review receipt clears a branch's first push (CLAUDE.md Git rule 6).
+"""Run a Codex review or check first-push review receipts (CLAUDE.md Git rule 6).
 
-Usage: review_receipt.py <review-dir> <pushed-sha> <merge-base>; exits 1 with why."""
+Usage: codex [options], or <review-dir> <pushed-sha> <merge-base>; exits 1 with why."""
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from uuid import uuid4
 
-#: Git rule 6 reviews on Sonnet 5.5; an earlier Opus 5.5 receipt still counts.
+#: Claude sessions use Sonnet 5.5; prior Opus receipts remain valid.
 REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 # The review writes "<sha> (merge-base ...)" or "<ref> (merge-base <sha>)".
 _REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
@@ -27,6 +30,8 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
         data = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None, f"no readable review receipt at {receipt}"
+    if isinstance(data, dict) and data.get("format") == "codex-exec-review-v1":
+        return _codex_reviewed_head(receipt, data, base)
     events = data if isinstance(data, list) else [data]
     results = [e for e in events if isinstance(e, dict) and e.get("type") == "result"]
     if not results:
@@ -64,6 +69,162 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
             f"the review's base {scope.get('base')!r} is not the merge base {base!r}"
         )
     return head, ""
+
+
+def _codex_command(base: str, model: str, effort: str) -> list[str]:
+    """Invoke an independent Codex CLI review with explicit model and reasoning."""
+    return [
+        "codex",
+        "exec",
+        "--sandbox",
+        "read-only",
+        "review",
+        "--base",
+        base,
+        "--json",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--model",
+        model,
+        "--config",
+        f'model_reasoning_effort="{effort}"',
+    ]
+
+
+def _codex_completed(events: list[dict]) -> bool:
+    """Require one native CLI thread, a final review message and a completed turn."""
+    types = [event.get("type") for event in events]
+    if (
+        not types
+        or types[0] != "thread.started"
+        or types[-1] != "turn.completed"
+        or types.count("thread.started") != 1
+        or types.count("turn.started") != 1
+        or types.count("turn.completed") != 1
+        or any(kind in ("error", "turn.failed") for kind in types)
+    ):
+        return False
+    started = types.index("turn.started")
+    messages = [
+        event.get("item")
+        for event in events[started + 1 : -1]
+        if event.get("type") == "item.completed"
+    ]
+    return (
+        isinstance(events[0].get("thread_id"), str)
+        and isinstance(events[-1].get("usage"), dict)
+        and any(
+            isinstance(item, dict)
+            and item.get("type") == "agent_message"
+            and isinstance(item.get("text"), str)
+            and item["text"].strip()
+            for item in messages
+        )
+    )
+
+
+def _codex_reviewed_head(
+    receipt: Path, data: dict, base: str
+) -> tuple[str | None, str]:
+    """Bind genuine CLI completion events to the recorded invocation and commits."""
+    head, reviewed_base = data.get("head_sha"), data.get("base_sha")
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        return None, "the Codex review has no full reviewed commit SHA"
+    if head == base:
+        return None, "the review reviews no change: its head is the merge base"
+    if (
+        not isinstance(reviewed_base, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", reviewed_base)
+        or not base
+        or not (reviewed_base == base or _contains(base, reviewed_base))
+    ):
+        return None, "the Codex review's base is not the merge base"
+    model, effort = data.get("model"), data.get("reasoning_effort")
+    if (
+        not isinstance(model, str)
+        or not model.strip()
+        or effort not in ("low", "medium", "high", "xhigh")
+        or data.get("command") != _codex_command(reviewed_base, model, effort)
+    ):
+        return None, "the receipt does not record a Codex review invocation"
+    if data.get("exit_code") != 0:
+        return None, "the Codex review run failed"
+    name = data.get("events_file")
+    if (
+        not isinstance(name, str)
+        or Path(name).name != name
+        or not name.endswith(".codex.jsonl")
+    ):
+        return None, "the Codex transcript must be beside its receipt"
+    try:
+        raw = receipt.with_name(name).read_bytes()
+        events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return None, "the Codex transcript is missing or invalid"
+    if hashlib.sha256(raw).hexdigest() != data.get("events_sha256"):
+        return None, "the Codex transcript hash does not match its receipt"
+    if not all(isinstance(event, dict) for event in events) or not _codex_completed(
+        events
+    ):
+        return None, "the Codex review did not complete"
+    return head, ""
+
+
+def _git_output(*args: str) -> str:
+    """Read checked Git state without printing credentials or environment values."""
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def run_codex_review(argv: list[str]) -> int:
+    """Retain native CLI events and issue a receipt for an unchanged clean tree."""
+    parser = argparse.ArgumentParser(description=run_codex_review.__doc__)
+    parser.add_argument("--model", default="gpt-6.1-sol")
+    parser.add_argument(
+        "--effort", choices=("low", "medium", "high", "xhigh"), default="high"
+    )
+    args = parser.parse_args(argv)
+    if _git_output("status", "--porcelain"):
+        print("review: commit all changes before reviewing", file=sys.stderr)
+        return 1
+    head = _git_output("rev-parse", "HEAD")
+    base = _git_output("merge-base", "HEAD", "origin/main")
+    if head == base:
+        print("review: there are no branch changes to review", file=sys.stderr)
+        return 1
+    directory = Path(".review")
+    directory.mkdir(exist_ok=True)
+    receipt = directory / f"{head}.codex.json"
+    receipt.unlink(missing_ok=True)
+    events = directory / f"{head}.{uuid4().hex}.codex.jsonl"
+    command = _codex_command(base, args.model, args.effort)
+    with events.open("wb") as output:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=output)
+    if result.returncode != 0:
+        print(f"review: Codex failed; raw events retained at {events}", file=sys.stderr)
+        return 1
+    if _git_output("rev-parse", "HEAD") != head or _git_output("status", "--porcelain"):
+        print("review: tree changed during review; no receipt written", file=sys.stderr)
+        return 1
+    data = {
+        "format": "codex-exec-review-v1",
+        "head_sha": head,
+        "base_sha": base,
+        "model": args.model,
+        "reasoning_effort": args.effort,
+        "command": command,
+        "exit_code": result.returncode,
+        "events_file": events.name,
+        "events_sha256": hashlib.sha256(events.read_bytes()).hexdigest(),
+    }
+    reviewed, reason = _codex_reviewed_head(receipt, data, base)
+    if reviewed is None:
+        print(f"review: {reason}; raw events retained at {events}", file=sys.stderr)
+        return 1
+    pending = receipt.with_suffix(".pending")
+    pending.write_text(json.dumps(data, indent=2) + "\n")
+    pending.replace(receipt)
+    print(f"review: receipt written to {receipt}")
+    return 0
 
 
 def _completed(report: dict) -> bool:
@@ -192,6 +353,9 @@ def refusal(review_dir: Path, sha: str, base: str) -> str | None:
 
 
 def main(argv: list[str]) -> int:
+    """Run the native review command or validate receipts for the pre-push hook."""
+    if len(argv) > 1 and argv[1] == "codex":
+        return run_codex_review(argv[2:])
     if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2

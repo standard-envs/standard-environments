@@ -59,7 +59,7 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   [ "$remote_sha" = "$zero_sha" ] && [ "$local_sha" != "$zero_sha" ] || continue
   base=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
   if ! python3 "$review_checker" .review "$local_sha" "$base"; then
-    echo "pre-push: run the ce-code-review command in CLAUDE.md Git rule 6 once on this branch" >&2
+    echo "pre-push: run the review command for your session in CLAUDE.md Git rule 6 once on this branch" >&2
     exit 1
   fi
 done <"$updates_file"

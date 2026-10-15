@@ -69,12 +69,19 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
 4. Every opened non-draft PR enters `/compound-engineering:ce-babysit-pr`.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
-6. Before the first push of a branch that changes anything but Markdown, a headless Claude Code session reviews it once with `/compound-engineering:ce-code-review` on Sonnet 5.5, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch, and a Codex session produces its receipt with the same command:
+6. Before the first push of a branch that changes anything but Markdown, an independent headless session reviews it once using Codex for Codex sessions and Claude Code for Claude Code sessions, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch.
+   Codex sessions run this command as a background process with an output watcher:
+   ```
+   uv run python scripts/review_receipt.py codex --model gpt-6.1-sol --effort high
+   ```
+   This launches `codex exec review` against the merge base with `origin/main`, retains native JSONL events in `.review/`, and records the explicit model, reasoning effort, reviewed head/base, exit status and transcript hash in its Codex receipt; only a completed turn with a review message on an unchanged clean tree gets a receipt.
+   Claude Code sessions run this command as a background process with an output watcher:
    ```
    test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:$(git merge-base HEAD origin/main)" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
-   The report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
-7. That review is its own headless session, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
+   A Claude report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
+
+7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 9. GitHub Actions runs no tests: the pre-push gate is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.

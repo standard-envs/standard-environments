@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/codex-review-policy"
+  at: "2026-10-15T21:29:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new review runbook against CLAUDE.md Git rules6/7, scripts/review_receipt.py and .githooks/pre-push; observed native codex-cli0.162.1 completion events and ran53focused receipt/hook tests. No other runbook sections exist."
+  details: "Codex sessions use native Codex CLI reviews with retained JSONL and checked invocation receipts; Claude sessions keep the existing route."

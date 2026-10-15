@@ -4055,3 +4055,232 @@ def test_okf_resolver_reads_a_null_method_as_an_unchanged_record(
     assert _run_resolver(tmp_path, monkeypatch) == 0
     verified = yaml.safe_load(note.read_text().split("\n---\n")[0][4:])["verified"]
     assert (verified["by"], verified["at"]) == ("claude/theirs", "2026-10-12T04:00:00Z")
+
+
+def _codex_events() -> list[dict]:
+    """Native event shapes observed from codex-cli 0.162.1 exec review --json."""
+    return [
+        {"type": "thread.started", "thread_id": "native-review-thread"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "item_0",
+                "type": "command_execution",
+                "status": "failed",
+                "exit_code": 1,
+            },
+        },
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "item_1",
+                "type": "agent_message",
+                "text": "Review comment: [P2] Restore the empty-input guard.",
+            },
+        },
+        {"type": "turn.completed", "usage": {"input_tokens": 0, "output_tokens": 0}},
+    ]
+
+
+def _write_codex_receipt(
+    path: Path, head: str, base: str, events: list[dict] | None = None
+) -> dict:
+    """Write native-event fixtures and their matching invocation metadata."""
+    import hashlib
+
+    module = _load_review_receipt()
+    transcript = path.with_suffix(".codex.jsonl")
+    raw = (
+        "\n".join(
+            json.dumps(event)
+            for event in (events if events is not None else _codex_events())
+        )
+        + "\n"
+    )
+    transcript.write_text(raw)
+    model, effort = "gpt-6.1-sol", "high"
+    data = {
+        "format": "codex-exec-review-v1",
+        "head_sha": head,
+        "base_sha": base,
+        "model": model,
+        "reasoning_effort": effort,
+        "command": module._codex_command(base, model, effort),
+        "exit_code": 0,
+        "events_file": transcript.name,
+        "events_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+    }
+    path.write_text(json.dumps(data))
+    return data
+
+
+def test_codex_receipt_accepts_native_completed_review_and_followup_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A genuine CLI-shaped completion counts despite findings or a failed tool call."""
+    base, head = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{head}.codex.json"
+    _write_codex_receipt(receipt, head, base)
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+    assert module.reviewed_head(receipt, base) == (head, "")
+    (tmp_path / "branch").write_text("review finding fixed")
+    subprocess.run(["git", "add", "branch"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.email=t@e.com",
+            "-c",
+            "user.name=T",
+            "commit",
+            "-qm",
+            "fix",
+        ],
+        check=True,
+    )
+    pushed = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    assert module.refusal(review, pushed, base) is None
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        _codex_events()[:-1],
+        [
+            *_codex_events()[:-1],
+            {"type": "turn.failed", "error": {"message": "interrupted"}},
+        ],
+        [*_codex_events(), {"type": "turn.started"}],
+        [
+            event
+            for event in _codex_events()
+            if event.get("item", {}).get("type") != "agent_message"
+        ],
+        [{"type": "thread.started", "thread_id": "another-thread"}, *_codex_events()],
+    ],
+    ids=[
+        "truncated",
+        "failed",
+        "unfinished-followup",
+        "no-review-message",
+        "mixed-threads",
+    ],
+)
+def test_codex_receipt_refuses_incomplete_native_reviews(
+    tmp_path: Path, events: list[dict]
+) -> None:
+    """Terminal CLI completion and the session's own review message are required."""
+    path = tmp_path / "receipt.codex.json"
+    _write_codex_receipt(path, HEAD, BASE, events)
+    assert "did not complete" in _load_review_receipt().reviewed_head(path, BASE)[1]
+
+
+@pytest.mark.parametrize(
+    "patch, reason",
+    [
+        ({"exit_code": 1}, "run failed"),
+        ({"base_sha": "c" * 40}, "is not the merge base"),
+        ({"head_sha": BASE}, "reviews no change"),
+        ({"head_sha": HEAD[:9]}, "no full reviewed commit"),
+        (
+            {"command": ["codex", "exec", "summarize changes"]},
+            "does not record a Codex review",
+        ),
+        ({"model": "another-model"}, "does not record a Codex review"),
+        ({"events_file": "../elsewhere.codex.jsonl"}, "beside its receipt"),
+        ({"events_sha256": "0" * 64}, "hash does not match"),
+    ],
+    ids=[
+        "failed-process",
+        "wrong-base",
+        "empty-change",
+        "short-head",
+        "other-command",
+        "model-mismatch",
+        "foreign-transcript",
+        "tampered-stream",
+    ],
+)
+def test_codex_receipt_refuses_unbound_or_failed_invocations(
+    tmp_path: Path, patch: dict, reason: str
+) -> None:
+    """Completion alone cannot substitute for the review command and retained bytes."""
+    path = tmp_path / "receipt.codex.json"
+    data = _write_codex_receipt(path, HEAD, BASE)
+    path.write_text(json.dumps(data | patch))
+    assert reason in _load_review_receipt().reviewed_head(path, BASE)[1]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "dirty-before",
+        "dirty-after",
+        "head-moved",
+        "process-failed",
+        "truncated",
+        "success",
+    ],
+)
+def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    """The runner records explicit model settings and refuses dirty or failed runs."""
+    base, head = _two_commit_repo(tmp_path)
+    (tmp_path / ".git/info/exclude").write_text(".review/\n")
+    subprocess.run(
+        ["git", "update-ref", "refs/remotes/origin/main", base],
+        cwd=tmp_path,
+        check=True,
+    )
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+    commands = []
+    real_run = subprocess.run
+
+    def run(command, **kwargs):
+        """Stub only the external Codex process, leaving commit checks as real Git."""
+        if command[0] != "codex":
+            return real_run(command, **kwargs)
+        commands.append(command)
+        if changed == "dirty-after":
+            (tmp_path / "branch").write_text("changed while reviewing")
+        if changed == "head-moved":
+            real_run(
+                [
+                    "git",
+                    "-c",
+                    "user.email=t@e.com",
+                    "-c",
+                    "user.name=T",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "moved",
+                ],
+                check=True,
+            )
+        events = _codex_events()[:-1] if changed == "truncated" else _codex_events()
+        kwargs["stdout"].write(
+            ("\n".join(json.dumps(event) for event in events) + "\n").encode()
+        )
+        return subprocess.CompletedProcess(
+            command, 1 if changed == "process-failed" else 0
+        )
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    if changed == "dirty-before":
+        (tmp_path / "branch").write_text("uncommitted")
+    result = module.run_codex_review(["--model", "gpt-6.1-sol", "--effort", "high"])
+    receipts = list((tmp_path / ".review").glob("*.json"))
+    assert (result == 0) == (changed == "success")
+    assert bool(receipts) == (changed == "success")
+    if changed == "success":
+        assert module.reviewed_head(receipts[0], base) == (head, "")
+        assert commands == [module._codex_command(base, "gpt-6.1-sol", "high")]
+    elif changed == "dirty-before":
+        assert commands == []
