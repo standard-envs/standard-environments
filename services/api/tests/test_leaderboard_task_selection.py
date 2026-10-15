@@ -329,3 +329,26 @@ async def test_large_historical_selection_uses_bounded_query_parameters(
     assert page["items"] == []
     assert page["incomplete"][0]["task_count"] == 32_768
     assert page["incomplete"][0]["covered_tasks"] == 1
+
+
+@pytest.mark.parametrize("method", ["get", "put"])
+@pytest.mark.parametrize(
+    "bound", ["MAX_READ_ROWS", "MAX_READ_BYTES", "MAX_RESPONSE_BYTES"]
+)
+async def test_settings_capacity_refusals(
+    client, session, users, monkeypatch, method, bound
+):
+    """Both settings endpoints refuse oversized reads and responses."""
+    from ge_api import leaderboard_budget
+
+    benchmark, tasks = await _benchmark(session, 2)
+    version = (await _settings(client, benchmark)).json()["version"]
+    monkeypatch.setattr(leaderboard_budget, bound, 0)
+    response = (
+        await _settings(client, benchmark)
+        if method == "get"
+        else await _save(client, benchmark, [str(tasks[0].task_id)], version)
+    )
+    assert response.status_code == 503
+    assert "interactive leaderboard capacity" in response.json()["detail"]
+    assert "retry-after" not in response.headers

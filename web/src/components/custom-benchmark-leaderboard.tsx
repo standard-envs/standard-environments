@@ -62,8 +62,8 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     placeholderData: (previous) => previous,
   });
   const settings = <div className="p-4">
-    <button onClick={() => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
-    {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={() => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
+    <button onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
+    {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
       await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
       setRevision(null); setOffset(0); setSettingsOpen(false);
       await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
@@ -75,7 +75,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       <section aria-label="Overall leaderboard" className="space-y-4 p-4">
         {settings}
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
-        <button onClick={() => void query.refetch()}>Try again</button>
+        <button onClick={/** Retry the selected leaderboard read. */ () => void query.refetch()}>Try again</button>
         {revision !== null || offset > 0 ? (
           <button className="ml-4" onClick={() => { setRevision(null); setOffset(0); }}>Show current revision</button>
         ) : null}
