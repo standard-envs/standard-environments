@@ -801,10 +801,10 @@ inside an egress-enabled agent process. See [Task QA](task-qa.md).
 
 ## Profile completion (2026-10-14)
 
-OIDC accounts must complete first name, last name and LinkedIn before entering the app.
-The API enforces completion for browser sessions and API keys, including authenticated
-optional-user routes; identity lookup and Profile remain accessible. Local development
-fixtures are exempt. The fields are self-declared and confer no role or capability.
+Since 2026-10-15 an OIDC account needs a first and last name to contribute and nothing to
+view: the API answers every read and refuses every write (403) until both names are saved,
+for browser sessions and API keys on required and optional-user routes alike; saving the
+profile itself stays open, and LinkedIn is optional. Local development fixtures are exempt. The fields are self-declared and confer no role or capability.
 WorkOS profile recovery binds the exact configured provider and subject, preserves saved
 names, and uses a signed token or authenticated WorkOS response for email. Typed email
 cannot link accounts or replace the sign-in email. Existing queued work keeps its authority.

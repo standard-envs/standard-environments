@@ -12,7 +12,7 @@ export const PROFILE_FIELDS = [
     key: "linkedinUrl",
     wire: "linkedin_url",
     label: "LinkedIn",
-    required: true,
+    required: false,
     placeholder: "https://www.linkedin.com/in/…",
   },
   { key: "websiteUrl", wire: "website_url", label: "Website", placeholder: "https://…", required: false },

@@ -1,60 +1,29 @@
 "use client";
 
-import { unstable_rethrow } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import type { ReactNode } from "react";
 
-import { signOutAccount } from "@/app/auth/actions";
-import { Button } from "@/components/ui/button";
 import { useProfile } from "@/data/profile-hooks";
 import { useIdentity } from "@/lib/identity";
 
-import { Profile } from "./settings/profile";
+import { settingsSectionHref } from "./settings/settings-sections";
 
-/** Keep every authenticated page behind profile completion, including existing sessions. */
+/** Every page is open to view; an account with no name sees a banner, since the
+ * API refuses its writes until a first and last name are saved. */
 export function ProfileGate({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const profile = useProfile(identity.userId);
-  const [signOutError, setSignOutError] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-
-  /** Leave redirect handling to Next and let failed sign-outs be retried. */
-  async function signOut() {
-    setSignOutError(false);
-    setSigningOut(true);
-    try {
-      await signOutAccount();
-    } catch (error) {
-      unstable_rethrow(error);
-      setSignOutError(true);
-    } finally {
-      setSigningOut(false);
-    }
-  }
-
-  if (profile.data?.profileComplete) return children;
+  const incomplete = profile.data !== undefined && !profile.data.profileComplete;
   return (
-    <main className="mx-auto max-w-6xl p-6">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-xl font-medium">Complete your profile</h1>
-        <form action={signOut}>
-          <Button variant="ghost" type="submit" disabled={signingOut}>Sign out</Button>
-        </form>
-      </div>
-      {signOutError ? <p role="alert">Could not sign out. Please try again.</p> : null}
-      <p className="mt-2 text-muted">
-        Enter your first name, last name, and LinkedIn profile to continue.
-        Your email comes from your sign-in account.
-      </p>
-      {profile.isPending ? <p role="status" className="mt-4">Loading your profile…</p> : null}
-      {profile.isError ? (
-        <div role="alert" className="mt-4 space-y-2">
-          <p>{profile.error.message}</p>
-          <Button onClick={() => {
-            // Retry loading the profile while the protected page stays hidden.
-            void profile.refetch();
-          }}>Try again</Button>
+    <>
+      {incomplete ? (
+        <div role="status" className="border-b border-border-soft bg-elev px-6 py-2 text-[13px]">
+          Add your first and last name in{" "}
+          <Link href={settingsSectionHref("profile")} className="underline">Settings → Profile</Link>{" "}
+          to contribute. You can view everything without them.
         </div>
-      ) : profile.data ? <Profile /> : null}
-    </main>
+      ) : null}
+      {children}
+    </>
   );
 }

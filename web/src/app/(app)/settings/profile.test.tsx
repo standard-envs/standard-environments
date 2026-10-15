@@ -222,7 +222,7 @@ describe("Profile", () => {
 });
 
 
-it("requires first name, last name, and LinkedIn before submitting the profile", async () => {
+it("requires first and last name before submitting the profile, and only them", async () => {
   // Browser validation stops incomplete profiles before the save request.
   const calls = stubApi({ "GET /settings/profile": () => {
     // Start with a profile that still needs the required identity fields.
@@ -233,7 +233,7 @@ it("requires first name, last name, and LinkedIn before submitting the profile",
   await screen.findByText("No email is available for this account.");
   expect(screen.getByLabelText("First name")).toBeRequired();
   expect(screen.getByLabelText("Last name")).toBeRequired();
-  expect(screen.getByLabelText("LinkedIn")).toBeRequired();
+  expect(screen.getByLabelText("LinkedIn")).not.toBeRequired();
   expect(screen.getByLabelText("GitHub")).not.toBeRequired();
   await user.type(screen.getByLabelText("First name"), "Ada");
   await user.click(screen.getByRole("button", { name: "Save" }));

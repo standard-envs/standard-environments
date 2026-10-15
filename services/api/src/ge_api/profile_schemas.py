@@ -76,12 +76,12 @@ def normalize_profile_name(value: str | None) -> str:
 
 
 class ProfileWrite(BaseModel):
-    """Required identity fields and optional links an account saves in its profile."""
+    """Required names and optional links an account saves in its profile."""
 
     first_name: str
     last_name: str
     github_username: str | None = None
-    linkedin_url: str
+    linkedin_url: str | None = None
     website_url: str | None = None
 
     @field_validator("first_name", "last_name")
@@ -107,10 +107,10 @@ class ProfileWrite(BaseModel):
     @field_validator("linkedin_url")
     @classmethod
     def _linkedin(cls, value: str | None) -> str | None:
-        """An `https` link to a profile under `/in/` on a LinkedIn host."""
+        """An `https` link to a profile under `/in/` on a LinkedIn host, or none."""
         typed = _typed(value)
         if typed is None:
-            raise _refuse("Enter your LinkedIn profile URL")
+            return None
         host, path = _https_host(typed, "LinkedIn")
         on_linkedin = host == "linkedin.com" or host.endswith(".linkedin.com")
         if not on_linkedin or not re.fullmatch(r"/in/[^/]+/?", path):
@@ -162,7 +162,7 @@ class ProfileRead(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def profile_complete(self) -> bool:
-        """Whether the account can enter the authenticated application."""
+        """Whether the account may contribute: it has a first and last name."""
         return profile_complete(self.first_name, self.last_name, self.linkedin_url)
 
 
