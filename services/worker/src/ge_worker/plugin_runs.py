@@ -414,10 +414,6 @@ class PluginRunActivities:
                 await deps.jobs.cancel(execution)
         except BaseException as exc:
             message = str(exc)
-            try:
-                await deps.jobs.cancel(execution)
-            except Exception as cancel_exc:
-                message += f"; cancellation failed: {cancel_exc}"
             recovery = Launched(
                 execution=execution, secret_version=version, secret_ref=secret_ref
             ).model_dump()
@@ -426,6 +422,12 @@ class PluginRunActivities:
                 if isinstance(exc, (asyncio.CancelledError, CancelledError))
                 else STARTED_FAILURE
             )
+            try:
+                await deps.jobs.cancel(execution)
+            except BaseException as cancel_exc:
+                message += f"; cancellation failed: {cancel_exc}"
+                if isinstance(cancel_exc, (asyncio.CancelledError, CancelledError)):
+                    failure_type = STARTED_CANCELLED
             raise ApplicationError(
                 message, recovery, type=failure_type, non_retryable=True
             ) from exc

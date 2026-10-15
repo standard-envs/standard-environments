@@ -61,3 +61,10 @@
   status: pass
   method: "Read the shielded launch wait and patch marker against both heartbeat and non-heartbeat cancellation tests. Replayed completed and launch-cancelled histories generated from base3621e1858 against the new workflow; both passed. Other workflow sections were not reread."
   details: "Cancellation survives successful non-heartbeating launch completion; earlier histories retain TRY_CANCEL."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:57:13Z"
+  kind: reread
+  status: pass
+  method: "Read launch recovery against the cancellation callback regression: actual asyncio task cancellation during cleanup still serializes the execution and secret references with the cancelled failure type. Other worker sections were not reread."
+  details: "Recovery metadata survives interruption of the cleanup cancel call."

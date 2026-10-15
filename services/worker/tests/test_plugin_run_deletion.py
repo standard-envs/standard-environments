@@ -376,8 +376,9 @@ async def test_finish_retry_preserves_rotation_material(
 
 @pytest.mark.parametrize("cancel_fails", [False, True])
 @pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("cleanup_interrupted", [False, True])
 async def test_recording_failure_retains_handle_until_terminal_cleanup(
-    sessions, store, tmp_path, cancel_fails, interrupted
+    sessions, store, tmp_path, cancel_fails, interrupted, cleanup_interrupted
 ):
     """A failed handle commit carries cleanup metadata even when cancellation fails."""
     import asyncio
@@ -402,8 +403,15 @@ async def test_recording_failure_retains_handle_until_terminal_cleanup(
                 raise asyncio.CancelledError("recording cancelled")
             raise RuntimeError("recording failed")
 
+    cancel_calls = 0
+
     async def pending_cancel(name):
-        """A cancellation request supplies no terminal proof."""
+        """Interrupt the first cleanup request without proving execution stopped."""
+        nonlocal cancel_calls
+        cancel_calls += 1
+        if cleanup_interrupted and cancel_calls == 1:
+            asyncio.current_task().cancel("cleanup interrupted")
+            await asyncio.sleep(0)
         if cancel_fails:
             raise RuntimeError("cancellation unavailable")
 
@@ -416,11 +424,15 @@ async def test_recording_failure_retains_handle_until_terminal_cleanup(
         sa.event.remove(Session, "before_commit", fail_recording)
     from ge_worker.plugin_runs import STARTED_CANCELLED, STARTED_FAILURE
 
-    assert failure.value.type == (STARTED_CANCELLED if interrupted else STARTED_FAILURE)
+    assert failure.value.type == (
+        STARTED_CANCELLED if interrupted or cleanup_interrupted else STARTED_FAILURE
+    )
     assert failure.value.non_retryable
     launched = Launched.model_validate(failure.value.details[0])
     assert launched.execution == EXECUTION
-    if cancel_fails:
+    if cleanup_interrupted:
+        assert "cleanup interrupted" in str(failure.value)
+    elif cancel_fails:
         assert "cancellation unavailable" in str(failure.value)
     async with sessions() as session, session.begin():
         row = await session.get(Analysis, key)

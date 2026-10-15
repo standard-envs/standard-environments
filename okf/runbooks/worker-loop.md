@@ -1026,7 +1026,8 @@ idempotent, while transient secret-read failures propagate. Deleted analyses ret
 authority. A launch completing after deletion commits its handle before requesting
 cancellation; finish can recover that handle even if cancellation fails. If recording
 the handle fails after launch, a typed activity failure carries the execution and
-secret references to finish. Workflow cancellation waits for that response and remains
+secret references to finish, including when a second cancellation interrupts its
+cleanup request. Workflow cancellation waits for that response and remains
 cancelled after recovering the handle. Deleted-result cleanup retains observed final
 token counts before removing files. Once the
 execution is terminal, finish uses the retained agent to publish a refreshed sign-in
