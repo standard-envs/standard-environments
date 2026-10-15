@@ -193,6 +193,16 @@ describe("segmentTimeline", () => {
     expect(segments.map((s) => s.lineCount)).toEqual([2, 2, 2, 2, 2]);
   });
 
+  it("falls back to the last line end before the budget when none follows it", () => {
+    const steps = Array.from({ length: 20 }, (_, i) =>
+      step({ id: `o${i}`, kind: "output", detail: i === 2 ? "end\n" : "mid" }),
+    );
+    const segments = segmentTimeline(outlineTrajectory(steps).turns, 4);
+    expect(shown(segments)).toEqual(steps.map((s) => s.id));
+    const slices = segments.flatMap((s) => s.parts.flatMap((p) => p.groups));
+    expect(slices[0]!.kind === "output" && slices[0]!.steps.length).toBe(3);
+  });
+
   it("sizes a message row's placeholder by the prose it shows", () => {
     const prose = Array.from({ length: 10 }, (_, i) => `paragraph ${i}`).join("\n\n");
     const steps = [
