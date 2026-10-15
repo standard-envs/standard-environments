@@ -57,17 +57,18 @@ export function useRuns(
   });
 }
 
+/** Fetch expanded tasks together while their view is active. */
 export function useTaskRunBatch(
   devUserId: string,
   taskIds: readonly string[],
   limit: number,
-  options: { refetchInterval?: number | false } = {},
+  options: { refetchInterval?: number | false; enabled?: boolean } = {},
 ) {
   return useQuery({
     queryKey: runKeys.taskBatch(devUserId, taskIds, limit),
     queryFn: async ({ signal }) =>
       (await fetchTaskRunBatch(taskIds, limit, signal)) ?? null,
-    enabled: taskIds.length > 0,
+    enabled: taskIds.length > 0 && (options.enabled ?? true),
     refetchInterval: options.refetchInterval,
   });
 }

@@ -208,6 +208,11 @@ prefilled taxonomy form (`okf/datasets/custom-benchmarks.md`). My tasks no longe
 forks; it lists the caller's forks by lineage (`forked=true`), whatever their
 visibility, and a failed forks load shows a Retry.
 
+Dataset benchmark task pages, taxonomy filters and membership counts fetch only while Tasks is visible.
+On both dataset and custom benchmarks, hidden task histories pause batch polling,
+older-page refresh and continuation loading. Returning to Tasks resumes reads while
+retaining selection, launch settings, expanded rows and any unsaved custom task order.
+
 Task run history on both benchmark pages fits four measured rows before scrolling.
 Matching task versions and recorded configurations aggregate into one row. Details show
 each trial score beside View run for singletons or within numbered trial links. The row

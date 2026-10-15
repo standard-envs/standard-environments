@@ -885,8 +885,9 @@ and legacy rows without matching CLI task-run provenance remain excluded.
 
 While the benchmark Tasks view is visible, membership grade counts and the open
 graded-results page refresh every 30 seconds, including initially empty results.
-This opt-in polling stops on unmount and does not poll taxonomy, corpus, or other
-benchmark queries. The shared Runs hook retains its existing active-row polling
+This opt-in polling stops while Tasks is hidden or unmounted; hidden history
+also pauses older-page refresh and continuation reads. It does not poll taxonomy,
+corpus, or other benchmark queries. The shared Runs hook retains its existing active-row polling
 for callers that do not opt in.
 
 Dates on these views are shown in the viewer's own time zone with the zone named
