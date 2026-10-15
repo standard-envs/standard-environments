@@ -1,0 +1,78 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T17:46:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the Streaming Trajectory Console and trajectory download paragraphs against trial_artifacts.py (_decoded_chunks, _json_events, _sealed_metadata, _object_source_is_agent), routers/trials.py (_AttachmentResponse) and the goose, grok-build and universal projectors' join_loose_parts calls after the PR 939 round-2 fixes"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T18:50:29Z"
+  kind: reread
+  status: pass
+  method: "Reread the No agent message is cut paragraph against live/publisher.py (_read_unfollowed pause before read) and transcript-viewer/module.tsx (fingerprint, mix) after the PR 939 round-3 fixes"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T18:56:26Z"
+  kind: reread
+  status: pass
+  method: "Reread the No agent message is cut paragraph against transcript-viewer/module.tsx (LazySegment, Turn parts) and trajectory-turns.ts (segmentTimeline) after building Q25 option B; measurements from the worktree dev server in Chrome"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T19:56:35Z"
+  kind: reread
+  status: pass
+  method: "Reread the trajectory download paragraph against trial_artifacts.py _json_events (MAX_JSON_DEPTH) after the PR 939 round-9 nesting fix"
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:14:02Z"
+  kind: reread
+  status: pass
+  method: "Read the TB12 relay row against live_relay.py: the read budget MAX_READ_BYTES is 32 MiB and a read loads at most one batch past it; reworded the cap to match."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read the TB12 and TM-25 relay rows against live_relay.py: MAX_READ_BYTES is 32 MiB and a read loads at most one batch past it (a batch is up to 64 MiB); reworded both rows to match."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:26:28Z"
+  kind: reread
+  status: pass
+  method: "Removed change dates from current-state sentences; reread the edited passages against trial_artifacts.py downloads and the transcript viewer, wording otherwise unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:26:28Z"
+  kind: reread
+  status: pass
+  method: "Removed change dates from current-state sentences; reread the edited passages against trial_artifacts.py downloads and the transcript viewer, wording otherwise unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:58:56Z"
+  kind: reread
+  status: pass
+  method: "Removed change-history dates from the console-rendering row, TM-07 and TM-15; reread those rows against the transcript viewer and download code, behavior wording unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T13:34:13Z"
+  kind: reread
+  status: pass
+  method: "Read the projection-row paragraph against results.py (no ingest fold), transcript_projection.projected_transcript and trials.py relay_final_trajectory; the stream close and first view store the row."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T13:58:40Z"
+  kind: reread
+  status: pass
+  method: "Read the projection-row paragraph against transcript_projection.run_scrubber/masked_projection, routers/trials.py get_trial_projected_transcript and _authoritative_or_projected_trajectory, and trial_stream.relay_final_trajectory."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T13:58:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the corrected sentence against relay_final_trajectory (REFUSED when credential_scrubber raises) and _authoritative_or_projected_trajectory (sealed document, no fold)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T14:03:21Z"
+  kind: reread
+  status: pass
+  method: "Read the masking sentences against get_trial_projected_transcript (masks stored and fresh rows) and projected_transcript (masks the stored hit and the fold)."

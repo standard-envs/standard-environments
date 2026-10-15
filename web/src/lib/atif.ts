@@ -622,6 +622,11 @@ export function mergeSteps(
   incoming: readonly AtifStep[],
 ): readonly AtifStep[] {
   if (incoming.length === 0) return existing;
+  // Live steps arrive in order: a strictly rising run past the last one only appends.
+  const last = existing.length > 0 ? existing[existing.length - 1]!.step_id : -Infinity;
+  if (incoming.every((step, i) => step.step_id > (i === 0 ? last : incoming[i - 1]!.step_id))) {
+    return [...existing, ...incoming];
+  }
   const byId = new Map(existing.map((s) => [s.step_id, s]));
   for (const step of incoming) byId.set(step.step_id, step);
   return [...byId.values()].sort((a, b) => a.step_id - b.step_id);

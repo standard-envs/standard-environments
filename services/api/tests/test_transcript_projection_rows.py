@@ -1,5 +1,5 @@
-"""SN-U7b: a finished trial's transcript re-fold is decided at ingest and kept
-as one row, so no page view parses the transcript again."""
+"""A finished trial's transcript re-fold is kept as one row: the live stream's
+close or the first view stores it, and ingest never folds it."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from ge_api.services.trial_artifacts import (
     ProjectedTranscriptAgent,
     ProjectedTranscriptRead,
 )
-
-RUN_SECRET = "run-registered-secret-7f3a"
 
 
 def _result(trial_id) -> dict:
@@ -44,97 +42,10 @@ def _projection(message: str) -> ProjectedTranscriptRead:
     )
 
 
-def _masking(text: str) -> str:
-    """Mask the run's registered secret."""
-    return text.replace(RUN_SECRET, "[redacted:run]")
-
-
-async def test_ingest_keeps_the_projection_with_the_runs_secrets_masked(
-    session, users
-) -> None:
-    """Ingest keeps the projection with the runs secrets masked."""
-    trial_id = uuid4()
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        scrub=_masking,
-        _evidence=_TrialEvidence(
-            authority="host_attested",
-            transcript_projection=_projection(f"the key is {RUN_SECRET}"),
-            transcript_projection_decided=True,
-        ),
-    )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document is not None
-    assert row.document["steps"][0]["message"] == "the key is [redacted:run]"
-
-
-async def test_an_ineligible_trial_is_recorded_so_no_view_looks_again(
-    session, users
-) -> None:
-    """An ineligible trial is recorded so no view looks again."""
-    trial_id = uuid4()
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        _evidence=_TrialEvidence(
-            authority="host_attested", transcript_projection_decided=True
-        ),
-    )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document is None
-
-
-async def test_a_re_ingest_keeps_the_first_projection(session, users) -> None:
-    """A re ingest keeps the first projection."""
-    trial_id = uuid4()
-    for message in ("first", "second"):
-        await ingest_trial_result(
-            session,
-            _result(trial_id),
-            submitted_by="dev-admin",
-            _evidence=_TrialEvidence(
-                authority="host_attested",
-                transcript_projection=_projection(message),
-                transcript_projection_decided=True,
-            ),
-        )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document["steps"][0]["message"] == "first"
-
-
-async def test_unattested_evidence_records_no_projection(session, users) -> None:
-    """The projection is a sidecar: an authority that refuses sidecars keeps none."""
-    trial_id = uuid4()
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        _evidence=_TrialEvidence(
-            authority="absent",
-            reason="trial_cancelled",
-            transcript_projection=_projection("not recorded"),
-            transcript_projection_decided=True,
-        ),
-    )
-
-    assert await session.get(TrialTranscriptProjection, trial_id) is None
-
-
-def test_the_ingest_reader_decides_the_projection_from_the_trial_tree(
-    tmp_path,
-) -> None:
-    """The reader that ingest runs parses the transcript once, from the tree it
-    already holds; only an eligible agent's trial is projected at all."""
+def test_the_ingest_reader_schedules_no_transcript_fold(tmp_path) -> None:
+    """The stream parses a transcript as it runs; ingest never re-folds it after."""
     import json
+    from dataclasses import fields
     from pathlib import Path
 
     from ge_api.services.results import _read_trial_results
@@ -143,51 +54,128 @@ def test_the_ingest_reader_decides_the_projection_from_the_trial_tree(
         Path(__file__).parents[3]
         / "packages/ge-core/tests/fixtures/goose-1.49-stream.jsonl"
     ).read_text()
-    for name, agent in (("goose-trial", "goose"), ("oracle-trial", "oracle")):
-        trial = tmp_path / name
-        (trial / "agent").mkdir(parents=True)
-        (trial / "result.json").write_text(
-            json.dumps({"id": str(uuid4()), "agent_info": {"name": agent}})
-        )
-        (trial / "agent" / f"{agent}.txt").write_text(transcript)
-        (trial / "agent" / "trajectory.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": "ATIF-v1.2",
-                    "steps": [{"step_id": 1, "source": "agent", "message": "x"}],
-                }
-            )
-        )
+    trial = tmp_path / "goose-trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "result.json").write_text(
+        json.dumps({"id": str(uuid4()), "agent_info": {"name": "goose"}})
+    )
+    (trial / "agent" / "goose.txt").write_text(transcript)
 
-    batch = _read_trial_results(tmp_path)
-
-    by_name = {c.result_path.parent.name: c.evidence for c in batch.candidates}
-    goose = by_name["goose-trial"]
-    assert goose.transcript_projection_decided
-    assert goose.transcript_projection is not None
-    assert goose.transcript_projection.steps
-    assert not by_name["oracle-trial"].transcript_projection_decided
+    [candidate] = _read_trial_results(tmp_path).candidates
+    assert not [f.name for f in fields(candidate.evidence) if "transcript" in f.name]
 
 
 async def test_a_later_projection_replaces_a_not_eligible_row(session, users) -> None:
-    """Review (layer 4): a NULL row records a decision, never a lock; a later
-    ingest that does project the trial stores its document."""
+    """A NULL row records a decision, never a lock: a later projection replaces it."""
+    from ge_api.services.transcript_projection import record_projection
+
     trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
     for projection in (None, _projection("projected")):
-        await ingest_trial_result(
-            session,
-            _result(trial_id),
-            submitted_by="dev-admin",
-            _evidence=_TrialEvidence(
-                authority="host_attested",
-                transcript_projection=projection,
-                transcript_projection_decided=True,
-            ),
-        )
+        await record_projection(session, trial_id, projection)
 
     row = await session.get(TrialTranscriptProjection, trial_id)
     assert row is not None and row.document is not None
     assert row.document["steps"][0]["message"] == "projected"
+
+
+async def test_a_fold_is_masked_with_the_runs_credentials_before_it_is_kept(
+    session, users
+) -> None:
+    """An opaque registered credential the agent echoed never reaches the row."""
+    from ge_api.services.transcript_projection import projected_transcript
+    from ge_core.scrubber import Scrubber
+
+    secret = "opaqueVendorCredential-7f3a9c"
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+
+    projected = await projected_transcript(
+        session,
+        trial_id,
+        "goose",
+        lambda: _projection(f"the key is {secret}"),
+        Scrubber([secret]),
+    )
+
+    assert projected is not None and secret not in projected.model_dump_json()
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None and secret not in str(row.document)
+
+
+async def test_masking_runs_off_the_event_loop_for_folds_and_stored_rows(
+    session, users, monkeypatch
+) -> None:
+    """A 40 MiB projection's scrub must not stall the API's event loop."""
+    import threading
+
+    from ge_api.services import transcript_projection
+    from ge_core.scrubber import Scrubber
+
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    real = transcript_projection.masked_projection
+
+    def recording(projected, scrubber):
+        """Record the thread each mask runs on."""
+        threads.append(threading.get_ident())
+        return real(projected, scrubber)
+
+    monkeypatch.setattr(transcript_projection, "masked_projection", recording)
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    for _view in range(2):  # the fold, then the stored row
+        await transcript_projection.projected_transcript(
+            session, trial_id, "goose", lambda: _projection("x"), Scrubber()
+        )
+
+    assert len(threads) == 2 and loop_thread not in threads
+
+
+async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> None:
+    """Cancelling the caller cannot free a projection slot while its fold still runs."""
+    import asyncio
+    import threading
+
+    import pytest
+
+    from ge_api.services.transcript_projection import (
+        PROJECTION_SLOTS,
+        run_in_projection_slot,
+    )
+
+    entered, release = threading.Event(), threading.Event()
+
+    def fold() -> None:
+        """Run until the test releases it."""
+        entered.set()
+        release.wait(timeout=5)
+
+    free_before = PROJECTION_SLOTS._value
+    task = asyncio.create_task(run_in_projection_slot(fold))
+    await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert PROJECTION_SLOTS._value == free_before - 1  # still held by the fold
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert PROJECTION_SLOTS._value == free_before
 
 
 async def test_a_bucket_outage_while_projecting_leaves_no_row(
@@ -202,9 +190,10 @@ async def test_a_bucket_outage_while_projecting_leaves_no_row(
 
     from ge_api.services.run_outputs import LaneOutputUnavailable, StoredTree
     from ge_api.services.transcript_projection import projected_transcript
-    from ge_api.services.trial_artifacts import project_oversized_transcript
+    from ge_api.services.trial_artifacts import project_single_step_transcript
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+    from ge_core.scrubber import Scrubber
 
     trial_id = uuid4()
     await ingest_trial_result(
@@ -259,7 +248,8 @@ async def test_a_bucket_outage_while_projecting_leaves_no_row(
             session,
             trial_id,
             "goose",
-            lambda: project_oversized_transcript(trial_dir, "goose", tree),
+            lambda: project_single_step_transcript(trial_dir, "goose", tree),
+            Scrubber(),
         )
 
     with pytest.raises(LaneOutputUnavailable):

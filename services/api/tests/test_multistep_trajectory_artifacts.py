@@ -16,6 +16,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.scrubber import scrub, scrub_structure
 
 
 def _trial(root):
@@ -554,9 +555,57 @@ async def test_direct_trajectory_download_masks_boundary_credentials(
 
 
 @pytest.mark.parametrize(
-    "name", ["agent/trajectory.json", "steps/first/agent/trajectory.json"]
+    "malformed",
+    [
+        '{"api_key": ,"SECRET"}',
+        '{"api_key" "SECRET"}',
+        '{"api_key": "x" "SECRET": 1}',
+        '["a": "SECRET"]',
+        '{"a": 1}} {"SECRET": 1}',
+        '{"api_key": "x",}',
+    ],
 )
-def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch, name):
+def test_streamed_scrub_refuses_json_out_of_grammar(malformed, monkeypatch):
+    """A value is never read as a key: malformed JSON ends the stream before it."""
+    from ge_api.services import trial_artifacts
+
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1)
+    tokens = trial_artifacts._JsonTokens([malformed])
+    emitted = []
+    with pytest.raises(ValueError):
+        for piece in trial_artifacts._scrubbed_json_tokens(tokens):
+            emitted.append(piece)
+    assert "SECRET" not in "".join(emitted)
+
+
+def test_direct_trajectory_download_streams_past_parse_limits(tmp_path, monkeypatch):
+    """A step trace past the old parse budget streams concurrently, still scrubbed."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    document = {
+        "steps": [{"message": "m" * 4096, "api_key": "opaque credential"}] * 8,
+        "nested": {"api_key": {"value": ["inner secret"]}},
+    }
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr(trial_artifacts, "MAX_AUTHORITATIVE_BYTES", 1024)
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 97)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 128)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    downloads = [
+        open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+        for _ in range(3)
+    ]
+    assert all(download is not None for download in downloads)
+    for download in downloads:
+        rendered = "".join(download.chunks)
+        assert "opaque credential" not in rendered
+        assert "inner secret" not in rendered
+        assert json.loads(rendered) == scrub_structure(document, scrub)
+
+
+def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch):
     """Unstarted and suspended responses hold admission until explicit close."""
     import threading
 
@@ -568,6 +617,7 @@ def test_trajectory_download_slot_lasts_until_close(tmp_path, monkeypatch, name)
         trial_artifacts, "_TRAJECTORY_DOWNLOAD_SLOTS", slots, raising=False
     )
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    name = "agent/trajectory.json"
     download = open_artifact_download(resolved, name)
     assert download is not None
     try:
@@ -634,6 +684,103 @@ async def test_trajectory_download_deadline_closes_blocked_response(
         download.chunks.close()
 
 
+async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
+    tmp_path, monkeypatch
+):
+    """A slow client still receives a direct step trace whole: only the combined
+    download, which holds a process slot, has a response deadline."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import trials
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    document = {"steps": [{"message": "m" * 2000}] * 20}
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr(trials, "_TRAJECTORY_DOWNLOAD_SECONDS", 0.01, raising=False)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1000)
+    monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", AsyncMock())
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    response = trials._attachment(download, resolved)
+    body: list[bytes] = []
+
+    async def receive():
+        """Stay connected."""
+        await asyncio.Event().wait()
+
+    async def send(message):
+        """A slow client: each body chunk takes longer than the deadline."""
+        if message["type"] == "http.response.body":
+            await asyncio.sleep(0.02)
+            body.append(message.get("body", b""))
+
+    await asyncio.wait_for(
+        response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send),
+        timeout=5,
+    )
+    assert json.loads(b"".join(body)) == document
+
+
+@pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
+async def test_direct_download_closes_its_file_when_the_client_leaves(
+    tmp_path, monkeypatch, asgi_version
+):
+    """A client gone mid-body closes the open trace file at once, not at GC."""
+    import asyncio
+    from contextlib import suppress
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import trials
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps({"steps": [{"message": "m" * 2000}] * 20}))
+    closed: list[bool] = []
+    original = trial_artifacts._LocalFile.close
+
+    def close(self):
+        """Record the close, then close."""
+        closed.append(True)
+        original(self)
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "close", close)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1000)
+    monkeypatch.setattr(ResolvedTrialArtifacts, "aclose", AsyncMock())
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    response = trials._attachment(download, resolved)
+    gone = asyncio.Event()
+
+    async def receive():
+        """Report the disconnect once the first body chunk went out."""
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        """The client leaves after one body chunk."""
+        if message["type"] == "http.response.body":
+            if gone.is_set():
+                raise OSError("client gone")
+            gone.set()
+            await asyncio.sleep(0.05)
+
+    with suppress(Exception):
+        await asyncio.wait_for(
+            response(
+                {"type": "http", "asgi": {"spec_version": asgi_version}}, receive, send
+            ),
+            timeout=5,
+        )
+    assert closed, "the trace file stayed open after the client left"
+    assert download.chunks is not None
+
+
 async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
     """Cancellation cannot release admission while a worker still owns the document."""
     import asyncio
@@ -677,6 +824,371 @@ async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
         chunks.close()
     assert slots.acquire(blocking=False)
     slots.release()
+
+
+def test_fold_in_small_batches_matches_one_whole_feed(tmp_path, monkeypatch):
+    """Pending-turn state carries across `feed` calls: batches of two fold the same."""
+    from ge_api.services import trial_artifacts
+    from ge_core.native_projection_registry import agent_log_name
+
+    fixture = Path(__file__).parents[3] / "packages/ge-core/tests/fixtures"
+    lines = (fixture / "goose-1.49-stream.jsonl").read_text()
+    agent = tmp_path / "trial" / "agent"
+    agent.mkdir(parents=True)
+    (agent / agent_log_name("goose")).write_text(lines)
+    (agent / "trajectory.json").write_text(
+        json.dumps({"session_id": "s", "steps": [{"source": "agent", "message": "x"}]})
+    )
+    whole = trial_artifacts.project_single_step_transcript(tmp_path / "trial", "goose")
+    monkeypatch.setattr(trial_artifacts, "_FOLD_BATCH_LINES", 2)
+    batched = trial_artifacts.project_single_step_transcript(
+        tmp_path / "trial", "goose"
+    )
+    assert whole is not None and len(whole.steps) > 2
+    assert batched == whole
+
+
+@pytest.mark.parametrize(
+    "body", ['{"steps": [{"message": "ok"}', '{"steps": [}', '{"a": 1}]']
+)
+def test_truncated_direct_download_ends_with_an_error_and_releases_the_file(
+    tmp_path, monkeypatch, body
+):
+    """A cut or unbalanced trace ends the stream with ValueError and closes the file."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    secret = "sk-" + "aB3xY9" * 8
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(body.replace("ok", secret))
+    closed = []
+    original = trial_artifacts._LocalFile.close
+
+    def close(self):
+        """Record the close, then close."""
+        closed.append(True)
+        original(self)
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "close", close)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    emitted = []
+    with pytest.raises(ValueError):
+        for piece in download.chunks:
+            emitted.append(piece)
+    assert secret not in "".join(emitted)
+    assert closed
+
+
+@pytest.mark.parametrize(
+    "name", ["steps/first/agent/trajectory.json", "steps/first/agent/codex.txt"]
+)
+def test_a_download_closed_before_its_first_chunk_closes_its_file(
+    tmp_path, monkeypatch, name
+):
+    """A client gone before the body starts still releases the open file."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    closed: list[bool] = []
+    original = trial_artifacts._LocalFile.close
+
+    def close(self):
+        """Record the close, then close."""
+        closed.append(True)
+        original(self)
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "close", close)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, name)
+    assert download is not None
+    download.chunks.close()
+    assert closed
+
+
+def test_the_fold_reads_only_what_the_file_held_when_opened(tmp_path):
+    """Lines appended after the open are never fed: the fold stops at that size."""
+    from ge_api.services import trial_artifacts
+
+    log = tmp_path / "trial" / "agent" / "goose.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("first\nsecond\n")
+    entry = trial_artifacts._Entry(
+        name="agent/goose.txt",
+        kind="agent-transcript",
+        root=tmp_path / "trial",
+        segments=("agent",),
+        filename="goose.txt",
+        tree=None,
+    )
+    opened = trial_artifacts._open_entry(entry)
+    assert opened is not None
+    with log.open("a") as handle:
+        handle.write("appended\n" * 1_000)
+
+    class Recorder:
+        """A projector that records every line it is fed."""
+
+        def __init__(self):
+            """Start with nothing fed."""
+            self.lines: list[str] = []
+
+        def feed(self, lines, *, finalize=False):
+            """Record the lines; project nothing."""
+            self.lines.extend(lines)
+            return type("Projection", (), {"steps": []})()
+
+    recorder = Recorder()
+    with opened:
+        assert trial_artifacts._fold_stream(recorder, opened) is None
+    assert "appended" not in recorder.lines
+
+
+def test_streamed_json_reads_nesting_as_deep_as_json_loads_and_no_deeper():
+    """The stream reads nesting up to the depth limit, under what `json.loads` read."""
+    from ge_api.services import trial_artifacts
+
+    def scrubbed(depth: int) -> str:
+        """The streamed scrub of an array nested *depth* deep."""
+        text = "[" * depth + "]" * depth
+        tokens = trial_artifacts._JsonTokens([text])
+        return "".join(trial_artifacts._scrubbed_json_tokens(tokens))
+
+    depth = trial_artifacts.MAX_JSON_DEPTH
+    assert scrubbed(depth) == "[" * depth + "]" * depth
+    with pytest.raises(ValueError):
+        scrubbed(depth + 1)
+    with pytest.raises(RecursionError):
+        json.loads("[" * 100_000 + "]" * 100_000)
+
+
+def test_a_long_literal_across_chunks_is_not_recopied_per_chunk():
+    """Each chunk of a long number is copied once, as a long string's are."""
+    from ge_api.services import trial_artifacts
+
+    class Counted(trial_artifacts._JsonTokens):
+        """Tokens that count the characters each refill carries over."""
+
+        carried = 0
+
+        def _refill(self, keep_from: int) -> bool:
+            """Count what stays buffered, then refill."""
+            Counted.carried += len(self._buffer) - keep_from
+            return super()._refill(keep_from)
+
+    chunks = ["[", *("1234567890" for _ in range(2_000)), "]"]
+    tokens = list(Counted(chunks))
+    assert tokens == ["[", "1234567890" * 2_000, "]"]
+    assert Counted.carried < 100_000
+
+
+@pytest.mark.parametrize("space", [" ", " ", " "])
+def test_whitespace_json_does_not_allow_is_refused_as_json_loads_did(tmp_path, space):
+    """Only space, tab, CR and LF separate tokens; other spaces are malformed."""
+    from ge_api.services import trial_artifacts
+
+    body = '{"steps":' + space + '[{"source": "agent"}]}'
+    with pytest.raises(ValueError):
+        json.loads(body)
+    with pytest.raises(ValueError):
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(trial_artifacts._JsonTokens([body]))
+        )
+    trial = tmp_path / "trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "agent" / "trajectory.json").write_text(body)
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) is None
+
+
+def test_a_wide_object_of_plain_keys_is_streamed_without_holding_its_keys():
+    """Only keys that can collide (redaction markers) are remembered while streaming."""
+    import tracemalloc
+
+    from ge_api.services import trial_artifacts
+
+    document = json.dumps({f"key{index}": index for index in range(200_000)})
+    tokens = trial_artifacts._JsonTokens([document])
+    tracemalloc.start()
+    try:
+        for _ in trial_artifacts._scrubbed_json_tokens(tokens):
+            pass
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * 1024 * 1024
+
+
+def test_streamed_collision_names_are_found_in_linear_work(monkeypatch):
+    """Each colliding key takes the next free name; earlier names are not rescanned."""
+    from ge_api.services import trial_artifacts
+
+    names: list[int] = []
+    original = trial_artifacts.credential_key_name
+
+    def counted(rank):
+        """Count each candidate name, then make it."""
+        names.append(rank)
+        return original(rank)
+
+    monkeypatch.setattr(trial_artifacts, "credential_key_name", counted)
+    keys = ["sk-" + "aB3xY9" * 7 + f"{index:06d}" for index in range(2_000)]
+    document = {key: index for index, key in enumerate(keys)}
+    rendered = json.loads(
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([json.dumps(document)])
+            )
+        )
+    )
+    assert len(rendered) == 2_000
+    assert sorted(rendered.values()) == list(range(2_000))
+    assert len(names) < 3 * 2_000
+
+
+def test_streamed_scrub_masks_colliding_credential_keys_like_the_parsed_path():
+    """Two credential-shaped keys in one object stay distinct and masked either way."""
+    from ge_api.services import trial_artifacts
+
+    first, second = "sk-" + "aB3xY9" * 8, "sk-" + "Qw7Er2" * 8
+    document = {"outer": {first: "a", second: "b", "plain": 1}}
+    streamed = json.loads(
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([json.dumps(document)])
+            )
+        )
+    )
+    parsed = json.loads("".join(trial_artifacts._scrubbed_json_chunks(document)))
+    for rendered in (streamed, parsed):
+        keys = rendered["outer"]
+        assert first not in json.dumps(rendered) and second not in json.dumps(rendered)
+        assert sorted(keys.values(), key=str) == [1, "a", "b"]
+        assert len(keys) == 3
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            {
+                "session_id": "s-1",
+                "steps": [{"step_id": 1, "source": "agent", "message": "m" * 5000}],
+                "final_metrics": {"total_steps": 1},
+            },
+            {"session_id": "s-1", "final_metrics": {"total_steps": 1}},
+        ),
+        ({"steps": [{"source": "agent"}, {"source": "agent"}]}, None),
+        ({"steps": [{"source": "user"}]}, None),
+        ({"steps": [{"extra": {"source": "agent"}, "source": "user"}]}, None),
+        ({"steps": {"source": "agent"}}, None),
+        ({"session_id": "s-2"}, None),
+    ],
+)
+def test_sealed_metadata_streams_the_single_agent_step_shape(
+    tmp_path, monkeypatch, document, expected
+):
+    """The fold's shape check keeps two fields and never reads the trajectory whole."""
+    from ge_api.services import trial_artifacts
+
+    trial = tmp_path / "trial"
+    path = trial / "agent" / "trajectory.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(document))
+
+    def whole_read(self):
+        """Fail any whole-file read on this path."""
+        raise AssertionError("the sealed trajectory was read whole")
+
+    monkeypatch.setattr(trial_artifacts._LocalFile, "read_exact", whole_read)
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 97)
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ('{"steps": [{"source": "agent"}]} trailing', None),
+        ('{"steps": [{"source": "agent"}]}{"steps": []}', None),
+        ('{"steps": [{"source": "agent", "source": "user"}]}', None),
+        (
+            '{"steps": [{"source": "user", "source": "agent"}]}',
+            {"session_id": None, "final_metrics": None},
+        ),
+        ('{"steps": [{"source": "agent", "n": tru}]}', None),
+    ],
+)
+def test_sealed_metadata_reads_the_whole_document_as_json_does(
+    tmp_path, body, expected
+):
+    """Trailing data and bad literals refuse the fold; a repeated key's last wins."""
+    from ge_api.services import trial_artifacts
+
+    trial = tmp_path / "trial"
+    path = trial / "agent" / "trajectory.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(body)
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) == expected
+
+
+def test_invalid_utf8_refuses_the_download_and_the_fold(tmp_path):
+    """Undecodable bytes end the JSON stream instead of becoming U+FFFD evidence."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    body = b'{"steps": [{"source": "agent", "message": "ok \xff\xfe"}]}'
+    for relative in ("steps/first/agent/trajectory.json", "agent/trajectory.json"):
+        path = tmp_path / "trial" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    with pytest.raises(ValueError):
+        "".join(download.chunks)
+    trial = tmp_path / "trial"
+    assert trial_artifacts._single_agent_step_trajectory(trial, None) is None
+
+
+def test_a_trace_rewritten_while_streaming_ends_the_download(tmp_path, monkeypatch):
+    """A local file that changes mid-read is refused, not served as mixed bytes."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial" / "steps/first/agent/trajectory.json"
+    path.write_text(json.dumps({"steps": [{"message": "m" * 400}] * 4}))
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 1)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/trajectory.json")
+    assert download is not None
+    next(download.chunks)
+    with path.open("a") as handle:
+        handle.write(" ")
+    with pytest.raises(OSError):
+        for _ in download.chunks:
+            pass
+
+
+def test_a_growing_text_log_still_downloads_what_it_held_when_opened(
+    tmp_path, monkeypatch
+):
+    """Only a JSON document is refused for changing; an appended log serves its head."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial" / "steps/first/agent/codex.txt"
+    path.write_text("line\n" * 100)
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", 64)
+    monkeypatch.setattr(trial_artifacts, "_FLUSH_CHARS", 32)
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    download = open_artifact_download(resolved, "steps/first/agent/codex.txt")
+    assert download is not None
+    first = next(download.chunks)
+    with path.open("a") as handle:
+        handle.write("appended\n")
+    assert first + "".join(download.chunks) == "line\n" * 100
 
 
 def test_metrics_reader_returns_explicit_source_metadata(tmp_path):

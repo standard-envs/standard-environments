@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import json
 from collections import Counter
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -26,9 +25,10 @@ from ge_api.services.trace_tool_metrics import (
     count_key,
     tool_usage,
 )
+from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
-    project_oversized_transcript,
+    project_single_step_transcript,
     projection_eligible,
     read_trajectory_metrics_source,
     resolve_trial_artifacts,
@@ -277,7 +277,7 @@ def extract_metrics_result(
             or (isinstance(document.get("steps"), list) and len(document["steps"]) == 1)
         )
     ):
-        projected = project_oversized_transcript(
+        projected = project_single_step_transcript(
             resolved.trial_dir, resolved.agent_name, resolved.tree
         )
         if projected is not None:
@@ -307,23 +307,11 @@ def extract_metrics_result(
 async def extract_async(
     resolved: ResolvedTrialArtifacts, step_names: list[str]
 ) -> MetricsExtraction:
-    """Finish blocking reads before releasing their storage client and slot."""
-    worker = asyncio.create_task(
-        asyncio.to_thread(extract_metrics_result, resolved, step_names)
+    """Finish blocking reads before releasing their storage client and slot; the
+    read can re-fold a transcript, so it holds a shared projection slot too."""
+    return await run_in_projection_slot(
+        lambda: extract_metrics_result(resolved, step_names)
     )
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError as cancelled:
-        while not worker.done():
-            try:
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        with suppress(Exception):
-            worker.result()
-        raise cancelled
 
 
 async def authorized_trial(

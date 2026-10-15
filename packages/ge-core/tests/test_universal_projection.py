@@ -9,8 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core import codex_projection, universal_projection
-from ge_core.codex_projection import TailLimitError
+from ge_core import universal_projection
 from ge_core.harness_shapes import HARNESS_SHAPES
 from ge_core.universal_projection import UniversalProjector, shaped
 
@@ -232,38 +231,6 @@ def test_heuristic_lift_turns_prose_logs_into_clean_paragraph_steps(
     assert any(expected in s["message"] for s in steps)
 
 
-def test_prose_paragraphs_are_bounded_and_cut_with_a_note(monkeypatch) -> None:
-    monkeypatch.setattr(universal_projection, "MAX_PARAGRAPH_CHARS", 64)
-    projection = UniversalProjector().feed(["x" * 200], finalize=True)
-    assert len(projection.steps) == 1
-    assert projection.steps[0]["message"].startswith("x" * 64)
-    assert "omitted from live preview" in projection.steps[0]["message"]
-
-
-def test_universal_projection_refuses_a_line_beyond_the_supported_size(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(universal_projection, "MAX_SUPPORTED_OVERSIZED_LINE_BYTES", 16)
-    with pytest.raises(TailLimitError, match="line limit"):
-        UniversalProjector(native_line_limit=8).feed_line('{"type":"x"}' + "y" * 16)
-
-
-def test_universal_projection_refuses_more_steps_than_the_preview_budget(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(universal_projection, "MAX_PREVIEW_STEPS", 2)
-    with pytest.raises(TailLimitError, match="step limit"):
-        shaped(HARNESS_SHAPES["pi"])().feed(_lines("pi-stream.jsonl"), finalize=True)
-
-
-def test_limits_are_the_shared_codex_constants() -> None:
-    assert universal_projection.MAX_PREVIEW_STEPS is codex_projection.MAX_PREVIEW_STEPS
-    assert (
-        universal_projection.MAX_SUPPORTED_OVERSIZED_LINE_BYTES
-        is codex_projection.MAX_SUPPORTED_OVERSIZED_LINE_BYTES
-    )
-
-
 def test_a_partial_json_line_is_a_prose_step_not_a_crash() -> None:
     line = json.dumps({"type": "text", "part": {"text": "half"}})[:-4]
     steps = UniversalProjector().feed([line], finalize=True).steps
@@ -378,17 +345,6 @@ def test_antigravity_result_adds_only_what_the_deltas_did_not_stream() -> None:
     assert agent_steps[-1]["message"] == response[len(streamed) :].strip()
 
 
-def test_prose_budget_never_goes_negative_when_a_line_fills_it_exactly(
-    monkeypatch,
-) -> None:
-    """Counting a separator after the last line let `room` reach -1, so the next
-    line was cut to `text[:-1]` with an omission note (Codex, 417 round 2)."""
-    monkeypatch.setattr(universal_projection, "MAX_PARAGRAPH_CHARS", 8)
-    projection = UniversalProjector().feed(["abcd", "efg", "hij"], finalize=True)
-    messages = [s["message"] for s in projection.steps if s["source"] == "agent"]
-    assert messages == ["abcd\nefg", "hij"]
-
-
 def test_heuristic_lift_does_not_read_tool_payloads_as_events() -> None:
     """A tool's arguments or result may embed `role`, `tool` and `input` keys of
     their own; they describe data, not the turn (Codex, 417 round 2)."""
@@ -411,18 +367,6 @@ def test_heuristic_lift_does_not_read_tool_payloads_as_events() -> None:
     )
     assert event.calls == []
     assert event.role == "agent"
-
-
-def test_usage_keys_are_bounded_like_any_other_pending_bytes() -> None:
-    """Every distinct numeric usage key was kept forever; a log that mints a new
-    key per event grew the totals without bound (Codex, 417 round 2)."""
-    projector = UniversalProjector()
-    lines = [
-        json.dumps({"type": "turn_end", "usage": {f"k{i}": 1, "input": 1}})
-        for i in range(universal_projection.MAX_USAGE_KEYS + 50)
-    ]
-    with pytest.raises(TailLimitError, match="usage"):
-        projector.feed(lines)
 
 
 def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
@@ -462,3 +406,28 @@ def test_kimi_status_updates_carry_the_usage() -> None:
     projection = shaped(HARNESS_SHAPES["kimi-cli"])().feed(lines, finalize=True)
     assert projection.total_tokens == expected
     assert any("metrics" in s for s in projection.steps)
+
+
+def test_universal_projection_carries_everything_whole() -> None:
+    """A 3 MiB prose line, a 3 MiB tool result, 500 calls and 500 usage keys, and
+    more than 10,000 steps, are produced without a cut, a note or a refusal."""
+    big = "x" * (3 * 1024 * 1024)
+    prose = UniversalProjector().feed([big, "tail line"], finalize=True).steps
+    assert prose[0]["message"] == big + "\ntail line"
+
+    projector = UniversalProjector()
+    calls = [
+        json.dumps({"type": "tool_use", "id": f"c{i}", "tool": "sh", "input": {"c": i}})
+        for i in range(500)
+    ]
+    result = json.dumps({"type": "tool_result", "tool_call_id": "c0", "result": big})
+    steps = projector.feed([*calls, result], finalize=True).steps
+    assert len(_tool_calls(steps)) == 500
+    assert any(r["content"] == big for r in _results(steps))
+    usage = {f"k{i}": 1 for i in range(500)}
+    projector.feed([json.dumps({"type": "turn_end", "usage": usage})], finalize=True)
+    assert projector.total_usage is not None and len(projector.total_usage) == 500
+
+    paragraphs = [line for i in range(10_050) for line in (f"para {i}", "")]
+    many = UniversalProjector().feed(paragraphs, finalize=True).steps
+    assert len(many) == 10_050

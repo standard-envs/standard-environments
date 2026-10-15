@@ -37,6 +37,7 @@ import {
 } from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import {
+  AGENT_MESSAGE_KINDS,
   fetchTrialTrace,
   fetchTrialTraceDownload,
   fetchTrialTraces,
@@ -391,13 +392,19 @@ const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "output-file": "retained output",
 };
 
+/** What a cut row shows: an agent trace loads whole; a retained output its head, any other file its tail. */
+function previewLabel(row: TrialTrace): string {
+  if (!row.truncated || AGENT_MESSAGE_KINDS.has(row.kind)) return "";
+  return row.kind === "output-file" ? " · first 4 MiB" : " · last 4 MiB";
+}
+
 /**
  * Every file the run left on disk, clickable.
  *
  * The list is what exists, not what should exist: an ungraded trial has no
  * `reward-details.json` and simply has one fewer row. Content arrives already
- * scrubbed and already bounded — the server serves the tail of anything too
- * large and says so, which is why the pane can print it verbatim.
+ * scrubbed; the server serves each trace whole, which is why the pane can
+ * print it verbatim.
  */
 export function Traces({
   trialId,
@@ -417,11 +424,13 @@ export function Traces({
   const [open, setOpen] = useState<string | null>(null);
   const content = useQuery({
     queryKey: ["trial", trialId, "trace", open, devUserId],
-    queryFn: () => fetchTrialTrace(trialId, open as string),
+    queryFn: ({ signal }) => fetchTrialTrace(trialId, open as string, signal),
     enabled: open !== null,
+    // A whole trace leaves memory once it is closed; reopening reads it again.
+    gcTime: 0,
   });
   const parsedTranscript = useMemo(() => {
-    if (!content.data || content.data.truncated) return null;
+    if (!content.data) return null;
     const trajectory = parseRecordedTrajectoryText(content.data.text);
     if (!trajectory) return null;
     const status =
@@ -455,11 +464,9 @@ export function Traces({
                 <span className="min-w-0 flex-1 font-mono text-[12px]">{row.name}</span>
                 <span className="shrink-0 font-mono text-[10.5px] text-muted">
                   {KIND_LABEL[row.kind]} · {formatBytes(row.sizeBytes)}
-                  {row.truncated ? " · tail only" : ""}
+                  {previewLabel(row)}
                 </span>
               </button>
-              {/* Per-artifact, because the tail the pane shows is not the file:
-                  only the download serves the whole thing. */}
               <DownloadTrace
                 trialId={trialId}
                 name={row.name}
