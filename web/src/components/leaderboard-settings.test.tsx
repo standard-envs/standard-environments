@@ -13,11 +13,11 @@ const settings = { version: "original", archived: false, task_ids: null, tasks: 
 
 /** Render the editor with inspectable requests and save/cancel callbacks. */
 function mount(data: object = settings, refuse = false) {
-  const fetch = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(
+  const fetch = vi.fn(/** Serve settings or a simulated concurrency refusal. */ async (_url: string, init?: RequestInit) => new Response(JSON.stringify(
     init?.method === "PUT" && refuse ? { detail: "settings changed; reload" } : data,
   ), { status: init?.method === "PUT" && refuse ? 409 : 200 }));
   vi.stubGlobal("fetch", fetch);
-  const saved = vi.fn(async () => {});
+  const saved = vi.fn(/** Record successful save completion. */ async () => {});
   const close = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const content = <QueryClientProvider client={client}><LeaderboardSettingsPanel benchmarkId={ID} devUserId="owner" onSaved={saved} onClose={close} /></QueryClientProvider>;
@@ -25,7 +25,7 @@ function mount(data: object = settings, refuse = false) {
   return { fetch, saved, close, client, view, content };
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(/** Release DOM fixtures and fetch overrides. */ () => { cleanup(); vi.unstubAllGlobals(); });
 
 /** Verify the editor saves only the selected tasks and concurrency token. */
 it("saves only the selected tasks and concurrency token", async () => {
@@ -34,8 +34,8 @@ it("saves only the selected tasks and concurrency token", async () => {
   fireEvent.click(screen.getByLabelText(/Beta/));
   expect(screen.getByText(/1 of 2 tasks included/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
+  await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
 });
 
 /** Verify the editor restores all-current mode with null rather than a frozen list. */
@@ -43,8 +43,8 @@ it("restores all-current mode with null rather than a frozen list", async () => 
   const { fetch, saved } = mount({ ...settings, task_ids: [ID] });
   fireEvent.click(await screen.findByLabelText("All current tasks"));
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)).task_ids).toBeNull();
+  await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body)).task_ids).toBeNull();
 });
 
 /** Verify the editor does not save on cancel and rejects an empty explicit selection. */
@@ -55,7 +55,7 @@ it("does not save on cancel and rejects an empty explicit selection", async () =
   expect(screen.getByRole("button", { name: "Save and recalculate" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(close).toHaveBeenCalledOnce();
-  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect(fetch.mock.calls.some(/** Detect any save request. */ ([, init]) => init?.method === "PUT")).toBe(false);
 });
 
 /** Verify the editor preserves unsaved selections when a save is refused. */
@@ -77,8 +77,8 @@ it("filters the task checklist without dropping hidden selections", async () => 
   fireEvent.change(screen.getByLabelText("Find leaderboard tasks"), { target: { value: "Alpha" } });
   expect(screen.queryByLabelText(/Beta/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body)).task_ids).toEqual([ID, SECOND]);
+  await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body)).task_ids).toEqual([ID, SECOND]);
 });
 
 /** Verify the editor keeps the opened token and edits when settings refetch in the background. */
@@ -91,8 +91,8 @@ it("keeps the opened token and edits when settings refetch in the background", a
   await client.invalidateQueries();
   expect(screen.getByLabelText(/Beta/)).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
+  await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
 });
 
 
@@ -105,7 +105,7 @@ it("waits for fresh settings on reopen instead of freezing cached selection", as
   data.task_ids = [ID];
   data.version = "saved-selection";
   view.rerender(content);
-  await waitFor(() => expect(screen.getByLabelText("Selected tasks")).toBeChecked());
+  await waitFor(/** Wait for fresh saved choices on reopen. */ () => expect(screen.getByLabelText("Selected tasks")).toBeChecked());
   expect(screen.getByLabelText(/Alpha/)).toBeChecked();
   expect(screen.getByLabelText(/Beta/)).not.toBeChecked();
 });
@@ -118,7 +118,7 @@ it("renders archived settings read-only", async () => {
   const save = screen.getByRole("button", { name: "Save and recalculate" });
   expect(save).toBeDisabled();
   fireEvent.click(save);
-  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect(fetch.mock.calls.some(/** Detect any save request. */ ([, init]) => init?.method === "PUT")).toBe(false);
 });
 
 /** Preserve the edit snapshot when a background settings read fails. */
@@ -136,6 +136,6 @@ it("keeps edits and the original token after a failed settings refetch", async (
   expect(screen.getByLabelText("Find leaderboard tasks")).toBe(input);
   expect(input).toHaveValue("Alpha");
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
+  await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
 });
