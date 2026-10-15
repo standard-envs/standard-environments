@@ -432,6 +432,8 @@ diagnostics apply source authorization to refinements, private overlays and deri
 comparisons across inventories, file lists, individual downloads and archives.
 Inventories scan bounded batches until the requested number of authorized rows is
 found or history ends; unreadable recent runs cannot hide older readable runs.
+Benchmark rounds and overall leaderboards apply owner-only group, trial and job
+privacy before aggregation, including snapshot metadata and failure counts.
 Ordinary admin diagnostics retain their established access policy. Benchmark deletion
 refuses while it would remove an active revision or a rollback predecessor; the
 owner can reset that activation in Settings first. Reset marks the revision rolled

@@ -11,7 +11,14 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from ge_api.db.tables import DraftRevisionRun, JobSubmission, Task, TaskShare, Trial
+from ge_api.db.tables import (
+    DraftRevisionRun,
+    JobSubmission,
+    RunGroup,
+    Task,
+    TaskShare,
+    Trial,
+)
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
@@ -109,6 +116,13 @@ def job_evidence_allowed(principal: Principal | None) -> sa.ColumnElement[bool]:
         sa.func.coalesce(private, False).is_(False),
         JobSubmission.submitted_by == principal.user_id if principal else sa.false(),
     )
+
+
+def run_group_evidence_allowed(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Owner-only group metadata is visible only to its submitting principal."""
+    return sa.or_(group.owner_only.is_(False), group.submitted_by == principal.user_id)
 
 
 def trial_evidence_allowed(principal: Principal) -> sa.ColumnElement[bool]:

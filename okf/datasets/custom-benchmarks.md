@@ -469,7 +469,11 @@ evaluation-config digest and one attempt number; nothing is stored, so it writes
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root
 job, because `run_group_jobs` holds only each task's initial job and an agent retry job
-is not a member. Only the owner's (or an admin's view of the owner's) groups count. A
+is not a member. Only the owner's (or an admin's view of the owner's) groups count.
+Owner-only groups, trials and marked execution jobs remain visible only to their
+submitter, including for peer admins. The viewer predicate runs before lineage
+selection and round numbering, so scores, totals, pagination and unattributed
+failures use the same authorized evidence across execution lanes. A
 trial counts in a slot when its digest is the member's pinned one or the draft revision
 that same group recorded for the slot, so a draft trial never joins another group. This
 scope stays exact on purpose, unlike the public leaderboard's version-based match
@@ -661,7 +665,11 @@ lane. Deleting a benchmark releases its snapshots. Stored computed byte counts
 avoid decoding retained documents for quota accounting. The writer and reader share
 `snapshot_digest` for this identity. Historical membership is reconstructed
 only when the stored source digest matches current membership or a retained full
-launch, using typed run-group task slots collected by `_snapshot_evidence`; unresolved groups are disclosed and remain available in Run scores.
+launch, using typed run-group task slots collected by `_snapshot_evidence`; visible
+unresolved groups remain available in Run scores. Owner-only groups are excluded
+before snapshot reconstruction, so their historical membership and unresolved IDs
+are not disclosed to peer admins. Scoring applies the same trial/job privacy predicate
+as Run scores before cross-launch ranking or evidence serialization.
 
 The current revision opens by default; historical revisions remain selectable.
 Choosing Current resumes tracking live membership, and an out-of-range page keeps

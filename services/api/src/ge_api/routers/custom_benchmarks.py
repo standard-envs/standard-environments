@@ -399,7 +399,7 @@ async def list_benchmark_rounds(
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     rounds = await custom_benchmark_rounds(
-        session, row.benchmark, limit=limit, offset=offset, group_id=group_id
+        session, row.benchmark, principal, limit=limit, offset=offset, group_id=group_id
     )
     return CustomBenchmarkRoundsPage(
         items=rounds.rows,
@@ -531,6 +531,7 @@ async def read_benchmark_leaderboard(
                 page = await benchmark_leaderboard(
                     session,
                     row.benchmark,
+                    principal,
                     revision=revision,
                     limit=min(limit, settings.max_page_size),
                     offset=offset,

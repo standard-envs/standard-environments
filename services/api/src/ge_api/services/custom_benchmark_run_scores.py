@@ -33,6 +33,11 @@ from ge_api.services.dataset_leaderboard import (
     round_score_columns,
 )
 from ge_api.services.retained_metrics import retained_metrics_from_row
+from ge_api.services.visibility import (
+    run_group_evidence_allowed,
+    trial_evidence_allowed,
+)
+from ge_core.ports.identity import Principal
 
 FULL_MARKS = 1.0
 
@@ -46,7 +51,9 @@ class CustomBenchmarkRounds:
     unattributed: list[CustomBenchmarkUnattributedFailuresRead]
 
 
-def private_group_scope(benchmark_id: UUID, owner_id: str) -> RoundScope:
+def private_group_scope(
+    benchmark_id: UUID, owner_id: str, principal: Principal
+) -> RoundScope:
     """The owner's run groups of one benchmark: a trial joins by its lineage root job,
     because retry jobs are not group members; the group id pools its rounds."""
     group = sa.orm.aliased(RunGroup, name="scored_group")
@@ -75,13 +82,14 @@ def private_group_scope(benchmark_id: UUID, owner_id: str) -> RoundScope:
             .where(
                 RunGroup.custom_benchmark_id == benchmark_id,
                 RunGroup.submitted_by == owner_id,
+                run_group_evidence_allowed(principal),
                 RunGroupTask.task_id == Trial.task_id,
                 ran_in_slot(RunGroup.group_id, RunGroupTask),
             )
             .correlate(Trial)
             .exists()
         )
-        return statement.where(pinned)
+        return statement.where(pinned, trial_evidence_allowed(principal))
 
     def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
         """Join the group that launched the lineage root and its exact task pin."""
@@ -93,6 +101,7 @@ def private_group_scope(benchmark_id: UUID, owner_id: str) -> RoundScope:
                     group.group_id == RunGroupJob.group_id,
                     group.custom_benchmark_id == benchmark_id,
                     group.submitted_by == owner_id,
+                    run_group_evidence_allowed(principal, group),
                 ),
             )
             .join(
@@ -124,6 +133,7 @@ def _ratio(
 async def custom_benchmark_rounds(
     session: AsyncSession,
     benchmark: CustomBenchmark,
+    principal: Principal,
     *,
     limit: int,
     offset: int,
@@ -131,7 +141,7 @@ async def custom_benchmark_rounds(
 ) -> CustomBenchmarkRounds:
     """Rank the benchmark's rounds, complete ones first; unknown cost, tokens or
     runtime reduce coverage, never eligibility."""
-    scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id)
+    scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
     # Review finding (a never-retried failure shifts later attempts into its round)
     # stands: rounds number the trials currently eligible, as the public leaderboard
     # does (dataset_leaderboard.py ordinal note); a slot-based numbering would change

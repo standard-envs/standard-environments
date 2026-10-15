@@ -44,6 +44,8 @@ from ge_api.services.run_groups import (
 from ge_api.services.run_groups import (
     snapshot_digest as snapshot_digest,
 )
+from ge_api.services.visibility import run_group_evidence_allowed
+from ge_core.ports.identity import Principal
 
 
 class BenchmarkRevisionNotFound(LookupError):
@@ -113,7 +115,10 @@ async def _snapshot_evidence(
 
 
 async def leaderboard_snapshots(
-    session: AsyncSession, benchmark: CustomBenchmark, budget: ReadBudget
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    budget: ReadBudget,
+    principal: Principal,
 ) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID]]:
     """Resolve full membership using snapshots or matching historical digests."""
     members: list[CustomBenchmarkTask] = [
@@ -141,6 +146,7 @@ async def leaderboard_snapshots(
             .where(
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
                 RunGroup.submitted_by == benchmark.owner_id,
+                run_group_evidence_allowed(principal),
             )
             .order_by(RunGroup.created_at, RunGroup.group_id),
         )
@@ -247,6 +253,7 @@ def aggregate_configuration(
 async def benchmark_leaderboard(
     session: AsyncSession,
     benchmark: CustomBenchmark,
+    principal: Principal,
     *,
     revision: str | None,
     limit: int,
@@ -255,14 +262,14 @@ async def benchmark_leaderboard(
     """Rank complete rounds within one revision for the benchmark owner."""
     budget = ReadBudget()
     current, snapshots, pools, unresolved = await leaderboard_snapshots(
-        session, benchmark, budget
+        session, benchmark, budget, principal
     )
     chosen = current if revision is None else revision
     if chosen not in snapshots:
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
     members = snapshots[chosen]
     eligible = eligible_round_trials(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id),
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
     )
     selected_pools = [pool for pool, identity in pools.items() if identity == chosen]

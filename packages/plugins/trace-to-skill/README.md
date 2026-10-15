@@ -45,12 +45,12 @@ digest and cites packet sources for its rationale and expected effect. The API
 validates these against the retained packet and preserves every unchanged file,
 including executable assets. Prose changes cannot replace the trusted final check.
 
-Refinement is private and admin-only in this release. Plugin adoption applies to
+Refinement is private and admin-only. Plugin adoption applies to
 new executions by that user, pinned to the installed plugin version. Benchmark
 adoption is an explicit choice in that user's benchmark run launcher; null overlay
 continues to mean image skills.
 Already queued work retains its original revision. Plugin updates use the shipped bundle until a compatible revision is prepared.
 Settings shows active revisions and can reset them without opening their evidence. Public entry points and automatic promotion are
-outside this release.
+not supported.
 
 [Live acceptance](ACCEPTANCE.md) records the exercised workflow and remaining gates.
