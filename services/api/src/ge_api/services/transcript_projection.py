@@ -1,5 +1,5 @@
-"""SN-U7b: a finished trial's transcript re-fold (181), kept as one row: ingest
-writes it, and a trial ingested before the row existed gets it on its first view."""
+"""SN-U7b: a finished trial's transcript re-fold (181), kept as one row: the live
+stream's close stores it, and a trial nobody watched gets it on its first view."""
 
 from __future__ import annotations
 

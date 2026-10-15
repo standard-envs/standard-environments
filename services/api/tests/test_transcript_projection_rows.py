@@ -1,5 +1,5 @@
-"""SN-U7b: a finished trial's transcript re-fold is decided at ingest and kept
-as one row, so no page view parses the transcript again."""
+"""A finished trial's transcript re-fold is kept as one row: the live stream's
+close or the first view stores it, and ingest never folds it."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from ge_api.services.trial_artifacts import (
     ProjectedTranscriptAgent,
     ProjectedTranscriptRead,
 )
-
-RUN_SECRET = "run-registered-secret-7f3a"
 
 
 def _result(trial_id) -> dict:
@@ -44,97 +42,10 @@ def _projection(message: str) -> ProjectedTranscriptRead:
     )
 
 
-def _masking(text: str) -> str:
-    """Mask the run's registered secret."""
-    return text.replace(RUN_SECRET, "[redacted:run]")
-
-
-async def test_ingest_keeps_the_projection_with_the_runs_secrets_masked(
-    session, users
-) -> None:
-    """Ingest keeps the projection with the runs secrets masked."""
-    trial_id = uuid4()
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        scrub=_masking,
-        _evidence=_TrialEvidence(
-            authority="host_attested",
-            transcript_projection=_projection(f"the key is {RUN_SECRET}"),
-            transcript_projection_decided=True,
-        ),
-    )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document is not None
-    assert row.document["steps"][0]["message"] == "the key is [redacted:run]"
-
-
-async def test_an_ineligible_trial_is_recorded_so_no_view_looks_again(
-    session, users
-) -> None:
-    """An ineligible trial is recorded so no view looks again."""
-    trial_id = uuid4()
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        _evidence=_TrialEvidence(
-            authority="host_attested", transcript_projection_decided=True
-        ),
-    )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document is None
-
-
-async def test_a_re_ingest_keeps_the_first_projection(session, users) -> None:
-    """A re ingest keeps the first projection."""
-    trial_id = uuid4()
-    for message in ("first", "second"):
-        await ingest_trial_result(
-            session,
-            _result(trial_id),
-            submitted_by="dev-admin",
-            _evidence=_TrialEvidence(
-                authority="host_attested",
-                transcript_projection=_projection(message),
-                transcript_projection_decided=True,
-            ),
-        )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document["steps"][0]["message"] == "first"
-
-
-async def test_unattested_evidence_records_no_projection(session, users) -> None:
-    """The projection is a sidecar: an authority that refuses sidecars keeps none."""
-    trial_id = uuid4()
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        _evidence=_TrialEvidence(
-            authority="absent",
-            reason="trial_cancelled",
-            transcript_projection=_projection("not recorded"),
-            transcript_projection_decided=True,
-        ),
-    )
-
-    assert await session.get(TrialTranscriptProjection, trial_id) is None
-
-
-def test_the_ingest_reader_decides_the_projection_from_the_trial_tree(
-    tmp_path,
-) -> None:
-    """The reader that ingest runs parses the transcript once, from the tree it
-    already holds; only an eligible agent's trial is projected at all."""
+def test_the_ingest_reader_schedules_no_transcript_fold(tmp_path) -> None:
+    """The stream parses a transcript as it runs; ingest never re-folds it after."""
     import json
+    from dataclasses import fields
     from pathlib import Path
 
     from ge_api.services.results import _read_trial_results
@@ -143,33 +54,34 @@ def test_the_ingest_reader_decides_the_projection_from_the_trial_tree(
         Path(__file__).parents[3]
         / "packages/ge-core/tests/fixtures/goose-1.49-stream.jsonl"
     ).read_text()
-    for name, agent in (("goose-trial", "goose"), ("oracle-trial", "oracle")):
-        trial = tmp_path / name
-        (trial / "agent").mkdir(parents=True)
-        (trial / "result.json").write_text(
-            json.dumps({"id": str(uuid4()), "agent_info": {"name": agent}})
-        )
-        (trial / "agent" / f"{agent}.txt").write_text(transcript)
-        (trial / "agent" / "trajectory.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": "ATIF-v1.2",
-                    "steps": [{"step_id": 1, "source": "agent", "message": "x"}],
-                }
-            )
-        )
+    trial = tmp_path / "goose-trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "result.json").write_text(
+        json.dumps({"id": str(uuid4()), "agent_info": {"name": "goose"}})
+    )
+    (trial / "agent" / "goose.txt").write_text(transcript)
 
-    batch = _read_trial_results(tmp_path)
+    [candidate] = _read_trial_results(tmp_path).candidates
+    assert not [f.name for f in fields(candidate.evidence) if "transcript" in f.name]
 
-    by_name = {c.result_path.parent.name: c.evidence for c in batch.candidates}
-    goose = by_name["goose-trial"]
-    assert goose.transcript_projection_decided
-    # The read keeps only how to fold: no trial's projection is held for the job.
-    assert goose.transcript_projection is None
-    assert goose.transcript_fold is not None
-    folded = goose.transcript_fold()
-    assert folded is not None and folded.steps
-    assert not by_name["oracle-trial"].transcript_projection_decided
+
+async def test_a_later_projection_replaces_a_not_eligible_row(session, users) -> None:
+    """A NULL row records a decision, never a lock: a later projection replaces it."""
+    from ge_api.services.transcript_projection import record_projection
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    for projection in (None, _projection("projected")):
+        await record_projection(session, trial_id, projection)
+
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None and row.document is not None
+    assert row.document["steps"][0]["message"] == "projected"
 
 
 async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> None:
@@ -201,57 +113,6 @@ async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> No
     with pytest.raises(asyncio.CancelledError):
         await task
     assert PROJECTION_SLOTS._value == free_before
-
-
-async def test_ingest_folds_a_deferred_projection_when_it_records_the_trial(
-    session, users
-) -> None:
-    """A fold kept by the reader runs as its trial is recorded, then is masked."""
-    trial_id = uuid4()
-    folds: list[int] = []
-
-    def fold() -> ProjectedTranscriptRead:
-        """Fold once, recording the call."""
-        folds.append(1)
-        return _projection(f"the key is {RUN_SECRET}")
-
-    await ingest_trial_result(
-        session,
-        _result(trial_id),
-        submitted_by="dev-admin",
-        scrub=_masking,
-        _evidence=_TrialEvidence(
-            authority="host_attested",
-            transcript_fold=fold,
-            transcript_projection_decided=True,
-        ),
-    )
-
-    assert folds == [1]
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document is not None
-    assert row.document["steps"][0]["message"] == "the key is [redacted:run]"
-
-
-async def test_a_later_projection_replaces_a_not_eligible_row(session, users) -> None:
-    """Review (layer 4): a NULL row records a decision, never a lock; a later
-    ingest that does project the trial stores its document."""
-    trial_id = uuid4()
-    for projection in (None, _projection("projected")):
-        await ingest_trial_result(
-            session,
-            _result(trial_id),
-            submitted_by="dev-admin",
-            _evidence=_TrialEvidence(
-                authority="host_attested",
-                transcript_projection=projection,
-                transcript_projection_decided=True,
-            ),
-        )
-
-    row = await session.get(TrialTranscriptProjection, trial_id)
-    assert row is not None and row.document is not None
-    assert row.document["steps"][0]["message"] == "projected"
 
 
 async def test_a_bucket_outage_while_projecting_leaves_no_row(

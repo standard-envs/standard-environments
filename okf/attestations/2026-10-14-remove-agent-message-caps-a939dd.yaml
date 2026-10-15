@@ -52,3 +52,9 @@
   kind: reread
   status: pass
   method: "Removed change-history dates from the console-rendering row, TM-07 and TM-15; reread those rows against the transcript viewer and download code, behavior wording unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T13:34:13Z"
+  kind: reread
+  status: pass
+  method: "Read the projection-row paragraph against results.py (no ingest fold), transcript_projection.projected_transcript and trials.py relay_final_trajectory; the stream close and first view store the row."

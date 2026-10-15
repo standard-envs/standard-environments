@@ -881,10 +881,10 @@ For a batch trial the API holds that trial's slice of the bucket tree, so the ar
 job's files plus this one trial. A multi-trial job is downloaded one trial at a time.
 
 A finished trial's projected transcript (the 181 re-fold) is a `trial_transcript_projections`
-row (SN-U7b, migration `3b8d5f2a6c1e`): ingest writes it from the tree it holds, a trial
-ingested before the row existed is projected once on its first view under
-`PROJECTION_SLOTS` (two per process) and stored, and a row with no document records that
-the trial is not eligible. A stored document stands; a later document replaces a
+row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as the run
+goes, and its close stores the row; a trial nobody watched is projected once on its first
+view under `PROJECTION_SLOTS` (two per process) and stored. Ingest never folds a
+transcript. A row with no document records that the trial is not eligible. A stored document stands; a later document replaces a
 not-eligible row (`test_a_later_projection_replaces_a_not_eligible_row`), and a bucket
 outage while projecting stores nothing, so the next view projects again
 (`test_a_bucket_outage_while_projecting_leaves_no_row`). The projected-transcript route and

@@ -52,8 +52,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from functools import partial
-from pathlib import Path, PurePath, PurePosixPath
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
@@ -176,16 +175,6 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     estimate_retained_cost,
 )
-from ge_api.services.run_outputs import StoredTree
-from ge_api.services.transcript_projection import (
-    record_projection,
-    run_in_projection_slot,
-)
-from ge_api.services.trial_artifacts import (
-    ProjectedTranscriptRead,
-    project_single_step_transcript,
-    projection_eligible,
-)
 from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
@@ -209,7 +198,6 @@ from ge_core.harbor.attempt_outcome import (
     ungraded_agent_timeout,
 )
 from ge_core.harbor.batch_evidence import (
-    PhaseTree,
     agent_phase_result,
     agent_phase_trial_dir,
     agent_phase_window,
@@ -421,11 +409,6 @@ class _TrialEvidence:
     #: Batch regrade trial's own window; the row carries the agent trial's.
     grader_window: Mapping[str, Any] | None = None
     agent_trial_name: str | None = None
-    #: SN-U7b: the transcript re-fold, decided from the tree ingest holds.
-    transcript_projection: ProjectedTranscriptRead | None = None
-    transcript_projection_decided: bool = False
-    #: How to fold it, run as the trial is recorded so a job holds one fold at a time.
-    transcript_fold: Callable[[], ProjectedTranscriptRead | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -607,8 +590,6 @@ def _read_trial_results(
         agent_model_calls = None
         agent_model_calls_digest = None
         verifier_stdout = None
-        transcript_fold = None
-        projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
         verifier_files = _reads_verifier_files(evidence, payload)
@@ -637,15 +618,6 @@ def _read_trial_results(
                     collect_agent_model_call_evidence(model_call_trial)
                 )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
-            agent_info = payload.get("agent_info")
-            harness = agent_info.get("name") if isinstance(agent_info, dict) else None
-            if isinstance(harness, str) and projection_eligible(harness):
-                # Folded as the trial is recorded, so no page view parses it again.
-                source, stored = _projection_source(result_path.parent)
-                transcript_fold = partial(
-                    project_single_step_transcript, source, harness, stored
-                )
-                projection_decided = True
         elif evidence.reason == "batch_grader_incomplete":
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
@@ -692,8 +664,6 @@ def _read_trial_results(
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
-                    transcript_fold=transcript_fold,
-                    transcript_projection_decided=projection_decided,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -800,30 +770,6 @@ def _collect_reward_details[P: TaskPath](
             logger.warning("invalid reward dimensions at %s", verifier)
             return {}
     return collected if found else None
-
-
-def _run_scrubbed_projection(
-    projected: ProjectedTranscriptRead | None, scrub: Callable[[str], str]
-) -> ProjectedTranscriptRead | None:
-    """The projection with this run's registered credentials masked too."""
-    if projected is None:
-        return None
-    scrubbed = _scrubbed(projected.model_dump(mode="json"), scrub)
-    if not isinstance(scrubbed, dict):
-        return None
-    return ProjectedTranscriptRead.model_validate(scrubbed)
-
-
-def _projection_source(trial_dir: TaskPath) -> tuple[PurePath, StoredTree | None]:
-    """Where `project_single_step_transcript` reads a trial: its disk path, or, for a
-    remote trial (SN-U11), its path inside the phase's stored tree."""
-    if isinstance(trial_dir, ManifestPath) and isinstance(trial_dir.tree, PhaseTree):
-        job, phase, *rest = trial_dir.parts
-        storage, _digest, entries = trial_dir.tree.phases[f"{job}/{phase}"]
-        stored = StoredTree(storage, {entry.path: entry for entry in entries}, None)
-        return PurePosixPath(*rest), stored
-    assert isinstance(trial_dir, Path)
-    return trial_dir, None
 
 
 def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | None:
@@ -2488,13 +2434,6 @@ async def ingest_trial_result(
             attempt_failed=attempt_failure is not None,
             scrub=scrub,
         )
-        if sidecars_allowed and evidence.transcript_projection_decided:
-            projected = evidence.transcript_projection
-            if evidence.transcript_fold is not None:
-                projected = await run_in_projection_slot(evidence.transcript_fold)
-            await record_projection(
-                session, trial_id, _run_scrubbed_projection(projected, scrub)
-            )
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)) or (
