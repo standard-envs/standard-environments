@@ -360,6 +360,16 @@ paired task changes. Clicking outcomes filters the explorer, and scored scatter
 points link to authorized trial pages. Both private run groups and public rounds use
 the same dashboard and recorded configuration labels.
 
+The generic Metrics view does not infer code-review semantics from recall/findings
+reward names: Known bugs found and Review accuracy panels are absent for both public
+and private benchmarks. Recorded criteria remain visible under their own task,
+dimension and criterion ID, including negative values; absent criteria do not add an
+empty panel. Failure-pattern interpretation belongs to GE Analyze; execution outcomes
+and the trial explorer retain recorded failure evidence. Resource headline and summary
+means are per execution, not per unique task. Token-outcome shares use only executions
+with complete input and output measurements, and empty execution sets show unknown
+telemetry coverage rather than zero percent.
+
 Selected runs automatically load compact trace metrics. Token comparisons show input,
 output and cached-token histories plus mean usage by agent-turn ordinal, with optional
 per-run peak normalization and changing sample counts. Calculation tooltips state the

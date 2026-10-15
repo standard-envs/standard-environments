@@ -2,7 +2,6 @@
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { runTracesQuery } from "@/data/run-traces-query";
-import { JUDGE_RATES, answerKeyCriteria } from "@/data/judge-metrics";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
@@ -28,14 +27,14 @@ function Trend({ runs, metric }: { runs: LabeledRun[]; metric: string }) {
   const values = ordered.map((r) => metric === "reward" ? scoredMean(r.report.executions) : metricSummary(r.report.executions, metric).value);
   const measured = values.filter((n): n is number => n != null);
   const min = metric === "reward" ? Math.min(0, ...measured) : 0;
-  const max = Math.max(metric === "reward" ? 0 : metric in JUDGE_RATES ? 1 : .001, ...measured);
+  const max = Math.max(metric === "reward" ? 0 : .001, ...measured);
   const span = max - min || 1;
   /** Position selected runs in submission order. */
   const x = (i: number) => 50 + i * 465 / Math.max(1, ordered.length - 1);
   /** Map measured values onto the full signed reward range. */
   const y = (value: number) => 185 - (value - min) / span * 150;
   return <><svg viewBox="0 0 560 240" role="img" aria-label={`${metric} across selected runs`} className="w-full text-muted">
-    {[0, .5, 1].map((v) => <g key={v}><line x1="45" x2="530" y1={185 - v * 150} y2={185 - v * 150} stroke="var(--border-soft)" /><text x="35" y={189 - v * 150} textAnchor="end" fill="currentColor" fontSize="10">{format((min + v * span) * (metric in JUDGE_RATES ? 100 : 1), metric === "cost_usd")}{metric in JUDGE_RATES ? "%" : ""}</text></g>)}
+    {[0, .5, 1].map((v) => <g key={v}><line x1="45" x2="530" y1={185 - v * 150} y2={185 - v * 150} stroke="var(--border-soft)" /><text x="35" y={189 - v * 150} textAnchor="end" fill="currentColor" fontSize="10">{format(min + v * span, metric === "cost_usd")}</text></g>)}
     {values.map((v, i) => v != null ? <g key={ordered[i].id}>{i > 0 && values[i - 1] != null ? <line x1={x(i - 1)} y1={y(values[i - 1]!)} x2={x(i)} y2={y(v)} stroke={COLORS[0]} strokeWidth="2" /> : null}<circle cx={x(i)} cy={y(v)} r="5" fill={ordered[i].color}><title>{`${ordered[i].displayLabel}: ${v} · ${metric === "reward" ? `${ordered[i].report.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${ordered[i].report.executions.length} scored` : `${metricTotal(ordered[i].report.executions, metric).covered}/${metricTotal(ordered[i].report.executions, metric).eligible} complete`}`}</title></circle><text x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="11">{new Date(ordered[i].date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</text><text x={x(i)} y="226" textAnchor="middle" fill="currentColor" fontSize="10">{new Date(ordered[i].date).toLocaleDateString()}</text></g> : <text key={ordered[i].id} x={x(i)} y="210" textAnchor="middle" fill="currentColor" fontSize="10">No data</text>)}
   </svg><div className="mt-3 grid gap-3 sm:grid-cols-2">{ordered.map((run) => <div key={run.id} className="flex min-w-0 gap-2 text-xs"><span aria-hidden="true" className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: run.color }} /><ObservabilityLabel label={run.displayLabel} /></div>)}</div></>;
 }
@@ -76,8 +75,8 @@ function TokenComparison({ runs }: { runs: LabeledRun[] }) {
       <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2">{series.map((s) => <div key={s.run.id} className="flex min-w-0 items-start gap-2"><span className="mt-1 h-2 w-4 shrink-0 rounded" style={{ background: s.color }} /><div className="min-w-0 flex-1"><ObservabilityLabel label={s.run.displayLabel} /><p className="mt-1 text-muted">{s.run.loading || s.run.traceLoading ? "Loading · " : s.run.error ? "Failed · " : ""}{s.run.report.executions.filter((e) => e.trace_steps?.some((p) => p[metric as "input_tokens"] != null)).length}/{s.run.report.executions.length} traces with this metric</p></div></div>)}</div>
     </Panel>
     <div className="grid gap-5 xl:grid-cols-2">{[["input_tokens", "Input token history"], ["output_tokens", "Output token history"], ["cached_tokens", "Cached input history"]].map(([key, title]) => <Panel key={key} title={title} detail="Total recorded tokens · ordered by run date" method="Sum of recorded trial tokens per run, ordered by submission date; all attempts included. Cached input is a subset of input. Missing totals break the line."><Trend runs={runs} metric={key} /></Panel>)}</div>
-    <Panel title="Token spend versus evaluation outcome" detail="Share of measured total tokens (input + output) spent on scored-zero attempts, and on execution failures, separately. Includes only attempts with both token counts. These signals describe this evaluation; they do not establish that every token was wasted."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Run</th><th>Tokens on scored zero</th><th>Tokens on failed executions</th><th>Token coverage</th></tr></thead><tbody>{runs.map((run) => {
-      const measured = run.report.executions.filter((e) => e.metrics.input_tokens?.value != null && e.metrics.output_tokens?.value != null);
+    <Panel title="Token spend versus evaluation outcome" detail="Share of measured total tokens (input + output) spent on scored-zero attempts, and on execution failures, separately. Includes only attempts with complete input and output counts. These signals describe this evaluation; they do not establish that every token was wasted."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr><th>Run</th><th>Tokens on scored zero</th><th>Tokens on failed executions</th><th>Token coverage</th></tr></thead><tbody>{runs.map((run) => {
+      const measured = run.report.executions.filter((e) => executionTokens(e) != null);
       const total = measured.reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0);
       /** Share of measured tokens for the specified outcome. */
       const share = (kind: "zero" | "failed") => total ? measured.filter((e) => kind === "zero" ? e.outcome === "scored" && e.reward === 0 : e.outcome === "failed").reduce((sum, e) => sum + e.metrics.input_tokens.value! + e.metrics.output_tokens.value!, 0) / total * 100 : null;
@@ -140,53 +139,6 @@ function byRunConfiguration(runs: ObservedRun[], labels: ReadonlyMap<string, str
   });
 }
 
-/** Whether any execution carries answer-key measurements (a recall reward and a findings count). */
-function hasAnswerKey(executions: readonly ExecutionMetrics[]): boolean {
-  return executions.some((e) => e.metrics.weighted_recall?.value != null);
-}
-
-/** The agent's review quality against the task's answer key, as code-review leaderboards report it. */
-function ReviewAccuracy({ executions }: { executions: ExecutionMetrics[] }) {
-  // One cohort for all three totals: judgeMetrics can keep submitted findings where known and matched bugs are unavailable.
-  const graded = executions.filter((e) => ["known_bugs", "matched_bugs", "submitted_findings"].every((key) => completeValue(e, key) != null));
-  const matched = metricTotal(graded, "matched_bugs"), known = metricTotal(graded, "known_bugs"), submitted = metricTotal(graded, "submitted_findings");
-  return <section className="rounded-xl border border-border-soft bg-panel p-5">
-    <h3 className="text-sm font-semibold">Review accuracy · vs answer key<Method text="How well the agent under test found the task's known bugs. Rates are averaged per trial (macro), not pooled; an overall judge score alone cannot supply precision or recall." /></h3>
-    <p className="mb-4 mt-1 text-xs text-muted">Known bugs found {format(matched.value)} / {format(known.value)} · findings submitted {format(submitted.value)}, summed over {graded.length} graded trials. Precision counts only answer-key matches, so a valid finding outside the key lowers it.</p>
-    <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">{Object.entries(JUDGE_RATES).map(([key, spec]) => { const m = metricSummary(executions, key); return <div key={key} className="rounded-lg border border-border-soft p-3">
-      <p className="text-xs text-muted">{spec.label}<Method text={`${spec.method} Run values are macro averages of per-trial rates.`} /></p>
-      <p className="my-1 font-mono text-2xl tabular-nums">{m.value == null ? "—" : `${format(m.value * 100)}%`}</p><p className="text-xs text-muted">{executions.filter((e) => e.metrics[key]?.value != null).length}/{executions.length} executions measured</p>
-    </div>; })}</div>
-  </section>;
-}
-
-/** Review accuracy over the selected runs, one trend per answer-key rate. */
-function ReviewTrend({ runs }: { runs: LabeledRun[] }) {
-  return <Panel title="Review accuracy · vs answer key" detail="Per-trial rates averaged per run, in submission order. Shown only for runs whose tasks carry an answer key.">
-    <div className="grid gap-5 md:grid-cols-2">{Object.entries(JUDGE_RATES).map(([key, spec]) => <div key={key}><h4 className="text-sm">{spec.label}<Method text={`${spec.method} Run summaries are macro averages of per-trial rates, not pooled counts or F1 recomputed from averages.`} /></h4><Trend runs={runs} metric={key} /></div>)}</div>
-  </Panel>;
-}
-
-/** One row per known bug: how often the agent found it, labelled by the bug's description. */
-function KnownBugs({ executions }: { executions: ExecutionMetrics[] }) {
-  const tasks = byTask(executions.filter((e) => e.metrics.known_bugs?.value != null)).map((task) => {
-    const bugs = new Map<string, { label: string; found: number; total: number }>();
-    for (const c of task.executions.flatMap((e) => answerKeyCriteria(e.criteria))) {
-      const id = c.criterion_id ?? c.name;
-      const bug = bugs.get(id) ?? { label: c.description ?? c.name, found: 0, total: 0 };
-      bug.total += 1;
-      if (c.score === 1) bug.found += 1;
-      bugs.set(id, bug);
-    }
-    return { label: task.label, bugs: [...bugs.entries()].sort((a, b) => a[1].found / a[1].total - b[1].found / b[1].total) };
-  }).filter((t) => t.bugs.length);
-  return <Panel title="Known bugs found" detail="Each answer-key bug, by task: the share of scored trials whose review found it. Missed bugs sort first." method="A bug counts as found when the judge matched one of the agent's findings to it (criterion score 1). Labels are the bug descriptions from the answer key; hover for the full text.">
-    {tasks.length ? <div className="space-y-5">{tasks.map((task) => <div key={task.label}><h4 className="mb-2 text-xs font-semibold">{task.label}</h4><Bars maximum={100} rows={task.bugs.map(([id, bug]) => ({
-      label: bug.label, value: bug.found / bug.total * 100, color: bug.found ? COLORS[0] : "var(--err)", display: `found ${bug.found}/${bug.total}`, detail: `${id}: ${bug.label}`,
-    }))} /></div>)}</div> : <p className="text-sm text-muted">No answer-key bug matches are recorded for this run.</p>}
-  </Panel>;
-}
-
 /** Visual run overview and paired comparison, with raw evidence available on demand. */
 export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { runs: ObservedRun[]; baselineId: string }) {
   const [view, setView] = useState("overview");
@@ -212,25 +164,26 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const tally = (pick: (e: ExecutionMetrics) => Record<string, number> | undefined) => Object.entries(own.reduce<Record<string, number>>((all, e) => { Object.entries(pick(e) ?? {}).forEach(([k, n]) => { all[k] = (all[k] ?? 0) + n; }); return all; }, Object.create(null))).sort((a, b) => b[1] - a[1]);
   const tools = tally((e) => e.inner_tools ?? e.tools), commands = tally((e) => e.commands);
   const outcomes = [...new Set(own.map((e) => e.outcome))].map((label) => ({ label, value: own.filter((e) => e.outcome === label).length, color: label === "scored" ? COLORS[0] : label === "failed" ? "var(--err)" : COLORS[1] }));
-  const errors = [...new Set(own.flatMap((e) => e.findings.error_type ? [e.findings.error_type] : []))].map((label) => ({ label, value: own.filter((e) => e.findings.error_type === label).length, color: "var(--err)" }));
-  const answerKey = hasAnswerKey(own);
-  // Answer-key bugs have their own panel; every other recorded criterion stays in criterion performance.
-  const recordedCriteria = own.flatMap((e) => { const key = e.metrics.known_bugs?.value != null ? new Set(answerKeyCriteria(e.criteria)) : new Set(); return e.criteria.filter((c) => !key.has(c)); });
-  const unidentifiedCriteria = recordedCriteria.filter((c) => !c.dimension || !c.criterion_id).length;
-  const identifiedCriteria = recordedCriteria.filter((c) => c.dimension && c.criterion_id && c.score != null);
-  const criterionGroups = new Map<string, typeof identifiedCriteria>();
-  for (const criterion of identifiedCriteria) {
-    const key = JSON.stringify([criterion.dimension, criterion.criterion_id]);
-    const values = criterionGroups.get(key);
-    if (values) values.push(criterion);
-    else criterionGroups.set(key, [criterion]);
-  }
-  const criteria = [...criterionGroups.values()].map((values) => {
-    const criterion = values[0];
-    const name = criterion.name === criterion.criterion_id && criterion.description ? criterion.description : criterion.name;
-    return { label: `${name} · ${criterion.dimension} / ${criterion.criterion_id}`,
-      value: values.reduce((sum, c) => sum + c.score!, 0) / values.length, detail: `${values.length} recorded criterion scores` };
-  });
+  const criterionTasks = byTask(own).map((task) => {
+    const recorded = task.executions.flatMap((e) => e.criteria);
+    const unidentified = recorded.filter((c) => !c.dimension || !c.criterion_id).length;
+    const groups = new Map<string, typeof recorded>();
+    for (const criterion of recorded) {
+      if (!criterion.dimension || !criterion.criterion_id || criterion.score == null) continue;
+      const key = JSON.stringify([criterion.dimension, criterion.criterion_id]);
+      const values = groups.get(key);
+      if (values) values.push(criterion);
+      else groups.set(key, [criterion]);
+    }
+    const rows = [...groups.entries()].map(([id, values]) => {
+      const criterion = values[0];
+      const name = criterion.name === criterion.criterion_id && criterion.description ? criterion.description : criterion.name;
+      return { id, label: `${name} · ${criterion.dimension} / ${criterion.criterion_id}`,
+        value: values.reduce((sum, c) => sum + c.score!, 0) / values.length,
+        detail: `${task.label}: ${values.length} recorded criterion scores across ${task.executions.length} executions` };
+    });
+    return { ...task, rows, unidentified };
+  }).filter((task) => task.rows.length || task.unidentified);
   const unitDistribution = Array.from({ length: 5 }, (_, i) => ({ label: `${(i * .2).toFixed(1)}–${((i + 1) * .2).toFixed(1)}`, value: scored.filter((e) => e.reward! >= i * .2 && (i === 4 ? e.reward! <= 1 : e.reward! < (i + 1) * .2)).length }));
   const distribution = [
     { label: "Below 0", value: scored.filter((e) => e.reward! < 0).length },
@@ -246,20 +199,17 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
     {view === "overview" ? <>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[
         ["Mean reward", format(scoredMean(own)), `${scored.length} scored / ${own.length} executions`, "Arithmetic mean of scored rewards; failed and ungraded attempts are excluded."],
-        ["Cost per task", format(cost.value, true), `${cost.covered}/${own.length} measured · total ${format(metricTotal(own, "cost_usd").value, true)} · excludes analyst`, "Mean recorded cost_usd per execution; missing costs are excluded, not zero. Uses the recorded cost source; no price-list estimate, analyst or infrastructure cost is added."],
-        ["Tokens per task", format(mix.total), `in ${format(mix.input)} · cached ${format(mix.cachedInput)} · out ${format(mix.output)} · ${mix.covered}/${own.length} measured`, "Mean input plus output per execution, over executions with both counts. Cached input is part of input and is not added again."],
-        ["Agent time per task", formatSeconds(agentTime.value), `${agentTime.covered}/${own.length} measured · trial median ${formatSeconds(percentile(own, "wall_seconds", .5))}, p95 ${formatSeconds(percentile(own, "wall_seconds", .95))}`, "Mean of Harbor's agent_execution phase per execution (summed over steps for multi-step tasks); excludes environment setup and grading. Trial time below covers the whole trial, using linear interpolation over measured durations."],
+        ["Cost per execution", format(cost.value, true), `${cost.covered}/${own.length} measured · total ${format(metricTotal(own, "cost_usd").value, true)} · excludes analyst`, "Mean recorded cost_usd per execution; missing costs are excluded, not zero. Uses the recorded cost source; no price-list estimate, analyst or infrastructure cost is added."],
+        ["Tokens per execution", format(mix.total), `in ${format(mix.input)} · cached ${format(mix.cachedInput)} · out ${format(mix.output)} · ${mix.covered}/${own.length} measured`, "Mean input plus output per execution, over executions with both counts. Cached input is part of input and is not added again."],
+        ["Agent time per execution", formatSeconds(agentTime.value), `${agentTime.covered}/${own.length} measured · trial median ${formatSeconds(percentile(own, "wall_seconds", .5))}, p95 ${formatSeconds(percentile(own, "wall_seconds", .95))}`, "Mean of Harbor's agent_execution phase per execution (summed over steps for multi-step tasks); excludes environment setup and grading. Trial time below covers the whole trial, using linear interpolation over measured durations."],
       ].map(([label, value, hint, method]) => <div key={label} className="rounded-xl border border-border-soft bg-panel p-5"><p className="text-xs text-muted">{label}<Method text={method} /></p><p className="my-2 font-mono text-3xl tracking-tight tabular-nums">{value}</p><p className="text-xs text-muted">{hint}</p></div>)}</div>
-      {answerKey ? <ReviewAccuracy executions={own} /> : null}
       <div className="grid gap-5 lg:grid-cols-2">
         <Panel title="Reward distribution" detail={`${scored.length} scored executions · raw reward bins include values below 0 and above 1`}><Bars rows={distribution} /></Panel>
         <Panel title="Execution outcomes" detail="Count of executions grouped by recorded outcome. Click to inspect trials." method="Counts recorded trials and failed launch slots. Jobs with no trial are otherwise excluded, including cancelled jobs that never started; their status remains in run history. Indexed and saved analysis metrics use the same execution denominator."><Bars rows={outcomes} onSelect={(label) => { setFilter(label); setView("trials"); }} /></Panel>
-        <Panel title="Task performance" detail="Mean scored reward per immutable task · click to inspect trials."><Bars signed rows={byTask(own).flatMap((task) => { const score = scoredMean(task.executions); return score == null ? [] : [{ label: task.label, value: score }]; }).sort((a, b) => a.value - b.value)} maximum={Math.max(1, ...scored.map((e) => e.reward!))} onSelect={(name) => { setFilter(name); setView("trials"); }} /></Panel>
-        {answerKey ? <KnownBugs executions={own} /> : null}
-        {!answerKey || criteria.length || unidentifiedCriteria ? <Panel title="Criterion performance" detail="Mean by recorded dimension and criterion ID · absent grading details are not zero."><Bars rows={criteria} maximum={Math.max(1, ...criteria.map((r) => r.value))} />{unidentifiedCriteria ? <p className="mt-3 text-xs text-muted">{unidentifiedCriteria} criterion scores lack dimension or criterion ID and are unavailable for aggregation.</p> : null}</Panel> : null}
-        <Panel title="Failure patterns" detail="Recorded failure codes or saved analyst classifications, separate from numeric grade."><Bars rows={errors} onSelect={(label) => { setFilter(label); setView("trials"); }} /></Panel>
+        <Panel title="Task performance" detail="Mean scored reward per immutable task · click to inspect trials."><Bars signed rows={byTask(own).flatMap((task) => { const score = scoredMean(task.executions); return score == null ? [] : [{ id: task.id, label: task.label, value: score, detail: `${task.label}: ${format(score)} mean reward · ${task.executions.filter((e) => e.outcome === "scored" && e.reward != null).length}/${task.executions.length} scored executions` }]; }).sort((a, b) => a.value - b.value)} maximum={Math.max(1, ...scored.map((e) => e.reward!))} onSelect={(name) => { setFilter(name); setView("trials"); }} /></Panel>
+        {criterionTasks.length ? <Panel title="Criterion performance" detail="Mean recorded criterion score within each task; criterion IDs are not shared across tasks."><div className="space-y-5">{criterionTasks.map((task) => <div key={task.id}><h4 className="mb-3 text-xs font-semibold">{task.label}</h4><Bars signed rows={task.rows} maximum={1} />{task.unidentified ? <p className="mt-3 text-xs text-muted">{task.unidentified} criterion scores lack dimension or criterion ID and are unavailable for aggregation.</p> : null}</div>)}</div></Panel> : null}
         <Panel title="Tool activity" detail={`${own.filter((e) => e.trace_status === "available").length}/${own.length} traces available · recorded tool calls and the shell programs they ran`} method="Counts tool calls in readable primary traces. Codex code-mode exec calls count as the tools they invoke (for example exec_command). Shell programs are the first command each shell call runs, after cd, environment assignments and sudo."><button className="mb-4 rounded border border-border-soft px-3 py-2 text-xs text-accent disabled:opacity-50" disabled={traces.isFetching} onClick={() => void traces.refetch()}>{traces.isFetching ? "Reading primary traces…" : "Refresh trace metrics"}</button><h4 className="mb-2 text-xs font-semibold">Tools</h4><Bars rows={tools.slice(0, 12).map(([label, value]) => ({ label, value }))} />{commands.length ? <><h4 className="mb-2 mt-5 text-xs font-semibold">Shell programs</h4><Bars rows={commands.slice(0, 12).map(([label, value]) => ({ label, value, color: COLORS[2] }))} /></> : null}<p className="mt-3 text-xs text-muted">{traces.data?.scope}</p></Panel>
-        <Panel title="Telemetry coverage" detail="Executions with complete measurements; bars show percent coverage."><Bars rows={["input_tokens", "output_tokens", "cached_tokens", "cost_usd", "agent_execution_seconds", "wall_seconds", "tool_calls"].map((key) => ({ label: key.replaceAll("_", " "), value: own.length ? metricTotal(own, key).covered / own.length * 100 : 0 }))} maximum={100} /></Panel>
+        <Panel title="Telemetry coverage" detail="Executions with complete measurements; bars show percent coverage."><Bars rows={(own.length ? ["input_tokens", "output_tokens", "cached_tokens", "cost_usd", "agent_execution_seconds", "wall_seconds", "tool_calls"] : []).map((key) => ({ label: key.replaceAll("_", " "), value: own.length ? metricTotal(own, key).covered / own.length * 100 : 0 }))} maximum={100} /></Panel>
       </div>
       <ResourcePanels groups={byTask(own)} unit="task" />
       <div className="grid gap-5 lg:grid-cols-3">
@@ -271,10 +221,9 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
     {view === "compare" ? <>
       <div className="rounded-lg border border-border-soft p-4 text-sm">Baseline: <strong>{base.displayLabel}</strong> · Select other runs in the run picker above. Paired score changes use shared task IDs or recorded draft lineage. Different models, graders and task sets remain visible; trends alone do not prove improvement.</div>
       <TokenComparison runs={runs} />
-      {runs.some((r) => hasAnswerKey(r.report.executions)) ? <ReviewTrend runs={runs} /> : null}
       <div className="grid gap-5 lg:grid-cols-2"><Panel title="Run history" detail="Selected runs in submission order. Overall means can differ because task sets differ."><label className="text-xs">Plot <select className="mb-3 ml-2 rounded border border-border-soft bg-panel p-1" value={trendMetric} onChange={(e) => setTrendMetric(e.target.value)}><option value="reward">Mean reward</option><option value="cost_usd">Reported cost</option><option value="input_tokens">Input tokens</option><option value="output_tokens">Output tokens</option><option value="cached_tokens">Cached input tokens</option><option value="tool_calls">Tool calls</option><option value="agent_execution_seconds">Agent time</option><option value="wall_seconds">Total duration</option></select></label><Trend runs={runs} metric={trendMetric} /></Panel><Panel title="Mean reward by run" detail="Scored executions only; execution failures are shown separately."><Bars signed rows={runs.flatMap((r) => { const n = scoredMean(r.report.executions); return n == null ? [] : [{ id: r.id, label: r.displayLabel, value: n, color: r.color }]; })} maximum={1} /></Panel></div>
       <ResourcePanels groups={byRunConfiguration(runs, sharedLabels)} unit="run" />
-      <Panel title="Run-to-run summary" detail="Per-task values are means over executions that recorded them. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / task</th><th>Total cost</th><th>Tokens / task</th><th>Cache hit</th><th>Agent time / task</th><th>Turns / task</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{r.displayLabel}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
+      <Panel title="Run-to-run summary" detail="Resource means use executions with complete measurements. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / execution</th><th>Total cost</th><th>Tokens / execution</th><th>Cache hit</th><th>Agent time / execution</th><th>Turns / execution</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{r.displayLabel}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
       {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} />)}
     </> : null}
     {view === "trials" ? <Panel title="Trial explorer" detail="Inspect the score, resource use and failure evidence behind every point."><input aria-label="Filter trials" placeholder="Filter task, outcome or failure…" className="mb-4 w-full rounded-lg border border-border-soft bg-background p-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} /><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-border-soft text-xs text-muted"><th className="py-3">Task / evidence</th><th>Outcome</th><th>Reward</th><th>Cost</th><th>Input</th><th>Output</th><th>Agent time</th></tr></thead><tbody>{own.filter((e) => `${e.task_name} ${e.outcome} ${e.findings.error_type}`.toLowerCase().includes(filter.toLowerCase())).map((e) => <tr key={e.execution_id} className="border-b border-border-soft"><td className="max-w-md py-3">{e.trial_id ? <Link className="text-accent" href={`/trials/${e.trial_id}`}>{e.task_name ?? "Task name unavailable"}</Link> : e.task_name ?? "Task name unavailable"}<p className="text-xs text-muted">{e.findings.error_type}</p></td><td>{e.outcome}</td><td>{format(e.reward)}</td><td>{format(e.metrics.cost_usd?.value ?? null, true)}</td><td>{format(e.metrics.input_tokens?.value ?? null)}</td><td>{format(e.metrics.output_tokens?.value ?? null)}</td><td>{agentTimeCell(e)}</td></tr>)}</tbody></table></div></Panel> : null}
