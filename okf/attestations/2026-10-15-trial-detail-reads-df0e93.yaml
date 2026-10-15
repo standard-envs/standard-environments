@@ -47,3 +47,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:54:13Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cache paragraph against trial-detail-query.ts and both grading retry invalidation paths; pending source reads are cancelled before dependent query invalidation. Other note sections were not reverified."
+  details: "Review fix prevents a pre-regrade response from repopulating the shared source."

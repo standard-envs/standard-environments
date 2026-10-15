@@ -17,7 +17,7 @@ import {
   type PlatformJobStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
-import { trialDetailQuery } from "@/data/trial-detail-query";
+import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
   judgeConfigurationRefusal,
   judgeSelectionEnvironment,
@@ -120,9 +120,7 @@ export function TrialGradingRetryControl({
     onSuccess: async (jobId) => {
       setPickingJudge(false);
       watched.current = jobId;
-      await queryClient.invalidateQueries({
-        queryKey: ["trial", trialId],
-      });
+      await invalidateTrialDetail(queryClient, trialId, devUserId);
     },
   });
   useEffect(() => {
@@ -135,8 +133,8 @@ export function TrialGradingRetryControl({
     // The replacement just finished: the verifier, traces and outputs it
     // rewrote are stale until re-read (covers the retry-state key too).
     watched.current = null;
-    void queryClient.invalidateQueries({ queryKey: ["trial", trialId] });
-  }, [active, queryClient, replacementJobId, trialId]);
+    void invalidateTrialDetail(queryClient, trialId, devUserId);
+  }, [active, queryClient, replacementJobId, trialId, devUserId]);
 
   if (state.isError) {
     // Refetch-on-focus is off app-wide, so a failed first read needs a hand

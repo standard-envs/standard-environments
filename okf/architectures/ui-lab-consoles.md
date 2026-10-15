@@ -117,7 +117,8 @@ Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
 stale so queued-trial polling can observe completion. Starting or finishing a
-grading retry invalidates the shared detail with the other trial queries.
+grading retry cancels any pending shared detail read before invalidating it
+with the other trial queries.
 Published-task, draft and trial workspaces use the same data hook.
 
 Retained run, trial, transcript and trajectory views label token subtotals and cost

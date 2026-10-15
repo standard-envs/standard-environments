@@ -6,6 +6,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { TrialGradingRetryControl } from "./trial-grading-retry-control";
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+const TRIAL_DETAIL = {
+  trial_id: TRIAL,
+  task_id: null,
+  agent_name: "codex",
+  model_name: "gpt-5.4",
+  exception_type: null,
+  started_at: "2026-08-27T10:00:00Z",
+  finished_at: "2026-08-27T10:01:00Z",
+  cost_usd: null,
+};
 const REPLACEMENT = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
 
 afterEach(() => {
@@ -37,6 +47,7 @@ it("offers a retry when the retry state itself fails to load", async () => {
       return reads === 1
         ? Response.json({ detail: "upstream unavailable" }, { status: 503 })
         : Response.json({
+            ...TRIAL_DETAIL,
             grading_retryable: true,
             grading_retry_reason: null,
             grading_retry_job_id: null,
@@ -60,6 +71,7 @@ it("keeps the retry action beside a finished replacement", async () => {
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: REPLACEMENT,
@@ -83,6 +95,7 @@ const V6 = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c4";
 /** A regradable trial's detail with these `grading_task_versions` rows. */
 function retryState(versions: object[]) {
   return {
+    ...TRIAL_DETAIL,
     grading_retryable: true,
     grading_retry_reason: null,
     grading_retry_job_id: null,
