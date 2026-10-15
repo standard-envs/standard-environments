@@ -168,3 +168,55 @@ async def test_lazy_citation_corrupt_prefix_is_unavailable(bundle_storage, monke
         await service.source_excerpt(bundle_storage, row, source.id)
     assert error.value.status_code == 409
     assert error.value.detail == "Retained refinement evidence is unavailable"
+
+
+async def test_trace_measured_metadata_refuses_before_cas_upload(
+    bundle_storage, monkeypatch
+):
+    """Measured size digits cannot overrun the inventory budget before CAS upload."""
+    import io
+    from types import SimpleNamespace
+
+    from ge_api.db.tables import Analysis
+    from ge_core.gcp_batch import objects
+
+    analysis = Analysis(analysis_id=uuid4())
+    path = f"analyst-traces/{analysis.analysis_id}/trace.json"
+    budget = service._source_bytes(LayerEntry(path, "sha256:" + "0" * 64, 0))
+    stream = io.BytesIO(b"x" * 1000)
+    closed = []
+
+    class Store:
+        """Offer one retained trace and record named-object store cleanup."""
+
+        def __init__(self, *args, **kwargs):
+            """Accept configured storage identity."""
+
+        async def names(self, prefix):
+            """Expose the trace whose measured size expands its inventory metadata."""
+            yield prefix + "trace.json"
+
+        def open_read(self, name):
+            """Return the opened evidence stream."""
+            return stream
+
+        async def close(self):
+            """Record cleanup after admission refuses the trace."""
+            closed.append(True)
+
+    uploads = AsyncMock(wraps=bundle_storage.put_stream)
+    monkeypatch.setattr(bundle_storage, "put_stream", uploads)
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", Store)
+    reads = SimpleNamespace(
+        services=SimpleNamespace(
+            storage=bundle_storage,
+            settings=SimpleNamespace(
+                storage=SimpleNamespace(bucket="cas", project="test")
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="16 MiB"):
+        await service.analysis_trace_entries(reads, analysis, max_source_bytes=budget)
+    uploads.assert_not_awaited()
+    assert stream.closed
+    assert closed == [True]

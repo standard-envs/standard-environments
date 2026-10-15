@@ -17,3 +17,9 @@
   kind: reread
   status: pass
   method: "Read trace-budget and lazy-citation paragraphs against full serialized pre-trace packet reservation and prefix exception boundary. Regressions demonstrate no trace open for a near-full baseline and HTTP409 for provider corruption. Other note sections not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/refinement-evidence-inventory"
+  at: "2026-10-15T18:54:51Z"
+  kind: reread
+  status: pass
+  method: "Read trace metadata admission wording against unchanged analysis_trace_entries measured-size check. Added a regression proving no CAS upload and stream/store cleanup when measured size expands metadata past allowance; removing the check makes it fail. Other note sections not reread."
