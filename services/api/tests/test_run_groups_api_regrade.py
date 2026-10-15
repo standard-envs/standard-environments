@@ -371,6 +371,52 @@ async def test_an_in_place_shared_trial_with_its_record_is_offered_regrade(
     assert regrade.retry_of_trial_id == trial.trial_id
 
 
+async def test_retry_state_reads_each_task_bundle_once(
+    client, session, users, tmp_path, bundle_storage, monkeypatch
+) -> None:
+    """Review, PR 978: the panel polls retry-state, so in-place slots sharing a
+    bundle read its task.toml once, not once per slot."""
+    from ge_api.services import regrade
+
+    root = write_bundle(tmp_path / "shared-bundle")
+    (root / "task.toml").write_text(
+        (root / "task.toml").read_text()
+        + '\n[[steps]]\nname = "security"\n[steps.verifier]\n'
+        'environment_mode = "shared"\n'
+    )
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, root)).task
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key="regrade-in-place-reads",
+        archive=stored.archive_digest or "",
+    )
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        job.sandbox_graded_in_place = True
+        trial = _keep_trial(session, job, task, tmp_path)
+        trial.harbor_payload = {
+            "agent_result": None,
+            "step_results": [{"step_name": "security", "agent_result": {}}],
+        }
+    await session.flush()
+    reads: list[str] = []
+    real = regrade.read_bundle_files
+
+    async def counted(storage, digest, names):
+        reads.append(digest)
+        return await real(storage, digest, names)
+
+    monkeypatch.setattr(regrade, "read_bundle_files", counted)
+
+    state = await _state(client, group_id)
+
+    assert (state["retryable_count"], state["regradable_count"]) == (2, 0)
+    assert reads == [stored.archive_digest]
+
+
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
     client, session, users, tmp_path
 ) -> None:

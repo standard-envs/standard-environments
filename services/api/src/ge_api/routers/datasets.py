@@ -60,6 +60,7 @@ from ge_api.services.dataset_reads import (
     list_publications,
     publication_exists,
 )
+from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.round_completion import (
     JudgeOverride,
     JudgeRouteRefused,
@@ -484,6 +485,13 @@ async def get_round_completion(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="round completion query exceeded its deadline",
             headers={"Retry-After": "1"},
+        ) from exc
+    except RegradeEligibilityUnavailable as exc:
+        # An unreadable task bundle is an outage to retry, never a rerun of the task.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "5"},
         ) from exc
     return RoundCompletionRead(
         progress=completion.progress,

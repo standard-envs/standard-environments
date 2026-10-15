@@ -176,11 +176,13 @@ view and has no whole-bundle fallback for source builds or tarballs. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
 
-## Tasks Harbor cannot regrade run as one phase (2026-10-12)
+## Multi-step and shared-verifier tasks run as one phase (2026-10-12)
 
-The grader phase is a Harbor regrade of the agent's recorded output, and Harbor can
-regrade neither a task with `[[steps]]` (each step's verifier runs in the one shared
-container, between agent steps) nor one whose verifier resolves to `shared` mode.
+The grader phase is a Harbor regrade of the agent's recorded output. At launch, a task
+with `[[steps]]` (each step's verifier runs in the one shared container, between agent
+steps) or one whose verifier resolves to `shared` mode is graded in place instead; until
+2026-10-15 Harbor could regrade neither, and since then a recorded trial regrades later
+(below).
 Until 2026-10-12 admission refused both. Now `resolve_sandbox` and
 `resolve_run_group_sandboxes` mark such a task with the `graded_in_place` sandbox
 kwarg (`regrade.regrade_reasons`, from the bundle's task.toml or the task's indexed

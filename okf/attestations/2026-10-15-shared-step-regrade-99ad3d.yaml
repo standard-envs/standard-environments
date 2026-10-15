@@ -117,3 +117,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for completion, regrade and round; the note does not describe the round-completion route's internals. The rest was not read."
   details: "Named only because routers/datasets.py now passes services.storage to round_completion; the route's request, response and refusals are unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:58:48Z"
+  kind: reread
+  status: pass
+  method: "Read against regrade.regrade_reasons and regrade_policy.harbor_regrade_refusal; searched okf and web for links to the old heading anchor (none). The rest was not re-read."
+  details: "The one-phase section's heading and opening no longer call these tasks unregradable: they grade in place at launch, and since 2026-10-15 a recorded trial regrades later."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:58:49Z"
+  kind: reread
+  status: pass
+  method: "Read against run_group_retries._refused_in_place_regrades and routers/datasets.get_round_completion; test_retry_state_reads_each_task_bundle_once and test_an_unreadable_task_bundle_answers_503_not_a_rerun fail before and pass after. The rest was not re-read."
+  details: "The GPU paragraph names multi-step and shared-verifier tasks without calling them unregradable; retry-state reads each bundle once; the round page answers 503 on an unreadable bundle."

@@ -1380,6 +1380,27 @@ async def test_a_legacy_shared_step_trial_is_run_again_not_regraded(
     assert str(ungraded.task_id) in response.text
 
 
+async def test_an_unreadable_task_bundle_answers_503_not_a_rerun(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review, PR 978: a bundle the planner cannot read is an outage to retry, so
+    the page answers 503 rather than failing or planning the task as a rerun."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive="sha256:" + "e" * 64,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 503, response.text
+
+
 async def test_a_multi_step_trial_with_an_unfinished_step_is_run_again(
     client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:

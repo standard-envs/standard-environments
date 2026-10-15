@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -66,7 +67,9 @@ from ge_api.services.platform_spend import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
-    own_version_regrade_refusal,
+    stored_task_toml,
+    task_regrade_refusal_reason,
+    task_toml_regrade_reasons,
 )
 from ge_api.services.run_groups import (
     RunGroupNotFound,
@@ -255,13 +258,29 @@ async def _refused_in_place_regrades(
         )
         .order_by(JobSubmission.job_id, kept.trial_id)
     )
+    pairs = list(rows.tuples())
+    # One concurrent read per distinct bundle, never one serial read per slot.
+    tasks = {task.archive_digest: task for _, task in pairs}
+    texts = dict(
+        zip(
+            tasks,
+            await asyncio.gather(
+                *(stored_task_toml(task, storage=storage) for task in tasks.values()),
+                return_exceptions=True,
+            ),
+            strict=True,
+        )
+    )
     refused = 0
-    for trial, task in rows.tuples():
-        try:
-            if await own_version_regrade_refusal(task, trial, storage) is not None:
-                refused += 1
-        except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
+    for trial, task in pairs:
+        text = texts[task.archive_digest]
+        if isinstance(text, (RegradeEligibilityUnavailable, TaskStorageUnreachable)):
             continue  # unreadable now: offered, and the press names the reason
+        if isinstance(text, BaseException):
+            raise text
+        reasons = task_toml_regrade_reasons(task, text, trial.harbor_payload)
+        if task_regrade_refusal_reason(reasons) is not None:
+            refused += 1
     return refused
 
 
