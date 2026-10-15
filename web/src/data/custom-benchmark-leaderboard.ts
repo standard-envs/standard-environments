@@ -40,6 +40,7 @@ const settingsSchema = z.object({
   version: z.string(), task_ids: z.array(z.string().uuid()).nullable(), archived: z.boolean(),
   tasks: z.array(taskSchema),
   source_group_id: z.string().uuid().nullable().default(null),
+  source_unavailable: z.boolean().default(false),
   ignore_task_versions: z.boolean().default(false),
   run_groups: z.array(z.object({ group_id: z.string().uuid(), created_at: z.string(), tasks: z.array(taskSchema) })).default([]),
 });

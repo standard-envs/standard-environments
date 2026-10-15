@@ -3533,7 +3533,7 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
 
 
 class BenchmarkLeaderboardSettingsWrite(BaseModel):
-    """A current membership token and all-current or explicit task selection."""
+    """A concurrency token, task source, subset and version matching mode."""
 
     version: str
     task_ids: list[UUID] | None = Field(max_length=100_000)
@@ -3542,7 +3542,7 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
 
 
 class BenchmarkLeaderboardTask(BaseModel):
-    """One selectable exact task version in the current benchmark."""
+    """One selectable task version from current membership or a run group."""
 
     task_id: UUID
     task_digest: str
@@ -3558,7 +3558,7 @@ class BenchmarkLeaderboardTaskSource(BaseModel):
 
 
 class BenchmarkLeaderboardSettings(BaseModel):
-    """Saved selection and bounded current task choices with a concurrency token."""
+    """Saved selection and bounded task sources with a concurrency token."""
 
     version: str
     task_ids: list[UUID] | None
@@ -3567,6 +3567,7 @@ class BenchmarkLeaderboardSettings(BaseModel):
     source_group_id: UUID | None = None
     ignore_task_versions: bool = False
     run_groups: list[BenchmarkLeaderboardTaskSource] = Field(default_factory=list)
+    source_unavailable: bool = False
 
 
 class BenchmarkLeaderboardEvidence(BaseModel):

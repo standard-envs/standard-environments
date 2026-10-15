@@ -36,6 +36,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
 
   return <div className="space-y-3 border border-border-soft p-4" aria-label="Leaderboard settings">
     <h3>Leaderboard tasks</h3>
+    {settings.source_unavailable && <p role="alert">The saved task source is unavailable to you. Choose a task source to replace it.</p>}
     <p className="text-sm text-muted">Choose a task source, then include all its tasks or a subset. Scores use matching attempts across benchmark runs; selecting a source does not limit evidence to that run group.</p>
     <fieldset disabled={busy || settings.archived} className="space-y-2">
       <legend className="sr-only">Task selection</legend>

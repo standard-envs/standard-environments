@@ -76,7 +76,19 @@ def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
         )
         .correlate(BenchmarkMembershipSnapshot)
     )
-    return sa.or_(~referenced, visible)
+    source_ids = BenchmarkMembershipSnapshot.comparison_source_group_ids
+    comparison_visible = (
+        sa.exists()
+        .where(
+            RunGroup.group_id == sa.any_(source_ids),
+            RunGroup.custom_benchmark_id == BenchmarkMembershipSnapshot.benchmark_id,
+            run_group_evidence_allowed(principal),
+        )
+        .correlate(BenchmarkMembershipSnapshot)
+    )
+    return sa.or_(
+        sa.and_(~referenced, source_ids.is_(None)), visible, comparison_visible
+    )
 
 
 async def _snapshot_evidence(

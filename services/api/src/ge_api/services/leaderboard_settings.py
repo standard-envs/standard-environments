@@ -81,6 +81,7 @@ def settings_document(
         if benchmark.leaderboard_source_group_id
         else tasks
     )
+    unavailable = benchmark.leaderboard_source_group_id is not None and not source
     current_ids = {t.task_id for t in source}
     return BenchmarkLeaderboardSettings(
         version=canonical_run_group_digest(
@@ -100,12 +101,15 @@ def settings_document(
                 else sorted(map(str, benchmark.leaderboard_task_ids)),
             }
         ),
-        task_ids=None
+        task_ids=[]
+        if unavailable
+        else None
         if benchmark.leaderboard_task_ids is None
         else [task for task in benchmark.leaderboard_task_ids if task in current_ids],
         tasks=tasks,
         run_groups=groups,
-        source_group_id=benchmark.leaderboard_source_group_id,
+        source_group_id=None if unavailable else benchmark.leaderboard_source_group_id,
+        source_unavailable=unavailable,
         ignore_task_versions=benchmark.leaderboard_ignore_task_versions,
         archived=benchmark.archived_at is not None,
     )
@@ -141,7 +145,9 @@ async def write_settings(
             "select at least one unique task from the selected task source"
         )
     prior_tasks = (
-        current.tasks
+        []
+        if current.source_unavailable
+        else current.tasks
         if current.source_group_id is None
         else sources.get(current.source_group_id, [])
     )
@@ -150,15 +156,16 @@ async def write_settings(
         benchmark.leaderboard_task_ids,
     )
     chosen = selected_members(members, body.task_ids)
-    for selection, ignore in (
-        (prior, current.ignore_task_versions),
-        (chosen, body.ignore_task_versions),
+    for selection, ignore, source in (
+        (prior, current.ignore_task_versions, current.source_group_id),
+        (chosen, body.ignore_task_versions, body.source_group_id),
     ):
         if selection:
             await retain_benchmark_snapshot(
                 session,
                 benchmark.benchmark_id,
                 await comparison_members(session, selection, ignore, budget),
+                source_group_id=source,
             )
     benchmark.leaderboard_task_ids = body.task_ids
     benchmark.leaderboard_source_group_id = body.source_group_id

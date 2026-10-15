@@ -512,3 +512,31 @@ async def test_group_sources_enforce_benchmark_and_private_evidence_access(
     assert (await _save_source(client, benchmark, other)).status_code == 422
     assert (await _save_source(client, benchmark, private)).status_code == 200
     assert (await _read(client, benchmark, user=ADMIN)).json()["items"] == []
+
+
+async def test_private_group_selection_does_not_publish_snapshot_metadata(
+    client, session, users
+):
+    """Saving a subset or wildcard comparison cannot expose hidden group task sets."""
+    from test_custom_benchmark_rounds_api import ADMIN
+
+    benchmark, tasks = await _benchmark(session, 3)
+    private = await _launch(session, benchmark, tasks[:2], tasks)
+    private.owner_only = True
+    await session.flush()
+    await _save_source(
+        client,
+        benchmark,
+        private,
+        ignore_versions=True,
+        task_ids=[str(tasks[0].task_id)],
+    )
+    owner_page = (await _read(client, benchmark)).json()
+    revision = owner_page["revision"]
+    admin_settings = (await _settings(client, benchmark, ADMIN)).json()
+    assert admin_settings["source_group_id"] is None
+    peer = (await _read(client, benchmark, user=ADMIN)).json()
+    assert revision not in {r["digest"] for r in peer["revisions"]}
+    assert (
+        await _read(client, benchmark, user=ADMIN, revision=revision)
+    ).status_code == 404

@@ -2890,7 +2890,7 @@
         "type": "object"
       },
       "BenchmarkLeaderboardSettings": {
-        "description": "Saved selection and bounded current task choices with a concurrency token.",
+        "description": "Saved selection and bounded task sources with a concurrency token.",
         "properties": {
           "archived": {
             "title": "Archived",
@@ -2919,6 +2919,11 @@
               }
             ],
             "title": "Source Group Id"
+          },
+          "source_unavailable": {
+            "default": false,
+            "title": "Source Unavailable",
+            "type": "boolean"
           },
           "task_ids": {
             "anyOf": [
@@ -2957,7 +2962,7 @@
         "type": "object"
       },
       "BenchmarkLeaderboardSettingsWrite": {
-        "description": "A current membership token and all-current or explicit task selection.",
+        "description": "A concurrency token, task source, subset and version matching mode.",
         "properties": {
           "ignore_task_versions": {
             "default": false,
@@ -3005,7 +3010,7 @@
         "type": "object"
       },
       "BenchmarkLeaderboardTask": {
-        "description": "One selectable exact task version in the current benchmark.",
+        "description": "One selectable task version from current membership or a run group.",
         "properties": {
           "task_digest": {
             "title": "Task Digest",

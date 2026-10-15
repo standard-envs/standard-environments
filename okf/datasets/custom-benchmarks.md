@@ -703,6 +703,9 @@ historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
 only for run evidence or the requested revision. Snapshots referenced exclusively
 by hidden owner-only groups are omitted from history and direct historical reads.
+Comparison snapshots also retain their source group IDs, so saving a subset or
+Any version selection cannot expose a hidden group through revision metadata.
+Settings hide an unreadable saved source ID and require choosing a replacement.
 Settings reads/writes share leaderboard admission, deadline and response limits;
 task choices use the same bounded SQL reads. Capacity or deadline refusal is documented
 as 503; deadline responses include Retry-After: 1.
