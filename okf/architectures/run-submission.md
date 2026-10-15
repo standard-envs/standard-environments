@@ -1394,7 +1394,9 @@ publication, review approval), carries its files as they were.
 
 The shared scanner combines simple credential shapes under one word-boundary search.
 Patterns with alternatives, captures or nondefault flags keep their independent searches;
-JWT and platform-key checks remain separate.
+JWT and platform-key checks remain separate. Deterministic parity and grouped-pass
+checks run in the gate; the unchanged relative throughput threshold runs explicitly
+with `uv run pytest packages/ge-core/tests/bench_secret_scan.py` outside default collection.
 
 The check finds a credential file name, bytes that look like a credential (each file scanned
 as it streams in, every file of one upload sharing 120 seconds of scanning, charged per

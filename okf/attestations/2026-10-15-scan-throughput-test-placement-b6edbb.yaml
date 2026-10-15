@@ -1,0 +1,25 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/scan-shape-matching"
+  at: "2026-10-15T17:48:47Z"
+  kind: reread
+  status: pass
+  method: "Read scanner matcher and test-placement paragraph against unchanged matching code, deterministic gate test and explicit benchmark; unrelated note sections not re-verified."
+  details: "Keep throughput threshold unchanged in an explicit benchmark while default collection verifies matcher parity and grouped passes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/scan-shape-matching"
+  at: "2026-10-15T17:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for secret_scan, throughput, credential scan, grouped and run-submission links; none defines scanner test collection. The change only relocates a timing test and documents its explicit command. Other sections were not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/scan-shape-matching"
+  at: "2026-10-15T17:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for secret_scan, throughput, credential scan, grouped and run-submission links; none defines scanner test collection. The change only relocates a timing test and documents its explicit command. Other sections were not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/scan-shape-matching"
+  at: "2026-10-15T17:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for secret_scan, throughput, credential scan, grouped and run-submission links; none defines scanner test collection. The change only relocates a timing test and documents its explicit command. Other sections were not reread."
