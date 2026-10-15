@@ -86,23 +86,59 @@ def test_a_single_step_trial_reads_the_top_level_agent_result() -> None:
     assert not agent_outputs_recorded({"agent_result": None, "step_results": []})
 
 
-def test_a_shared_reviewer_step_is_refused_by_harbor_rule() -> None:
-    """Harbor's check_task_regradable refuses any step that resolves to shared."""
-    refusal = harbor_regrade_refusal(_SHARED_REVIEWERS)
+def _payload(*steps: str, kept: bool = True, top: bool = False) -> dict[str, object]:
+    """A trial result payload; each step (or the trial, with *top*) keeps a
+    container state record when *kept*."""
+    record = {"path": "state", "entries": 1} if kept else None
+    if not steps:
+        return {"agent_result": {}, "container_state": record if top else None}
+    return {
+        "agent_result": None,
+        "step_results": [
+            {"step_name": name, "container_state": record} for name in steps
+        ],
+    }
+
+
+def test_a_shared_reviewer_step_needs_the_recorded_container() -> None:
+    """Harbor rebuilds a shared step's container from the trial's records: without
+    them (trials before 2026-10-15) the refusal names the step, with them it grades."""
+    refusal = harbor_regrade_refusal(
+        _SHARED_REVIEWERS, _payload("security", "validator", kept=False)
+    )
     assert refusal is not None
     assert "security" in refusal
-    assert "validator" not in refusal
+    assert "container state" in refusal
+    assert (
+        harbor_regrade_refusal(_SHARED_REVIEWERS, _payload("security", "validator"))
+        is None
+    )
 
 
 def test_a_multi_step_task_with_separate_verifiers_is_regradable() -> None:
-    """Steps are no reason on their own: Harbor 0.24 regrades them all."""
-    assert harbor_regrade_refusal(_ALL_SEPARATE) is None
+    """Separate steps grade from artifacts alone and need no container record."""
+    assert (
+        harbor_regrade_refusal(
+            _ALL_SEPARATE, _payload("security", "validator", kept=False)
+        )
+        is None
+    )
 
 
 def test_a_single_step_task_follows_its_verifier_mode() -> None:
-    """A single-step task is regradable only with a separate verifier."""
-    assert harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate")) is None
-    assert harbor_regrade_refusal(_SINGLE_STEP.format(mode="shared")) is not None
+    """A shared single-step task needs the trial's own record; separate needs none."""
+    shared = _SINGLE_STEP.format(mode="shared")
+    assert (
+        harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload())
+        is None
+    )
+    assert harbor_regrade_refusal(shared, _payload()) is not None
+    assert harbor_regrade_refusal(shared, _payload(top=True)) is None
+
+
+def test_without_a_trial_only_the_task_is_checked() -> None:
+    """No recorded trial to read: shared mode alone is no longer a refusal."""
+    assert harbor_regrade_refusal(_SHARED_REVIEWERS) is None
 
 
 def test_an_unreadable_task_toml_is_refused() -> None:
@@ -146,16 +182,24 @@ def test_a_single_step_tree_keeps_its_top_level_layout(tmp_path) -> None:
 
 def test_a_version_whose_steps_differ_from_the_record_is_refused() -> None:
     """Harbor replays recorded steps by name and order; another list cannot grade."""
-    assert harbor_regrade_refusal(_ALL_SEPARATE, ("security", "validator")) is None
-    refusal = harbor_regrade_refusal(_ALL_SEPARATE, ("security", "tests", "validator"))
+    assert (
+        harbor_regrade_refusal(_ALL_SEPARATE, _payload("security", "validator"))
+        is None
+    )
+    refusal = harbor_regrade_refusal(
+        _ALL_SEPARATE, _payload("security", "tests", "validator")
+    )
     assert refusal is not None
     assert "steps" in refusal
 
 
 def test_a_single_step_record_needs_a_single_step_task() -> None:
     """A trial recorded without steps cannot be regraded by a multi-step version."""
-    assert harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), ()) is None
-    assert harbor_regrade_refusal(_ALL_SEPARATE, ()) is not None
+    assert (
+        harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload())
+        is None
+    )
+    assert harbor_regrade_refusal(_ALL_SEPARATE, _payload()) is not None
 
 
 def test_a_recorded_step_with_no_folder_is_incomplete(tmp_path) -> None:

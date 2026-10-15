@@ -6,11 +6,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from harbor.models.task.config import TaskConfig
-from harbor.models.task.verifier_mode import (
-    VerifierEnvironmentMode,
-    resolve_step_verifier_mode,
-    resolve_task_verifier_mode,
-)
+from harbor.models.trial.result import ContainerStateRecord, StepResult, TrialResult
+from harbor.trial.regrade import container_state_problem
 
 from ge_core.task_tree import TaskPath
 
@@ -84,38 +81,52 @@ def recorded_step_names(payload: Mapping[str, Any]) -> tuple[str, ...]:
     )
 
 
+def _recorded_view(payload: Mapping[str, Any]) -> TrialResult:
+    """The parts of a recorded trial's result Harbor's container-state rule reads,
+    built without validating the rest of a payload that older Harbor versions wrote."""
+
+    def record(value: object) -> ContainerStateRecord | None:
+        """A stored container record, or None when the trial kept none."""
+        return (
+            ContainerStateRecord.model_validate(value)
+            if isinstance(value, Mapping)
+            else None
+        )
+
+    steps = payload.get("step_results")
+    return TrialResult.model_construct(
+        container_state=record(payload.get("container_state")),
+        step_results=(
+            [
+                StepResult.model_construct(
+                    step_name=str(step.get("step_name")),
+                    container_state=record(step.get("container_state")),
+                )
+                for step in steps
+                if isinstance(step, Mapping)
+            ]
+            if isinstance(steps, list)
+            else None
+        ),
+    )
+
+
 def harbor_regrade_refusal(
-    task_toml: str, recorded_steps: Sequence[str] | None = None
+    task_toml: str, recorded: Mapping[str, Any] | None = None
 ) -> str | None:
-    """Why Harbor's regrade cannot verify this task from recorded artifacts, or None:
-    Harbor's `check_task_regradable`, and with *recorded_steps* its same-steps rule."""
+    """Why Harbor's regrade cannot grade *recorded* (a trial's result payload) with
+    this task, or None: Harbor's own same-steps and container-state rules."""
     try:
         config = TaskConfig.model_validate_toml(task_toml)
     except Exception as exc:  # Harbor raises TOML and validation errors alike
         return f"task.toml is not a valid Harbor task: {exc}"
+    if recorded is None:
+        return None
     names = [step.name for step in config.steps or []]
-    if recorded_steps is not None and list(recorded_steps) != names:
+    recorded_steps = list(recorded_step_names(recorded))
+    if recorded_steps != names:
         return (
             f"task steps {names or 'none'} differ from the recorded trial's "
-            f"{list(recorded_steps) or 'none'}; Harbor replays the same ordered steps"
+            f"{recorded_steps or 'none'}; Harbor replays the same ordered steps"
         )
-    if config.steps:
-        shared = [
-            step.name
-            for step in config.steps
-            if resolve_step_verifier_mode(config, step)
-            != VerifierEnvironmentMode.SEPARATE
-        ]
-        if shared:
-            return (
-                "shared-mode verifier step(s) "
-                f"{', '.join(shared)} need the live agent container; regrade needs "
-                'environment_mode = "separate" for every step'
-            )
-        return None
-    if resolve_task_verifier_mode(config) != VerifierEnvironmentMode.SEPARATE:
-        return (
-            "task verifier resolves to shared mode; regrade needs "
-            '[verifier] environment_mode = "separate" to grade from recorded artifacts'
-        )
-    return None
+    return container_state_problem(config, _recorded_view(recorded))

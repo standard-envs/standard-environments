@@ -3346,10 +3346,48 @@ _STEP_PAYLOAD = {
 }
 
 
+async def test_a_shared_step_with_its_container_record_is_regradable(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """Harbor rebuilds a shared step's container from the trial's record, so a trial
+    that kept one is offered and queued like any other (2026-10-15)."""
+    root = write_bundle(tmp_path / "shared-recorded-bundle")
+    task_toml = root / "task.toml"
+    task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="shared-recorded"
+    )
+    _as_multi_step_tree(trial_dir)
+    trial.harbor_payload = {
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": "phase-one",
+                "agent_result": {"completed": True},
+                "container_state": {"path": "steps/phase-one/state", "entries": 3},
+            }
+        ],
+    }
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert detail.json()["grading_retryable"] is True, detail.text
+    assert response.status_code == 202, response.text
+
+
 async def test_grading_retry_refuses_a_shared_step_consistently(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """A step graded in the live agent container cannot be regraded (Harbor's rule)."""
+    """A shared step from a trial with no container state record (every trial before
+    2026-10-15) cannot be regraded, the page and the submit saying why alike."""
     root = write_bundle(tmp_path / "multi-step-bundle")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
@@ -3369,9 +3407,10 @@ async def test_grading_retry_refuses_a_shared_step_consistently(
     )
 
     expected = (
-        "task cannot be regraded: shared-mode verifier step(s) phase-one need the "
-        'live agent container; regrade needs environment_mode = "separate" for '
-        "every step"
+        "task cannot be regraded: a shared-mode verifier grades inside the agent's "
+        "container, which a regrade rebuilds from the recorded container state; it "
+        "is missing for phase-one (none). Trials recorded before container state "
+        "was kept cannot be regraded with this task."
     )
     assert detail.status_code == 200, detail.text
     assert detail.json()["grading_retryable"] is False

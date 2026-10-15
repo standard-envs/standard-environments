@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:02Z"
+  kind: reread
+  status: pass
+  method: "Read the edited retry-grading bullet and the Where run files live paragraph against regrade_policy.harbor_regrade_refusal, services/regrade.stored_task_regrade_reasons, jobs.retry_grading_job (admit_version, task_id default), routers/trials.retry_trial_grading, run_group_retries and benchmarks-index.tsx, and harbor-patches PR 32's container_state.py and regrade.py; test_a_shared_step_with_its_container_record_is_regradable fails on main and passes here. The rest of the note was not re-read."
+  details: "Regrade eligibility now calls Harbor's container_state_problem (shared steps need the trial's container state records); the records (state/, steps/<name>/state/) are described and added to Where run files live; #958's stale other_versions/_admit_other_version/default text corrected."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:03Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against regrade.regrade_reasons (launch rule unchanged), jobs.retry_grading_job (no sandbox_graded_in_place copied to a grading retry) and harbor-patches PR 32's MultiStepRegradeTrial replay; the rest of the note was not re-read."
+  details: "A multi-step or shared-mode task is still graded in place at launch; its regrade runs as a grader phase that replays the trial's container state records."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:40:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
+  details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."

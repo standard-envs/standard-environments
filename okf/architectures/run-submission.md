@@ -786,18 +786,23 @@ do not become retryable. This adds no credential substitution or budget authorit
   run must have recorded a result (each step's for a multi-step trial,
   `regrade_policy.agent_outputs_recorded`), its source must be an ordinary Harbor
   run whose evidence is still reachable, Harbor must be able to regrade the
-  chosen task version (`harbor_regrade_refusal`: every step's verifier, or the
-  task's, resolves to separate mode), and no replacement may be queued or running
+  chosen task version from the trial's record (`harbor_regrade_refusal`, which
+  calls Harbor's `container_state_problem`: a step whose verifier, or a task whose
+  verifier, runs in shared mode needs the trial's container state record for it and
+  every earlier step, kept since 2026-10-15, as below), and no replacement may be queued or running
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
   Since 2026-10-15 the request may name `task_id`, any version of the trial's task
   (same org and name) the user can see, and the job grades against that archive;
-  without it the trial's own version is used when Harbor can regrade it, else the
-  newest that can (`regrade.default_regrade_choice`). A version whose ordered step
-  names differ from the recorded trial's is refused, since Harbor replays the same
-  steps. Another version is admitted on the source's lane exactly as a fresh run
-  of it would be (`jobs._admit_other_version` calls `resolve_sandbox`), so its own
-  images and approved bases apply. A run-group slot's regrade stays on the trial's
-  own version (`other_versions=False`), because a slot is one round's version. The
+  without it the request stays on the trial's own version, so only a named
+  `task_id` runs another version's verifier. The trial page preselects the own
+  version when Harbor can regrade it, else the newest that can
+  (`regrade.default_regrade_choice`), and sends that choice by id. A version whose
+  ordered step names differ from the recorded trial's is refused, since Harbor
+  replays the same steps. Another version is admitted on the source's lane exactly
+  as a fresh run of it would be (the trials route passes `resolve_sandbox` to
+  `retry_grading_job` as `admit_version`), so its own images and approved bases
+  apply. A run-group slot's regrade and a benchmark round's regrade name the
+  trial's own `task_id`, because a slot is one round's version. The
   trial page names the grading version whenever the task has several. The digest no longer has to
   match: Harbor matches a recorded trial to a task by name, steps and artifact
   coverage. Ingest files the regraded trial under the version it was graded
@@ -809,7 +814,17 @@ do not become retryable. This adds no credential substitution or budget authorit
   multi-step trial, `regrade_policy.recorded_trial_complete`); once its folder is
   gone, submit takes the trial's digest from the shipped tree's manifest when no
   digest was retained (`_shipped_trial_digest`), and the worker re-hashes the
-  rebuilt folder against it before running. What went wrong last time is
+  rebuilt folder against it before running. Since 2026-10-15 a trial whose task
+  grades any step in shared mode, inside the agent's container, also keeps a
+  container state record before each verifier (Harbor
+  `harbor.trial.container_state`): `state/` for a single-step trial,
+  `steps/<name>/state/` per step, each a `manifest.json` plus `files/`, listed in
+  the result as `container_state`. It holds what the container's root filesystem
+  gained, changed and lost since the previous record, leaving out mount points and
+  every home directory, so the agent CLIs' sign-ins are never kept. A regrade
+  starts the task's agent environment, replays the records in order and runs that
+  verifier there. Trials recorded before then have no record, so their shared steps
+  stay unregradable, and the refusal says so. What went wrong last time is
   reported on the trial's `attempt_failure`, not used as a gate. The request
   may name a `judge_credential_id` and reviewed `env` selectors; selectors go
   through the same `build_job_env` rule a submission uses; a request that
@@ -2011,6 +2026,12 @@ original `plugin-runs/<analysis_id>/traces/` objects. Synthetic execution receip
 Refinement reports and the
 refiner's own traces follow the existing plugin-run storage path. Evaluations
 follow the existing run-group lane paths.
+
+A trial of a shared-mode task carries its container state records inside its own
+trial folder (`state/`, or `steps/<name>/state/` per step: `manifest.json` plus the
+changed files under `files/`, no links), so they ship with the run tree to the same
+place as its `agent/` and `artifacts/`, CAS included, and a regrade reads them from
+there (2026-10-15).
 
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
 Its layered checkpoint includes both and is rooted by the digest-constrained

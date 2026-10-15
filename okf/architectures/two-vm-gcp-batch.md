@@ -196,10 +196,12 @@ job is rerun whole on retry, even when only its verifier failed (stage `grader`;
 `run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`, and the
 run-group Regrade count leaves it out). The trial's Regrade button and
 `retry-grading` use Harbor's own rule instead (2026-10-15,
-`regrade_policy.harbor_regrade_refusal`): a multi-step task whose every step
-verifier is separate mode, such as the code-review team tasks since that date, is
+`regrade_policy.harbor_regrade_refusal`): a multi-step or shared-mode task is
 still graded in place at launch but can be regraded afterwards from its retained
-output. The grader-phase evidence check (`batch_evidence._trial_reason`) then
+output, as a grader phase. A shared-mode verifier is replayed there inside the
+task's agent environment, rebuilt from the trial's container state records
+(`run-submission.md`), which the in-place agent phase writes and ships with its
+tree; a trial from before 2026-10-15 has none, so only its separate steps regrade. The grader-phase evidence check (`batch_evidence._trial_reason`) then
 requires that the regraded source trial is the agent's own run of the task it
 recorded, and that the grader ran a task version the job's config names (live
 ingest passes `results._configured_task_digests`; a caller without them keeps the
