@@ -4,10 +4,11 @@ import { ObservabilityLabel } from "./observability-label";
 
 import { useState, type ReactNode } from "react";
 import { fiveNumber, type ExecutionMetrics } from "@/data/observability";
+import { CHART_COLORS } from "@/data/observability-labels";
 
-export const COLORS = ["var(--accent)", "var(--warn)", "#b69cef", "#62c5a0", "#ed8cac"];
-/** A bar with no color of its own is neutral, so color on a chart always means something. */
-const BAR_NEUTRAL = "color-mix(in oklab, var(--muted) 70%, transparent)";
+export const COLORS = CHART_COLORS;
+/** A series with no color of its own takes the first chart color (DESIGN.md: one-series charts use Aqua). */
+const BAR_NEUTRAL = "var(--chart-1)";
 
 /** Compact labels retain the exact measurement in chart tooltips and tables. */
 export function format(n: number | null, money = false): string {
@@ -23,7 +24,7 @@ export function Method({ text }: { text: string }) {
 /** One dashboard panel with consistent chart headings and denominators; a *scroll*
     panel caps its body's height like the run tables and scrolls the rest. */
 export function Panel({ title, detail, method, scroll = false, children }: { title: string; detail: string; method?: string; scroll?: boolean; children: ReactNode }) {
-  return <section className="min-w-0 rounded-xl border border-border-soft bg-panel p-5"><h3 className="text-sm font-semibold">{title}<Method text={method ?? detail} /></h3><p className="mb-5 mt-1 text-xs text-muted">{detail}</p>{scroll ? <div data-testid="panel-scroll" className="-mr-2 max-h-[min(26rem,55vh)] overflow-y-auto overflow-x-hidden pr-2">{children}</div> : children}</section>;
+  return <section className="paper min-w-0 rounded-xl border border-border-soft p-5"><h3 className="text-sm font-semibold">{title}<Method text={method ?? detail} /></h3><p className="mb-5 mt-1 text-xs text-muted">{detail}</p>{scroll ? <div data-testid="panel-scroll" className="-mr-2 max-h-[min(26rem,55vh)] overflow-y-auto overflow-x-hidden pr-2">{children}</div> : children}</section>;
 }
 
 export interface BarRow { id?: string; label: string; value: number; color?: string; detail?: string; display?: string }
@@ -43,6 +44,11 @@ export function Bars({ rows, maximum, onSelect, money = false, signed = false }:
   </Row>; })}</div>;
 }
 
+/** Anchor a bottom-axis tick so the right-most label ends at the plot edge instead of overflowing it. */
+const tickAnchor = (v: number) => (v === 1 ? "end" : "middle");
+/** Scatter plot frame: 24 units left of the axis keep 15px y labels such as "-0.25" inside the view. */
+const PLOT_VIEWBOX = "-24 0 584 240";
+
 /** Plot each scored trial against a measured resource, with direct evidence links. */
 export function Scatter({ rows, x, label, money = false }: { rows: ExecutionMetrics[]; x: (e: ExecutionMetrics) => number | null; label: string; money?: boolean }) {
   const points = rows.flatMap((e) => { const value = x(e); return e.outcome === "scored" && e.reward != null && value != null ? [{ e, value }] : []; });
@@ -51,10 +57,10 @@ export function Scatter({ rows, x, label, money = false }: { rows: ExecutionMetr
   const minY = Math.min(0, ...points.map((p) => p.e.reward!));
   const maxY = Math.max(0, ...points.map((p) => p.e.reward!));
   const spanY = maxY - minY || 1;
-  return <svg viewBox="0 0 560 240" role="img" aria-label={`Score versus ${label}`} className="w-full text-muted">
-    {[0, .25, .5, .75, 1].map((v) => <g key={v}><line x1="42" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="32" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="10">{format(minY + v * spanY)}</text></g>)}
-    {[0, .25, .5, .75, 1].map((v) => <text key={v} x={42 + v * 496} y="219" textAnchor="middle" fill="currentColor" fontSize="10">{format(v * maxX, money)}</text>)}
-    <text x="290" y="239" textAnchor="middle" fill="currentColor" fontSize="11">{label}</text>
+  return <svg viewBox={PLOT_VIEWBOX} role="img" aria-label={`Score versus ${label}`} className="w-full text-muted">
+    {[0, .25, .5, .75, 1].map((v) => <g key={v}><line x1="42" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="32" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="15">{format(minY + v * spanY)}</text></g>)}
+    {[0, .25, .5, .75, 1].map((v) => <text key={v} x={42 + v * 496} y="219" textAnchor={tickAnchor(v)} fill="currentColor" fontSize="15">{format(v * maxX, money)}</text>)}
+    <text x="290" y="239" textAnchor="middle" fill="currentColor" fontSize="16">{label}</text>
     {points.map(({ e, value }) => <a key={e.execution_id} href={e.trial_id ? `/trials/${e.trial_id}` : undefined} aria-label={`${e.task_name ?? "Task name unavailable"}: score ${e.reward}, ${label} ${value}`}><circle cx={42 + value / maxX * 496} cy={200 - (e.reward! - minY) / spanY * 175} r="5.5" fill={COLORS[0]} fillOpacity=".7" stroke="var(--panel)"><title>{`${e.task_name ?? "Task name unavailable"}\nScore: ${e.reward}\n${label}: ${value}`}</title></circle></a>)}
   </svg>;
 }
@@ -106,9 +112,9 @@ export function XY({ groups, x, y, xLabel, yLabel }: { groups: Group[]; x: (e: E
   const points = groups.flatMap((g, i) => g.executions.flatMap((e) => { const a = x(e), b = y(e); return a != null && b != null ? [{ e, a, b, color: g.color ?? COLORS[i % COLORS.length], group: g.label }] : []; }));
   if (!points.length) return <p className="flex min-h-52 items-center justify-center text-sm text-muted">{xLabel} and {yLabel.toLowerCase()} must both be recorded.</p>;
   const maxX = Math.max(1e-6, ...points.map((p) => p.a)), maxY = Math.max(1e-6, ...points.map((p) => p.b));
-  return <svg viewBox="0 0 560 240" role="img" aria-label={`${yLabel} versus ${xLabel}`} className="w-full text-muted">
-    {[0, .5, 1].map((v) => <g key={v}><line x1="52" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="46" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="10">{format(v * maxY)}</text><text x={52 + v * 486} y="219" textAnchor="middle" fill="currentColor" fontSize="10">{format(v * maxX)}</text></g>)}
-    <text x="295" y="237" textAnchor="middle" fill="currentColor" fontSize="11">{xLabel}</text>
+  return <svg viewBox={PLOT_VIEWBOX} role="img" aria-label={`${yLabel} versus ${xLabel}`} className="w-full text-muted">
+    {[0, .5, 1].map((v) => <g key={v}><line x1="52" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="46" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="15">{format(v * maxY)}</text><text x={52 + v * 486} y="219" textAnchor={tickAnchor(v)} fill="currentColor" fontSize="15">{format(v * maxX)}</text></g>)}
+    <text x="295" y="237" textAnchor="middle" fill="currentColor" fontSize="16">{xLabel}</text>
     {points.map((p) => <a key={`${p.group}:${p.e.execution_id}`} href={p.e.trial_id ? `/trials/${p.e.trial_id}` : undefined}><circle cx={52 + p.a / maxX * 486} cy={200 - p.b / maxY * 175} r="4.5" fill={p.color} fillOpacity=".75"><title>{`${p.group}\n${p.e.task_name ?? "Task name unavailable"}\n${xLabel}: ${format(p.a)}\n${yLabel}: ${format(p.b)}`}</title></circle></a>)}
   </svg>;
 }
@@ -117,8 +123,8 @@ export function XY({ groups, x, y, xLabel, yLabel }: { groups: Group[]; x: (e: E
 export function Tabbed({ title, tabs }: { title: string; tabs: { key: string; label: string; detail: string; method?: string; render: () => ReactNode }[] }) {
   const [active, setActive] = useState(tabs[0].key);
   const tab = tabs.find((t) => t.key === active) ?? tabs[0];
-  return <section className="min-w-0 rounded-xl border border-border-soft bg-panel p-5">
-    <div role="tablist" aria-label={title} className="mb-4 flex flex-wrap gap-1">{tabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === tab.key} onClick={() => setActive(t.key)} className={`rounded-lg px-3 py-1.5 text-xs ${t.key === tab.key ? "bg-background font-semibold text-foreground" : "text-muted"}`}>{t.label}</button>)}</div>
+  return <section className="paper min-w-0 rounded-xl border border-border-soft p-5">
+    <div role="tablist" aria-label={title} className="mb-4 flex flex-wrap gap-1">{tabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === tab.key} onClick={() => setActive(t.key)} className={`rounded-lg px-3 py-1.5 text-xs ${t.key === tab.key ? "bg-accent-dim font-semibold text-accent" : "text-muted hover:text-text"}`}>{t.label}</button>)}</div>
     <h3 className="text-sm font-semibold">{tab.label}<Method text={tab.method ?? tab.detail} /></h3><p className="mb-5 mt-1 text-xs text-muted">{tab.detail}</p>{tab.render()}
   </section>;
 }
