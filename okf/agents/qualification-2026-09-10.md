@@ -152,3 +152,5 @@ instead of discovering it inside the guard, where a cold discovery (about 2.4 s 
 litellm import) failed them when run first. Their assertions and the timeout,
 rollback and revocation behaviour this page cites are unchanged. Nothing else on this
 page changed.
+
+The source library now lists every installed Harbor factory entry plus the 26 maintained benchmark sources. Native row descriptions report original-source availability independently of runtime qualification; the historical execution evidence above is unchanged.

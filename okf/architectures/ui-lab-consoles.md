@@ -402,5 +402,7 @@ citations open the inspector; executed task-file citations open a read-only view
 of the exact turn source, revision and file digest. QA comparisons accept one
 target version to produce exactly the committed and edited arms. See [Task QA](task-qa.md) for scope and refusal rules.
 
+The Harnesses library uses the shared file tree with `revealSelected` to open the selected file's parent folders on mount. Other file-tree callers retain collapsed folders by default. Original and adapter code render with syntax highlighting and line numbers; source upload and download behavior is described in `harness-library.md`.
+
 Progressive chart data uses a separate query cache entry. CSV export waits for the
 complete trace query, so an in-progress chart cannot silently shorten an export.

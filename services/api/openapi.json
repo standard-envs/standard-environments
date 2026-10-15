@@ -930,6 +930,57 @@
         "title": "AgyModelJobEnvSelectors",
         "type": "object"
       },
+      "AnalysisDeletionPreviewRead": {
+        "description": "What one delete confirmation removes: the analysis, the comparisons built on\nit, and how many follow-ups keep their report but lose the link to it.",
+        "properties": {
+          "analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Analysis Ids",
+            "type": "array"
+          },
+          "cleared_followups": {
+            "title": "Cleared Followups",
+            "type": "integer"
+          },
+          "comparisons": {
+            "title": "Comparisons",
+            "type": "integer"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token",
+          "analysis_ids",
+          "comparisons",
+          "cleared_followups"
+        ],
+        "title": "AnalysisDeletionPreviewRead",
+        "type": "object"
+      },
+      "AnalysisDeletionRead": {
+        "description": "The analyses one confirmation deleted.",
+        "properties": {
+          "deleted_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Analysis Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deleted_analysis_ids"
+        ],
+        "title": "AnalysisDeletionRead",
+        "type": "object"
+      },
       "AnalysisDetailRead": {
         "description": "One analysis with its target's benchmark and every file in its tree.",
         "properties": {
@@ -980,6 +1031,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
             "type": "boolean"
           },
           "config_digest": {
@@ -1280,6 +1336,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
             "type": "boolean"
           },
           "created_at": {
@@ -6767,6 +6828,22 @@
           "decision"
         ],
         "title": "DecisionCreate",
+        "type": "object"
+      },
+      "DeletionConfirm": {
+        "description": "The preview token one delete confirmation consumes.",
+        "properties": {
+          "preview_token": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token"
+        ],
+        "title": "DeletionConfirm",
         "type": "object"
       },
       "DeletionConfirmation": {
@@ -15081,6 +15158,33 @@
         "title": "RepoSourceRead",
         "type": "object"
       },
+      "RepositoryImport": {
+        "description": "A user-selected connected repository and immutable-or-branch reference.",
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "RepositoryImport",
+        "type": "object"
+      },
       "RetainedGradingRead": {
         "description": "Recorded report content and read failures, without changing grade authority.",
         "properties": {
@@ -19374,6 +19478,69 @@
         "title": "SortOrder",
         "type": "string"
       },
+      "SourceTree": {
+        "description": "A repository tree and the commit every file read must use.",
+        "properties": {
+          "entrypoints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entrypoints",
+            "type": "array"
+          },
+          "kind": {
+            "default": "github",
+            "enum": [
+              "github",
+              "harbor",
+              "ge",
+              "private"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "sizes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sizes",
+            "type": "object"
+          },
+          "view": {
+            "enum": [
+              "original",
+              "adapter",
+              "private"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "revision",
+          "paths",
+          "entrypoints",
+          "view"
+        ],
+        "title": "SourceTree",
+        "type": "object"
+      },
       "SpendLimitRead": {
         "description": "461: the caller's own cap on one run's gateway spend; null is no cap.",
         "properties": {
@@ -20939,13 +21106,20 @@
       },
       "TaskRunBatchRequest": {
         "additionalProperties": false,
-        "description": "A bounded first page for several task result groups.\n\nThe product limit caps hydration independently of either input's own limit.",
+        "description": "A bounded page per task; the task-by-row product caps total hydration.",
         "properties": {
           "limit": {
             "default": 20,
             "maximum": 50.0,
             "minimum": 1.0,
             "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Offset",
             "type": "integer"
           },
           "task_ids": {
@@ -23939,6 +24113,85 @@
         "title": "VersionCheck",
         "type": "string"
       },
+      "VersionRead": {
+        "description": "Private version identity and metadata, with no mutable source reference.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "entrypoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrypoint"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "upstream_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Revision"
+          },
+          "upstream_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Url"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "name",
+          "digest",
+          "parent",
+          "entrypoint",
+          "upstream_url",
+          "upstream_revision",
+          "created_at"
+        ],
+        "title": "VersionRead",
+        "type": "object"
+      },
       "VisibilityUpdate": {
         "description": "Move a task along D17's ladder.\n\nTyped as the full `TaskVisibility` rather than a restricted subset so the\nthree curation-only values produce a *reasoned* 403 -- \"that value records\nan accepted review, not a preference\" -- instead of an enum validation\nerror listing three values with no explanation of why they are missing.",
         "properties": {
@@ -24951,6 +25204,104 @@
           }
         },
         "summary": "Cancel the plugin run writing an analysis",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/delete": {
+      "post": {
+        "description": "Deletes the previewed set; refused (409) once the set has changed.",
+        "operationId": "confirmDeleteAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDeletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a previewed analysis, its comparisons and their files",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/delete/preview": {
+      "post": {
+        "description": "Lists what one confirmation deletes; nothing changes until confirmed.",
+        "operationId": "previewDeleteAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDeletionPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview deleting an analysis and the comparisons built on it",
         "tags": [
           "datasets"
         ]
@@ -29652,6 +30003,674 @@
         ]
       }
     },
+    "/harnesses/imports": {
+      "post": {
+        "description": "Import a repository commit through the same packaging path as CLI push.",
+        "operationId": "importRepository",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Repository",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions": {
+      "get": {
+        "description": "Page through the caller's snapshots, optionally filtering names literally.",
+        "operationId": "versions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/VersionRead"
+                  },
+                  "title": "Response Versions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Versions",
+        "tags": [
+          "harnesses"
+        ]
+      },
+      "post": {
+        "description": "Bound body ingress separately, then admit archive work without waiting.",
+        "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}": {
+      "get": {
+        "description": "Read owner-scoped metadata without upstream I/O, like the version list.",
+        "operationId": "version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Version",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}/archive": {
+      "get": {
+        "description": "Download the exact version the caller owns.",
+        "operationId": "download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download",
+        "tags": [
+          "harnesses"
+        ]
+      },
+      "head": {
+        "description": "Verify private archive access and return GET headers without a response body.",
+        "operationId": "downloadHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Head",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}/file": {
+      "get": {
+        "description": "Preview text or download exact file bytes after the same source authorization.",
+        "operationId": "privateFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Private File",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}/tree": {
+      "get": {
+        "description": "List immutable source files for the same browser used by upstream harnesses.",
+        "operationId": "privateTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Private Tree",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/{name}/archive": {
+      "get": {
+        "description": "Download the displayed source revision, separately from its Harbor adapter.",
+        "operationId": "sourceArchive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Archive",
+        "tags": [
+          "harnesses"
+        ]
+      },
+      "head": {
+        "description": "Validate the same archive and return its GET headers without a response body.",
+        "operationId": "sourceArchiveHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Archive Head",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/{name}/file": {
+      "get": {
+        "description": "Preview text or download bounded commit bytes as an opaque attachment.",
+        "operationId": "file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/{name}/tree": {
+      "get": {
+        "description": "Expose source files independently of runtime availability.",
+        "operationId": "tree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tree",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "description": "Liveness. Deliberately dependency-free apart from settings.",
@@ -32940,6 +33959,7 @@
     },
     "/runs/by-tasks": {
       "post": {
+        "description": "Read bounded graded-run pages with one deadline for queueing and hydration.",
         "operationId": "listGradedRunsByTasksRoute",
         "requestBody": {
           "content": {

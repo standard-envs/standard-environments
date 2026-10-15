@@ -723,15 +723,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     content_store_sweep = sub.add_parser(
         "content-store-sweep",
-        help="Reclaim a purged run's content-store tree (459). Dry run by default.",
+        help="Reclaim purged run and deleted analysis trees. Dry run by default.",
     )
     content_store_sweep.add_argument(
         "--delete",
         action="store_true",
         help=(
             "Remove exactly the objects this pass can prove were a purged "
-            "run's own, unshared tree. Everything else this command finds "
+            "run's or deleted analysis's own, unshared tree. "
+            "Requires --writers-stopped. "
+            "Everything else this command finds "
             "unreferenced is reported, never removed by --delete."
+        ),
+    )
+    content_store_sweep.add_argument(
+        "--writers-stopped",
+        action="store_true",
+        help=(
+            "Confirm all writers to every configured CAS store are stopped across "
+            "all deployments: API uploads/imports, workers and external plugin "
+            "executions. Keep them stopped until this command finishes. "
+            "This is an operator assertion, not a lock; "
+            "an idle job count is insufficient."
         ),
     )
     content_store_sweep.add_argument(
@@ -3918,7 +3931,10 @@ async def _run_retag_deployment(args: argparse.Namespace) -> int:
 
 
 async def _run_content_store_sweep(args: argparse.Namespace) -> int:
-    """459: report or reclaim purged runs' trees in every configured store."""
+    """Report trees, or reclaim them during operator-confirmed storage maintenance."""
+    if args.delete and not args.writers_stopped:
+        print("error: --delete requires --writers-stopped; see --help", file=sys.stderr)
+        return 2
     if args.limit is not None and args.limit <= 0:
         print("error: --limit must be positive", file=sys.stderr)
         return 2
@@ -3929,7 +3945,12 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
         async for name, storage in configured_content_stores(settings, default_storage):
             try:
                 report = await sweep_content_store(
-                    session, storage, store=name, limit=args.limit, delete=args.delete
+                    session,
+                    storage,
+                    store=name,
+                    limit=args.limit,
+                    delete=args.delete,
+                    writers_stopped=args.writers_stopped,
                 )
             except SweepRefused as exc:
                 print(f"error: {exc}", file=sys.stderr)

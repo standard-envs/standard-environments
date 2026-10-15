@@ -88,7 +88,9 @@ async def test_configured_sweep_visits_actual_protected_evidence_store(
     ]
     assert len(stores) == 2
     for name, storage in stores:
-        await sweep_content_store(session, storage, store=name, delete=True)
+        await sweep_content_store(
+            session, storage, store=name, delete=True, writers_stopped=True
+        )
     assert not await protected.exists(root.digest)
 
 
@@ -121,7 +123,9 @@ async def test_private_root_sweep_respects_scope_and_live_references(
     await _imported_job(session, legacy.digest, public.digest)
     storage = default if namespace == "default" else protected
     label = "default" if namespace == "default" else "protected:" + scope
-    report = await sweep_content_store(session, storage, store=label, delete=True)
+    report = await sweep_content_store(
+        session, storage, store=label, delete=True, writers_stopped=True
+    )
     if namespace == "default":
         assert await default.exists(owner.digest)
         assert not await default.exists(legacy.digest)

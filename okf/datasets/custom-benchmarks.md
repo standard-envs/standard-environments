@@ -439,6 +439,9 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 
 ## Deleting a benchmark
 
+The confirmation body retains the `BenchmarkDeletionConfirm` OpenAPI component
+name and its required preview token of 1–100 characters.
+
 `POST /custom-benchmarks/{id}/delete/preview` then `POST /custom-benchmarks/{id}/delete` (`services/benchmark_deletion.py`) delete a benchmark and every run launched from it, graded runs included; task versions, drafts, forks and the connected repository stay. The principal set these rules on 2026-10-12 (plan `2026-10-12-delete-custom-benchmark-plan.md`):
 
 - Who may delete (`can_delete`): the owner deletes a private benchmark; an admin deletes someone else's private one only after 30 days with no edit and no run group (`ABANDONED_AFTER`, `last_activity`); a public benchmark only an admin deletes. Anyone else gets 404, as on archive.
@@ -536,7 +539,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   both tables). Both offer it on private versions only, since the delete API refuses any other
   visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
-  "Show all graded runs" for the page). Each expansion scrolls independently and
+  "Show all graded runs" for the page). Initial and continuation pages use the bounded
+  task-run batch endpoint, with an offset for older rows. Individually opened
+  tasks share the same first-page batch and refresh as Show all. Each expansion scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
   Without IntersectionObserver, a measured short list fills until it can scroll or reaches the end. The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,

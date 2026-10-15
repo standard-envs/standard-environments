@@ -1,0 +1,21 @@
+# The run-analysis plugin's evals, read by general-environments when this repository is connected
+# with manifest path packages/plugins/run-analysis/ge.toml. Paths are relative to the repository
+# root, and the commands run from it.
+schema = 1
+
+[generate]
+# Rewrites the tasks from the plugin's skill and evals/generator/cases/; a second run changes nothing.
+command = ["uv", "run", "python", "packages/plugins/run-analysis/evals/generator/generate.py"]
+output = "packages/plugins/run-analysis/evals/tasks"
+
+[pipeline]
+# Moves whenever anything the analyst runs (src/) or the evals are built from (evals/generator/) changes.
+digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/run-analysis'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:5:2] != ('cases', 'inputs')]; print(h.hexdigest())"]
+
+[prompts]
+# The prompts the app's editor changes. The skill is also baked into every task under `mirrors`,
+# so a prompt-edit pull request writes the same file there too. The brief templates are picked as
+# files: an edit to one reaches the evals when the tasks are generated again.
+skills = ["packages/plugins/run-analysis/src/plugin/skills"]
+files = ["packages/plugins/run-analysis/src/scripts/templates/*.tmpl"]
+mirrors = ["packages/plugins/run-analysis/evals/tasks/*/environment/skills"]

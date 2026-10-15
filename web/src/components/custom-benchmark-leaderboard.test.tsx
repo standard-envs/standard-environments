@@ -28,8 +28,8 @@ function page(overrides: Record<string, unknown> = {}) {
 }
 
 /** Mount a live query against the supplied response handler. */
-function mount(handler: (url: string) => object | Promise<object> = () => page()) {
-  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(await handler(String(url)))));
+function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = () => page()) {
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => new Response(JSON.stringify(await handler(String(url), init))));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
@@ -160,4 +160,22 @@ it("refreshes even when no active group is visible on the first group page", asy
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("closes a successful settings save when the score refresh fails", async () => {
+  let offline = false;
+  const fetch = mount((url, init) => {
+    if (url.endsWith("/leaderboard/settings")) {
+      if (init?.method === "PUT") offline = true;
+      return { version: CURRENT, task_ids: null, tasks: [{ task_id: ID, task_name: "task", task_digest: CURRENT }], archived: false };
+    }
+    if (offline) throw new Error("score refresh offline");
+    return page();
+  });
+  await screen.findAllByText("0.1400");
+  fireEvent.click(screen.getByRole("button", { name: "Leaderboard settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and recalculate" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load leaderboard: score refresh offline");
+  expect(screen.queryByRole("button", { name: "Save and recalculate" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
 });

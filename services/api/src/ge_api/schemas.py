@@ -3815,15 +3815,13 @@ class RunRead(BaseModel):
 
 
 class TaskRunBatchRequest(BaseModel):
-    """A bounded first page for several task result groups.
-
-    The product limit caps hydration independently of either input's own limit.
-    """
+    """A bounded page per task; the task-by-row product caps total hydration."""
 
     model_config = ConfigDict(extra="forbid")
 
     task_ids: list[UUID] = Field(min_length=1, max_length=500)
     limit: int = Field(default=20, ge=1, le=50)
+    offset: int = Field(default=0, ge=0, le=2**63 - 1)
 
     @field_validator("task_ids")
     @classmethod
@@ -4001,6 +3999,8 @@ class AnalysisRead(BaseModel):
     error: str | None = None
     #: Whether the caller may cancel this queued run: its launcher or an admin.
     can_cancel: bool = False
+    #: Whether the caller may delete this finished analysis: its launcher or an admin.
+    can_delete: bool = False
     #: Token counts the plugin run's CLI reported; null for an upload or none reported.
     input_tokens: int | None = None
     cached_input_tokens: int | None = None
@@ -4088,6 +4088,12 @@ class AnalysisDetailRead(AnalysisRead):
     round_number: int | None = Field(default=None, ge=1)
     entry_file: str
     files: list[TaskTreeEntryRead]
+
+
+class DeletionConfirm(BaseModel):
+    """The preview token one delete confirmation consumes."""
+
+    preview_token: str = Field(min_length=1, max_length=100)
 
 
 class ObservedJobRead(BaseModel):

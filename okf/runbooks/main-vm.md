@@ -124,6 +124,9 @@ streamed uploads can delete their staging copy. The `ge-poc-storage` binding sta
 VM switched off, since the laptop uploads either way. It was applied with a plan targeted
 at that resource alone (2 added, 0 changed, 0 destroyed).
 
+`main_vm_plugin_run_cleanup` grants the API runtime delete-only access under CAS
+`plugin-runs/`. Apply this binding before using analysis deletion on the VM.
+
 ## 2. Fill the secrets
 
 Each process presents its own Temporal certificate (see [the Temporal server runbook](temporal-server.md)).
@@ -426,6 +429,22 @@ undo what was done, newest first:
   what a deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
 - Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
+
+## Task QA runtime callbacks
+
+Set `GE_WORKER_TASK_QA_API_URL=https://dev.general-environments.ai` in
+`ge-main-control-plane-env` and `/etc/ge/control-plane.env`, then recreate only the
+worker with the active `/opt/ge/compose.yaml` and `/opt/ge/deploy.env`.
+The URL alone is insufficient: before the web catch-all, the `ge-main` tunnel must
+route `^/task-qa/runtime/[0-9a-fA-F-]{36}/[0-9]+/(next|events|tools)$` to
+`http://127.0.0.1:8001`. These routes validate the per-generation capability;
+ordinary session, settings and browser routes retain the web sign-in boundary.
+An invalid capability must return 401 from the API, not a sign-in page.
+
+Apply `infra/gcpbatch`'s `worker_plugin_secrets` condition before retrying a turn:
+it permits `ge-plugin-` and `ge-task-qa-` secrets. The plugin job's existing account
+receives access only to the current generation secret. Verify a real answer and
+retained native/ATIF artifacts; green image builds do not prove callback reachability.
 
 ## 7. Acceptance
 

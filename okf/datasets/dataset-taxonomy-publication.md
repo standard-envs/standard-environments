@@ -559,11 +559,13 @@ answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, an
 confirm opens with the model locked, that reason shown and "Choose another judge" picked.
 
 Inside a benchmark, expanding all results sends only the task ids on the current
-visible membership page to the bounded task-run batch read. The response groups
+visible membership page to the bounded task-run batch read. Individually opened
+rows join the same batch and refresh as the other visible expanded rows. The response groups
 completed graded runs of every version of each task (same `org/name`, each run
 marked with its version) back under those tasks and exposes whether an individual
 task has more runs. Each task expansion scrolls independently and loads those
-older runs automatically as the user approaches the bottom. Without IntersectionObserver,
+older runs automatically as the user approaches the bottom, using an offset on
+the same bounded task-run batch endpoint. Without IntersectionObserver,
 a measured short list fills until it can scroll or reaches the end. It does not widen task visibility, change publication
 membership, or treat the displayed page as the benchmark's full task set.
 

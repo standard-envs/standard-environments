@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:17:51Z"
+  kind: reread
+  status: pass
+  method: "Read plugin result filing and deletion passages against the shared tombstone renewal helper, bounded result reader, API delete and worker finish; other sections not reread."
+  details: "Known original and normalized report roots survive cancelled/deleted publication for manual sweep. Unknown in-flight uploads remain outside this bounded discoverability change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:17:51Z"
+  kind: reread
+  status: pass
+  method: "Read plugin result filing and deletion passages against the shared tombstone renewal helper, bounded result reader, API delete and worker finish; other sections not reread."
+  details: "Known original and normalized report roots survive cancelled/deleted publication for manual sweep. Unknown in-flight uploads remain outside this bounded discoverability change."

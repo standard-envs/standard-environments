@@ -477,7 +477,9 @@ async def test_purge_keeps_the_root_manifest_for_the_sweep(
 
     from ge_api.services.content_store_sweep import sweep_content_store
 
-    report = await sweep_content_store(session, bundle_storage, delete=True)
+    report = await sweep_content_store(
+        session, bundle_storage, delete=True, writers_stopped=True
+    )
     assert stored.digest in report.deleted
     assert not await bundle_storage.exists(stored.digest)
 

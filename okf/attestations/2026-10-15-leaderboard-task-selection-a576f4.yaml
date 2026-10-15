@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read Overall leaderboard against settings API, snapshot loading, and review regression tests."
   details: "Document projected settings IDs, compact revision metadata reads, and retryable deadline responses."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:54:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read schema readiness paragraph against latest main migration graph and the leaderboard selection migration."
+  details: "The unpublished leaderboard migration now follows b79d42e8a016 with a single a73d6b904e12 head."

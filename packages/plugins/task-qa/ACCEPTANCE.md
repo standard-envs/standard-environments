@@ -201,3 +201,19 @@ credential-error masking, cancellation, concurrency limits and pinned binary loo
 After the review fixes, the core suites passed 158 tests and the API/worker suites
 passed 81 again. Scoped Ruff and mypy passed. The existing 16 passing web cases
 were unchanged by these backend fixes.
+
+## Live Cloud Run recovery (2026-10-14)
+
+A Codex `gpt-6-luna` turn submitted from the local UI completed through the
+shared Cloud SQL database, Cloud Run plugin job and hosted capability broker.
+It read 11 selected task sources and returned a four-task recommendation. The
+browser rendered the answer and returned to ready. The native artifact reported
+`atif_status=converted`, and the retained ATIF download returned HTTP 200.
+
+Recovery required the callback URL in both worker environments, a tunnel rule
+limited to the three runtime callback endpoints, and the worker IAM condition
+for `ge-task-qa-` session-generation secrets. Invalid capabilities returned 401;
+the ordinary session route did not reach the API through this tunnel rule.
+The exact-prefix Terraform regression failed before the IAM correction; all four
+GCP Batch Terraform tests passed after it. This run did not test Claude Code,
+idle resume, prompt approval or comparison execution.

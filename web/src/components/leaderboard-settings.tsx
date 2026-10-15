@@ -24,6 +24,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
     setBusy(true); setError(undefined);
     try {
       await saveLeaderboardSettings(benchmarkId, settings.version, all ? null : chosen.map((task) => task.task_id));
+      // The parent closes before refreshing; TanStack cancellation and default invalidation absorb query errors.
       await onSaved();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

@@ -16,6 +16,7 @@ import pytest
 
 from ge_core import repo_tasks
 from ge_core.github_app import GithubApp, GithubAppConfig, GithubFileMissing, TreeEntry
+from ge_core.layer_manifest import LayerEntry
 from ge_core.repo_tasks import (
     FILES_IN_FLIGHT,
     TaskFolder,
@@ -416,3 +417,58 @@ def test_many_sibling_folders_are_found_in_linear_time() -> None:
         return min(times)
 
     assert best(20_000) / best(2_000) < 40
+
+
+DIGEST = "sha256:" + "b" * 64
+
+
+def test_a_pointer_names_a_manifest_by_sha256_and_nothing_else() -> None:
+    """A pointer holds a sha256 digest and an optional prefix; anything else fails."""
+    pointer = repo_tasks.parse_pointer(
+        "p.cas.toml", f'manifest = "{DIGEST}"\n'.encode()
+    )
+    assert (pointer.manifest, pointer.prefix) == (DIGEST, "")
+    for body in (
+        'manifest = "sha1:abc"\n',
+        f'manifest = "{DIGEST}"\nextra = 1\n',
+        "not toml [",
+    ):
+        with pytest.raises(
+            ValueError, match="p.cas.toml is not a content-store pointer"
+        ):
+            repo_tasks.parse_pointer("p.cas.toml", body.encode())
+
+
+def test_a_pointer_lists_the_files_under_its_prefix_in_its_own_folder() -> None:
+    """Files under the prefix land in the folder the pointer's name gives, keeping the
+    executable bit; a sibling folder sharing the prefix's letters stays out."""
+    entries = [
+        LayerEntry("s/inputs", directory=True),
+        LayerEntry("s/inputs/run.json", "sha256:" + "1" * 64, 10, mode=0o644),
+        LayerEntry("s/inputs/bin/go", "sha256:" + "2" * 64, 5, mode=0o755),
+        LayerEntry("s/inputs2/other.json", "sha256:" + "3" * 64, 3, mode=0o644),
+        LayerEntry("s/SKILL.md", "sha256:" + "4" * 64, 7, mode=0o644),
+    ]
+    pointer = repo_tasks.StorePointer(manifest=DIGEST, prefix="s/inputs")
+    found = repo_tasks.pointed_files("environment/inputs.cas.toml", pointer, entries)
+    assert [(e.path, e.mode, e.sha, e.size) for e in found] == [
+        ("environment/inputs/run.json", "100644", "sha256:" + "1" * 64, 10),
+        ("environment/inputs/bin/go", "100755", "sha256:" + "2" * 64, 5),
+    ]
+
+
+def test_a_pointer_whose_prefix_holds_nothing_is_refused() -> None:
+    """A prefix naming no file is a mistake, not an empty folder."""
+    pointer = repo_tasks.StorePointer(manifest=DIGEST, prefix="missing/")
+    with pytest.raises(ValueError, match="holds no file under 'missing/'"):
+        repo_tasks.pointed_files("x.cas.toml", pointer, [LayerEntry("a", DIGEST, 1)])
+
+
+def test_a_pointer_with_no_name_is_refused() -> None:
+    """Review (eval cases): a pointer named just `.cas.toml` would put its files at the
+    folder's root path with a leading slash, so it names no folder and is refused."""
+    pointer = repo_tasks.StorePointer(manifest=DIGEST)
+    entries = [LayerEntry("run.json", DIGEST, 1)]
+    for path in (".cas.toml", "environment/.cas.toml"):
+        with pytest.raises(ValueError, match="names no folder"):
+            repo_tasks.pointed_files(path, pointer, entries)

@@ -1,0 +1,4 @@
+# The staged run files snapshot.py and generate.py copy in for local runs; the import fills them
+# in from the content store by each task's inputs.cas.toml, so they are never committed.
+generator/cases/*/inputs/
+tasks/*/environment/inputs/

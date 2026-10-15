@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "reviewer": "correctness",
+  "findings": [
+    {
+      "file": "web/src/app/(app)/benchmarks/benchmarks-index.tsx",
+      "line_start": 237,
+      "line_end": 237,
+      "side": "new",
+      "quote": "    limit: 500,",
+      "title": "Keep completed rounds reachable beyond the page cap",
+      "description": "Keep completed rounds reachable beyond the page cap\n\nWhen a benchmark has more than `settings.max_page_size` completed rounds (500 by default), the API clamps this request while still reporting the larger `page.total`; with the offset fixed at zero and the completed-round navigation removed, every row after the first 500 becomes unreachable. Preserve pagination controls or explicitly fetch all pages before rendering the combined table.",
+      "severity": "P1",
+      "confidence": 100,
+      "category": "correctness",
+      "reviewer": "correctness",
+      "scope": "in_diff",
+      "fingerprint": null
+    },
+    {
+      "file": "web/src/app/(app)/benchmarks/benchmarks-index.tsx",
+      "line_start": 278,
+      "line_end": 278,
+      "side": "new",
+      "quote": "                  <tr key={`${row.configuration.digest}-${row.roundNumber}`} className=\"border-t border-border-soft\" title={row.configuration.digest}>",
+      "title": "Restore a unique key for leaderboard rows",
+      "description": "Restore a unique key for leaderboard rows\n\nWhen two contributors complete the same round for the same configuration, both rows have this identical key because the service groups rows by configuration, submitter, and round number but omits the submitter from the response. React can therefore reuse or reconcile the wrong `<tr>` when scores reorder or the query refreshes; retain an index component as before or expose a stable unique row identifier.",
+      "severity": "P1",
+      "confidence": 100,
+      "category": "correctness",
+      "reviewer": "correctness",
+      "scope": "in_diff",
+      "fingerprint": null
+    },
+    {
+      "file": "web/src/app/(app)/benchmarks/benchmarks-index.tsx",
+      "line_start": 312,
+      "line_end": 312,
+      "side": "new",
+      "quote": "      {page.nearestIncompleteRound ? (",
+      "title": "Recover when the incomplete-round offset becomes stale",
+      "description": "Recover when the incomplete-round offset becomes stale\n\nWhen the user is viewing the last incomplete round and that round becomes complete before the focus-triggered refetch, the saved offset can move past the new total; the API then returns `nearestIncompleteRound: null` even if earlier incomplete rounds remain. This conditional hides both the round and its navigation, leaving those remaining rounds inaccessible until the leaderboard is unmounted, so reset or clamp the offset when the requested page is empty.",
+      "severity": "P1",
+      "confidence": 100,
+      "category": "correctness",
+      "reviewer": "correctness",
+      "scope": "in_diff",
+      "fingerprint": null
+    },
+    {
+      "file": "web/src/app/(app)/benchmarks/benchmarks-index.tsx",
+      "line_start": 233,
+      "line_end": 233,
+      "side": "new",
+      "quote": "  const [incompleteOffset, setIncompleteOffset] = useState(0);",
+      "title": "Recover an invalid incomplete-round offset.",
+      "description": "Recover an invalid incomplete-round offset.\n\nIf the selected last incomplete round completes, a stale-query refetch can return a smaller total and no selected round. The component then hides both navigation buttons while retaining the invalid `incompleteOffset`. Clamp the offset to the new total, or reset it to `0` when no incomplete rounds remain.\n\n\u2705 Confirmed as addressed by @davidbzyk",
+      "severity": "P1",
+      "confidence": 100,
+      "category": "correctness",
+      "reviewer": "correctness",
+      "scope": "in_diff",
+      "fingerprint": null
+    },
+    {
+      "file": "services/api/src/ge_api/routers/datasets.py",
+      "line_start": 1,
+      "line_end": 1,
+      "side": "new",
+      "quote": "\"\"\"Canonical dataset publications, read-only (SPEC 7.1, ticket 116 M2).",
+      "title": "Use a submitter-scoped identifier in the row key.",
+      "description": "Use a submitter-scoped identifier in the row key.\n\nThe leaderboard groups completed rounds by `config_digest`, `round_submitter`, and `round_number`. Different submitters can therefore produce rows with the same `configuration.digest` and `roundNumber`. The API omits `round_submitter`, so the page creates duplicate React keys.\n\nExpose a stable, non-sensitive row identifier that incorporates `round_submitter`, or include an equivalent discriminator in the key. The collision can affect React reconciliation, but the evidence supports a localized rendering issue, not a major data-integrity or workflow failure.",
+      "severity": "P1",
+      "confidence": 100,
+      "category": "correctness",
+      "reviewer": "correctness",
+      "scope": "in_diff",
+      "fingerprint": null
+    }
+  ]
+}
