@@ -1642,109 +1642,102 @@ def _single_agent_step_trajectory(
         return None
     with opened:
         try:
-            events = _json_events(_JsonTokens(_decoded_chunks(opened)))
-            return _sealed_metadata(token for _role, token, _value in events)
+            return _sealed_metadata(_json_events(_JsonTokens(_decoded_chunks(opened))))
         except (OSError, ValueError, RecursionError):
             return None
 
 
-def _sealed_metadata(stream: Iterator[str]) -> dict[str, Any] | None:
+#: One `_json_events` event: (role, raw token, decoded key or scalar).
+_JsonEvent = tuple[str, str, Any]
+
+
+def _sealed_metadata(events: Iterator[_JsonEvent]) -> dict[str, Any] | None:
     """`session_id` and `final_metrics` of a document whose steps are one agent step,
     read as a stream so the step itself is never held; None for any other shape."""
     # A discarded string is still built whole, for json.loads-level validation; this
     # check returns before the transcript fold begins, so its strings are freed first
     # and peak memory is the larger of the two, never their sum.
-    if next(stream, None) != "{":
+    first = next(events, None)
+    if first is None or first[1] != "{":
         return None
     kept: dict[str, Any] = {"session_id": None, "final_metrics": None}
     single_agent_step = False
-    token = next(stream, None)
-    while token != "}":
-        if token is None or token[:1] != '"' or next(stream, None) != ":":
-            raise ValueError("malformed sealed trajectory")
-        key = json.loads(token)
+    for role, _token, key in events:
+        if role == "close":
+            break
+        if role != "key":
+            continue
+        next(events)  # the member's ":"
         if key in kept:
             # Kept whole like every field: the file stops at MAX_SOURCE_BYTES, which
             # the former whole-document `json.loads` also read; no size was measured.
-            kept[key] = json.loads("".join(_value_tokens(stream)))
+            value = _value_events(events, next(events))
+            kept[key] = json.loads("".join(token for _role, token, _ in value))
         elif key == "steps":
-            single_agent_step = _is_one_agent_step(stream)
+            single_agent_step = _is_one_agent_step(events)
         else:
-            for _ in _value_tokens(stream):
-                pass
-        token = next(stream, None)
-        if token == ",":
-            token = next(stream, None)
-        elif token != "}":
-            raise ValueError("malformed sealed trajectory")
-    if next(stream, None) is not None:
-        raise ValueError("data after the sealed trajectory")
+            _skip(_value_events(events, next(events)))
+    _skip(events)  # `_json_events` checks the rest of the document is empty
     return kept if single_agent_step else None
 
 
-def _value_tokens(stream: Iterator[str], first: str | None = None) -> Iterator[str]:
-    """The tokens of the next complete JSON value in *stream*, from *first* if read."""
-    first = next(stream, None) if first is None else first
-    if first is None or first in ("}", "]", ",", ":"):
-        raise ValueError("expected a JSON value")
+def _value_events(
+    events: Iterator[_JsonEvent], first: _JsonEvent
+) -> Iterator[_JsonEvent]:
+    """The events of the value *first* starts, through its matching close."""
     yield first
-    if first not in ("{", "["):
-        return
-    depth = 1
-    for token in stream:
-        yield token
-        depth += token in ("{", "[")
-        depth -= token in ("}", "]")
-        if depth == 0:
-            return
-    raise ValueError("unterminated JSON value")
+    depth = int(first[0] == "open")
+    while depth:
+        event = next(events)
+        yield event
+        depth += event[0] == "open"
+        depth -= event[0] == "close"
 
 
-def _is_one_agent_step(stream: Iterator[str]) -> bool:
-    """Consume a `steps` array; True when it is exactly one `source: agent` object."""
-    first = next(stream, None)
-    if first != "[":
-        for _ in _value_tokens(stream, first):
-            pass
+def _skip(events: Iterator[_JsonEvent]) -> None:
+    """Consume *events*, so `_json_events` validates them without keeping any."""
+    for _ in events:
+        pass
+
+
+def _is_one_agent_step(events: Iterator[_JsonEvent]) -> bool:
+    """Consume a `steps` value; True when it is exactly one `source: agent` object."""
+    first = next(events)
+    if first[1] != "[":
+        _skip(_value_events(events, first))
         return False
     agent = False
     count = 0
-    while True:
-        tokens = _value_tokens(stream)
-        first = next(tokens)
+    for event in events:
+        if event[0] == "close":
+            break
+        if event[0] == ",":
+            continue
         count += 1
-        if count == 1 and first == "{":
-            agent = _object_source_is_agent(tokens)
-        for _ in tokens:
-            pass
-        token = next(stream, None)
-        if token == "]":
-            return agent and count == 1
-        if token != ",":
-            raise ValueError("malformed steps array")
+        if count == 1 and event[1] == "{":
+            agent = _object_source_is_agent(events)
+        else:
+            _skip(_value_events(events, event))
+    return agent and count == 1
 
 
-def _object_source_is_agent(tokens: Iterator[str]) -> bool:
-    """Read an object's tokens (after its `{`); True when its last top-level `source`
+def _object_source_is_agent(events: Iterator[_JsonEvent]) -> bool:
+    """Read an object's events (after its `{`); True when its last top-level `source`
     is "agent", as `json.loads` keeps a repeated key's last value."""
-    depth = 1
-    expect = "key"
     key = None
     agent = False
-    for token in tokens:
-        if depth == 1 and token in (",", ":"):
-            expect = "key" if token == "," else "value"
-        elif depth == 1 and expect == "key" and token[:1] == '"':
-            key = json.loads(token)
-        elif depth == 1 and expect == "value":
+    for event in events:
+        role, token, value = event
+        if role == "close":
+            return agent
+        if role == "key":
+            key = value
+        elif role in ("value", "open"):
             if key == "source":
-                agent = token[:1] == '"' and json.loads(token) == "agent"
-            expect = "member-end"
-        depth += token in ("{", "[")
-        depth -= token in ("}", "]")
-        if depth == 0:
-            break
-    return agent
+                agent = role == "value" and token[:1] == '"' and value == "agent"
+            if role == "open":
+                _skip(_value_events(events, event))
+    raise ValueError("unterminated JSON object")
 
 
 def download_filename(trial_id: UUID, name: str) -> str:

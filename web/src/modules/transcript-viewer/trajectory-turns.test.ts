@@ -204,6 +204,22 @@ describe("segmentTimeline", () => {
     expect(slices[0]!.kind === "output" && slices[0]!.steps.length).toBe(3);
   });
 
+  it("sizes setup rows by their detail line and context toggle", () => {
+    const setups = Array.from({ length: 10 }, (_, i) =>
+      step({ id: `s${i}`, kind: "setup", name: "environment ready", detail: "apps/erpnext:14.2", payload: "{}" }),
+    );
+    const [segment] = segmentTimeline(outlineTrajectory(setups).turns, 200);
+    expect(segment!.lineCount).toBe(30);
+  });
+
+  it("sizes rows opened by expandPayloads by the boxes they show", () => {
+    const tool = step({ id: "t", kind: "tool", name: "read", detail: "/a", input: "{}", result: "x\n".repeat(100) });
+    const turns = outlineTrajectory([tool]).turns;
+    expect(segmentTimeline(turns, 200)[0]!.lineCount).toBe(1);
+    // Header, a one-line input box, the result label and its 15-row box.
+    expect(segmentTimeline(turns, 200, true)[0]!.lineCount).toBe(18);
+  });
+
   it("sizes raw output by its wrapped lines, not only its newlines", () => {
     const minified = "x".repeat(74 * 1_000);
     const [segment] = segmentTimeline(

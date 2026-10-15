@@ -224,7 +224,10 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           })),
     [outline.turns, config.showThinking],
   );
-  const segments = useMemo(() => segmentTimeline(turns), [turns]);
+  const segments = useMemo(
+    () => segmentTimeline(turns, undefined, config.expandPayloads),
+    [turns, config.expandPayloads],
+  );
   const needsFinalAnswerFallback =
     transcript.finalAnswer !== undefined &&
     !steps.some((step) => step.kind === "final");

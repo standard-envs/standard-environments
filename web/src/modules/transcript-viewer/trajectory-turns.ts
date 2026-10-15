@@ -92,6 +92,7 @@ export const SEGMENT_ROWS = 200;
 export function segmentTimeline(
   turns: readonly TranscriptTurn[],
   size: number = SEGMENT_ROWS,
+  expanded = false,
 ): TimelineSegment[] {
   const segments: TimelineSegment[] = [];
   let parts: SegmentPart[] = [];
@@ -121,7 +122,7 @@ export function segmentTimeline(
     for (const setup of turn.prelude) {
       prelude.push(setup);
       count += 1;
-      lines += 1;
+      lines += rowLines(setup, expanded);
       if (count >= size) {
         closePart();
         closeSegment();
@@ -131,7 +132,7 @@ export function segmentTimeline(
       if (group.kind === "row") {
         groups.push(group);
         count += 1;
-        lines += rowLines(group.step);
+        lines += rowLines(group.step, expanded);
       } else {
         // A raw-output run counts by its steps, so a long one spans segments too; it
         // splits only after a chunk that ends a line, so no word breaks across slices.
@@ -194,15 +195,52 @@ const LONG_PROSE_BOX_LINES = 15;
  *  output runs wider, so wrapping it here over-reserves rather than collapsing. */
 const PROSE_COLUMN = 74;
 
-/** Lines a row shows before it mounts: its header, plus its prose's breaks and wraps. */
-function rowLines(step: TranscriptStep): number {
-  if (ONE_LINE_KINDS.has(step.kind) || !step.detail) return 1;
-  if (step.detail.length > PROSE_MARKDOWN_MAX_CHARS) return 1 + LONG_PROSE_BOX_LINES;
-  let breaks = 0;
-  for (let at = step.detail.indexOf("\n"); at >= 0; at = step.detail.indexOf("\n", at + 1)) {
-    breaks += 1;
+/** Placeholder lines for a tool's input box (`max-h-[12.5em]` at 11.5px, in 32 px rows). */
+const INPUT_BOX_LINES = 5;
+
+/** Lines a row shows before it mounts; *expanded* opens it as `expandPayloads` does. */
+function rowLines(step: TranscriptStep, expanded: boolean): number {
+  if (step.kind === "setup") {
+    const detail = step.detail ? Math.ceil(step.detail.length / PROSE_COLUMN) : 0;
+    return 1 + detail + payloadLines(step, expanded);
   }
-  return 1 + breaks + Math.ceil(step.detail.length / PROSE_COLUMN);
+  if (step.kind === "tool") {
+    if (!expanded || !(step.input || step.result !== undefined || step.payload)) return 1;
+    const result = step.result !== undefined ? 1 + boxLines(step.result) : 0;
+    const legacy = !step.input && step.result === undefined ? boxLines(step.payload) : 0;
+    return 1 + boxLines(step.input, INPUT_BOX_LINES) + result + legacy;
+  }
+  if (step.kind === "reasoning") return 1 + (expanded && step.detail ? proseLines(step.detail) : 0);
+  if (ONE_LINE_KINDS.has(step.kind)) return 1;
+  return 1 + (step.detail ? proseLines(step.detail) : 0) + payloadLines(step, expanded);
+}
+
+/** A row's context toggle, plus its payload box when opened. */
+function payloadLines(step: TranscriptStep, expanded: boolean): number {
+  return step.payload ? 1 + (expanded ? boxLines(step.payload) : 0) : 0;
+}
+
+/** Lines prose shows: its breaks and wraps as markdown, or the long-prose box. */
+function proseLines(text: string): number {
+  if (text.length > PROSE_MARKDOWN_MAX_CHARS) return LONG_PROSE_BOX_LINES;
+  let breaks = 0;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) breaks += 1;
+  return breaks + Math.ceil(text.length / PROSE_COLUMN);
+}
+
+/** Lines a scrolling box shows for *text*: its wrapped lines, up to *max*. */
+function boxLines(text: string | undefined, max = LONG_PROSE_BOX_LINES): number {
+  if (!text) return 0;
+  let lines = 0;
+  let start = 0;
+  while (lines < max) {
+    const at = text.indexOf("\n", start);
+    const end = at < 0 ? text.length : at;
+    lines += Math.max(1, Math.ceil((end - start) / PROSE_COLUMN));
+    if (at < 0 || at === text.length - 1) break;
+    start = at + 1;
+  }
+  return Math.min(max, lines);
 }
 
 /** Lines an inline output slice shows: each line across its chunks, wrapped, plus an open last line. */

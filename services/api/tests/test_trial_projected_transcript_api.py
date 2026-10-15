@@ -343,8 +343,7 @@ async def test_a_40_mib_raw_transcript_is_folded_with_every_step(
     assert response.status_code == 200, response.text
     messages = [step["message"] or "" for step in response.json()["steps"]]
     turns = [m for m in messages if m.startswith("TURN-")]
-    assert len(turns) == 220
-    assert turns[219].startswith("TURN-220 ") and len(turns[219]) == 200_009
+    assert turns == [f"TURN-{i} " + "t" * 200_000 for i in range(1, 221)]
 
 
 async def test_a_single_step_goose_trajectory_under_the_cap_still_projects(
