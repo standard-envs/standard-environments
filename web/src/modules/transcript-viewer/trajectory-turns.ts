@@ -131,7 +131,7 @@ export function segmentTimeline(
       if (group.kind === "row") {
         groups.push(group);
         count += 1;
-        lines += 1;
+        lines += rowLines(group.step);
       } else {
         // A raw-output run counts by its steps, so a long one spans segments too; it
         // splits only after a chunk that ends a line, so no word breaks across slices.
@@ -169,6 +169,21 @@ export function segmentTimeline(
   }
   closeSegment();
   return segments;
+}
+
+/** Rows that stay one line until opened; every other row shows its prose in full. */
+const ONE_LINE_KINDS: ReadonlySet<string> = new Set(["setup", "tool", "reasoning", "output"]);
+/** The prose column's width in characters (`max-w-[74ch]`), for wrapped lines. */
+const PROSE_COLUMN = 74;
+
+/** Lines a row shows before it mounts: its header, plus its prose's breaks and wraps. */
+function rowLines(step: TranscriptStep): number {
+  if (ONE_LINE_KINDS.has(step.kind) || !step.detail) return 1;
+  let breaks = 0;
+  for (let at = step.detail.indexOf("\n"); at >= 0; at = step.detail.indexOf("\n", at + 1)) {
+    breaks += 1;
+  }
+  return 1 + breaks + Math.ceil(step.detail.length / PROSE_COLUMN);
 }
 
 /** Lines an inline output slice shows: every newline inside its chunks, plus an open last line. */

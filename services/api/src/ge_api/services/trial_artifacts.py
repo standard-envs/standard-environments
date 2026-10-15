@@ -1651,6 +1651,9 @@ def _single_agent_step_trajectory(
 def _sealed_metadata(stream: Iterator[str]) -> dict[str, Any] | None:
     """`session_id` and `final_metrics` of a document whose steps are one agent step,
     read as a stream so the step itself is never held; None for any other shape."""
+    # A discarded string is still built whole, for json.loads-level validation; this
+    # check returns before the transcript fold begins, so its strings are freed first
+    # and peak memory is the larger of the two, never their sum.
     if next(stream, None) != "{":
         return None
     kept: dict[str, Any] = {"session_id": None, "final_metrics": None}

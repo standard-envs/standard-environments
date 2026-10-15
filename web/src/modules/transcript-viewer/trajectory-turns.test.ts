@@ -193,6 +193,18 @@ describe("segmentTimeline", () => {
     expect(segments.map((s) => s.lineCount)).toEqual([2, 2, 2, 2, 2]);
   });
 
+  it("sizes a message row's placeholder by the prose it shows", () => {
+    const prose = Array.from({ length: 10 }, (_, i) => `paragraph ${i}`).join("\n\n");
+    const steps = [
+      step({ id: "a", kind: "think", detail: prose }),
+      step({ id: "t", kind: "tool", detail: prose }),
+    ];
+    const [segment] = segmentTimeline(outlineTrajectory(steps).turns, 200);
+    // The message shows its 19 lines under a header; the tool row stays one line.
+    expect(segment!.lineCount).toBeGreaterThanOrEqual(1 + 19 + 1);
+    expect(segment!.lineCount).toBeLessThan(40);
+  });
+
   it("counts every newline inside an output chunk for its placeholder", () => {
     const steps = [
       step({ id: "o0", kind: "output", detail: "a\nb\nc\n" }),

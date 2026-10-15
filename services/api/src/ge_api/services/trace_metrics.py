@@ -26,6 +26,7 @@ from ge_api.services.trace_tool_metrics import (
     count_key,
     tool_usage,
 )
+from ge_api.services.transcript_projection import PROJECTION_SLOTS
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     project_single_step_transcript,
@@ -307,23 +308,25 @@ def extract_metrics_result(
 async def extract_async(
     resolved: ResolvedTrialArtifacts, step_names: list[str]
 ) -> MetricsExtraction:
-    """Finish blocking reads before releasing their storage client and slot."""
-    worker = asyncio.create_task(
-        asyncio.to_thread(extract_metrics_result, resolved, step_names)
-    )
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError as cancelled:
-        while not worker.done():
-            try:
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        with suppress(Exception):
-            worker.result()
-        raise cancelled
+    """Finish blocking reads before releasing their storage client and slot; the
+    read can re-fold a transcript, so it holds a shared projection slot too."""
+    async with PROJECTION_SLOTS:
+        worker = asyncio.create_task(
+            asyncio.to_thread(extract_metrics_result, resolved, step_names)
+        )
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError as cancelled:
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            with suppress(Exception):
+                worker.result()
+            raise cancelled
 
 
 async def authorized_trial(
