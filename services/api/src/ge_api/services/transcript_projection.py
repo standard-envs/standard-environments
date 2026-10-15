@@ -103,8 +103,10 @@ async def projected_transcript(
         known, projected = await stored_projection(session, trial_id)
         if known:
             # Masked on read too: a row an earlier view kept had only the shape scrub.
-            return masked_projection(projected, scrubber)
-    projected = masked_projection(await run_in_projection_slot(compute), scrubber)
+            return await masked_off_loop(projected, scrubber)
+    projected = await run_in_projection_slot(
+        lambda: masked_projection(compute(), scrubber)
+    )
     if trial_id is not None:
         await record_projection(session, trial_id, projected)
     return projected
@@ -127,6 +129,14 @@ async def run_scrubber(
         logger.warning("projection withheld for job %s: no exact scrubber", job_id)
         return None
     return scrubber
+
+
+async def masked_off_loop(
+    projected: ProjectedTranscriptRead | None, scrubber: Callable[[str], str]
+) -> ProjectedTranscriptRead | None:
+    """`masked_projection` in a worker thread under a projection slot: a 40 MiB
+    projection's scrub would otherwise stall the event loop."""
+    return await run_in_projection_slot(lambda: masked_projection(projected, scrubber))
 
 
 def masked_projection(

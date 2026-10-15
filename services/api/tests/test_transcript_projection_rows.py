@@ -113,6 +113,40 @@ async def test_a_fold_is_masked_with_the_runs_credentials_before_it_is_kept(
     assert row is not None and secret not in str(row.document)
 
 
+async def test_masking_runs_off_the_event_loop_for_folds_and_stored_rows(
+    session, users, monkeypatch
+) -> None:
+    """A 40 MiB projection's scrub must not stall the API's event loop."""
+    import threading
+
+    from ge_api.services import transcript_projection
+    from ge_core.scrubber import Scrubber
+
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    real = transcript_projection.masked_projection
+
+    def recording(projected, scrubber):
+        """Record the thread each mask runs on."""
+        threads.append(threading.get_ident())
+        return real(projected, scrubber)
+
+    monkeypatch.setattr(transcript_projection, "masked_projection", recording)
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    for _view in range(2):  # the fold, then the stored row
+        await transcript_projection.projected_transcript(
+            session, trial_id, "goose", lambda: _projection("x"), Scrubber()
+        )
+
+    assert len(threads) == 2 and loop_thread not in threads
+
+
 async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> None:
     """Cancelling the caller cannot free a projection slot while its fold still runs."""
     import asyncio

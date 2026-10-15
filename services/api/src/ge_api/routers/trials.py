@@ -1291,7 +1291,7 @@ async def get_trial_projected_transcript(
             detail="transcript withheld: the run's credentials cannot be masked",
         )
     if known:
-        projected = transcript_projection.masked_projection(projected, scrubber)
+        projected = await transcript_projection.masked_off_loop(projected, scrubber)
     else:
         resolved = await _resolve_trial_artifacts(
             session,
@@ -1317,7 +1317,7 @@ async def get_trial_projected_transcript(
         finally:
             await resolved.aclose()
         # The request's session commits this when the response is sent.
-        projected = transcript_projection.masked_projection(projected, scrubber)
+        projected = await transcript_projection.masked_off_loop(projected, scrubber)
         await transcript_projection.record_projection(session, trial_id, projected)
     if projected is None:
         raise HTTPException(
