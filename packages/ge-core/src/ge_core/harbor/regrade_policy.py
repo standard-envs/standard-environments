@@ -132,4 +132,8 @@ def harbor_regrade_refusal(
             f"task steps {names or 'none'} differ from the recorded trial's "
             f"{recorded_steps or 'none'}; Harbor replays the same ordered steps"
         )
+    # Replaying the agent's filesystem before a shared verifier is the live run's own
+    # trust: at launch that verifier already grades in the agent's container with the
+    # judge credential (two-vm-gcp-batch.md), and a regrade uses the run owner's
+    # credential (Codex review, PR 978).
     return container_state_problem(config, _recorded_view(recorded))
