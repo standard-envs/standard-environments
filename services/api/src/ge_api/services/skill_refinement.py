@@ -505,10 +505,9 @@ async def _store_refinement_packet(
     sources = []
     for entry in evidence_files:
         assert entry.digest
-        # TM-30 accepts untrusted evidence in the credential-bearing plugin sandbox
-        # through 2026-11-12; see security-threat-model.md:607-612.
+        # TM-30 accepts trace injection until 2026-11-12 (security-threat-model.md).
         # Private instruction bundles still require credential-owner agreement.
-        body = await storage.get_prefix(entry.digest, min(entry.size or 0, 16000))
+        body = await storage.get_prefix(entry.digest, 16000)
         text = body.decode("utf-8", errors="replace")
         if entry.path == "previous-candidate.json":
             kind = "previous_proposal"

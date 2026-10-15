@@ -290,7 +290,9 @@ The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
 At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
-the evidence count is checked before downloading file excerpts.
+the evidence count is checked before downloading file excerpts. Empty artifacts remain
+in the packet with empty excerpts; CAS reads use a positive 16,000-byte limit and still
+reject missing objects.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct

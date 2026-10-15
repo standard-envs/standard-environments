@@ -1368,6 +1368,39 @@ async def test_refresh_isolates_missing_packet_and_get_is_read_only(
     assert again.json() == refreshed.json()
 
 
+@pytest.mark.parametrize("body", [b"", b"retained", b"x" * 20000])
+async def test_evidence_prefix_retains_empty_files_and_bounds_content(
+    session, api_app, bundle_storage, refinement, monkeypatch, body
+):
+    """Empty sources survive staging while large sources keep a bounded excerpt."""
+    from unittest.mock import AsyncMock
+
+    from test_plugin_inputs import _reads
+
+    from ge_api import plugin_inputs
+
+    _, record, _ = refinement
+    blob = await bundle_storage.put_bytes(body)
+    evidence = LayerEntry("retained-trace.jsonl", blob.digest, len(body))
+    monkeypatch.setattr(
+        plugin_inputs, "record_inputs", AsyncMock(return_value=[evidence])
+    )
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, AsyncMock(return_value=None)),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        UUID(record["refinement_id"]),
+    )
+    assert evidence in entries
+    packet_entry = next(entry for entry in entries if entry.path == "packet.json")
+    packet = Packet.model_validate_json(
+        await bundle_storage.get_bytes(packet_entry.digest)
+    )
+    source = next(source for source in packet.sources if source.path == evidence.path)
+    assert source.text == body[:16000].decode()
+    assert await bundle_storage.get_bytes(evidence.digest) == body
+
+
 async def test_oversized_evidence_rejected_before_prefix_reads(
     session, api_app, bundle_storage, refinement, monkeypatch
 ):
