@@ -68,3 +68,10 @@
   status: pass
   method: "Read launch recovery against the cancellation callback regression: actual asyncio task cancellation during cleanup still serializes the execution and secret references with the cancelled failure type. Other worker sections were not reread."
   details: "Recovery metadata survives interruption of the cleanup cancel call."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T15:07:28Z"
+  kind: reread
+  status: pass
+  method: "Read the launch cancellation paragraph against the workflow and its regression. The test now waits for Temporal ActivityTaskCancelRequested history before releasing the non-heartbeating launch; all13workflowtests passed. Other sections were not reread."
+  details: "Test synchronization uses recorded cancellation processing instead of an elapsed delay; production behavior is unchanged."

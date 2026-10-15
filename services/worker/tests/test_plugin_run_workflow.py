@@ -356,7 +356,11 @@ async def test_nonheartbeating_launch_keeps_cancellation_after_returning_handle(
                 while not any(name == "launch" for name, _ in fake.calls):
                     await asyncio.sleep(0.01)
                 await handle.cancel()
-                await asyncio.sleep(0.1)
+                while not any(
+                    event.HasField("activity_task_cancel_requested_event_attributes")
+                    for event in (await handle.fetch_history()).events
+                ):
+                    await asyncio.sleep(0.01)
                 release.set()
                 with pytest.raises(WorkflowFailureError) as failure:
                     await handle.result()
