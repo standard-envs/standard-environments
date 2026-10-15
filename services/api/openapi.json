@@ -2660,6 +2660,17 @@
       "BenchmarkLeaderboardEvidence": {
         "description": "One original fractional grade and its pooled round membership.",
         "properties": {
+          "configuration_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configuration Id"
+          },
           "group_id": {
             "format": "uuid",
             "title": "Group Id",
@@ -2695,6 +2706,17 @@
             "title": "Task Name",
             "type": "string"
           },
+          "task_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Version"
+          },
           "trial_id": {
             "format": "uuid",
             "title": "Trial Id",
@@ -2723,6 +2745,25 @@
             "title": "Benchmark Id",
             "type": "string"
           },
+          "exclusions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Exclusions",
+            "type": "object"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
           "ignore_task_versions": {
             "default": false,
             "title": "Ignore Task Versions",
@@ -2749,6 +2790,24 @@
           "offset": {
             "title": "Offset",
             "type": "integer"
+          },
+          "partition_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Id"
+          },
+          "partitions": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupPartition"
+            },
+            "title": "Partitions",
+            "type": "array"
           },
           "revision": {
             "title": "Revision",
@@ -2856,6 +2915,14 @@
           "next_round_covered_tasks": {
             "title": "Next Round Covered Tasks",
             "type": "integer"
+          },
+          "original_configurations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Original Configurations",
+            "type": "array"
           },
           "pass_at_k": {
             "additionalProperties": {
@@ -11606,6 +11673,297 @@
           "source"
         ],
         "title": "LaunchOptionRead",
+        "type": "object"
+      },
+      "LeaderboardComparisonGroup": {
+        "description": "A saved, bounded comparison over task families and allowed run settings.",
+        "properties": {
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "harness_version_mode": {
+            "default": "separate",
+            "enum": [
+              "combine",
+              "separate"
+            ],
+            "title": "Harness Version Mode",
+            "type": "string"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "harnesses": {
+            "default": "separate",
+            "enum": [
+              "combine",
+              "separate"
+            ],
+            "title": "Harnesses",
+            "type": "string"
+          },
+          "legacy": {
+            "default": false,
+            "title": "Legacy",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "run_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Group Ids"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "task_version_from": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Task Version From",
+            "type": "integer"
+          },
+          "task_version_to": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Task Version To",
+            "type": "integer"
+          },
+          "task_versions": {
+            "default": "combine",
+            "enum": [
+              "combine",
+              "separate"
+            ],
+            "title": "Task Versions",
+            "type": "string"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "group_id",
+          "name"
+        ],
+        "title": "LeaderboardComparisonGroup",
+        "type": "object"
+      },
+      "LeaderboardGroupPartition": {
+        "description": "An independent comparison partition and its eligible task coverage.",
+        "properties": {
+          "covered_tasks": {
+            "title": "Covered Tasks",
+            "type": "integer"
+          },
+          "eligible_trials": {
+            "title": "Eligible Trials",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "partition_id": {
+            "title": "Partition Id",
+            "type": "string"
+          },
+          "run_group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Run Group Ids",
+            "type": "array"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "partition_id",
+          "label",
+          "run_group_ids",
+          "covered_tasks",
+          "task_count",
+          "eligible_trials"
+        ],
+        "title": "LeaderboardGroupPartition",
+        "type": "object"
+      },
+      "LeaderboardGroupRunChoice": {
+        "description": "One visible benchmark run retained for API compatibility.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "eligible_trials": {
+            "title": "Eligible Trials",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "created_at",
+          "eligible_trials"
+        ],
+        "title": "LeaderboardGroupRunChoice",
+        "type": "object"
+      },
+      "LeaderboardGroupTaskChoice": {
+        "description": "One visible task family and its available numeric versions.",
+        "properties": {
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_name",
+          "org",
+          "versions"
+        ],
+        "title": "LeaderboardGroupTaskChoice",
+        "type": "object"
+      },
+      "LeaderboardGroupsRead": {
+        "description": "Saved groups and bounded visible configuration choices.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardComparisonGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "run_groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupRunChoice"
+            },
+            "title": "Run Groups",
+            "type": "array"
+          },
+          "task_versions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Task Versions",
+            "type": "array"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupTaskChoice"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "archived",
+          "groups",
+          "tasks",
+          "run_groups",
+          "task_versions",
+          "harness_versions"
+        ],
+        "title": "LeaderboardGroupsRead",
+        "type": "object"
+      },
+      "LeaderboardGroupsWrite": {
+        "description": "Replace saved groups using the settings token read by this editor.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardComparisonGroup"
+            },
+            "minItems": 1,
+            "title": "Groups",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "groups"
+        ],
+        "title": "LeaderboardGroupsWrite",
         "type": "object"
       },
       "MatchedBenchmarkRead": {
@@ -26862,6 +27220,39 @@
           },
           {
             "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -26908,6 +27299,156 @@
           }
         },
         "summary": "Read Benchmark Leaderboard",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/groups": {
+      "get": {
+        "description": "Read owner-visible saved comparison groups and configuration choices.",
+        "operationId": "readLeaderboardGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardGroupsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Leaderboard Groups",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "put": {
+        "description": "Replace saved comparison settings without mutating source evidence.",
+        "operationId": "updateLeaderboardGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaderboardGroupsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardGroupsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Leaderboard Groups",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/groups/preview": {
+      "post": {
+        "description": "Preview independent partitions and exclusion reasons before saving.",
+        "operationId": "previewLeaderboardGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaderboardComparisonGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Leaderboard Group",
         "tags": [
           "custom-benchmarks"
         ]

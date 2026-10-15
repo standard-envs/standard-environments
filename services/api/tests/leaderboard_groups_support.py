@@ -1,0 +1,82 @@
+"""Realistic saved-comparison evidence shared by integration and browser checks."""
+
+from datetime import timedelta
+from uuid import uuid4
+
+from test_custom_benchmark_leaderboard import _launch
+from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _digest, _trial
+
+from ge_api.db.tables import Task
+from ge_api.services.run_groups import canonical_run_group_digest
+
+
+async def seed_comparison_evidence(session, task_count=2):
+    """Create four versions, harness variants and distinct reasoning configurations."""
+    benchmark, first = await _benchmark(session, task_count)
+    benchmark.name = "Saved leaderboard comparison acceptance"
+    versions = {1: first}
+    for version in (2, 3, 4):
+        versions[version] = [
+            Task(
+                org=t.org,
+                name=t.name,
+                version=version,
+                digest=_digest(f"{t.task_id}-v{version}"),
+                archive_digest=_digest(f"archive-{t.task_id}-v{version}"),
+                contributor_id=t.contributor_id,
+                title=t.title,
+            )
+            for t in first
+        ]
+        session.add_all(versions[version])
+    await session.flush()
+    runs = []
+    for index, (version, harness, harness_version, reasoning, reward) in enumerate(
+        [
+            (1, "codex", "1.0.0", "high", 0.2),
+            (2, "codex", "2.0.0", "high", 0.8),
+            (2, "claude-code", "1.0.0", "high", 0.6),
+            (3, "codex", "2.0.0", "medium", 0.4),
+            (4, "codex", "3.0.0", "high", 0.95),
+        ]
+    ):
+        tasks = versions[version]
+        group = await _launch(session, benchmark, tasks, tasks)
+        runs.append(group)
+        for task in tasks:
+            _, trial = await _trial(
+                session,
+                group,
+                task,
+                reward=reward,
+                finished_at=FINISHED + timedelta(days=index),
+            )
+            trial.evaluation_config = {
+                **trial.evaluation_config,
+                "harness": harness,
+                "harness_version": harness_version,
+                "reasoning_effort": reasoning,
+            }
+            trial.evaluation_config_digest = canonical_run_group_digest(
+                {k: v for k, v in trial.evaluation_config.items() if k != "judge"}
+            )
+    await session.flush()
+    return benchmark, versions, runs
+
+
+def comparison_document(settings, **overrides):
+    """A fixed allowed-value group over every visible task family."""
+    return {
+        "group_id": str(uuid4()),
+        "name": "Group 2",
+        "legacy": False,
+        "task_ids": [t["task_id"] for t in settings["tasks"]],
+        "run_group_ids": None,
+        "task_version_from": 1,
+        "task_version_to": 3,
+        "harness_versions": {"codex": ["1.0.0", "2.0.0"], "claude-code": ["1.0.0"]},
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+        **overrides,
+    }

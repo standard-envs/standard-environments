@@ -12,13 +12,18 @@ const rowSchema = z.object({
   task_count: z.number(),
   next_round_covered_tasks: z.number(),
   pass_at_k: z.record(z.string(), z.number()),
+  original_configurations: z.array(z.record(z.string(), z.unknown())).default([]),
   evidence: z.array(z.object({
     task_id: z.string().uuid(), task_name: z.string(), trial_id: z.string().uuid(), job_id: z.string().uuid(),
+    configuration_id: z.string().nullable().optional(), task_version: z.number().nullable().optional(),
     task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(),
   })),
 });
 
+export const partitionSchema = z.object({ partition_id: z.string(), label: z.string(), run_group_ids: z.array(z.string()), covered_tasks: z.number(), task_count: z.number(), eligible_trials: z.number() });
 const pageSchema = z.object({
+  group_id: z.string().nullable().optional(), partition_id: z.string().nullable().optional(),
+  partitions: z.array(partitionSchema).default([]), exclusions: z.record(z.string(), z.number()).default({}),
   items: z.array(rowSchema), total: z.number(), limit: z.number(), offset: z.number(),
   revision: z.string(),
   source_unavailable: z.boolean().default(false),
@@ -29,10 +34,14 @@ const pageSchema = z.object({
 
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;
 
-/** Read one page within an exact benchmark revision. */
-export async function fetchBenchmarkLeaderboard(benchmarkId: string, revision: string | null, offset: number, signal?: AbortSignal) {
+/** Read one page for the named revision and comparison. */
+export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId }: {
+  revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null;
+}) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });
   if (revision) params.set("revision", revision);
+  if (groupId) params.set("group_id", groupId);
+  if (partitionId) params.set("partition_id", partitionId);
   return pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard?${params}`, { signal }));
 }
 
@@ -65,4 +74,37 @@ export async function saveLeaderboardSettings(benchmarkId: string, settings: {
   return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, {
     method: "PUT", body: JSON.stringify({ version, task_ids: taskIds, source_group_id: sourceGroupId, ignore_task_versions: ignoreTaskVersions, source_version: sourceVersion }),
   }));
+}
+
+
+export const comparisonGroupSchema = z.object({
+  group_id: z.string().uuid(), name: z.string(), legacy: z.boolean().default(false), unavailable: z.boolean().default(false),
+  task_ids: z.array(z.string()), run_group_ids: z.array(z.string()).nullable(),
+  task_version_from: z.number(), task_version_to: z.number(),
+  harness_versions: z.record(z.string(), z.array(z.string())),
+  task_versions: z.enum(["combine", "separate"]), harnesses: z.enum(["combine", "separate"]),
+  harness_version_mode: z.enum(["combine", "separate"]),
+});
+const groupsSchema = z.object({
+  version: z.string(), archived: z.boolean(), groups: z.array(comparisonGroupSchema),
+  tasks: z.array(z.object({ task_id: z.string(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
+  run_groups: z.array(z.object({ group_id: z.string(), created_at: z.string(), eligible_trials: z.number() })),
+  task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())),
+});
+export type ComparisonGroup = z.infer<typeof comparisonGroupSchema>;
+export type LeaderboardGroups = z.infer<typeof groupsSchema>;
+
+/** Read saved groups and visible allowed-value choices. */
+export async function fetchLeaderboardGroups(benchmarkId: string, signal?: AbortSignal) {
+  return groupsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups`, { signal }));
+}
+
+/** Replace saved groups against the editor's optimistic token. */
+export async function saveLeaderboardGroups(benchmarkId: string, version: string, groups: ComparisonGroup[]) {
+  return groupsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups`, { method: "PUT", body: JSON.stringify({ version, groups }) }));
+}
+
+/** Preview independent comparisons and the reasons evidence is excluded. */
+export async function previewLeaderboardGroup(benchmarkId: string, group: ComparisonGroup) {
+  return pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/preview`, { method: "POST", body: JSON.stringify(group) }));
 }

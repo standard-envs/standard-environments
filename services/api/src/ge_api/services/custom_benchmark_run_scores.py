@@ -22,13 +22,13 @@ from ge_api.db.tables import (
     RunGroupTaskRevision,
     Trial,
 )
+from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     CustomBenchmarkRoundRead,
     CustomBenchmarkUnattributedFailuresRead,
 )
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
-    _public_configuration,
     eligible_round_trials,
     round_score_columns,
 )
@@ -235,7 +235,7 @@ async def custom_benchmark_rounds(
             CustomBenchmarkRoundRead(
                 group_id=row["group_id"],
                 group_submitted_at=row["group_submitted_at"],
-                configuration=_public_configuration(
+                configuration=public_configuration(
                     row["config"],
                     judges.get(key + (int(row["round_number"]),), []),
                 ),

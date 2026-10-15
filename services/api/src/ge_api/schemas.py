@@ -3532,6 +3532,70 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     )
 
 
+class LeaderboardComparisonGroup(BaseModel):
+    """A saved, bounded comparison over task families and allowed run settings."""
+
+    group_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    legacy: bool = False
+    unavailable: bool = False
+    task_ids: list[UUID] = Field(default_factory=list)
+    run_group_ids: list[UUID] | None = None
+    task_version_from: int = Field(default=1, ge=1)
+    task_version_to: int = Field(default=1, ge=1)
+    harness_versions: dict[str, list[str]] = Field(default_factory=dict)
+    task_versions: Literal["combine", "separate"] = "combine"
+    harnesses: Literal["combine", "separate"] = "separate"
+    harness_version_mode: Literal["combine", "separate"] = "separate"
+
+
+class LeaderboardGroupsWrite(BaseModel):
+    """Replace saved groups using the settings token read by this editor."""
+
+    version: str
+    groups: list[LeaderboardComparisonGroup] = Field(min_length=1)
+
+
+class LeaderboardGroupPartition(BaseModel):
+    """An independent comparison partition and its eligible task coverage."""
+
+    partition_id: str
+    label: str
+    run_group_ids: list[UUID]
+    covered_tasks: int
+    task_count: int
+    eligible_trials: int
+
+
+class LeaderboardGroupTaskChoice(BaseModel):
+    """One visible task family and its available numeric versions."""
+
+    task_id: UUID
+    task_name: str
+    org: str
+    versions: list[int]
+
+
+class LeaderboardGroupRunChoice(BaseModel):
+    """One visible benchmark run retained for API compatibility."""
+
+    group_id: UUID
+    created_at: datetime
+    eligible_trials: int
+
+
+class LeaderboardGroupsRead(BaseModel):
+    """Saved groups and bounded visible configuration choices."""
+
+    version: str
+    archived: bool
+    groups: list[LeaderboardComparisonGroup]
+    tasks: list[LeaderboardGroupTaskChoice]
+    run_groups: list[LeaderboardGroupRunChoice]
+    task_versions: list[int]
+    harness_versions: dict[str, list[str]]
+
+
 class BenchmarkLeaderboardSettingsWrite(BaseModel):
     """A concurrency token, task source, subset and version matching mode."""
 
@@ -3583,6 +3647,8 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     group_id: UUID
     round_number: int
     task_digest: str
+    configuration_id: str | None = None
+    task_version: int | None = None
     score: float
     included: bool
 
@@ -3608,12 +3674,17 @@ class BenchmarkLeaderboardRow(BaseModel):
     next_round_covered_tasks: int
     pass_at_k: dict[str, float]
     evidence: list[BenchmarkLeaderboardEvidence]
+    original_configurations: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     """Ranked configurations with revision selection and unranked coverage."""
 
     benchmark_id: UUID
+    group_id: UUID | None = None
+    partition_id: str | None = None
+    partitions: list[LeaderboardGroupPartition] = Field(default_factory=list)
+    exclusions: dict[str, int] = Field(default_factory=dict)
     revision: str
     revisions: list[BenchmarkLeaderboardRevision]
     incomplete: list[BenchmarkLeaderboardRow]

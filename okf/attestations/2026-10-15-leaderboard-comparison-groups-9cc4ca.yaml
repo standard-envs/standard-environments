@@ -1,0 +1,119 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:16:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section against leaderboard_groups.py, custom_benchmark_leaderboard.py, leaderboard-groups.tsx and custom-benchmark-leaderboard.tsx; updated saved groups and partition behavior. Other sections were not reverified."
+  details: "Saved groups, fixed ranges, explicit contributing runs, independent partitions, provenance and unavailable evidence handling."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:32:08Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-group endpoint, storage and migration documentation against the router, table and migration. Shared ranking and availability helpers now serve legacy/saved-group paths. Existing eligibility/privacy tests and new allow-list tests cover these rules."
+  details: "Named the group API parameters and JSONB storage, removed unmeasured group/name/list size caps, shared ranking/availability rules and documented unique-name/legacy/evidence safety rationale."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Searched these note bodies for ALEMBIC_HEAD, schema_revision, schema readiness/head, d842e1c79a30, f15c0a8b9e21, leaderboard_groups and comparison groups. No body passage names the current leaderboard head or group column; WorkOS head references describe dated migrations. Bodies otherwise not reread."
+  details: "Dependency-only schema-head advance adds nullable custom_benchmarks.leaderboard_groups; no Skill2Env, Task QA or identity schema/behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Searched these note bodies for ALEMBIC_HEAD, schema_revision, schema readiness/head, d842e1c79a30, f15c0a8b9e21, leaderboard_groups and comparison groups. No body passage names the current leaderboard head or group column; WorkOS head references describe dated migrations. Bodies otherwise not reread."
+  details: "Dependency-only schema-head advance adds nullable custom_benchmarks.leaderboard_groups; no Skill2Env, Task QA or identity schema/behavior changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Searched these note bodies for ALEMBIC_HEAD, schema_revision, schema readiness/head, d842e1c79a30, f15c0a8b9e21, leaderboard_groups and comparison groups. No body passage names the current leaderboard head or group column; WorkOS head references describe dated migrations. Bodies otherwise not reread."
+  details: "Dependency-only schema-head advance adds nullable custom_benchmarks.leaderboard_groups; no Skill2Env, Task QA or identity schema/behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for schema readiness/head and saved-comparison identifiers; read only the final runtime-head paragraph against schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Updated that paragraph from d842e1c79a30 to the new nullable leaderboard_groups column head. Remaining run-submission behavior was not reread or reverified."
+  details: "Corrected explicit runtime schema-head reference; no execution or evidence-table behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:21:45Z"
+  kind: reread
+  status: pass
+  method: "Read the category-B JSONB contract against custom_benchmarks.leaderboard_groups, LeaderboardComparisonGroup/GroupsWrite and write_groups. Added the exact validated whole-document configuration exception to test_category_b_tables_have_no_jsonb and documented why SQL does not query its fields; remaining note sections not reread."
+  details: "Add the new saved-group configuration column to the explicit category-B schema exception list without changing the guard assertion."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:38:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section against the shared leaderboard_scoring module, snapshot/vector and partition projection helpers, and editor session reload guard. Read the initial-link/popstate request tests and save/refetch token regression; existing cancellation regression fails both cases before the fix. Other note sections were not reread."
+  details: "Document acyclic shared scoring, group/partition history restoration, existing group-prefix invalidation and pending reload cancellation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:43:02Z"
+  kind: reread
+  status: pass
+  method: "Read Overall leaderboard saved-family identity, public-digest and editor recovery paragraphs against leaderboard_groups.py, schemas.py and both group UI components. Verified task-version deletion/read/edit/save, forged identity and visibility masking, private versus public identity, stale URL recovery and 200-character names in focused regressions. Response overflow uses production get_session commit/rollback; other note sections were not reread."
+  details: "Document server-derived stable family identities, stale partition recovery, public configuration digest, existing benchmark name limit and pre-commit serialized response bound."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:47:06Z"
+  kind: reread
+  status: pass
+  method: "Read only TM-14/TM-15 and the new Security follow-ups subsection. Checked the 200-character group name against LeaderboardComparisonGroup and the 8 MiB response bound and pre-commit order against leaderboard_budget.MAX_RESPONSE_BYTES and custom_benchmarks.leaderboard_response/_groups_request. Recorded the principal decision supplied in this session; the remaining threat model was not reread."
+  details: "Record deferred account-wide saved-group retained-byte quota under Platform, existing per-name and pre-commit response limits, and residual aggregate storage without claiming a new quota or acceptance expiry."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:47:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched skill2env-authoring.md for leaderboard, retained.byte, account.wide, TM-14, TM-15 and security-threat-model. Matches are source/dependency/history references, with no saved-group quota passage; the note body was not reread. The changed threat-model subsection records only the principal-deferred saved-group account quota and existing bounds."
+  details: "Security follow-up documentation only; no Skill2Env behavior, limits or controls changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:52:59Z"
+  kind: reread
+  status: pass
+  method: "Read the group editor, read_groups/_visible_tasks and fixed choice response models against the updated Overall leaderboard paragraphs. Checked shared visible_to against member_rows_query; membership/slot share-revocation regressions fail with the original helper and pass after. Other sections were not reread."
+  details: "Groups in the editor use tasks, numeric version range and harness rules with automatic matching runs; editing clears older explicit run filters. Document shared task visibility and typed existing task/run choices."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:59:24Z"
+  kind: reread
+  status: pass
+  method: "Read revision-set construction and projection, saved harness-version validation and unknown-group recovery against the updated Overall leaderboard paragraphs. Focused regressions reproduce all four findings before the fixes, including same-family version loss, duplicate labels, evidence removal and stale group links. The remainder of the note was not reread."
+  details: "Retain every family version/digest deterministically with matching-task slot overrides; identify harnesses in labels, recover removed group URLs and allow duplication of visible saved harness versions."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:06:50Z"
+  kind: reread
+  status: pass
+  method: "Read only the public configuration projection paragraph and private Overall leaderboard mapper/counting paragraphs against leaderboard_serialization.py, dataset_leaderboard.py and its private callers. Compared all three moved definitions by AST with only public-name renames; bodies are equivalent. Counter regression reproduces100identity reads for10rows before the fix. Remaining note sections were not reread."
+  details: "Record the neutral unchanged public configuration/judge serializer and linear run count/exclusion summaries; public identity and disclosure semantics are preserved."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:06:50Z"
+  kind: reread
+  status: pass
+  method: "Read only the public configuration projection paragraph and private Overall leaderboard mapper/counting paragraphs against leaderboard_serialization.py, dataset_leaderboard.py and its private callers. Compared all three moved definitions by AST with only public-name renames; bodies are equivalent. Counter regression reproduces100identity reads for10rows before the fix. Remaining note sections were not reread."
+  details: "Record the neutral unchanged public configuration/judge serializer and linear run count/exclusion summaries; public identity and disclosure semantics are preserved."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:16:47Z"
+  kind: reread
+  status: pass
+  method: "Read only the browser comparison request paragraph against fetchBenchmarkLeaderboard and its sole production caller. Checked documented callbacks in the two feature components with the TypeScript parser; removing comments preserves their syntax trees except the intended named fetch call. Existing30UI tests, touched eslint and tsc passed. Other note sections were not reread."
+  details: "Client fetch uses named revision/page/signal/group/partition options; concise callback purpose comments follow the repository rule without changing request serialization or UI behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:20:06Z"
+  kind: reread
+  status: pass
+  method: "Read only the preview endpoint paragraph against comparison_group_operation. Legacy previews now dispatch to benchmark_leaderboard without group_id, inside the existing admission/deadline/response bounds; explicit preview dispatch is unchanged. Regression returned empty before the fix while ordinary legacy scores were nonempty. Other note sections were not reread."
+  details: "Document ordinary-score equivalence for validated legacy group previews while preserving explicit preview handling and shared bounds."
