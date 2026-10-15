@@ -25,6 +25,16 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const OTHER_JOB_ID = "ace064b0-5575-4d8a-a6f1-dd2481988ceb";
 const TRIAL_ID = "e0500b01-e52e-4635-934f-c329c85a432c";
+const TRIAL_DETAIL = {
+  trial_id: TRIAL_ID,
+  task_id: null,
+  agent_name: "codex",
+  model_name: "gpt-5.4",
+  exception_type: null,
+  started_at: "2026-08-27T10:00:00Z",
+  finished_at: "2026-08-27T10:01:00Z",
+  cost_usd: null,
+};
 const OWNER = "dev-contributor";
 const verifierKey = ["trial", TRIAL_ID, "verifier", OWNER] as const;
 const TASK: Task = {
@@ -76,7 +86,7 @@ async function renderWorkbench(job: api.PlatformJob = JOB, cachedVerifier?: Veri
     versions: [{ task_id: TASK_ID, digest: TASK.digest!, version: 1, current: true }],
     runs: [JOB_ID, OTHER_JOB_ID].map((id, i) => ({ job_id: id, task_id: TASK_ID, status: "succeeded", earlier_task_version: false, created_at: `2026-10-01T1${i}:00:00Z` })),
   });
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ grading_retryable: false, grading_retry_reason: "trial has no retryable grading failure", grading_retry_job_id: null })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...TRIAL_DETAIL, grading_retryable: false, grading_retry_reason: "trial has no retryable grading failure", grading_retry_job_id: null })));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   client.setQueryDefaults(verifierKey, { staleTime: Infinity });
   if (cachedVerifier) client.setQueryData(verifierKey, cachedVerifier);

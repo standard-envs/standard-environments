@@ -18,6 +18,16 @@ import {
 } from "./trial-review";
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+const TRIAL_DETAIL = {
+  trial_id: TRIAL,
+  task_id: null,
+  agent_name: "codex",
+  model_name: "gpt-5.4",
+  exception_type: null,
+  started_at: "2026-08-27T10:00:00Z",
+  finished_at: "2026-08-27T10:01:00Z",
+  cost_usd: null,
+};
 const CAPS: ModuleCapabilities = {
   canWrite: false,
   canReview: false,
@@ -81,6 +91,7 @@ it("retries only grading when the server marks retained evidence eligible", asyn
           retry_of_trial_id: TRIAL,
         })
       : Response.json({
+          ...TRIAL_DETAIL,
           grading_retryable: true,
           grading_retry_reason: null,
           grading_retry_job_id: null,
@@ -149,6 +160,7 @@ it("names a judge failure that will repeat and regrades with a picked judge", as
           retry_of_trial_id: TRIAL,
         })
       : Response.json({
+          ...TRIAL_DETAIL,
           grading_retryable: true,
           grading_retry_reason: null,
           grading_retry_job_id: null,
@@ -218,6 +230,7 @@ it("offers credentialless self-hosted judges in the regrade picker (445)", async
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -251,6 +264,7 @@ it("does not offer the same-judge retry when the failure would repeat", async ()
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -287,6 +301,7 @@ it("hides judge switching when the server says the source judge cannot change", 
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -318,6 +333,7 @@ it("keeps the self-hosted remediation to one header line", async () => {
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -377,6 +393,7 @@ it("polls an active replacement to its terminal state without a remount", async 
       trialReads += 1;
       const settled = jobReads >= 2;
       return Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: settled,
         grading_retry_reason: settled ? null : "grading replacement is active",
         grading_retry_job_id: REPLACEMENT_JOB,
@@ -428,6 +445,7 @@ it("refreshes again when a second replacement lands with the same terminal statu
         return Response.json(jobRow(SECOND_JOB, "succeeded"));
       }
       return Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id:
@@ -476,6 +494,7 @@ it("clips a long failure message in the header and keeps the full text in the to
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -510,6 +529,7 @@ it("keeps the ordinary retry for a non-judge verifier failure", async () => {
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -554,6 +574,7 @@ it("refreshes the trial when the first state seen after a retry is already termi
         });
       }
       return Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: posted ? "26af7554-ad7d-4141-b9bb-d31b12933aa0" : null,
@@ -591,6 +612,7 @@ it("says when the source ran without a judge and keeps both actions", async () =
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: null,
@@ -622,6 +644,7 @@ it("offers another regrade beside a finished replacement", async () => {
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
         grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
@@ -670,6 +693,7 @@ it("links to a terminal grading replacement with its real status", async () => {
     "fetch",
     vi.fn(async () =>
       Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: false,
         grading_retry_reason: "grading replacement failed",
         grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",

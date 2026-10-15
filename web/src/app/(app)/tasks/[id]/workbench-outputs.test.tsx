@@ -33,6 +33,16 @@ vi.mock("next/navigation", () => ({
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const TRIAL_ID = "e0500b01-e52e-4635-934f-c329c85a432c";
+const TRIAL_DETAIL = {
+  trial_id: TRIAL_ID,
+  task_id: null,
+  agent_name: "codex",
+  model_name: "gpt-5.4",
+  exception_type: null,
+  started_at: "2026-08-27T10:00:00Z",
+  finished_at: "2026-08-27T10:01:00Z",
+  cost_usd: null,
+};
 const ARCHIVE = "artifacts/tmp/apex_final.tar.gz";
 
 const TASK: Task = {
@@ -94,6 +104,7 @@ const GRADE: GradeReport = {
 };
 
 const RETRY_STATE_UNAVAILABLE = {
+  ...TRIAL_DETAIL,
   grading_retryable: false,
   grading_retry_reason: "trial has no retryable grading failure",
   grading_retry_job_id: null,
@@ -251,6 +262,7 @@ it("workbench shows an Outputs tab listing app/answer.md from the collected arch
 it("workbench offers Retry grading in the toolbar for a retryable trial", async () => {
   await renderActiveWorkbench({
     retryState: {
+      ...TRIAL_DETAIL,
       grading_retryable: true,
       grading_retry_reason: null,
       grading_retry_job_id: null,
@@ -265,6 +277,7 @@ it("workbench offers Retry grading in the toolbar for a retryable trial", async 
 it("workbench marks grading retry unavailable with the server's reason", async () => {
   await renderActiveWorkbench({
     retryState: {
+      ...TRIAL_DETAIL,
       grading_retryable: false,
       grading_retry_reason: "grading replacement failed",
       grading_retry_job_id: null,
@@ -510,6 +523,7 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
       }
       if (!retryTriggered) {
         return Response.json({
+          ...TRIAL_DETAIL,
           grading_retryable: true,
           grading_retry_reason: null,
           grading_retry_job_id: null,
@@ -518,6 +532,7 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
       detailReadsAfterTrigger += 1;
       const settled = jobReads >= 2;
       return Response.json({
+        ...TRIAL_DETAIL,
         grading_retryable: settled,
         grading_retry_reason: settled ? null : "grading replacement is active",
         grading_retry_job_id: REPLACEMENT,
@@ -566,6 +581,7 @@ it("workbench hides grading retry while the source job is still running, shows i
   const { client, fetchJob } = await renderActiveWorkbench({
     job: { status: "running", trialIds: [TRIAL_ID], liveTrialIds: [] },
     retryState: {
+      ...TRIAL_DETAIL,
       grading_retryable: true,
       grading_retry_reason: null,
       grading_retry_job_id: null,

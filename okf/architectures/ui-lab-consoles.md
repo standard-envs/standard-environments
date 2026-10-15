@@ -113,6 +113,16 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 - **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
 - **Logs tab**: `GET /jobs/{id}/logs` is read every five seconds while the job runs and a log marked `streaming` shows a pulse; a batch lane answers `agent: pending` until the VM has pushed its first tail to the bucket, which is where the API reads it.
 
+Workspace transcripts, grades, retained metrics, trial-to-task links and grading
+retry controls share one trial-detail query keyed by trial and viewer identity.
+Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
+stale so queued-trial polling can observe completion. The cached detail omits the
+Harbor payload; when it contains an embedded trajectory, playback reads the raw
+detail separately without caching that document. Starting a grading retry cancels
+pending detail reads and refreshes only detail and retry state. Completion cancels
+pending detail reads and invalidates every trial query.
+Published-task, draft and trial workspaces use the same data hook.
+
 Retained run, trial, transcript and trajectory views label token subtotals and cost
 estimates with their trajectory coverage. The API retains the pricing basis,
 including frozen or current advertised catalog rates; missing cost never renders
