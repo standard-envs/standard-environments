@@ -417,6 +417,32 @@ async def test_retry_state_reads_each_task_bundle_once(
     assert reads == [stored.archive_digest]
 
 
+async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
+    client, session, users, tmp_path
+) -> None:
+    """An unreadable bundle is an outage, not a refusal: the poll still answers and
+    still offers the slot, and the press then names the read failure."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-in-place-unreadable",
+        archive="sha256:" + "e" * 64,
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    response = await _regrade(client, group_id, "regrade-in-place-unreadable-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert "eligibility is unavailable" in response.text
+
+
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
     client, session, users, tmp_path
 ) -> None:
