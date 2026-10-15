@@ -12,6 +12,7 @@ import logging
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from pydantic import BaseModel, Field, model_validator
@@ -25,6 +26,7 @@ from ge_core.gcp_batch.gpus import (
     gpu_shapes,
     machine_of,
 )
+from ge_core.gcp_batch.transport import compute_rest_transport
 
 if TYPE_CHECKING:
     from ge_core.config import GcpBatchSettings
@@ -320,10 +322,24 @@ class GoogleCapacityClient:
         from google.cloud import compute_v1
 
         self._project = project
-        self._regions = compute_v1.RegionsClient(credentials=credentials)
-        self._machine_types = compute_v1.MachineTypesClient(credentials=credentials)
-        self._projects = compute_v1.ProjectsClient(credentials=credentials)
-        self._accelerators = compute_v1.AcceleratorTypesClient(credentials=credentials)
+        self._regions = compute_v1.RegionsClient(
+            credentials=credentials,
+            transport=partial(compute_rest_transport, compute_v1.RegionsClient),
+        )
+        self._machine_types = compute_v1.MachineTypesClient(
+            credentials=credentials,
+            transport=partial(compute_rest_transport, compute_v1.MachineTypesClient),
+        )
+        self._projects = compute_v1.ProjectsClient(
+            credentials=credentials,
+            transport=partial(compute_rest_transport, compute_v1.ProjectsClient),
+        )
+        self._accelerators = compute_v1.AcceleratorTypesClient(
+            credentials=credentials,
+            transport=partial(
+                compute_rest_transport, compute_v1.AcceleratorTypesClient
+            ),
+        )
 
     async def close(self) -> None:
         await asyncio.gather(

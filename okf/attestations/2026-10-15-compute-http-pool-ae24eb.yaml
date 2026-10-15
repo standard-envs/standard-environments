@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/compute-http-pool"
+  at: "2026-10-15T14:28:19Z"
+  kind: reread
+  status: pass
+  method: "Read the new Compute API connection reuse section against transport.py, GoogleCapacityClient and GoogleReservationClient close methods, factory client-bundle close, GcpBatchRunner ownership and WorkerService.close. Verified with real SDK transport pool tests; other sections were not re-read."
+  details: "Compute REST transports retain up to 100 idle HTTPS connections per host, opening on demand and releasing pools when closed."
