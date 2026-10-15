@@ -23,3 +23,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched hooks.ts references and polling descriptions; diff changes only usePlatformRun active discovery interval. Outcome classification, Skill2Env history and taxonomy code unchanged; notes not fully re-read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/detail-polling"
+  at: "2026-10-15T21:51:14Z"
+  kind: reread
+  status: pass
+  method: "Read the run discovery sentence against usePlatformRun interval, activeRun.isSuccess launch gate and query client retry/focus settings; remaining sections not re-read."
+  details: "Slow discovery only after successful idle response; pending and error states keep one-second recovery polling."
