@@ -49,6 +49,55 @@ async def refinement(client, session, qa, bundle_storage):
     return base, response.json(), body
 
 
+async def test_refinement_tool_reads_detail_and_cites_the_requested_excerpt(
+    client, session, api_app, bundle_storage, refinement
+):
+    """Conversation tools retain exact citations for both successful review reads."""
+    import json
+
+    from test_plugin_inputs import _reads
+
+    from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+    from ge_api.services.task_qa_tools import QaTools
+
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert refreshed.status_code == 200, refreshed.text
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    turn = TaskQaTurn(context=conversation.context, evidence=[])
+    tools = QaTools(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        conversation,
+        turn,
+        _reads(api_app, None),
+    )
+    args = {"refinement_id": str(row.refinement_id)}
+    detail = await tools.call("refinement", args)
+    assert detail["refinement_id"] == str(row.refinement_id)
+    assert detail["objective"] == record["objective"]
+    assert detail["candidate"]["rationale"] == "Require checked evidence"
+    assert detail["diffs"]
+    excerpt = await tools.call("refinement", {**args, "source_id": "trace-1"})
+    assert excerpt["id"] == "trace-1"
+    assert excerpt["path"] == "trace.json"
+    assert excerpt["text"] == "Trace"
+    assert turn.evidence == [
+        {
+            "kind": "skill_refinement",
+            "refinement_id": str(row.refinement_id),
+            "digest": content_digest(json.dumps(result, sort_keys=True).encode()),
+            "basis": "retrieved",
+        }
+        for result in (detail, excerpt)
+    ]
+    again = await tools.call("refinement", {**args, "source_id": "trace-1"})
+    assert again == excerpt
+    assert len(turn.evidence) == 2
+
+
 async def test_prepare_is_private_idempotent_and_does_not_launch(
     client, session, refinement
 ):
