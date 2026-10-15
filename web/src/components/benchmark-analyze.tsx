@@ -465,9 +465,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       const results = await Promise.allSettled(chosen.map((c) => launchAnalysis(c.target,
         previous && c.target.kind === "run_group" && previous.groupId === c.target.groupId ? undefined : previousId ?? undefined)));
       const failed = results.filter((r) => r.status === "rejected");
-      // A run that launched a new analysis stops pinning its older pick; a failed launch keeps it.
-      const relaunched = new Set(results.flatMap((r, i) => r.status === "fulfilled" ? (reports[i]?.data?.analyses ?? []).map((a) => a.analysisId) : []));
-      dropPicks((id) => relaunched.has(id));
+      // Only a run whose launch failed keeps its pick; any other pick yields to the new analysis,
+      // even when that run's history had not loaded yet.
+      const keep = new Set(results.flatMap((r, i) => r.status === "rejected" ? (reports[i]?.data?.analyses ?? []).map((a) => a.analysisId) : []));
+      dropPicks((id) => !keep.has(id));
       await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
       if (failed.length) throw new Error(`${failed.length} analysis launch(es) failed: ${failed.map((r) => String(r.reason)).join("; ")}`);

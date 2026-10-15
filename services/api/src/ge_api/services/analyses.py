@@ -719,7 +719,8 @@ async def list_analyses(
         )
     )
     result: list[tuple[Analysis, str | None]] = []
-    batch_size = max(limit or 0, 50)
+    # Rows per query, whatever *limit* asks; the limit only says where the list stops.
+    batch_size = 50
     cursor = None
     while limit is None or len(result) < limit:
         page = query

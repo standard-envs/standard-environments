@@ -750,3 +750,17 @@ it("deleting a run's analysis from the list clears the pick and the comparison i
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("comparison")).toBeNull());
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]);
 });
+
+it("clears a run's pick after a successful relaunch even before its history has loaded", async () => {
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(() => new Promise<Analysis[]>(() => {}));
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+
+  await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
+});
