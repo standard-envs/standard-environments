@@ -8,7 +8,7 @@ import { fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
 import { Markdown } from "@/components/ui/markdown";
-import { COLORS } from "@/components/observability-charts";
+import { CHART_COLORS } from "@/data/observability-labels";
 
 const recommendationsSchema = z.object({
   suggestions: z.array(z.object({ id: z.string(), task: z.string(), where: z.string(), change: z.string(), expect: z.string() })),
@@ -130,7 +130,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           <ul className="space-y-2.5">{counts.slice(0, 12).map(([label, count], index) => <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm">
             <span className="truncate text-text" title={label}>{label.replaceAll("_", " ")}</span>
             <span className="tabular-nums text-muted">{count} of {rows.length}</span>
-            <span className="col-span-2 h-2 overflow-hidden rounded-full bg-elev2"><span className="block h-full rounded-full" style={{ width: `${count / rows.length * 100}%`, background: COLORS[index % COLORS.length] }} /></span>
+            <span className="col-span-2 h-2 overflow-hidden rounded-full bg-elev2"><span className="block h-full rounded-full" style={{ width: `${count / rows.length * 100}%`, background: CHART_COLORS[index % CHART_COLORS.length] }} /></span>
           </li>)}</ul>
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>

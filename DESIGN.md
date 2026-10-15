@@ -126,7 +126,7 @@ Evidence presents like a document. Charts, analysis reports and anything a reade
 Components are precise and quiet. Depth comes from tonal steps of the slate and thin borders, hover is a border or background shift, and the one accent hue is spent on wayfinding.
 
 **Key Characteristics:**
-- Dark slate-blue chrome for navigation, controls and tables (dark-first); in the light theme the page stays white and paper cards are white with a pale-blue mat (the principal asked for lighter twice, then "white" on 2026-10-15) with blue-tinted tracks (principal, 2026-10-15: "blue background in the cards", "white background otherwise"). Ink on blue paper is navy (oklch(0.27 0.06 248)), never near-black: pure black on a tinted surface reads as hard-edged.
+- Dark slate-blue chrome for navigation, controls and tables (dark-first); in the light theme the page stays white and paper cards are white with a pale-blue mat (the principal asked for lighter twice, then "white" on 2026-10-15) with blue-tinted tracks (principal, 2026-10-15: "blue background in the cards", "white background otherwise"). Light-mode ink on paper is navy (oklch(0.27 0.06 248)), never near-black, so text does not read hard-edged beside the blue-tinted tracks.
 - White paper for evidence: charts, reports, task analyses.
 - One accent, sky blue, for navigation, selection, links and focus.
 - State is carried by green, red and amber; series in charts by a distinct categorical palette.
@@ -148,10 +148,10 @@ A cool slate chrome with a single sky-blue signal, white paper for evidence, and
 
 ### Neutral (paper)
 - **Paper** (white): the surface of every chart card and report body.
-- **Paper Wash** (oklch(0.975 0.004 240)): bar tracks, table stripes and insets on paper.
+- **Paper Wash** (oklch(0.975 0.004 240) in dark mode; pale blue oklch(0.955 0.013 235) in light mode and on report sheets): bar tracks, table stripes and insets on paper.
 - **Paper Rule** (oklch(0.9 0.006 240)): borders and rules on paper.
 - **Ink / Ink Muted** (oklch(0.14 0.012 250) / oklch(0.22 0.012 250)): text on paper. Small and secondary text never goes lighter than 30% lightness; the principal found lighter gray unreadable.
-- **Paper Mat** (4px oklch(0.36 0.02 242) dark / 2px oklch(0.955 0.01 235) light, kept subtle): a ring a few steps off the page around every paper card, like a mat around a print, so white cards sit in the slate instead of floating on it.
+- **Paper Mat** (4px oklch(0.3 0.013 242) dark / 2px oklch(0.955 0.01 235) light, kept subtle): a ring a few steps off the page around every paper card, like a mat around a print, so white cards sit in the slate instead of floating on it.
 - **Ink Link** (oklch(0.48 0.13 235)): links on paper; the same blue, darkened to read on white.
 
 ### State
@@ -170,7 +170,7 @@ A cool slate chrome with a single sky-blue signal, white paper for evidence, and
 - **Color lives in the data, not the surface.** Pastels fill bars, points and series; card backgrounds stay white (principal, 2026-10-15: "i didnt mean the backgrounds").
 
 ### Named Rules
-**The Paper Rule.** Anything the reader studies (a chart, a report, a task analysis) sits on white paper with ink text. Chrome tokens never render on paper; paper never takes a blue tint.
+**The Paper Rule.** Anything the reader studies (a chart, a report, a task analysis) sits on white paper with ink text. Chrome tokens never render on paper; the paper surface itself stays white, and only tracks, rules and table rows take a pale blue.
 
 **The One Signal Rule.** Signal Sky marks navigation, selection, links and focus. It is never a chart series, a card fill or body text.
 

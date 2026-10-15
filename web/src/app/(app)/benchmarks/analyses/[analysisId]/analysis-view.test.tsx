@@ -185,10 +185,12 @@ describe("AnalysisView", () => {
   it("puts the results table on the same report sheet as the Markdown files", async () => {
     const user = userEvent.setup();
     renderView();
+    const summarySheet = (await screen.findByText("Of 147 tasks, 138 passed in the first round.")).closest(".paper-report");
+    expect(summarySheet).not.toBeNull();
     const nav = await screen.findByRole("navigation", { name: "Analysis files" });
     await user.click(within(nav).getByRole("button", { name: "Results table" }));
     const table = await screen.findByRole("table", { name: "Analysis results" });
-    expect(table.closest(".paper-report")).not.toBeNull();
+    expect(table.closest(".paper-report")?.className).toBe(summarySheet!.className);
   });
 
   it("mounts a published results table a page at a time", async () => {

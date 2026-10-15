@@ -126,6 +126,9 @@
   --entity-rose: oklch(0.55 0.15 355);
 }
 
+/* Review (CodeRabbit, PR 987), answered: pastels are the principal's chosen palette, so
+   marks stay below 3:1 on white by design; every bar prints its value and every point has
+   an accessible name, so no mark carries information by colour alone. */
 /* Chart series, in DESIGN.md's order (first = one-series charts). Green and red stay
    reserved for pass and fail, so they are not in this list. */
 :root {
