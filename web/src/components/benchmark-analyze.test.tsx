@@ -663,7 +663,7 @@ function twoAnalyses() {
 
 it("shows the newest ready analysis unless the URL picks another of the run's analyses", async () => {
   twoAnalyses();
-  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
@@ -683,7 +683,7 @@ it("picking another analysis puts it in the URL and shows it", async () => {
   const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
   expect(radios[0]).toBeChecked();
   await user.click(radios[1]);
-  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([OLDER]);
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
   await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
 });
 
@@ -701,7 +701,7 @@ it("keeps the analyses list open after a pick", async () => {
 
 it("drops a picked older analysis once GE Analyze is launched again, so the new report shows", async () => {
   twoAnalyses();
-  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
@@ -722,7 +722,7 @@ it("drops a picked older analysis once GE Analyze is launched again, so the new 
 it("keeps a picked analysis when its relaunch fails, since nothing newer exists", async () => {
   twoAnalyses();
   vi.mocked(launchAnalysis).mockRejectedValueOnce(new Error("quota"));
-  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
@@ -730,7 +730,7 @@ it("keeps a picked analysis when its relaunch fails, since nothing newer exists"
   await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("1 analysis launch(es) failed");
-  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([OLDER]);
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
 });
 
 it("deleting a run's analysis from the list clears the pick and the comparison it took with it", async () => {
@@ -738,7 +738,7 @@ it("deleting a run's analysis from the list clears the pick and the comparison i
   const comparison = "33333333-3333-4333-8333-333333333333";
   vi.mocked(previewAnalysisDeletion).mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 1, clearedFollowups: 0 });
   vi.mocked(deleteAnalysis).mockResolvedValue([OLDER, comparison]);
-  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}&comparison=${comparison}`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}&comparison=${comparison}`);
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
@@ -755,7 +755,7 @@ it("clears a run's pick after a successful relaunch even before its history has 
   const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
   onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
   vi.mocked(fetchAnalyses).mockImplementation(() => new Promise<Analysis[]>(() => {}));
-  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
@@ -764,3 +764,49 @@ it("clears a run's pick after a successful relaunch even before its history has 
   await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
 });
+
+it("leaves the pick of a run that is not selected when the selected runs relaunch", async () => {
+  twoAnalyses();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${SECOND}:${NEWER}&analysis=${FIRST}:${OLDER}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${SECOND}:${NEWER}`]));
+});
+
+it("keeps a run's pick when its launch fails before its history has loaded", async () => {
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  vi.mocked(fetchAnalyses).mockImplementation(() => new Promise<Analysis[]>(() => {}));
+  vi.mocked(launchAnalysis).mockRejectedValueOnce(new Error("quota"));
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+
+  await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([`${FIRST}:${OLDER}`]);
+});
+
+it("leaves the next page's URL alone when a launch finishes after the user navigated away", async () => {
+  twoAnalyses();
+  let finish!: () => void;
+  vi.mocked(launchAnalysis).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ status: "queued", analysisId: NEWER } as never); }));
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${FIRST}:${OLDER}`);
+  const user = userEvent.setup();
+  const view = mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByRole("button", { name: /Run GE Analyze/ }));
+  await waitFor(() => expect(finish).toBeDefined());
+  view.unmount();
+  window.history.replaceState(null, "", "/trials/t?analysis=attempt-2");
+  finish();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual(["attempt-2"]);
+});
+
