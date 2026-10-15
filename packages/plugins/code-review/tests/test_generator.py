@@ -173,6 +173,25 @@ def test_reviewer_steps_check_in_the_agent_container_and_only_the_grader_is_sepa
     assert validator["verifier"]["environment_mode"] == "separate"
 
 
+def test_a_trial_with_container_records_regrades_and_one_without_is_refused(made):
+    """Harbor regrades shared steps from the container state it records before each verifier."""
+    from ge_core.harbor.regrade_policy import harbor_regrade_refusal
+
+    task, _, _ = made
+    text = (task / "task.toml").read_text()
+    names = [s["name"] for s in tomllib.loads(text)["steps"]]
+
+    def payload(kept: bool) -> dict:
+        """A result.json shaped as Harbor writes it (a local Oracle run of ge-d02, 2026-10-15)."""
+        record = {"path": "steps/{}/state", "entries": 6, "deleted": 0, "bytes": 426, "error": None}
+        return {"agent_result": None, "step_results": [
+            {"step_name": n, "container_state": {**record, "path": record["path"].format(n)}
+             if kept else None} for n in names]}  # fmt: skip
+
+    assert harbor_regrade_refusal(text, payload(kept=True)) is None
+    assert harbor_regrade_refusal(text, payload(kept=False)) is not None
+
+
 def test_no_golden_text_reaches_any_agent_step(made):
     """The golden comments appear only in the separate grader's files."""
     task, _, _ = made
