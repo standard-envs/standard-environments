@@ -53,6 +53,7 @@ class PluginRunWorkflow:
                     "plugin_run_stage",
                     analysis_id,
                     start_to_close_timeout=_STAGE_TIMEOUT,
+                    heartbeat_timeout=timedelta(minutes=1),
                     retry_policy=_RETRY,
                     result_type=str,
                 )

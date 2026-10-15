@@ -60,6 +60,7 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
+from ge_worker.activity_heartbeat import heartbeating
 
 logger = logging.getLogger(__name__)
 
@@ -270,55 +271,59 @@ class PluginRunActivities:
     async def stage(self, analysis_id: str) -> str:
         """Record the target's inputs and publish the skill with them; "" when the
         analysis is no longer queued."""
-        deps = self._ready()
-        async with deps.sessions() as session, session.begin():
-            analysis = await session.get(
-                Analysis, UUID(analysis_id), with_for_update=True
-            )
-            if not self._owns(analysis):
-                return ""
-            found = _plugin(analysis)
-            # Staging reads the target as its launcher: the same rules as launch apply.
-            refusal = await queued_run_refusal(session, analysis, found.name)
-            if refusal is not None:
-                raise PluginRunUnavailable(refusal)
-            target = await staging_target(session, analysis)
-            if analysis.target_kind == AnalysisTarget.COMPARISON:
-                sources = list(
-                    await session.scalars(
-                        sa.select(Analysis).where(
-                            Analysis.analysis_id.in_(target.spec.analysis_ids)
+        async with heartbeating():
+            deps = self._ready()
+            async with deps.sessions() as session, session.begin():
+                analysis = await session.get(
+                    Analysis, UUID(analysis_id), with_for_update=True
+                )
+                if not self._owns(analysis):
+                    return ""
+                found = _plugin(analysis)
+                # Staging reads as the launcher, under the same rules as launch.
+                refusal = await queued_run_refusal(session, analysis, found.name)
+                if refusal is not None:
+                    raise PluginRunUnavailable(refusal)
+                target = await staging_target(session, analysis)
+                if analysis.target_kind == AnalysisTarget.COMPARISON:
+                    sources = list(
+                        await session.scalars(
+                            sa.select(Analysis).where(
+                                Analysis.analysis_id.in_(target.spec.analysis_ids)
+                            )
                         )
                     )
-                )
-                if len(sources) != len(target.spec.analysis_ids) or any(
-                    s.status in (AnalysisStatus.FAILED, AnalysisStatus.CANCELLED)
-                    for s in sources
-                ):
-                    raise PluginRunUnavailable(
-                        "a source analysis failed or was cancelled; "
-                        "retry that source and create a new comparison"
-                    )
-                if any(s.status == AnalysisStatus.QUEUED for s in sources):
-                    return STAGE_WAIT
-        # No transaction is held while the inputs are read and uploaded.
-        skill, recorded = await stage_plugin_run(
-            target, found, sessionmaker=deps.sessions, reads=deps.reads
-        )
-        async with deps.sessions() as session, session.begin():
-            analysis = await session.get(Analysis, UUID(analysis_id))
-            if not self._owns(analysis):
-                return ""
-            bind_recorded_round(analysis, recorded)
-            analysis.owner_only = analysis.owner_only or await owner_only_inputs(
-                session, recorded
+                    if len(sources) != len(target.spec.analysis_ids) or any(
+                        s.status in (AnalysisStatus.FAILED, AnalysisStatus.CANCELLED)
+                        for s in sources
+                    ):
+                        raise PluginRunUnavailable(
+                            "a source analysis failed or was cancelled; "
+                            "retry that source and create a new comparison"
+                        )
+                    if any(s.status == AnalysisStatus.QUEUED for s in sources):
+                        return STAGE_WAIT
+            # No transaction is held while the inputs are read and uploaded.
+            skill, recorded = await stage_plugin_run(
+                target, found, sessionmaker=deps.sessions, reads=deps.reads
             )
-            if analysis.target_kind == AnalysisTarget.ROUND:
-                analysis.public_inputs = analysis.public_inputs and await public_inputs(
-                    session, recorded, analysis.submitted_by
+            async with deps.sessions() as session, session.begin():
+                analysis = await session.get(Analysis, UUID(analysis_id))
+                if not self._owns(analysis):
+                    return ""
+                bind_recorded_round(analysis, recorded)
+                analysis.owner_only = analysis.owner_only or await owner_only_inputs(
+                    session, recorded
                 )
-            analysis.producer = f"{found.name}@{found.version}"
-        return skill
+                if analysis.target_kind == AnalysisTarget.ROUND:
+                    analysis.public_inputs = (
+                        analysis.public_inputs
+                        and await public_inputs(
+                            session, recorded, analysis.submitted_by
+                        )
+                    )
+                analysis.producer = f"{found.name}@{found.version}"
+            return skill
 
     @activity.defn(name="plugin_run_launch")
     async def launch(self, analysis_id: str, skill: str) -> Launched:

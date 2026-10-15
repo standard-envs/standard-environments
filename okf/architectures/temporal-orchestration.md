@@ -196,6 +196,7 @@ covers:
   - "services/orchestrator/src/ge_orchestrator/*.py"
   - "services/worker/src/ge_worker/workflows/*.py"
   - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/activity_heartbeat.py"
   - "services/worker/src/ge_worker/phases.py"
   - "services/worker/src/ge_worker/schedules.py"
   - "services/api/src/ge_api/db/tables/runner_preparation.py"
@@ -218,7 +219,13 @@ job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.pat
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, polls
 every 30 s, then retries finish with its secret intact until hand-back and filing
-succeed, before deleting the secret (`okf/architectures/run-submission.md`). Launch
+succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
+heartbeats across both database transactions and input reads/uploads, with a one-minute
+heartbeat timeout and a one-hour deadline per attempt. Up to three attempts plus
+retry delays are allowed; no schedule-to-close deadline bounds the whole activity.
+Job and plugin activities share the independent `activity_heartbeat` helper; plugin
+imports do not initialize the job service stack.
+Already scheduled activities retain the timeouts recorded in their history. Launch
 cancellation waits for activity completion while a shield keeps the cancellation
 request on the workflow, even when launch does not heartbeat. A patch marker preserves
 TRY_CANCEL for earlier workflow histories. A failure after execution starts carries

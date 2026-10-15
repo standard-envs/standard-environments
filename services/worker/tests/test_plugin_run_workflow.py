@@ -367,3 +367,20 @@ async def test_nonheartbeating_launch_keeps_cancellation_after_returning_handle(
             assert isinstance(failure.value.cause, CancelledError)
     assert not any(name == "poll" for name, _ in fake.calls)
     assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, LAUNCHED))
+
+
+async def test_staging_detects_a_lost_worker_within_one_minute() -> None:
+    """A killed worker must retry staging before the one-hour upload deadline."""
+    timeouts = []
+
+    class ObserveStage(FakeRun):
+        """Observe the actual activity options scheduled by the production workflow."""
+
+        @activity.defn(name="plugin_run_stage")
+        async def stage(self, analysis_id: str) -> str:
+            """Capture the heartbeat deadline before completing staging."""
+            timeouts.append(activity.info().heartbeat_timeout)
+            return self.skill
+
+    await _run(ObserveStage())
+    assert timeouts == [timedelta(minutes=1)]

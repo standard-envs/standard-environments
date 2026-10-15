@@ -1441,3 +1441,128 @@ async def test_staging_retains_private_source_provenance(
     async with sessions() as session:
         analysis = await session.get(Analysis, analysis_id)
         assert analysis.owner_only
+
+
+async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """The real staging activity stays live while its input upload is awaiting IO."""
+    import asyncio
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from temporalio.testing import ActivityEnvironment
+
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    heartbeat = asyncio.Event()
+    pulses = 0
+
+    async def upload(*args, **kwargs):
+        """Keep upload pending until repeated activity heartbeats arrive."""
+        await asyncio.wait_for(heartbeat.wait(), timeout=1)
+        return "cas:x/y", {}
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", upload)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    env = ActivityEnvironment()
+    env.info = replace(env.info, heartbeat_timeout=timedelta(milliseconds=40))
+
+    def on_heartbeat(*details):
+        """Release the pending upload only after three scheduled pulses."""
+        nonlocal pulses
+        pulses += 1
+        if pulses >= 3:
+            heartbeat.set()
+
+    env.on_heartbeat = on_heartbeat
+    assert await env.run(activities.stage, str(analysis_id)) == "cas:x/y"
+    assert pulses >= 3
+    completed = pulses
+    await asyncio.sleep(0.03)
+    assert pulses == completed
+
+
+def test_plugin_activity_import_does_not_load_job_service():
+    """Plugin activity imports do not initialize the job service stack."""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import ge_worker.plugin_runs, sys; "
+            "assert 'ge_worker.service' not in sys.modules",
+        ],
+        check=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("phase", ["initial_lock", "final_provenance"])
+async def test_staging_heartbeats_during_database_waits(
+    sessions, store, tmp_path, monkeypatch, phase
+):
+    """Both staging transactions keep heartbeating during healthy database waits."""
+    import asyncio
+    from dataclasses import replace
+    from datetime import timedelta
+
+    from temporalio.testing import ActivityEnvironment
+
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    waiting = phase == "initial_lock"
+    pulses = 0
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def upload(*args, **kwargs):
+        """Keep artifact staging immediate to isolate transaction waits."""
+        return "cas:x/y", {}
+
+    async def provenance(*args, **kwargs):
+        """Hold final provenance until repeated pulses are observed."""
+        nonlocal waiting
+        waiting = True
+        await release.wait()
+        return False
+
+    def on_heartbeat(*details):
+        """Count only pulses inside the selected database phase."""
+        nonlocal pulses
+        if waiting:
+            pulses += 1
+            if pulses >= 3:
+                ready.set()
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", upload)
+    if phase == "final_provenance":
+        monkeypatch.setattr(plugin_runs, "owner_only_inputs", provenance)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    env = ActivityEnvironment()
+    env.info = replace(env.info, heartbeat_timeout=timedelta(milliseconds=40))
+    env.on_heartbeat = on_heartbeat
+    async with sessions() as locker:
+        if phase == "initial_lock":
+            await locker.get(Analysis, analysis_id, with_for_update=True)
+        task = asyncio.create_task(env.run(activities.stage, str(analysis_id)))
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=1)
+            assert not task.done()
+        finally:
+            release.set()
+            await locker.rollback()
+            if not ready.is_set():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        assert await task == "cas:x/y"
+        completed = pulses
+        await asyncio.sleep(0.03)
+        assert pulses == completed

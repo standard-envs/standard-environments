@@ -1042,10 +1042,16 @@ execution is terminal, finish uses the retained agent to publish a refreshed sig
 before deleting the run secret, even when the analysis is gone; credential revocation
 and replacement still prevent publishing. This requires the launch result
 (secret version/source reference); the retained record stores no secret metadata. A slow staging (a whole round's
-files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
+files) shows as a long `plugin_run_stage` activity, not a lane stall. Input reads
+and uploads, including the surrounding database transactions, heartbeat with a
+one-minute timeout. Each attempt has a one-hour deadline; three attempts plus retry
+delays can exceed one hour overall. Previously scheduled activities keep their old timeout.
+Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).
+The shared `activity_heartbeat` utility serves job and plugin activities without
+loading the job service stack when plugin activities are imported.
 
 The worker named-object client uses `gcp_worker_credentials`, matching its Cloud Run
 and Secret Manager clients; CAS `plugin-runs/` cleanup needs its scoped delete grant.

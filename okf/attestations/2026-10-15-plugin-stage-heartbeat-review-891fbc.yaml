@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/plugin-stage-recovery"
+  at: "2026-10-15T16:57:04Z"
+  kind: reread
+  status: pass
+  method: "Read staging heartbeat paragraph against both activity imports and extracted helper; verified repeated pulses and cancellation test design. Unrelated note sections not re-verified."
+  details: "Share heartbeat lifetime without importing the job activity domain; require multiple pulses while staging waits."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/plugin-stage-recovery"
+  at: "2026-10-15T16:58:24Z"
+  kind: reread
+  status: pass
+  method: "Read plugin staging heartbeat paragraph against the shared helper and both activity imports; other runbook sections not re-verified."
+  details: "Document independent shared heartbeat utility while retaining existing recovery timeouts."
