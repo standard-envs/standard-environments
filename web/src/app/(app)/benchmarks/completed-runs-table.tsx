@@ -195,7 +195,7 @@ function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Ru
     // Eligible singletons use this same identity before siblings load; their open
     // disclosure therefore survives older pages or a newer matching job.
     const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay, run.continuation, run.modelSampling])
+      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay?.manifestDigest, run.continuation, run.modelSampling])
       : run.jobId;
     const group = groups.get(key) ?? [];
     group.push(run);
@@ -263,7 +263,7 @@ export function CompletedRunsTable({
             const grouped = members.length > 1;
             const first = members[0];
             const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
-            const run = grouped ? { ...first, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds: members.flatMap((member) => member.trialIds),
+            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds: members.flatMap((member) => member.trialIds),
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: rewards.length ? Math.max(...rewards) : null } : first;
             const date = run.startedAt ?? run.submittedAt;
