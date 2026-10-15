@@ -1390,7 +1390,8 @@ function withRecordedVersion(
   const replaying = live.status === "running" && (recorded.status === "complete" || recorded.status === "error");
   return {
     ...live,
-    ...(replaying ? { status: recorded.status, phase: null } : {}),
+    // A replay also takes the row's billed cost: the live estimate would read as final.
+    ...(replaying ? { status: recorded.status, phase: null, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
     ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
