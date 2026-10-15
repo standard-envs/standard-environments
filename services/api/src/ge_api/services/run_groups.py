@@ -1959,19 +1959,17 @@ async def _run_group_reads(
             Job.started_at,
             Job.finished_at,
             Job.harbor_payload["stats"]["evals"].label("harbor_evals"),
-            metric_jobs.c.job_id.is_not(None).label("is_metric_authority"),
+            sa.tuple_(
+                lineage_jobs.c.group_id,
+                lineage_jobs.c.task_id,
+                lineage_jobs.c.job_id,
+            )
+            .in_(sa.select(metric_jobs))
+            .label("is_metric_authority"),
         )
         .outerjoin(Job, Job.job_id == lineage_jobs.c.job_id)
         .outerjoin(trial_summaries, trial_summaries.c.job_id == lineage_jobs.c.job_id)
         .outerjoin(JobSubmission, JobSubmission.job_id == lineage_jobs.c.job_id)
-        .outerjoin(
-            metric_jobs,
-            sa.and_(
-                metric_jobs.c.group_id == lineage_jobs.c.group_id,
-                metric_jobs.c.task_id == lineage_jobs.c.task_id,
-                metric_jobs.c.job_id == lineage_jobs.c.job_id,
-            ),
-        )
     )
     # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
     # Materialization computes it once before the outcome count consumes it.
