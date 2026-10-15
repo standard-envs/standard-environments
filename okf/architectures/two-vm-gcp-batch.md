@@ -194,8 +194,18 @@ machine, so the judge role reaches the verifier on the agent VM: inside the agen
 own container for a shared verifier, where a later step also runs. A failed in-place
 job is rerun whole on retry, even when only its verifier failed (stage `grader`;
 `run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`, and the
-run-group Regrade count leaves it out), and the
-Regrade button and `retry-grading` still refuse the task with the same reasons. A
+run-group Regrade count leaves it out). The trial's Regrade button and
+`retry-grading` use Harbor's own rule instead (2026-10-15,
+`regrade_policy.harbor_regrade_refusal`): a multi-step task whose every step
+verifier is separate mode, such as the code-review team tasks since that date, is
+still graded in place at launch but can be regraded afterwards from its retained
+output. The grader-phase evidence check (`batch_evidence._trial_reason`) then
+requires that the regraded source trial is the agent's own run of the task it
+recorded, and that the grader ran a task version the job's config names (live
+ingest passes `results._configured_task_digests`; a caller without them keeps the
+grader-equals-agent rule), so the grader may run another version, and it compares
+every step's `steps/<name>/artifacts/manifest.json` for a multi-step trial
+(`regrade_policy.recorded_units`). A
 launch marks each task by its own task.toml (`graded_in_place` is a per-task kwarg on
 the gcpbatch lane row), so one benchmark can mix one-phase and
 two-phase jobs. A step whose verifier runs separately (the code-review team tasks'

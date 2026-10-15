@@ -1205,6 +1205,18 @@ const trialRetryStateSchema = z.object({
   /** The source job's judge selector; null when it ran without a judge.
    *  Absent on older servers: unknown, and no hint is shown. */
   grading_source_judge: z.string().nullable().optional(),
+  /** Versions of the trial's task a regrade may target, newest first; each
+   *  refusal is why Harbor cannot grade against it. Absent on older servers. */
+  grading_task_versions: z
+    .array(
+      z.object({
+        task_id: z.string().uuid(),
+        version: z.number().int(),
+        refusal: z.string().nullable().default(null),
+        default: z.boolean().default(false),
+      }),
+    )
+    .default([]),
 });
 
 /** Verifier failure codes that name the judge itself (attempt_outcome.py):
@@ -1238,13 +1250,24 @@ export interface TrialRetryState {
   readonly judgeSwitchable: boolean;
   /** undefined: server did not say; null: the source ran with no judge. */
   readonly sourceJudge: string | null | undefined;
+  readonly taskVersions: readonly GradingTaskVersion[];
 }
 
-/** What a regrade may change: the judge credential and the reviewed judge
- *  selectors. Empty keeps the source job's judge. */
+/** One version of the trial's task; `refusal` null when it can grade the trial. */
+export interface GradingTaskVersion {
+  readonly taskId: string;
+  readonly version: number;
+  readonly refusal: string | null;
+  /** The version a regrade without a choice grades against. */
+  readonly isDefault: boolean;
+}
+
+/** What a regrade may change: the judge credential, the reviewed judge
+ *  selectors and the task version. Empty keeps the source job's judge. */
 export interface GradingRetryRequest {
   readonly judgeCredentialId?: string;
   readonly env?: Record<string, string>;
+  readonly taskId?: string;
 }
 
 export async function fetchTrialRetryState(
@@ -1261,6 +1284,12 @@ export async function fetchTrialRetryState(
     attemptFailure: wire.attempt_failure,
     judgeSwitchable: wire.grading_judge_switchable,
     sourceJudge: wire.grading_source_judge,
+    taskVersions: wire.grading_task_versions.map((row) => ({
+      taskId: row.task_id,
+      version: row.version,
+      refusal: row.refusal,
+      isDefault: row.default,
+    })),
   };
 }
 
@@ -1275,6 +1304,7 @@ export async function retryTrialGrading(
       ? { judge_credential_id: request.judgeCredentialId }
       : {}),
     ...(request.env ? { env: request.env } : {}),
+    ...(request.taskId ? { task_id: request.taskId } : {}),
   };
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,

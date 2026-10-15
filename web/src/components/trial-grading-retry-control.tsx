@@ -83,6 +83,8 @@ export function TrialGradingRetryControl({
 }) {
   const queryClient = useQueryClient();
   const [pickingJudge, setPickingJudge] = useState(false);
+  // null keeps the server's default version (the trial's own when regradable).
+  const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: () => fetchTrialRetryState(trialId),
@@ -174,6 +176,9 @@ export function TrialGradingRetryControl({
   // Only a judge-named failure is cured by another judge; a non-retryable
   // verifier failure of any other kind (a task image that will not build)
   // repeats under every judge, so it is shown but does not steer to the picker.
+  const regradable = state.data.taskVersions.filter((row) => row.refusal === null);
+  const taskId =
+    pickedTaskId ?? regradable.find((row) => row.isDefault)?.taskId ?? undefined;
   const verifierFailed =
     attemptFailure?.phase === "verifier" && !attemptFailure.retryable;
   const repeats = verifierFailed && JUDGE_FAILURE_CODES.has(attemptFailure.code);
@@ -193,8 +198,26 @@ export function TrialGradingRetryControl({
         // judge-graded task finishes unscored again, so say which risk applies.
         <HeaderNote tone="faint" text={NO_JUDGE_HINT} />
       ) : null}
+      {/* Shown whenever the task has other versions, so the version that will
+          grade the trial is never picked out of sight (security review). */}
+      {state.data.taskVersions.length > 1 && regradable.length > 0 ? (
+        <select
+          className="input h-7 font-mono text-[10.5px]"
+          aria-label="Task version to grade against"
+          title="Harbor regrades the recorded run against this version of the task"
+          value={taskId ?? ""}
+          disabled={retry.isPending}
+          onChange={(event) => setPickedTaskId(event.target.value)}
+        >
+          {regradable.map((row) => (
+            <option key={row.taskId} value={row.taskId}>
+              {`task v${row.version}${row.isDefault ? " (default)" : ""}`}
+            </option>
+          ))}
+        </select>
+      ) : null}
       {repeats ? null : (
-        <Button disabled={retry.isPending} onClick={() => retry.mutate({})}>
+        <Button disabled={retry.isPending} onClick={() => retry.mutate({ taskId })}>
           {retry.isPending ? "Retrying…" : "Retry grading"}
         </Button>
       )}
@@ -212,7 +235,7 @@ export function TrialGradingRetryControl({
             <JudgeRegradePicker
               devUserId={devUserId}
               pending={retry.isPending}
-              onSubmit={(request) => retry.mutate(request)}
+              onSubmit={(request) => retry.mutate({ ...request, taskId })}
               onCancel={() => setPickingJudge(false)}
             />
           ) : null}

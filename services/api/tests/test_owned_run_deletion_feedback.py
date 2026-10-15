@@ -225,9 +225,7 @@ async def test_admission_wins_keeps_source_until_replacement_commits(
     entered, release = asyncio.Event(), asyncio.Event()
     target = grading if kind != "analysis" else analysis
     name = (
-        "stored_task_regrade_reasons"
-        if kind != "analysis"
-        else "_resolve_analysis_credential"
+        "regrade_task_choices" if kind != "analysis" else "_resolve_analysis_credential"
     )
     original = getattr(target, name)
 
@@ -303,9 +301,7 @@ async def test_deletion_wins_refuses_stale_admission_before_expensive_work(
 
     target = grading if kind != "analysis" else analysis
     name = (
-        "stored_task_regrade_reasons"
-        if kind != "analysis"
-        else "_resolve_analysis_credential"
+        "regrade_task_choices" if kind != "analysis" else "_resolve_analysis_credential"
     )
     original = getattr(target, name)
 

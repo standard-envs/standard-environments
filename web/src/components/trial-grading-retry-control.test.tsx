@@ -48,7 +48,9 @@ it("offers a retry when the retry state itself fails to load", async () => {
   await screen.findByText(/upstream unavailable|503/);
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
 });
 
 it("keeps the retry action beside a finished replacement", async () => {
@@ -67,7 +69,108 @@ it("keeps the retry action beside a finished replacement", async () => {
   );
   mount();
 
-  expect(await screen.findByRole("link", { name: "grading retry failed" })).toBeInTheDocument();
+  expect(
+    await screen.findByRole("link", { name: "grading retry failed" }),
+  ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Change judge" })).toBeEnabled();
+});
+
+const V4 = "c61c94ce-d236-4d78-a6a0-5c9d6ecb474c";
+const V5 = "ffe034ed-b1d7-4cd4-a7bf-f974df7e4be5";
+const V6 = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c4";
+
+/** A regradable trial's detail with these `grading_task_versions` rows. */
+function retryState(versions: object[]) {
+  return {
+    grading_retryable: true,
+    grading_retry_reason: null,
+    grading_retry_job_id: null,
+    grading_task_versions: versions,
+  };
+}
+
+it("grades against the chosen version of the task", async () => {
+  /** Picking v5 in the select sends its task_id with the retry. */
+  // Nemotron 9936ea3f ran on v4; v5 and v6 can both grade its recorded run.
+  const posts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return Response.json({ job_id: REPLACEMENT }, { status: 202 });
+      }
+      return Response.json(
+        retryState([
+          { task_id: V6, version: 6, refusal: null, default: true },
+          { task_id: V5, version: 5, refusal: null, default: false },
+          {
+            task_id: V4,
+            version: 4,
+            refusal: "shared-mode verifier step(s)",
+            default: false,
+          },
+        ]),
+      );
+    }),
+  );
+  mount();
+
+  const select = await screen.findByRole("combobox", {
+    name: "Task version to grade against",
+  });
+  expect(
+    [...select.querySelectorAll("option")].map((o) => o.textContent),
+  ).toEqual(["task v6 (default)", "task v5"]);
+  await userEvent.selectOptions(select, V5);
+  await userEvent.click(screen.getByRole("button", { name: "Retry grading" }));
+
+  await vi.waitFor(() => expect(posts).toEqual([{ task_id: V5 }]));
+});
+
+it("names the grading version even when only one of several can grade", async () => {
+  /** The select shows the one regradable version so the target is never hidden. */
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(
+        retryState([
+          { task_id: V5, version: 5, refusal: null, default: true },
+          {
+            task_id: V4,
+            version: 4,
+            refusal: "shared-mode verifier step(s)",
+            default: false,
+          },
+        ]),
+      ),
+    ),
+  );
+  mount();
+
+  const select = await screen.findByRole("combobox", {
+    name: "Task version to grade against",
+  });
+  expect(
+    [...select.querySelectorAll("option")].map((o) => o.textContent),
+  ).toEqual(["task v5 (default)"]);
+});
+
+it("shows no version choice for a task with one version", async () => {
+  /** A single-version task keeps the plain Retry grading button. */
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(
+        retryState([{ task_id: V5, version: 5, refusal: null, default: true }]),
+      ),
+    ),
+  );
+  mount();
+
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
+  expect(screen.queryByRole("combobox")).toBeNull();
 });

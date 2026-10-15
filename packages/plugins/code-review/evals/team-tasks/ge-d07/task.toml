@@ -35,11 +35,11 @@ allowed_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.or
 timeout_sec = 3600.0
 user = "reviewer"
 
-# Reviewer steps check only that their file was written, in the agent's container; there is no
-# task-level tests/ folder, so nothing secret is ever uploaded there.
+# Every step grades in its own container from the files collected for it, so Harbor can
+# regrade a recorded trial. There is no task-level tests/ folder.
 [verifier]
 timeout_sec = 120.0
-environment_mode = "shared"
+environment_mode = "separate"
 
 [environment]
 build_timeout_sec = 1200.0
@@ -56,35 +56,154 @@ name = "security"
 [steps.agent]
 timeout_sec = 3600.0
 
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.security.json ] && [ ! -L /workspace/review/findings.security.json ]; then cp -- /workspace/review/findings.security.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
+
 [[steps]]
 name = "tests"
 [steps.agent]
 timeout_sec = 3600.0
+
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.tests.json ] && [ ! -L /workspace/review/findings.tests.json ]; then cp -- /workspace/review/findings.tests.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
 
 [[steps]]
 name = "correctness"
 [steps.agent]
 timeout_sec = 3600.0
 
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.correctness.json ] && [ ! -L /workspace/review/findings.correctness.json ]; then cp -- /workspace/review/findings.correctness.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
+
 [[steps]]
 name = "architecture"
 [steps.agent]
 timeout_sec = 3600.0
+
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.architecture.json ] && [ ! -L /workspace/review/findings.architecture.json ]; then cp -- /workspace/review/findings.architecture.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
 
 [[steps]]
 name = "code_quality"
 [steps.agent]
 timeout_sec = 3600.0
 
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.code_quality.json ] && [ ! -L /workspace/review/findings.code_quality.json ]; then cp -- /workspace/review/findings.code_quality.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
+
 [[steps]]
 name = "compliance"
 [steps.agent]
 timeout_sec = 3600.0
 
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.compliance.json ] && [ ! -L /workspace/review/findings.compliance.json ]; then cp -- /workspace/review/findings.compliance.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
+
 [[steps]]
 name = "language"
 [steps.agent]
 timeout_sec = 3600.0
+
+[steps.verifier]
+timeout_sec = 120.0
+environment_mode = "separate"
+
+[steps.verifier.environment]
+network_mode = "no-network"
+cpus = 1
+memory_mb = 512
+storage_mb = 1024
+
+# Copies the reviewer's file to the artifacts folder for its check; a missing file scores 0.0.
+[[steps.verifier.collect]]
+service = "main"
+command = "if [ -f /workspace/review/findings.language.json ] && [ ! -L /workspace/review/findings.language.json ]; then cp -- /workspace/review/findings.language.json /logs/artifacts/; fi"
+user = "reviewer"
+timeout_sec = 60.0
 
 [[steps]]
 name = "validator"

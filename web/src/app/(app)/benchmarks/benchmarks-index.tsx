@@ -559,10 +559,11 @@ function CompleteRoundAction({
       const regradeFailures: string[] = [];
       for (const regrade of plan.regrades) {
         try {
-          await retryTrialGrading(
-            regrade.trialId,
-            judge ? { env: { ...judge.env }, judgeCredentialId: judge.credentialId ?? undefined } : {},
-          );
+          // The round's own task version: a regrade never switches it silently.
+          await retryTrialGrading(regrade.trialId, {
+            taskId: regrade.taskId,
+            ...(judge ? { env: { ...judge.env }, judgeCredentialId: judge.credentialId ?? undefined } : {}),
+          });
         } catch (error) {
           regradeFailures.push(`${taskName(progress, regrade.taskId)}: ${errorMessage(error)}`);
         }

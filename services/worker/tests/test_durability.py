@@ -4165,6 +4165,48 @@ async def test_worker_records_regrade_evidence_digest_at_terminal_ingest(
     assert trial.artifacts_digest == tree_digest(trial_dir)
 
 
+async def test_worker_records_regrade_evidence_digest_for_a_multi_step_trial(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Harbor writes a multi-step trial's agent outputs under steps/<name>/ with no
+    top-level agent/ (Nemotron 9936ea3f); its digest is retained all the same."""
+    service = make_service(session, FakeRunner(), worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.output_dir = str(tmp_path / "retained-steps-job")
+    trial_name = "widget__retained-steps"
+    trial_dir = Path(job.output_dir) / trial_name
+    for step in ("security", "validator"):
+        (trial_dir / "steps" / step / "agent").mkdir(parents=True)
+        (trial_dir / "steps" / step / "artifacts").mkdir()
+        (trial_dir / "steps" / step / "artifacts" / "manifest.json").write_text("[]")
+    (trial_dir / "config.json").write_text("{}")
+    (trial_dir / "result.json").write_text("{}")
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=trial_name,
+        task_name="acme/widget",
+        agent_name="claude-code",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={
+            "agent_result": None,
+            "step_results": [
+                {"step_name": "security", "agent_result": {"completed": True}},
+                {"step_name": "validator", "agent_result": {"completed": True}},
+            ],
+        },
+    )
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(trial)
+    await session.flush()
+
+    await service._record_retained_evidence_digests(session, job)
+
+    assert trial.artifacts_digest == tree_digest(trial_dir)
+
+
 async def test_worker_records_regrade_evidence_digest_for_a_gke_job(
     session, users, worker_settings, tmp_path
 ) -> None:

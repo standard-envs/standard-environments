@@ -1276,6 +1276,8 @@ async def _trial_regrade_job(
             meter=regrade.meter,
             principal=owner,
             storage=regrade.storage,
+            # A slot is one round's version of the task; its regrade stays there.
+            task_id=trial.task_id if trial is not None else None,
             gateway_route_lifecycle=gateway_route_lifecycle,
             image_liveness=image_liveness,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,

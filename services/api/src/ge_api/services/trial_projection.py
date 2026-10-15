@@ -35,13 +35,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     JobSubmission,
-    Task,
     Trial,
     TrialCriterionResult,
     TrialReward,
 )
 from ge_api.schemas import (
     AttemptFailureRead,
+    GradingTaskVersionRead,
     TrialCriterionResultRead,
     TrialDetail,
     TrialRead,
@@ -60,12 +60,12 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
-    stored_task_regrade_reasons,
-    task_regrade_refusal_reason,
+    default_regrade_choice,
+    regrade_task_choices,
 )
 from ge_api.services.runs import pick_reward
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -73,6 +73,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
@@ -219,41 +220,40 @@ async def load_trial_detail(
         if detail.grading_retry_reason is None:
             # Any retained trial is regradable (principal, 2026-09-15); what
             # went wrong last time is on `attempt_failure`, not a gate here.
-            if root.harbor_payload.get("agent_result") is None:
+            if not agent_outputs_recorded(root.harbor_payload):
                 detail.grading_retry_reason = "agent execution did not complete"
             elif (refusal := grading_evidence_refusal(root_job, root)) is not None:
                 detail.grading_retry_reason = refusal
             else:
-                task = (
-                    await session.scalar(
-                        sa.select(Task).where(
-                            Task.task_id == root.task_id, visible_to(principal)
-                        )
+                try:
+                    choices = await regrade_task_choices(
+                        session, root, principal=principal, storage=services.storage
                     )
-                    if root.task_id is not None
-                    else None
-                )
-                if task is None or root.task_digest != task.digest:
-                    detail.grading_retry_reason = "task evidence is unavailable"
+                except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
+                    logger.warning(
+                        "grading retry eligibility unavailable for trial %s",
+                        trial.trial_id,
+                        exc_info=True,
+                    )
+                    detail.grading_retry_reason = (
+                        "grading retry eligibility is temporarily unavailable"
+                    )
                 else:
-                    try:
-                        reasons = await stored_task_regrade_reasons(
-                            task, storage=services.storage
+                    chosen = default_regrade_choice(choices, root)
+                    detail.grading_task_versions = [
+                        GradingTaskVersionRead(
+                            task_id=choice.task.task_id,
+                            version=choice.task.version,
+                            refusal=choice.refusal,
+                            default=choice is chosen,
                         )
-                    except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
-                        logger.warning(
-                            "grading retry eligibility unavailable for trial %s",
-                            trial.trial_id,
-                            exc_info=True,
-                        )
-                        detail.grading_retry_reason = (
-                            "grading retry eligibility is temporarily unavailable"
-                        )
+                        for choice in choices
+                    ]
+                    if chosen is None:
+                        detail.grading_retry_reason = "task evidence is unavailable"
                     else:
-                        detail.grading_retry_reason = task_regrade_refusal_reason(
-                            reasons
-                        )
-                        detail.grading_retryable = detail.grading_retry_reason is None
+                        detail.grading_retry_reason = chosen.refusal
+                        detail.grading_retryable = chosen.refusal is None
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
     return detail

@@ -1,0 +1,103 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages against regrade_policy.py, regrade.py (regrade_task_choices, default_regrade_choice, stored_task_regrade_reasons), jobs.retry_grading_job, trial_projection.load_trial_detail and generate.py team_toml/reviewer_check_sh; the new API, ge-core and generator tests fail before and pass after. The rest of each note was not re-read."
+  details: "Grading retry: multi-step trials regrade when every step verifier is separate (Harbor's rule), a retry may target any visible version of the same task, the digest no longer has to match; code-review reviewer steps grade in a separate container from a collected copy."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages against regrade_policy.py, regrade.py (regrade_task_choices, default_regrade_choice, stored_task_regrade_reasons), jobs.retry_grading_job, trial_projection.load_trial_detail and generate.py team_toml/reviewer_check_sh; the new API, ge-core and generator tests fail before and pass after. The rest of each note was not re-read."
+  details: "Grading retry: multi-step trials regrade when every step verifier is separate (Harbor's rule), a retry may target any visible version of the same task, the digest no longer has to match; code-review reviewer steps grade in a separate container from a collected copy."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages against regrade_policy.py, regrade.py (regrade_task_choices, default_regrade_choice, stored_task_regrade_reasons), jobs.retry_grading_job, trial_projection.load_trial_detail and generate.py team_toml/reviewer_check_sh; the new API, ge-core and generator tests fail before and pass after. The rest of each note was not re-read."
+  details: "Grading retry: multi-step trials regrade when every step verifier is separate (Harbor's rule), a retry may target any visible version of the same task, the digest no longer has to match; code-review reviewer steps grade in a separate container from a collected copy."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T14:49:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each body for retry-grading, grading retry, agent_result, task digest, multi-step regrade, regrade_reasons and reviewer step: worker-loop's evidence wording, dataset-loading-pipeline's stored_task_regrade_reasons (still reads only task.toml) and run-outcome-classification's retry-grading route are unchanged by this diff. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:07:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for test_durability.py only. Searched each body for artifacts_digest, evidence digest, regrade and manifest.json; no claim names the retained-digest rule this diff changes. Not re-read otherwise."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:07:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for test_durability.py only. Searched each body for artifacts_digest, evidence digest, regrade and manifest.json; no claim names the retained-digest rule this diff changes. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:07:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two added passages against regrade_policy.recorded_units/recorded_trial_complete, jobs._shipped_trial_digest and _local_regrade_evidence_digest, and batch_evidence._trial_reason; their tests fail before and pass after. The rest of each note was not re-read."
+  details: "Added: recorded evidence is complete per step for multi-step trials, submit digests a shipped trial from its manifest when none was retained, and the Batch grader evidence check accepts another task version and compares every step manifest."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:07:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two added passages against regrade_policy.recorded_units/recorded_trial_complete, jobs._shipped_trial_digest and _local_regrade_evidence_digest, and batch_evidence._trial_reason; their tests fail before and pass after. The rest of each note was not re-read."
+  details: "Added: recorded evidence is complete per step for multi-step trials, submit digests a shipped trial from its manifest when none was retained, and the Batch grader evidence check accepts another task version and compares every step manifest."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:28:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added sentences against regrade_policy.harbor_regrade_refusal(recorded_steps), regrade.regrade_task_choices, jobs._admit_other_version and retry_grading_job(other_versions), run_group_retries' call and the retry control; each has a test that fails before and passes after. The rest of the note was not re-read."
+  details: "Added: same-steps refusal, lane admission for another version, run-group slots stay on their version, the page names the grading version."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:40:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentence against batch_evidence._trial_reason(expected_task_digests) and results._configured_task_digests; the three new binding tests fail before and pass after. The rest of the note was not re-read."
+  details: "The Batch grader's task is bound to the versions the job configured."
