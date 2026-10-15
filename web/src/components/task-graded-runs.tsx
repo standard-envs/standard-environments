@@ -12,15 +12,13 @@ import { useTaskRunBatch } from "@/data/runs-hooks";
 const GRADED_RUN_PAGE_SIZE = 20;
 const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
 
-/** Which task rows show their graded runs, and how each expansion fetches its first page.
- * `gradedTaskIds` are the page's tasks known to have runs; "Show all" batches them. */
+/** Batch the first pages of all expanded tasks, including individually opened rows.
+ * `gradedTaskIds` are the page's tasks known to have runs for "Show all". */
 export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly string[]) {
-  const [expansion, setExpansion] = useState<Map<string, "individual" | "batch">>(
-    () => new Map(),
-  );
+  const [expansion, setExpansion] = useState<Set<string>>(() => new Set());
   const allExpanded =
     gradedTaskIds.length > 0 && gradedTaskIds.every((taskId) => expansion.has(taskId));
-  const batchTaskIds = gradedTaskIds.filter((taskId) => expansion.get(taskId) === "batch");
+  const batchTaskIds = gradedTaskIds.filter((taskId) => expansion.has(taskId)).sort();
   const batchPageSize = Math.min(
     GRADED_RUN_PAGE_SIZE, Math.floor(MAX_BATCH_GRADED_RUN_ROWS / Math.max(1, batchTaskIds.length)),
   );
@@ -31,10 +29,10 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
   /** Opens every graded task's runs in one batch, or closes them all. */
   function toggleAll() {
     setExpansion((current) => {
-      const next = new Map(current);
+      const next = new Set(current);
       for (const taskId of gradedTaskIds) {
         if (allExpanded) next.delete(taskId);
-        else next.set(taskId, "batch");
+        else next.add(taskId);
       }
       return next;
     });
@@ -43,9 +41,9 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
   /** Opens or closes one task's graded runs. */
   function toggleTask(taskId: string) {
     setExpansion((current) => {
-      const next = new Map(current);
+      const next = new Set(current);
       if (next.has(taskId)) next.delete(taskId);
-      else next.set(taskId, "individual");
+      else next.add(taskId);
       return next;
     });
   }
@@ -55,20 +53,16 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
     if (!expansion.has(taskId)) return null;
     return (
       <TaskRunExpansion
-        key={`${userId}:${expansion.get(taskId)}`}
+        key={`${userId}:${taskId}`}
         taskId={taskId}
         devUserId={userId}
-        batchResult={
-          batchTaskIds.includes(taskId)
-            ? {
-                page: batchRuns.data?.get(taskId),
-                unavailable: batchRuns.data === null,
-                error: batchRuns.error,
-                updatedAt: batchRuns.dataUpdatedAt,
-                retry: batchRuns.refetch,
-              }
-            : undefined
-        }
+        batchResult={{
+          page: batchRuns.data?.get(taskId),
+          unavailable: batchRuns.data === null,
+          error: batchRuns.error,
+          updatedAt: batchRuns.dataUpdatedAt,
+          retry: batchRuns.refetch,
+        }}
       />
     );
   }

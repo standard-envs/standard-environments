@@ -529,7 +529,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). Initial and continuation pages use the bounded
-  task-run batch endpoint, with an offset for older rows. Each expansion scrolls independently and
+  task-run batch endpoint, with an offset for older rows. Individually opened
+  tasks share the same first-page batch and refresh as Show all. Each expansion scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
   Without IntersectionObserver, a measured short list fills until it can scroll or reaches the end. The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,

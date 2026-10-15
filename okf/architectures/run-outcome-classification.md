@@ -750,7 +750,8 @@ run launcher is open, so selecting tasks does not hide the bulk result view.
 The launcher mounts on the first task selection and then stays mounted, hidden
 while no task is selected, so unselecting every task keeps its harness, credential
 and model picks (keyed by benchmark and user).
-Its first pages come from one bounded `POST /runs/by-tasks` read: the server
+All expanded tasks on the visible page share one bounded `POST /runs/by-tasks`
+read and refresh, whether opened individually or through Show all. The server
 applies the same visibility and completed-grade predicate per requested task,
 reading the runs of every version sharing its `org/name` (2026-10-12),
 fetches one look-ahead row to report `has_more`, and caps both task count and

@@ -26,3 +26,24 @@
   status: pass
   method: "Read the graded-run expansion and batch-read passages against TaskRunExpansion, fetchTaskRunBatch, TaskRunBatchRequest, the runs router and bounded query. Other sections were not re-read."
   details: "Continuation uses the offset-capable bounded task query; dataset membership is scoped to selected task versions, initial batches request up to 20 rows per task within the 2500-row cap, and polling does not cancel in-flight continuation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:09:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read expanded-task batch paragraphs against useGradedRunExpansion Set state, visible task filtering, stable child keys and shared useTaskRunBatch polling. Other sections were not re-read."
+  details: "Individually opened visible task rows now share first-page reads and polling with all other expanded rows, avoiding independent serialized refresh requests."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:09:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read expanded-task batch paragraphs against useGradedRunExpansion Set state, visible task filtering, stable child keys and shared useTaskRunBatch polling. Other sections were not re-read."
+  details: "Individually opened visible task rows now share first-page reads and polling with all other expanded rows, avoiding independent serialized refresh requests."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:09:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read expanded-task batch paragraphs against useGradedRunExpansion Set state, visible task filtering, stable child keys and shared useTaskRunBatch polling. Other sections were not re-read."
+  details: "Individually opened visible task rows now share first-page reads and polling with all other expanded rows, avoiding independent serialized refresh requests."
