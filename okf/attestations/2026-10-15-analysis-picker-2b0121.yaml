@@ -1,0 +1,70 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:07:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against benchmark-analyze.tsx (report(), AnalysisList, pick, SELECTION_FIELDS), ge-analysis-results.tsx (header, TaskAnalysis, analysis_path), globals.css .surface-neutral, observability-charts.tsx (Panel scroll, BAR_NEUTRAL); the picker, task-row and scroll tests failed before and pass now; checked in a browser on worktree servers. The rest of the note was not re-read."
+  details: "GE Analyze: choose the shown analysis, task analyses, neutral palette"
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:12:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph after the review fixes: launch clears the analysis param (test 'drops a picked older analysis...' red then green), list open state held in BenchmarkAnalyze (test 'keeps the analyses list open after a pick' red then green), box plots fall back to BAR_NEUTRAL. The rest of the note was not re-read."
+  details: "Review fixes: launch clears the pick; neutral box plots"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:33Z"
+  kind: reread
+  status: pass
+  method: "Read the round-analyses list sentence against rounds.list_round_analyses and services/analyses.list_analyses (limit None returns all); test_a_run_groups_analysis_list_has_every_analysis was red at 50 and is green at 51. The rest of the note was not re-read."
+  details: "Analysis lists are no longer capped at 50/200"
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:34Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against list_target_analyses, dropPicks, dismissDeletedAnalyses and the launch mutation in benchmark-analyze.tsx; the relaunch-failure and list-delete tests were red then green. The rest of the note was not re-read."
+  details: "Every analysis listed; delete and failed relaunch keep the selection right"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json was regenerated (the analyses list limit, plus grading task versions already on main) or services/analyses.py changed. Searched this note for GET /analyses, list_analyses, a 50/200 limit and grading_task_versions; none states the old limit, and the grading-task-version text predates this PR. The note was not otherwise read."
+  details: "Attestation only: analysis list limit lifted; openapi.json regenerated"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json was regenerated (the analyses list limit, plus grading task versions already on main) or services/analyses.py changed. Searched this note for GET /analyses, list_analyses, a 50/200 limit and grading_task_versions; none states the old limit, and the grading-task-version text predates this PR. The note was not otherwise read."
+  details: "Attestation only: analysis list limit lifted; openapi.json regenerated"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json was regenerated (the analyses list limit, plus grading task versions already on main) or services/analyses.py changed. Searched this note for GET /analyses, list_analyses, a 50/200 limit and grading_task_versions; none states the old limit, and the grading-task-version text predates this PR. The note was not otherwise read."
+  details: "Attestation only: analysis list limit lifted; openapi.json regenerated"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json was regenerated (the analyses list limit, plus grading task versions already on main) or services/analyses.py changed. Searched this note for GET /analyses, list_analyses, a 50/200 limit and grading_task_versions; none states the old limit, and the grading-task-version text predates this PR. The note was not otherwise read."
+  details: "Attestation only: analysis list limit lifted; openapi.json regenerated"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json was regenerated (the analyses list limit, plus grading task versions already on main) or services/analyses.py changed. Searched this note for GET /analyses, list_analyses, a 50/200 limit and grading_task_versions; none states the old limit, and the grading-task-version text predates this PR. The note was not otherwise read."
+  details: "Attestation only: analysis list limit lifted; openapi.json regenerated"
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:26:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because openapi.json was regenerated (the analyses list limit, plus grading task versions already on main) or services/analyses.py changed. Searched this note for GET /analyses, list_analyses, a 50/200 limit and grading_task_versions; none states the old limit, and the grading-task-version text predates this PR. The note was not otherwise read."
+  details: "Attestation only: analysis list limit lifted; openapi.json regenerated"

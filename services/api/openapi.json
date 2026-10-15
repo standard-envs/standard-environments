@@ -9894,9 +9894,57 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           }
         },
         "title": "GradingRetryRequest",
+        "type": "object"
+      },
+      "GradingTaskVersionRead": {
+        "description": "One version of a trial's task a grading retry may target.",
+        "properties": {
+          "default": {
+            "default": false,
+            "title": "Default",
+            "type": "boolean"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "version"
+        ],
+        "title": "GradingTaskVersionRead",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -22658,6 +22706,13 @@
             ],
             "title": "Grading Source Judge"
           },
+          "grading_task_versions": {
+            "items": {
+              "$ref": "#/components/schemas/GradingTaskVersionRead"
+            },
+            "title": "Grading Task Versions",
+            "type": "array"
+          },
           "harbor_payload": {
             "additionalProperties": true,
             "title": "Harbor Payload",
@@ -24978,7 +25033,7 @@
     },
     "/analyses": {
       "get": {
-        "description": "The newest *limit* analyses of one target the caller may read; for jobs, every\nanalysis that read any of them, uncapped since a launch takes any number.",
+        "description": "One target's analyses the caller may read, newest first (the newest *limit* when\ngiven); for jobs, every analysis that read any of them.",
         "operationId": "listTargetAnalyses",
         "parameters": [
           {
@@ -25046,11 +25101,16 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           },
           {
@@ -28036,6 +28096,7 @@
     },
     "/datasets/facets": {
       "get": {
+        "description": "Count facets from shared visible members and their pinned legacy labels.",
         "operationId": "datasetFacets",
         "parameters": [
           {
@@ -33087,11 +33148,16 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           }
         ],

@@ -264,7 +264,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     ) : null;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="surface-neutral h-full overflow-y-auto">
       <WorkspaceHeader
         eyebrow={
           head ? (
