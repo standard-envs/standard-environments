@@ -519,3 +519,14 @@ checkpoint privacy and restoration of the panel. Local real-model acceptance use
 an isolated test database and a local broker adapter; it does not prove Cloud Run
 network reachability or a deployed production image. See the plugin's acceptance
 record for the executed cases and their limits.
+
+The October 15 hosted acceptance record adds real open chat, selected-report
+answers, same-thread idle resume, refinement, six scored paired evaluations and
+temporary private activation through Cloud Run and GCP Batch. A fresh candidate
+execution completed and rollback restored the shipped skill. The new post-rollback
+analysis has no overlay and completed with the full shipped skill observed in its
+native trace, a rendered report and valid ATIF traces. Relative report citation
+navigation still awaits the fix in PR #989 and hosted verification. See
+[`packages/plugins/trace-to-skill/ACCEPTANCE.md`](../../packages/plugins/trace-to-skill/ACCEPTANCE.md)
+for the retained identities and deployment evidence; the earlier local checks
+remain separate.

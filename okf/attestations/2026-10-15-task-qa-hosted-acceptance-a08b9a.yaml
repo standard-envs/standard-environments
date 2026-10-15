@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-hosted-acceptance"
+  at: "2026-10-15T23:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted acceptance paragraph against retained real session, refinement, comparison, Cloud Run results, SQL activation history and rendered browser output. Earlier local acceptance and unrelated architecture sections were not reverified."
+  details: "Records completed hosted chat, plugin-trace refinement, six scored evaluations, candidate execution and rollback followed by shipped-skill execution. Citation navigation deployment remains pending in PR 989."
