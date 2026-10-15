@@ -97,6 +97,7 @@ it("moves a shown tooltip with its label when a panel scrolls", async () => {
   expect(screen.getByRole("tooltip")).toHaveStyle({ left: "12px", top: "132px" });
 });
 
+/** The last bottom-axis label ends at the plot edge rather than overflowing the chart. */
 it("anchors each scatter chart's right-most x label at its end so it stays inside the plot", () => {
   const execution: ExecutionMetrics = {
     execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,
@@ -111,6 +112,7 @@ it("anchors each scatter chart's right-most x label at its end so it stays insid
   }
 });
 
+/** Left-axis labels fit inside the chart's view box at their 15px size. */
 it("leaves each scatter chart room on the left for its widest 15px y label", () => {
   const execution: ExecutionMetrics = {
     execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,

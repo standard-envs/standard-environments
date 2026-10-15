@@ -18,6 +18,7 @@ it("reuses existing report findings without counting missing classifications as 
   expect(screen.getByRole("link", { name: "Open complete GE Analyze report" })).toHaveAttribute("href", "/benchmarks/analyses/saved-report");
 });
 
+/** The report opens with how many executions passed and the commonest error cause. */
 it("leads the report with the pass count and the most common error cause", async () => {
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
   // results.csv writes passed=False for failed and ungraded attempts too, so the count is not "scored".
@@ -25,6 +26,7 @@ it("leads the report with the pass count and the most common error cause", async
   expect(lead).toHaveTextContent("1 of 2 executions passed. The most common error cause is infra error, recorded on 1 of 3 executions.");
 });
 
+/** Report prose sizing reaches the analyst's Markdown, never the report's own small captions. */
 it("sizes only the analyst's Markdown as report prose, not the report's own captions", async () => {
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
   const heading = await screen.findByRole("heading", { name: "Existing master summary" });
@@ -32,6 +34,7 @@ it("sizes only the analyst's Markdown as report prose, not the report's own capt
   expect(screen.getByText(/Categories are the analyst/).closest(".report-prose")).toBeNull();
 });
 
+/** Several reports on one page keep unique ids, so each section is named by its own heading. */
 it("keeps each report's section labels pointing at its own headings when several reports render", async () => {
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /><GEAnalysisResults analysisId="other-report" /></QueryClientProvider>);
   await waitFor(() => expect(screen.getAllByRole("region", { name: "Patterns" })).toHaveLength(2));

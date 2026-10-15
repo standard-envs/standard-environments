@@ -181,6 +181,7 @@ describe("AnalysisView", () => {
     expect(screen.getByText("1 of 2 matched task pairs")).toBeInTheDocument();
   });
 
+  /** results.csv renders on the same report sheet as the Markdown files. */
   it("puts the results table on the same report sheet as the Markdown files", async () => {
     const user = userEvent.setup();
     renderView();
