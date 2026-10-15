@@ -89,6 +89,8 @@ class PublicationListing:
 
 @dataclass(frozen=True, slots=True)
 class MembershipRow:
+    """Membership with its job count and visible graded trial count."""
+
     membership: CanonicalDatasetTask
     task: Task
     run_count: int

@@ -798,7 +798,8 @@ Inline trial history (2026-10-15) uses one table header and the existing outer
 four-row viewport. A collapsed summary keeps aggregate tokens and costs; its
 Trials count and chevron expand one sibling row per unique retained trial,
 with the same columns, a contrasting background and an indented left border.
-Each group opens independently and keeps its count while open. Configuration
+Each group opens independently and keeps its count while open. An expanded singleton
+remains collapsible after the last history page arrives. Configuration
 and task-version grouping keeps its stable identity as older jobs load serially.
 Children link to their own trial and show its grade, timing, model, harness,
 reasoning and usage; Configuration and task metadata remain the owning run's.
@@ -810,7 +811,9 @@ trials, on every lane. Restricted trial IDs retain the existing ID-only contract
 their summaries and rewards are withheld. Missing individual usage stays unknown:
 job totals are never allocated to children. Historical promoted job and trial token counters
 remain visible when no retained trajectory projection exists, without invented
-trajectory coverage; job counters remain on summaries. Summary token totals sum input plus output once, preserve
+trajectory coverage; job counters remain on summaries. Mixed groups add historical
+job counters to retained subtotals once and report their run coverage separately
+from retained trajectory coverage. Summary token totals sum input plus output once, preserve
 partial inventory and coverage, and do not add cached or reasoning tokens again.
 Standard and custom benchmark task memberships add `graded_trial_count` beside
 the unchanged job `run_count`; task toggles label that explicit count as graded

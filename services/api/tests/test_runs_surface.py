@@ -2535,6 +2535,20 @@ async def test_run_hides_restricted_trial_scores(
     assert str(trial.trial_id) not in stranger["trial_rewards"]
     assert str(trial.trial_id) not in stranger["trial_summaries"]
     assert str(readable.trial_id) in stranger["trial_summaries"]
+    visible_count = await session.scalar(
+        sa.select(
+            task_graded_trial_count(Principal(user_id=STRANGER, role=Role.CONTRIBUTOR))
+        )
+        .select_from(Task)
+        .where(Task.task_id == corpus["benchmark_task"].task_id)
+    )
+    assert visible_count == 1
+    anonymous_count = await session.scalar(
+        sa.select(task_graded_trial_count(None))
+        .select_from(Task)
+        .where(Task.task_id == corpus["benchmark_task"].task_id)
+    )
+    assert anonymous_count == 1
     owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
     assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
 
@@ -2700,3 +2714,77 @@ async def test_run_keeps_promoted_job_tokens_without_trial_allocation(
     summary = row["trial_summaries"][str(corpus["succeeded_trial"].trial_id)]
     assert summary["n_input_tokens"] is None
     assert summary["n_output_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    "evidence,expected",
+    [
+        ("retained", ["xhigh"]),
+        ("configured", ["high"]),
+        ("kwargs", ["medium"]),
+        ("default", ["provider_default"]),
+        ("invalid", []),
+    ],
+)
+async def test_trial_summary_reasoning_prefers_retained_evidence(
+    client, session, corpus, evidence, expected
+) -> None:
+    """Trial reasoning follows retained, evaluated and validated-kwargs evidence."""
+    trial = corpus["succeeded_trial"]
+    payload = {}
+    if evidence == "retained":
+        payload = {"_ge_reasoning_efforts": ["xhigh", "unvalidated", "xhigh"]}
+    elif evidence != "configured":
+        trial.evaluation_config = None
+        trial.evaluation_config_digest = None
+        if evidence in {"kwargs", "invalid"}:
+            payload = {
+                "config": {
+                    "agent": {
+                        "kwargs": {
+                            "reasoning_effort": "medium"
+                            if evidence == "kwargs"
+                            else "unvalidated"
+                        }
+                    }
+                }
+            }
+    trial.harbor_payload = payload
+    await session.flush()
+    summary = _row(await _page(client, RUNNER), corpus["private_succeeded"])[
+        "trial_summaries"
+    ][str(trial.trial_id)]
+    assert summary["reasoning_efforts"] == expected
+    assert summary["cost_usd"] is None
+
+
+async def test_trial_count_excludes_a_superseded_sibling_in_a_still_graded_job(
+    session, corpus
+) -> None:
+    """A job with another authoritative trial keeps only that sibling in its count."""
+    task = corpus["private_task"]
+    original = await _graded(session, task, by=RUNNER)
+    replaced = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == original.job_id)
+    )
+    sibling = await _trial(
+        session, job=original, task=task, submitted_by=RUNNER, rewards={"reward": 0}
+    )
+    sibling.finished_at = NOW
+    sibling.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    stats = await session.get(Job, original.job_id)
+    stats.n_total_trials = stats.n_completed_trials = 2
+    replacement = await _graded(session, task, by=RUNNER)
+    replacement.retry_of_trial_id = replaced.trial_id
+    await session.flush()
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    counts = (
+        await session.execute(
+            sa.select(
+                task_graded_run_count(principal), task_graded_trial_count(principal)
+            )
+            .select_from(Task)
+            .where(Task.task_id == task.task_id)
+        )
+    ).one()
+    assert counts == (2, 2)

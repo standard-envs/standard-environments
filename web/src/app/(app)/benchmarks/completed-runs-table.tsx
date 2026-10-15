@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { retainedCostLabel, retainedRunCostsLabel, retainedRunMetrics, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
+import { retainedCostLabel, retainedRunCostsLabel, retainedRunMetrics, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import {
@@ -131,47 +131,17 @@ function elapsedLabel(start: string | null, finish: string | null): string | nul
   return formatDuration(ms);
 }
 
-/** A count is complete only when every expected trajectory supplied that category.
- * Recorded aggregate costs can be known independently of token inventory. */
-function completeTokens(covered: number, metrics: RetainedMetrics): boolean {
-  return metrics.total_trajectories > 0 && covered === metrics.total_trajectories
-    && !metrics.missing_trajectory_inventory;
-}
-
 /** Each subtotal keeps its own coverage; cache and reasoning are not added again. */
-function RunTokens({ metrics, counters }: { metrics?: RetainedMetrics | null; counters?: readonly { inputTokens?: number | null; cachedTokens?: number | null; outputTokens?: number | null }[] }) {
-  if (!metrics) {
-    const keys = ["inputTokens", "outputTokens", "cachedTokens"] as const;
-    const counts = keys.map((key) => {
-      const known = counters?.flatMap((value) => value[key] != null ? [value[key]!] : []) ?? [];
-      return { value: known.length ? known.reduce((sum, value) => sum + value, 0) : null, partial: known.length !== counters?.length };
-    });
-    if (counts.every(({ value }) => value === null)) return <span aria-label="Token usage not recorded">—</span>;
-    const total = counts[0].value !== null && counts[1].value !== null ? counts[0].value + counts[1].value : null;
-    const partial = counts[0].partial || counts[1].partial;
-    return <details className="min-w-32 max-w-56" title="Total is input plus output; cached input is already included in input.">
-      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}</summary>
-      {["Input", "Output", "Cached input"].map((label, index) => <div key={label} className="text-muted">{label}: {counts[index].value?.toLocaleString("en-US") ?? "—"}{counts[index].value !== null && counts[index].partial ? " · partial" : ""}</div>)}
-    </details>;
-  }
-  const input = metrics.known_prompt_tokens;
-  const output = metrics.known_completion_tokens;
-  const total = input !== null && output !== null ? input + output : null;
-  const complete = completeTokens(metrics.prompt_tokens_covered_trajectories, metrics)
-    && completeTokens(metrics.completion_tokens_covered_trajectories, metrics);
-  const counts = [
-    ["Input", "prompt", input, metrics.prompt_tokens_covered_trajectories],
-    ["Output", "completion", output, metrics.completion_tokens_covered_trajectories],
-    ["Cached input", "cached", metrics.known_cached_tokens, metrics.cached_tokens_covered_trajectories],
-  ] as const;
+function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | null; counters?: readonly Pick<Run, "retainedMetrics" | "inputTokens" | "cachedTokens" | "outputTokens">[] }) {
+  const counts = retainedRunTokenCounts(metrics, counters);
+  if (!metrics && counts.every(({ value }) => value === null)) return <span aria-label="Token usage not recorded">—</span>;
+  const input = counts[0], output = counts[1];
+  const total = input.value !== null && output.value !== null ? input.value + output.value : null;
+  const partial = input.partial || output.partial;
   return (
     <details className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
-      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${complete ? "" : " · partial"}`}</summary>
-      {counts.map(([label, kind, value, covered]) => (
-        <div key={label} className="text-muted">
-          {label}: {retainedTokenLabel(completeTokens(covered, metrics) ? value : null, metrics, kind)}
-        </div>
-      ))}
+      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}</summary>
+      {counts.map(({ label, text }) => <div key={label} className="text-muted">{label}: {text}</div>)}
     </details>
   );
 }
@@ -264,7 +234,10 @@ export function CompletedRunsTable({
             const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds, retainedMetrics: retainedRunMetrics(members),
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: rewards.length ? Math.max(...rewards) : null } : first;
-            const expandable = trialIds.length > 1 || (groupRounds && groupKey !== first.jobId && moreRoundsAvailable);
+            const expandable = trialIds.length > 1 || expanded.has(groupKey) || (groupRounds && groupKey !== first.jobId && moreRoundsAvailable);
+            // Review: one row renderer keeps optional columns and their order identical.
+            // Trial evidence replaces individual metrics and identity; task/configuration
+            // metadata stays with its owner. Separate row trees would duplicate this contract.
             const rows = [{ run, trialId: null as string | null }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
               const owner = trials.get(trialId)!;
               const evidence = owner.trialSummaries?.[trialId];
@@ -273,7 +246,6 @@ export function CompletedRunsTable({
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
                 model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
                 reasoningEfforts: evidence?.reasoning_efforts ?? [],
-                modelSampling: undefined, modelQuantization: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined,
                 costUsd: evidence?.cost_usd ?? null, retainedMetrics: evidence?.retained_metrics ?? null,
                 inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
               } };
@@ -315,7 +287,7 @@ export function CompletedRunsTable({
                   {!child && runSamplingLabel(row) ? <div>{runSamplingLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.agent ?? "—" : runHarnessLabel(row)}</td>
-                <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.join(" + ") || "—" : runReasoningLabel(row)}</td>
+                <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
                 {showConfiguration ? <td className="px-3 py-2 text-muted">
                   {(row.evaluationConfigurationUnresolvedCount ?? 0) > 0 ? (
                     <span aria-label="Evaluation configuration unresolved; not comparable">
@@ -351,7 +323,7 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2">
                   {child ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link>
                     : <div className="flex flex-col items-start gap-1">
-                      {!expandable && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
+                      {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
                       {members.map((member) => <RunDeleteMenu key={member.jobId} run={member} />)}
                     </div>}
                 </td>

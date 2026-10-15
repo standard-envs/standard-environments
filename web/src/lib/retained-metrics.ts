@@ -105,3 +105,31 @@ export function retainedRunMetrics(runs: readonly { retainedMetrics?: RetainedMe
     pricing_basis: [...new Set(metrics.flatMap((value) => value.pricing_basis ? [value.pricing_basis] : []))].join("; ") || null,
   };
 }
+
+/** A count is complete only when every expected trajectory supplied that category.
+ * Recorded aggregate costs can be known independently of token inventory. */
+function completeTokens(covered: number, metrics: RetainedMetrics): boolean {
+  return metrics.total_trajectories > 0 && covered === metrics.total_trajectories
+    && !metrics.missing_trajectory_inventory;
+}
+
+/** Combine retained categories with counter-only jobs without inventing trajectory coverage. */
+export function retainedRunTokenCounts(metrics: RetainedMetrics | null | undefined, counters: readonly { retainedMetrics?: RetainedMetrics | null; inputTokens?: number | null; cachedTokens?: number | null; outputTokens?: number | null }[]) {
+  const legacy = counters.filter((source) => !source.retainedMetrics);
+  const categories = [
+    ["Input", "prompt", "inputTokens", metrics?.known_prompt_tokens ?? null, metrics?.prompt_tokens_covered_trajectories ?? 0],
+    ["Output", "completion", "outputTokens", metrics?.known_completion_tokens ?? null, metrics?.completion_tokens_covered_trajectories ?? 0],
+    ["Cached input", "cached", "cachedTokens", metrics?.known_cached_tokens ?? null, metrics?.cached_tokens_covered_trajectories ?? 0],
+  ] as const;
+  const counts = categories.map(([label, kind, key, retained, covered]) => {
+    const known = legacy.flatMap((source) => source[key] != null ? [source[key]!] : []);
+    const value = retained !== null || known.length ? (retained ?? 0) + known.reduce((sum, count) => sum + count, 0) : null;
+    const partial = metrics ? !completeTokens(covered, metrics) || legacy.length > 0 : known.length !== legacy.length;
+    const text = metrics && known.length
+      ? `${value?.toLocaleString("en-US")} · partial (${covered}/${metrics.total_trajectories} retained trajectories; ${known.length}/${legacy.length} runs with aggregate counts)`
+      : metrics ? retainedTokenLabel(partial ? null : value, metrics, kind)
+      : `${value?.toLocaleString("en-US") ?? "—"}${value !== null && partial ? " · partial" : ""}`;
+    return { label, value, partial, text };
+  });
+  return counts;
+}

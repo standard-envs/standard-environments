@@ -105,18 +105,25 @@ def pinned_version_of(ran: Any, pinned: Any) -> sa.ColumnElement[bool]:
     )
 
 
+def _task_graded_job_conditions(
+    principal: Principal | None,
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """Share task-family completed-job eligibility across job and trial counts."""
+    return (
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
+        completed_graded_run(),
+        JobSubmission.purged_at.is_(None),
+        job_visible_to(principal),
+    )
+
+
 def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
     """Visible, completed, graded harbor runs of the outer query's `Task`, on any of
     its versions."""
     return (
         sa.select(sa.func.count(JobSubmission.job_id))
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
-            completed_graded_run(),
-            JobSubmission.purged_at.is_(None),
-            job_visible_to(principal),
-        )
+        .where(*_task_graded_job_conditions(principal))
         .correlate(Task)
         .scalar_subquery()
     )
@@ -126,13 +133,7 @@ def task_graded_trial_count(principal: Principal | None) -> sa.ScalarSelect[int]
     """Visible authoritative trials from the same completed graded jobs as run_count."""
     jobs = (
         sa.select(JobSubmission.job_id)
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
-            completed_graded_run(),
-            JobSubmission.purged_at.is_(None),
-            job_visible_to(principal),
-        )
+        .where(*_task_graded_job_conditions(principal))
         .correlate(Task)
     )
     return (

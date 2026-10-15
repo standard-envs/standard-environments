@@ -60,7 +60,7 @@ class OwnedBenchmark:
 
 @dataclass(frozen=True, slots=True)
 class MemberRow:
-    """One membership row, its pinned task, and the caller's graded run count on it."""
+    """Membership with its pinned task, job count and visible graded trial count."""
 
     membership: CustomBenchmarkTask
     task: Task

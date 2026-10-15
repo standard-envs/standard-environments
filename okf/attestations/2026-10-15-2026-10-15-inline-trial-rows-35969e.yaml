@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for run_count, graded_trial_count, graded run and task history; this mapped dependency does not define benchmark member counts, and conversion/history lifecycle sections were not re-read."
   details: "run_visibility.py adds an independent graded trial count; job visibility and Skill2Env conversion history are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:22:38Z"
+  kind: reread
+  status: pass
+  method: "Read mixed storage token aggregation in RunTokens against retainedRunMetrics and the modern plus historical job regression; unrelated outcome and leaderboard sections were not re-read."
+  details: "Mixed summaries add legacy job counters once, retain actual trajectory coverage, report aggregate-count run coverage separately, and never allocate job counts to children."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:28:24Z"
+  kind: reread
+  status: pass
+  method: "Read singleton expansion and shared effort/count helpers against completed-runs-table.tsx, runs.py and run_visibility.py; unrelated outcome and leaderboard sections were not re-read."
+  details: "Singleton links stay directly accessible and expanded singletons remain collapsible after loading; trial effort labels use frozen owner defaults while trial evidence remains individual."

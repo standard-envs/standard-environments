@@ -876,6 +876,21 @@ async def list_graded_runs_by_tasks(
     return result
 
 
+def _trial_reasoning_efforts(
+    *, harness: object, retained: object, kwargs: object, configured: object = None
+) -> tuple[str, ...]:
+    """Prefer validated retained efforts, then evaluated identity and agent kwargs."""
+    efforts = [
+        accepted
+        for value in (retained if isinstance(retained, list) else [])
+        if (accepted := explicit_reasoning_effort(harness=harness, value=value))
+        is not None
+    ]
+    fallback = explicit_reasoning_effort(harness=harness, value=configured)
+    fallback = fallback or public_reasoning_effort(harness=harness, kwargs=kwargs)
+    return tuple(dict.fromkeys(efforts or ([fallback] if fallback else [])))
+
+
 async def _visible_trial_summaries(
     session: AsyncSession, job_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
@@ -909,22 +924,6 @@ async def _visible_trial_summaries(
     )
     summaries = {}
     for row in rows:
-        efforts = [
-            accepted
-            for value in (row.efforts if isinstance(row.efforts, list) else [])
-            if (
-                accepted := explicit_reasoning_effort(
-                    harness=row.agent_name, value=value
-                )
-            )
-            is not None
-        ]
-        fallback = explicit_reasoning_effort(
-            harness=row.agent_name, value=row.configured_effort
-        )
-        fallback = fallback or public_reasoning_effort(
-            harness=row.agent_name, kwargs=row.kwargs
-        )
         metrics = retained_metrics_read(
             row.metrics if isinstance(row.metrics, dict) else None
         )
@@ -935,7 +934,12 @@ async def _visible_trial_summaries(
             agent_version=row.agent_version,
             model=row.model_name,
             reasoning_efforts=list(
-                dict.fromkeys(efforts or ([fallback] if fallback else []))
+                _trial_reasoning_efforts(
+                    harness=row.agent_name,
+                    retained=row.efforts,
+                    kwargs=row.kwargs,
+                    configured=row.configured_effort,
+                )
             ),
             n_input_tokens=row.n_input_tokens,
             n_cache_tokens=row.n_cache_tokens,
@@ -1150,30 +1154,13 @@ async def _trial_evidence_by_job(
             if not is_authoritative:
                 continue
             trials.setdefault(job_id, []).append(trial_id)
-            if isinstance(trajectory_efforts, list):
-                retained = [
-                    accepted
-                    for value in trajectory_efforts
-                    if (
-                        accepted := explicit_reasoning_effort(
-                            harness=observed_harness, value=value
-                        )
-                    )
-                    is not None
-                ]
-                if retained:
-                    for value in retained:
-                        if value not in observed_efforts.setdefault(job_id, []):
-                            observed_efforts[job_id].append(value)
-                    continue
-            effort = public_reasoning_effort(
+            for effort in _trial_reasoning_efforts(
                 harness=observed_harness,
+                retained=trajectory_efforts,
                 kwargs=observed_agent_kwargs,
-            )
-            if effort is not None and effort not in observed_efforts.setdefault(
-                job_id, []
             ):
-                observed_efforts[job_id].append(effort)
+                if effort not in observed_efforts.setdefault(job_id, []):
+                    observed_efforts[job_id].append(effort)
 
     configuration_rows = await session.execute(
         sa.select(
