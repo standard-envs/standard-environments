@@ -444,3 +444,151 @@ def test_the_upload_stream_does_not_load_authoring() -> None:
     )
 
     assert loaded.stdout.strip() == "False", loaded.stderr
+
+
+class _SlowStore(LocalFileStorage):
+    """A store whose small writes take a while, counting how many run at once."""
+
+    running = 0
+    most = 0
+
+    async def put_bytes(self, data, content_type=None):  # type: ignore[override]
+        """Store *data* after a pause, as a bucket's round trip would."""
+        type(self).running += 1
+        type(self).most = max(type(self).most, type(self).running)
+        try:
+            # Later members finish first, so the order entries land in is tested.
+            await asyncio.sleep(0.05 if data.startswith(b"first") else 0.01)
+            return await super().put_bytes(data, content_type=content_type)
+        finally:
+            type(self).running -= 1
+
+
+async def test_small_member_writes_overlap(tmp_path) -> None:
+    """A folder of many small files is not stored one bucket round trip at a time
+    (a 6,907-file eval case took 504 s that way and timed out its import)."""
+
+    class GatedStore(LocalFileStorage):
+        """A store whose writes wait until the window is full, so the test does not
+        depend on how fast the runner schedules them."""
+
+        running = most = 0
+        full = asyncio.Event()
+
+        async def put_bytes(self, data, content_type=None):  # type: ignore[override]
+            """Store *data* once the window is full, or after 5 s."""
+            cls = type(self)
+            cls.running += 1
+            cls.most = max(cls.most, cls.running)
+            if cls.running >= bundle_stream.SMALL_PUTS_IN_FLIGHT:
+                cls.full.set()
+            try:
+                try:
+                    await asyncio.wait_for(cls.full.wait(), timeout=5)
+                except TimeoutError:
+                    cls.full.set()  # A window that never fills waits once.
+                return await super().put_bytes(data, content_type=content_type)
+            finally:
+                cls.running -= 1
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and forty small files."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        for n in range(40):
+            _add_bytes(tar, f"inputs/{n}.json", f"{n}".encode())
+
+    stored = await store_streamed_bundle(
+        GatedStore(tmp_path / "cas"), _chunks(_archive(build))
+    )
+
+    assert GatedStore.most == bundle_stream.SMALL_PUTS_IN_FLIGHT
+    assert len([e for e in stored.entries if not e.directory]) == 41
+
+
+async def test_a_repeated_path_keeps_its_last_member_when_writes_overlap(
+    tmp_path,
+) -> None:
+    """The first copy of a path is written slower than the last; the entry is still
+    the last member's, as a tar extraction would leave it."""
+    _SlowStore.running = _SlowStore.most = 0
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and one path written twice."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        _add_bytes(tar, "notes.md", b"first copy")
+        _add_bytes(tar, "notes.md", b"last copy")
+
+    storage = _SlowStore(tmp_path / "cas")
+    stored = await store_streamed_bundle(storage, _chunks(_archive(build)))
+
+    notes = next(e for e in stored.entries if e.path == "notes.md")
+    assert await storage.get_bytes(notes.digest) == b"last copy"
+
+
+async def test_a_folder_after_a_file_of_its_name_still_wins_when_writes_overlap(
+    tmp_path,
+) -> None:
+    """A file and then a folder at one path leave the folder, as before writes
+    overlapped, though the file's write is still running when the folder arrives."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, a file `extra`, then a folder `extra`."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        _add_bytes(tar, "extra", b"first copy")
+        folder = tarfile.TarInfo("extra")
+        folder.type = tarfile.DIRTYPE
+        tar.addfile(folder)
+
+    stored = await store_streamed_bundle(
+        _SlowStore(tmp_path / "cas"), _chunks(_archive(build))
+    )
+
+    assert next(e for e in stored.entries if e.path == "extra").directory
+
+
+async def test_a_large_member_after_a_pending_small_one_of_its_path_wins(
+    tmp_path,
+) -> None:
+    """A small file and then a large one at one path leave the large one, though
+    the small one's write is still running when the large one arrives."""
+    large = b"L" * (bundle_stream.SMALL_OBJECT_BYTES + 1)
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, a small `data.bin`, then a large `data.bin`."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        _add_bytes(tar, "data.bin", b"first copy")
+        _add_bytes(tar, "data.bin", large)
+
+    stored = await store_streamed_bundle(
+        _SlowStore(tmp_path / "cas"), _chunks(_archive(build))
+    )
+
+    assert next(e for e in stored.entries if e.path == "data.bin").size == len(large)
+
+
+async def test_a_pending_write_failure_is_not_hidden_by_a_later_refusal(
+    tmp_path,
+) -> None:
+    """A write still running when a later member is refused reports its own
+    storage error, which an import retries, not the refusal it would stop on."""
+
+    class OutageStore(LocalFileStorage):
+        """A store whose writes fail like a bucket outage, after a round trip."""
+
+        async def put_bytes(self, data, content_type=None):  # type: ignore[override]
+            """Fail as an unreachable bucket would."""
+            await asyncio.sleep(0.05)
+            raise ConnectionError("bucket unreachable")
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, then a symlink the reader refuses."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        link = tarfile.TarInfo("tests/alias.sh")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "task.toml"
+        tar.addfile(link)
+
+    with pytest.raises(ConnectionError, match="bucket unreachable"):
+        await store_streamed_bundle(
+            OutageStore(tmp_path / "cas"), _chunks(_archive(build))
+        )

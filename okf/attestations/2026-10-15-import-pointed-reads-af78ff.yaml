@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/import-pointed-reads"
+  at: "2026-10-15T16:41:21Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against bundle_stream._consume (SMALL_PUTS_IN_FLIGHT, settle, failed_write) and its tests: test_small_member_writes_overlap red before (peak 1), test_a_pending_write_failure_is_not_hidden_by_a_later_refusal red before; timed the real ra-be80aadf folder against the shared bucket: 503.9 s before, 61.1 s after. The rest of the note was not re-read."
+  details: "Bundle store: small-file writes overlap (16 at once)"
