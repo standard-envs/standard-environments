@@ -619,7 +619,7 @@ it("does not rewrite another tab's saved preference when this URL stays explicit
   await waitFor(() => expect(localStorage.getItem(key)).toBe(other));
 });
 
-it.each(["custom", "dataset"] as const)("excludes current unfinished or failed work even with older scored results in %s", async (kind) => {
+it.each(["custom", "dataset"] as const)("excludes unfinished, failed and partially scored groups in %s", async (kind) => {
   const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
   const page = await original({ kind, id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
   const scored = page.items[0];
@@ -627,7 +627,8 @@ it.each(["custom", "dataset"] as const)("excludes current unfinished or failed w
     ...scored, groupId: field, progress: { ...scored.progress, [field]: 1 },
   }));
   const empty = { ...scored, groupId: "empty", attempts: { ...scored.attempts, totalCount: 0, scoredCount: 0 } };
-  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [scored, ...blocked, empty], total: 6 });
+  const partial = { ...scored, groupId: "partial", attempts: { ...scored.attempts, scoredCount: 5, unscoredCount: 1 } };
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [scored, ...blocked, empty, partial], total: 7 });
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
   mount(kind);
   await screen.findByText(/Choose runs and baseline · 1 selected/);
