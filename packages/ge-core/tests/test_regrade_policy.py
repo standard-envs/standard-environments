@@ -129,8 +129,7 @@ def test_a_single_step_task_follows_its_verifier_mode() -> None:
     """A shared single-step task needs the trial's own record; separate needs none."""
     shared = _SINGLE_STEP.format(mode="shared")
     assert (
-        harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload())
-        is None
+        harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload()) is None
     )
     assert harbor_regrade_refusal(shared, _payload()) is not None
     assert harbor_regrade_refusal(shared, _payload(top=True)) is None
@@ -183,8 +182,7 @@ def test_a_single_step_tree_keeps_its_top_level_layout(tmp_path) -> None:
 def test_a_version_whose_steps_differ_from_the_record_is_refused() -> None:
     """Harbor replays recorded steps by name and order; another list cannot grade."""
     assert (
-        harbor_regrade_refusal(_ALL_SEPARATE, _payload("security", "validator"))
-        is None
+        harbor_regrade_refusal(_ALL_SEPARATE, _payload("security", "validator")) is None
     )
     refusal = harbor_regrade_refusal(
         _ALL_SEPARATE, _payload("security", "tests", "validator")
@@ -196,8 +194,7 @@ def test_a_version_whose_steps_differ_from_the_record_is_refused() -> None:
 def test_a_single_step_record_needs_a_single_step_task() -> None:
     """A trial recorded without steps cannot be regraded by a multi-step version."""
     assert (
-        harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload())
-        is None
+        harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), _payload()) is None
     )
     assert harbor_regrade_refusal(_ALL_SEPARATE, _payload()) is not None
 
@@ -209,3 +206,16 @@ def test_a_recorded_step_with_no_folder_is_incomplete(tmp_path) -> None:
     _recorded(trial, steps)
     assert recorded_trial_complete(trial, ("security", "validator"))
     assert not recorded_trial_complete(trial, ("security", "tests", "validator"))
+
+
+def test_a_malformed_stored_record_reads_as_missing() -> None:
+    """Review: a record that does not parse is refused like no record, not raised."""
+    payload = {
+        "agent_result": None,
+        "step_results": [
+            {"step_name": name, "container_state": {"entries": "many"}}
+            for name in ("security", "validator")
+        ],
+    }
+    refusal = harbor_regrade_refusal(_SHARED_REVIEWERS, payload)
+    assert refusal is not None and "security" in refusal

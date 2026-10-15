@@ -8,6 +8,7 @@ from typing import Any
 from harbor.models.task.config import TaskConfig
 from harbor.models.trial.result import ContainerStateRecord, StepResult, TrialResult
 from harbor.trial.regrade import container_state_problem
+from pydantic import ValidationError
 
 from ge_core.task_tree import TaskPath
 
@@ -86,12 +87,14 @@ def _recorded_view(payload: Mapping[str, Any]) -> TrialResult:
     built without validating the rest of a payload that older Harbor versions wrote."""
 
     def record(value: object) -> ContainerStateRecord | None:
-        """A stored container record, or None when the trial kept none."""
-        return (
-            ContainerStateRecord.model_validate(value)
-            if isinstance(value, Mapping)
-            else None
-        )
+        """A stored container record, or None when the trial kept none or a
+        malformed one (then it is refused as missing, never a 503)."""
+        if not isinstance(value, Mapping):
+            return None
+        try:
+            return ContainerStateRecord.model_validate(value)
+        except ValidationError:
+            return None
 
     steps = payload.get("step_results")
     return TrialResult.model_construct(
