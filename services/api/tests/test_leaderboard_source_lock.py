@@ -84,7 +84,7 @@ async def test_source_membership_locked_before_validation_and_until_commit(
             return
 
         async def assert_source_locked():
-            """Require competing task or draft deletion to wait for the settings commit."""
+            """Require task and draft deletion to wait for the settings commit."""
             await deleting.execute(sa.text("SET LOCAL lock_timeout = '100ms'"))
             try:
                 with pytest.raises(DBAPIError, match="lock timeout"):
