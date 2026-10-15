@@ -245,7 +245,8 @@ async def delete_analysis(
         # The predecessor key is deferred; checked here, a violation is refused before
         # any file goes rather than failing the commit after.
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
-        # Follow-ups keep their report; links inside the set go with their rows.
+        # Predecessor deletion clears links across authors, as confirmation discloses;
+        # finished follow-ups retain their owner and report.
         await session.execute(
             sa.update(Analysis)
             .where(Analysis.previous_analysis_id.in_(deleted))

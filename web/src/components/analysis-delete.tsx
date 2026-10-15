@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import {
-  AnalysisLaunchError,
+  AnalysisActionError,
   deleteAnalysis,
   previewAnalysisDeletion,
   type Analysis,
@@ -28,7 +28,7 @@ export function deletionQuestion(preview: AnalysisDeletionPreview): string {
     : "Delete this analysis?";
   const followups = preview.clearedFollowups;
   return followups
-    ? `${what} ${followups} follow-up${followups === 1 ? " keeps its" : "s keep their"} report.`
+    ? `${what} ${followups} follow-up${followups === 1 ? " keeps its report but loses its link" : "s keep their report but lose their links"} to this analysis.`
     : what;
 }
 
@@ -79,7 +79,7 @@ export function AnalysisDeleteMenu({ analysis, onDeleted }: { analysis: Analysis
       try {
         await previewAnalysisDeletion(analysis.analysisId);
       } catch (recheck) {
-        if (recheck instanceof AnalysisLaunchError && recheck.status === 404) {
+        if (recheck instanceof AnalysisActionError && recheck.status === 404) {
           await gone(preview.analysisIds);
           return;
         }

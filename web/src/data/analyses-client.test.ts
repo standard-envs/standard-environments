@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  AnalysisActionError,
+  AnalysisLaunchError,
   cancelAnalysis,
   deleteAnalysis,
   fetchAnalyses,
@@ -172,4 +174,13 @@ it("carries a refused delete's message and code", async () => {
 it("preserves an absent analysis response status for deletion recovery", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: "not found" }), { status: 404 })));
   await expect(previewAnalysisDeletion("8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10")).rejects.toMatchObject({ status: 404 });
+});
+
+
+it("keeps the launch error export as the same action error constructor", () => {
+  const error = new AnalysisActionError("gone", null, 404);
+  expect(error.name).toBe("AnalysisLaunchError");
+  expect(error).toBeInstanceOf(AnalysisLaunchError);
+  expect(AnalysisLaunchError).toBe(AnalysisActionError);
+  expect(error.status).toBe(404);
 });

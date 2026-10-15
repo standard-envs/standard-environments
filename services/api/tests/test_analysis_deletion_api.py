@@ -223,8 +223,9 @@ async def test_another_users_comparison_refuses_the_owners_delete(
     assert await _exists(session, theirs.analysis_id)
 
 
+@pytest.mark.parametrize("followup_author", [OWNER, STRANGER])
 async def test_a_follow_up_keeps_its_report_and_loses_only_the_link(
-    client, session, users
+    client, session, users, followup_author
 ) -> None:
     """Principal (2026-10-14): links stay until removed; a deleted predecessor clears
     the follow-up's link and leaves its report."""
@@ -232,7 +233,11 @@ async def test_a_follow_up_keeps_its_report_and_loses_only_the_link(
     later = await _custom_run_group(session, OWNER)
     row = await _analysis(session, group.group_id)
     followup = await _analysis(
-        session, later.group_id, previous_analysis_id=row.analysis_id
+        session,
+        later.group_id,
+        by=followup_author,
+        status="ready",
+        previous_analysis_id=row.analysis_id,
     )
     await session.commit()
 
@@ -248,6 +253,14 @@ async def test_a_follow_up_keeps_its_report_and_loses_only_the_link(
         )
     )
     assert link is None
+    retained = (
+        await session.execute(
+            sa.select(
+                Analysis.submitted_by, Analysis.status, Analysis.manifest_digest
+            ).where(Analysis.analysis_id == followup.analysis_id)
+        )
+    ).one()
+    assert retained == (followup_author, "ready", TREE)
 
 
 async def test_a_confirm_refuses_once_the_set_has_changed(

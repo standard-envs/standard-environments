@@ -248,13 +248,16 @@ export async function fetchAnalysisLaunchOptions(
 }
 
 /** A refused analysis action, retaining the API message, code and HTTP status. */
-export class AnalysisLaunchError extends Error {
+export class AnalysisActionError extends Error {
   /** A refusal saying *message*, with the *code* a control maps to a repair. */
   constructor(message: string, readonly code: string | null, readonly status?: number) {
     super(message);
     this.name = "AnalysisLaunchError";
   }
 }
+
+/** Keep the original constructor export for existing callers. */
+export { AnalysisActionError as AnalysisLaunchError };
 
 /** Run the analysis plugin in the app on *target*, on the agent, model and credential an
  *  admin chose; the analysis comes back queued. */
@@ -300,13 +303,13 @@ export async function deleteAnalysis(analysisId: string, previewToken: string): 
   return z.object({ deleted_analysis_ids: z.array(z.string().uuid()) }).parse(payload).deleted_analysis_ids;
 }
 
-/** POST one analysis action, refused as an `AnalysisLaunchError` with the API's code. */
+/** POST one analysis action, refused as an `AnalysisActionError` with the API's code. */
 async function analysisAction(path: string, body?: object): Promise<Analysis> {
   return analysisFromWire(analysisWireSchema.parse(await analysisPost(path, body)));
 }
 
 /** POST an analysis action, retaining the API message, code and status in
- * AnalysisLaunchError; its existing exported name remains compatible. */
+ * AnalysisActionError; the launch export and error.name remain compatible. */
 async function analysisPost(path: string, body?: object): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
@@ -325,7 +328,7 @@ async function analysisPost(path: string, body?: object): Promise<unknown> {
     const code = typeof (detail as { code?: unknown } | undefined)?.code === "string"
       ? (detail as { code: string }).code
       : null;
-    throw new AnalysisLaunchError(message, code, response.status);
+    throw new AnalysisActionError(message, code, response.status);
   }
   return payload;
 }

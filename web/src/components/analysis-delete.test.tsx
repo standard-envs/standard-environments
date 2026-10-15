@@ -34,9 +34,9 @@ afterEach(() => {
 it("says what goes and which follow-ups keep their report", () => {
   expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 })).toBe("Delete this analysis?");
   expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 2, clearedFollowups: 1 }))
-    .toBe("Delete this analysis and the 2 comparisons built on it? 1 follow-up keeps its report.");
+    .toBe("Delete this analysis and the 2 comparisons built on it? 1 follow-up keeps its report but loses its link to this analysis.");
   expect(deletionQuestion({ analysisIds: [], previewToken: "t", comparisons: 1, clearedFollowups: 3 }))
-    .toBe("Delete this analysis and the 1 comparison built on it? 3 follow-ups keep their report.");
+    .toBe("Delete this analysis and the 1 comparison built on it? 3 follow-ups keep their report but lose their links to this analysis.");
 });
 
 it("shows no menu for an analysis the viewer may not delete", () => {
