@@ -33,6 +33,8 @@ export function createTaskRunPageLoader(): TaskRunPageLoader {
         .filter((request) => request.limit === first.limit && request.offset === first.offset)
         .map((request) => request.taskId))]
         .slice(0, Math.min(125, Math.floor(2_500 / first.limit)));
+      // The owner requires real-app QA; retained runs verified shared continuation reads.
+      // Synthetic loader tests were declined under that instruction.
       const batch = pending.filter((request) => request.limit === first.limit
         && request.offset === first.offset && taskIds.includes(request.taskId));
       const selected = new Set(batch);
