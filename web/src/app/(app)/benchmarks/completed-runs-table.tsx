@@ -315,11 +315,11 @@ export function CompletedRunsTable({
                   ) : null}
                   {runSkillOverlayLabel(run) ? <div>{runSkillOverlayLabel(run)}</div> : null}
                 </td> : null}
-                <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
+                <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}{grouped && moreRoundsAvailable ? " · partial history" : ""}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2">{grouped ? <span>See rounds</span> : <RunTokens metrics={run.retainedMetrics} />}</td>
                 <td className="px-3 py-2">
-                  <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}</span>
+                  <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}{grouped && moreRoundsAvailable ? " · partial history" : ""}</span>
                 </td>
                 <td className="px-3 py-2">
                   <RoundDetails run={run} grouped={grouped} expanded={expanded.has(groupKey)} onToggle={() => {

@@ -561,7 +561,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   Details pair each retained trial with its score; missing scores remain unknown. The row menu
   offers Show all rounds, with a four-row scroll region. Opening it loads remaining history
   pages serially so matching older rounds join the aggregate; counts say loaded rounds while
-  more pages remain. Mixed or unresolved configurations stay separate.
+  more pages remain, and aggregate grades and costs say partial history. Mixed or unresolved
+  configurations stay separate.
   Without IntersectionObserver, a measured short list fills until it can scroll or reaches the end. The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
   which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member's

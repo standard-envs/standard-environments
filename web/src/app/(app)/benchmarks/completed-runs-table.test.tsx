@@ -504,10 +504,12 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
     { ...first, jobId: "c", taskVersion: 5 }, { ...first, jobId: "d", evaluationConfigurationUnresolvedCount: 1 },
     { ...first, jobId: "e", modelSampling: { temperature: 0.7 } },
   ];
-  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={members} />);
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds moreRoundsAvailable runs={members} />);
   const table = screen.getByRole("table", { name: "Grouped runs" });
   expect(within(table).getAllByRole("row")).toHaveLength(5);
-  expect(within(table).getByText("2 rounds")).toBeInTheDocument();
+  expect(within(table).getByText("2 loaded rounds")).toBeInTheDocument();
+  expect(within(table).getByText("1.00 · partial history")).toBeInTheDocument();
+  expect(within(table).getByText("$0.00 · partial history")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
   await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
   expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(3);
