@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:15:30Z"
+  kind: reread
+  status: pass
+  method: "Read changed inline history, membership count and bounded hydration passages against completed-runs-table.tsx, task-graded-runs.tsx, runs.py, run_visibility.py and membership projections; unrelated sections were not re-read."
+  details: "Trial count disclosure renders same-column sibling rows, preserves aggregate usage and real job actions, and adds visible authoritative per-trial summaries plus explicit graded_trial_count alongside run_count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:15:30Z"
+  kind: reread
+  status: pass
+  method: "Read changed inline history, membership count and bounded hydration passages against completed-runs-table.tsx, task-graded-runs.tsx, runs.py, run_visibility.py and membership projections; unrelated sections were not re-read."
+  details: "Trial count disclosure renders same-column sibling rows, preserves aggregate usage and real job actions, and adds visible authoritative per-trial summaries plus explicit graded_trial_count alongside run_count."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:17:56Z"
+  kind: reread
+  status: pass
+  method: "Read the task expansion paragraph against DatasetTaskRead, dataset_reads.list_publication_tasks and benchmark-detail.tsx; unrelated taxonomy and publication sections were not re-read."
+  details: "Membership preserves job run_count and adds visible authoritative graded_trial_count for task labels."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:17:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run_count, graded_trial_count, graded run and task history; this mapped dependency does not define benchmark member counts, and conversion/history lifecycle sections were not re-read."
+  details: "run_visibility.py adds an independent graded trial count; job visibility and Skill2Env conversion history are unchanged."

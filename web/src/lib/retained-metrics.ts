@@ -79,3 +79,29 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
   return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
 }
+
+/** Sum each job's usage once, preserving missing inventory and category coverage. */
+export function retainedRunMetrics(runs: readonly { retainedMetrics?: RetainedMetrics | null }[]): RetainedMetrics | null {
+  const metrics = runs.flatMap((run) => run.retainedMetrics ? [run.retainedMetrics] : []);
+  if (!metrics.length) return null;
+  /** Sum a numeric retained field without turning absent subtotals into observations. */
+  const sum = (key: keyof RetainedMetrics) => metrics.reduce((total, value) => total + (typeof value[key] === "number" ? value[key] as number : 0), 0);
+  /** Leave a subtotal unknown when no run reported that category. */
+  const known = (key: keyof RetainedMetrics) => metrics.some((value) => value[key] != null) ? sum(key) : null;
+  return {
+    total_trajectories: sum("total_trajectories"),
+    observed_trajectories: sum("observed_trajectories"),
+    missing_trajectory_inventory: metrics.length !== runs.length || metrics.some((value) => value.missing_trajectory_inventory),
+    known_prompt_tokens: known("known_prompt_tokens"),
+    prompt_tokens_covered_trajectories: sum("prompt_tokens_covered_trajectories"),
+    known_cached_tokens: known("known_cached_tokens"),
+    cached_tokens_covered_trajectories: sum("cached_tokens_covered_trajectories"),
+    known_completion_tokens: known("known_completion_tokens"),
+    completion_tokens_covered_trajectories: sum("completion_tokens_covered_trajectories"),
+    known_cost_usd: known("known_cost_usd"),
+    cost_usd_covered_trajectories: sum("cost_usd_covered_trajectories"),
+    estimated_cost_usd: known("estimated_cost_usd"),
+    estimated_trajectories: sum("estimated_trajectories"),
+    pricing_basis: [...new Set(metrics.flatMap((value) => value.pricing_basis ? [value.pricing_basis] : []))].join("; ") || null,
+  };
+}

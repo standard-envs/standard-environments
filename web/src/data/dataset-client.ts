@@ -1243,6 +1243,7 @@ export interface BenchmarkTaskNames {
   readonly names: ReadonlySet<string>;
   /** Caller-visible completed-grade run count, keyed by qualified task name. */
   readonly runCounts: ReadonlyMap<string, number>;
+  readonly gradedTrialCounts?: ReadonlyMap<string, number>;
   /** The walk hit `MAX_DERIVED_PAGES`, so membership may be incomplete. */
   readonly truncated: boolean;
 }
@@ -1251,6 +1252,7 @@ const datasetMembershipPageWireSchema = z.object({
   items: z.array(
     z.object({
       run_count: z.number().int().nonnegative(),
+      graded_trial_count: z.number().int().nonnegative().optional(),
       task: taskReadWireSchema,
     }),
   ),
@@ -1283,6 +1285,7 @@ export async function fetchBenchmarkTaskNames(
   const ids = new Set<string>();
   const names = new Set<string>();
   const runCounts = new Map<string, number>();
+  const gradedTrialCounts = new Map<string, number>();
   let offset = 0;
   let truncated = false;
   for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
@@ -1310,13 +1313,14 @@ export async function fetchBenchmarkTaskNames(
         ids.add(task.id);
         names.add(name);
         runCounts.set(name, item.run_count);
+        if (item.graded_trial_count !== undefined) gradedTrialCounts.set(name, item.graded_trial_count);
       }
       offset += result.items.length;
       if (result.items.length === 0 || offset >= result.total) break;
     }
     truncated = page === MAX_DERIVED_PAGES - 1;
   }
-  return { ids, names, runCounts, truncated };
+  return { ids, names, runCounts, gradedTrialCounts, truncated };
 }
 
 /**

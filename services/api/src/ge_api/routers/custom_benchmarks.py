@@ -372,7 +372,10 @@ async def list_benchmark_tasks(
     return Page(
         items=[
             CustomBenchmarkTaskRead(
-                ordinal=row.membership.ordinal, run_count=row.run_count, task=read
+                ordinal=row.membership.ordinal,
+                run_count=row.run_count,
+                graded_trial_count=row.graded_trial_count,
+                task=read,
             )
             for row, read in zip(rows, reads, strict=True)
         ],

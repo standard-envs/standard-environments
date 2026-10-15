@@ -143,6 +143,7 @@ describe("fetchRuns", () => {
       reward: 1,
       costUsd: 0.36,
       retainedMetrics: null,
+      inputTokens: null, cachedTokens: null, outputTokens: null,
       lastError: null,
       failureStage: null,
       failureReason: null,
@@ -157,6 +158,7 @@ describe("fetchRuns", () => {
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
       trialRewards: {},
+      trialSummaries: {},
       reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
@@ -481,4 +483,14 @@ describe("displayRunModels", () => {
     expect(displayRunModels("openai/b")).toBe("openai/b");
     expect(displayRunModels(null)).toBeNull();
   });
+});
+
+
+/** Inline history receives lightweight per-trial evidence without borrowing run aggregates. */
+it("keeps trial summaries keyed by retained trial id", async () => {
+  const id = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: "1.0", model: "openai/gpt-6.1", reasoning_efforts: ["high"], cost_usd: 0.25, retained_metrics: null, n_input_tokens: 100, n_cache_tokens: 30, n_output_tokens: 20 };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ trial_ids: [id], trial_summaries: { [id]: summary } })])));
+  const result = await fetchRuns();
+  expect(result?.items[0].trialSummaries?.[id]).toEqual(summary);
 });

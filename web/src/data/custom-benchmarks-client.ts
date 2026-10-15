@@ -297,6 +297,7 @@ const memberPageWireSchema = z.object({
     z.object({
       ordinal: z.number().int().nonnegative(),
       run_count: z.number().int().nonnegative(),
+      graded_trial_count: z.number().int().nonnegative().optional(),
       task: taskReadWireSchema,
     }),
   ),
@@ -308,6 +309,7 @@ const memberPageWireSchema = z.object({
 export interface CustomBenchmarkMember {
   readonly ordinal: number;
   readonly runCount: number;
+  readonly gradedTrialCount?: number;
   readonly task: CorpusTask;
 }
 
@@ -337,6 +339,7 @@ export async function fetchCustomBenchmarkMembers(
     items: wire.items.map((item) => ({
       ordinal: item.ordinal,
       runCount: item.run_count,
+      gradedTrialCount: item.graded_trial_count,
       task: corpusTaskFromWire(item.task),
     })),
     total: wire.total,

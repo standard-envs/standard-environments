@@ -625,7 +625,7 @@ function BenchmarkDetailForDataset({
                   cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
                   cell: ({ task }) => (
                     <GradedRunsToggle
-                      count={runCounts.get(qualifiedTaskName(task))}
+                      count={membership.data?.gradedTrialCounts?.get(qualifiedTaskName(task))}
                       expanded={graded.isExpanded(task.id)}
                       onToggle={() => graded.toggleTask(task.id)}
                     />

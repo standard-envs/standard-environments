@@ -11,10 +11,15 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import JobSubmission, Task
+from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
-from ge_api.services.trial_policy import completed_graded_run
-from ge_api.services.visibility import job_evidence_allowed, ran_a_draft
+from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.visibility import (
+    job_evidence_allowed,
+    public_task_trial_clause,
+    ran_a_draft,
+    trial_visible_to,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
@@ -111,6 +116,31 @@ def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
             completed_graded_run(),
             JobSubmission.purged_at.is_(None),
             job_visible_to(principal),
+        )
+        .correlate(Task)
+        .scalar_subquery()
+    )
+
+
+def task_graded_trial_count(principal: Principal | None) -> sa.ScalarSelect[int]:
+    """Visible authoritative trials from the same completed graded jobs as run_count."""
+    jobs = (
+        sa.select(JobSubmission.job_id)
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
+            completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
+            job_visible_to(principal),
+        )
+        .correlate(Task)
+    )
+    return (
+        sa.select(sa.func.count(Trial.trial_id))
+        .where(
+            Trial.job_id.in_(jobs),
+            authoritative_trial(Trial),
+            trial_visible_to(principal) if principal else public_task_trial_clause(),
         )
         .correlate(Task)
         .scalar_subquery()

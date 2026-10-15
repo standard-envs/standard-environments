@@ -555,7 +555,7 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
   same re-preview after a failed delete and the same 404 rule (one `useTaskDeletion` hook serves
   both tables). Both offer it on private versions only, since the delete API refuses any other
-  visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell is its graded-run count and expands, as on a dataset
+  visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
@@ -564,8 +564,11 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   Hidden Tasks pauses history polling and continuation reads; returning resumes them
   with the expanded rows and loaded pages retained.
   Matching task versions and resolved evaluation configurations aggregate in the task history.
-  Details pair each readable trial with its score; missing or restricted scores remain unknown. The row menu
-  offers Show all rounds, with a four-row scroll region. Opening it loads remaining history
+  The Trials count and chevron expand sibling trial rows under the same header,
+  using the existing four-row viewport. Each child carries its own readable score,
+  usage, timing and identity; missing or restricted evidence stays unknown.
+  Summaries retain aggregate tokens and costs with partial coverage; only actual
+  jobs offer deletion. Opening a trial expansion loads remaining history
   pages serially so matching older rounds join the aggregate; counts say loaded rounds while
   more pages remain, and aggregate grades and costs say partial history. Mixed or unresolved
   configurations stay separate; speed-only load settings and lane counts do not split rounds.

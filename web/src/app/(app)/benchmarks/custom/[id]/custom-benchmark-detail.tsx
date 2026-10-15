@@ -612,7 +612,7 @@ function MemberTable({
 
   const pageRows = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).flatMap((id, offset) => {
     const member = byId.get(id);
-    return member ? [{ task: member.task, runCount: member.runCount, index: pageStart + offset }] : [];
+    return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, index: pageStart + offset }] : [];
   });
   // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
   const runnableIds = order.filter((id) => {
@@ -747,9 +747,9 @@ function MemberTable({
             capabilityColumn(),
             {
               heading: "Runs",
-              cell: ({ task, runCount }) => (
+              cell: ({ task, gradedTrialCount }) => (
                 <GradedRunsToggle
-                  count={runCount}
+                  count={gradedTrialCount}
                   expanded={graded.isExpanded(task.id)}
                   onToggle={() => graded.toggleTask(task.id)}
                 />
