@@ -3385,10 +3385,11 @@ async def test_evaluation_admission_serializes_with_rejection(
 
 
 @pytest.mark.parametrize("target", ["plugin", "overlay"])
+@pytest.mark.parametrize("lifecycle", ["deletion", "archived"])
 async def test_preparation_refuses_committed_benchmark_deletion(
-    client, session, refinement, target
+    client, session, refinement, target, lifecycle
 ):
-    """An admitted source purge blocks preparation for either target type."""
+    """Archived or deleting sources block preparation for either target type."""
     from datetime import UTC, datetime
 
     from test_custom_benchmarks_api import _create
@@ -3400,7 +3401,7 @@ async def test_preparation_refuses_committed_benchmark_deletion(
     benchmark = await _create(client, user=ADMIN)
     source = await session.get(CustomBenchmark, UUID(benchmark["benchmark_id"]))
     source.archived_at = datetime.now(UTC)
-    source.deletion_started_at = datetime.now(UTC)
+    source.deletion_started_at = datetime.now(UTC) if lifecycle == "deletion" else None
     row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     conversation = await session.get(TaskQaSession, row.session_id)
     conversation.benchmark_id = source.benchmark_id
@@ -3412,7 +3413,7 @@ async def test_preparation_refuses_committed_benchmark_deletion(
         request["overlay_id"] = record["base_overlay_id"]
     response = await client.post(base, headers=as_user(ADMIN), json=request)
     assert response.status_code == 409, response.text
-    assert "deletion" in response.text
+    assert lifecycle in response.text
     import sqlalchemy as sa
 
     assert (
@@ -3836,3 +3837,79 @@ async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
         assert {value["group_id"] for value in row.feedback[-1]["evaluation"]} == set(
             effective["group_ids"]
         )
+
+
+@pytest.mark.parametrize("action", ["reset", "rollback-clear", "rollback-restore"])
+async def test_legacy_archived_source_preserves_activation_recovery(
+    client, session, refinement, action
+):
+    """Legacy archive blocks new work without stranding existing activation recovery."""
+    from datetime import UTC, datetime
+
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, _ = refinement
+    benchmark = await _create(client, user=ADMIN)
+    source = await session.get(CustomBenchmark, UUID(benchmark["benchmark_id"]))
+    source.archived_at = datetime.now(UTC)
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    conversation.benchmark_id = source.benchmark_id
+    previous = None
+    if action == "rollback-restore":
+        previous = SkillRefinement(
+            session_id=row.session_id,
+            request_id=uuid4(),
+            target=dict(row.target),
+            context=row.context,
+            objective="Previous revision",
+            base_overlay_id=row.base_overlay_id,
+            candidate_overlay_id=row.base_overlay_id,
+            status="superseded",
+        )
+        session.add(previous)
+        await session.flush()
+    row.status = "active"
+    row.candidate_overlay_id = row.base_overlay_id
+    activation = SkillActivation(
+        owner_id=ADMIN,
+        target_key=row.target["key"],
+        refinement_id=row.refinement_id,
+        history=[
+            {
+                "decision": "activate",
+                "refinement_id": str(row.refinement_id),
+                "previous_id": str(previous.refinement_id) if previous else None,
+            }
+        ],
+    )
+    session.add(activation)
+    await session.commit()
+    if action == "reset":
+        response = await client.post(
+            "/task-qa/skill-activations/reset",
+            headers=as_user(ADMIN),
+            json={
+                "target_key": row.target["key"],
+                "expected_active_id": str(row.refinement_id),
+            },
+        )
+    else:
+        response = await client.post(
+            base + f"/{row.refinement_id}/decision",
+            headers=as_user(ADMIN),
+            json={
+                "decision": "rollback",
+                "reason": "Recover archived source",
+                "expected_active_id": str(row.refinement_id),
+            },
+        )
+    assert response.status_code == 200, response.text
+    await session.refresh(activation)
+    await session.refresh(row)
+    assert activation.refinement_id == (previous.refinement_id if previous else None)
+    assert row.status == "rolled_back"

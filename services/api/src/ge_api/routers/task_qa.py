@@ -1057,7 +1057,12 @@ async def reset_skill_activation(
     from ge_api.services.skill_refinement import owned_refinement
 
     row = await owned_refinement(
-        db, principal, body.expected_active_id, lock=True, activation_lock=True
+        db,
+        principal,
+        body.expected_active_id,
+        lock=True,
+        activation_lock=True,
+        allow_archived=True,
     )
     if row.target["key"] != body.target_key:
         raise HTTPException(409, "Active skill changed; refresh before resetting")

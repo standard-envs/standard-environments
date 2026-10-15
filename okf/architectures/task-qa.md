@@ -372,10 +372,11 @@ a create-revision instruction; Revise preserves the prior execution and its acce
 
 Evaluation uses the existing comparison launcher with two frozen skill overlays.
 Overlay discovery and preparation require a private benchmark; public and unscoped
-conversations offer plugin targets only. Discovery refuses a source marked for deletion.
+conversations offer plugin targets only. Discovery refuses archived sources and sources marked for deletion.
 Preparation shares the source benchmark lock before locking its conversation, and
-refuses committed deletion before retaining a revision. Idempotent preparation
-replays reauthorize the saved revision scope even after conversation evidence changes;
+refuses archived sources and committed deletion before retaining a revision. Legacy
+archives still allow owned activation reset and rollback; admitted deletion retains
+its existing recovery fence. Idempotent preparation replays reauthorize the saved revision scope even after conversation evidence changes;
 revoked sources return 404, while history retains redacted recovery metadata.
 New induction launches take the activation-target lock before the refinement row
 and require the frozen active baseline to remain current. Evaluation shares that

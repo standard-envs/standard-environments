@@ -62,9 +62,13 @@ EVIDENCE_LIMIT_ERROR = "Refinement has more than 499 evidence files; select fewe
 
 
 async def live_refinement_benchmark(
-    db: AsyncSession, benchmark_id: UUID | None, *, lock: bool = False
+    db: AsyncSession,
+    benchmark_id: UUID | None,
+    *,
+    lock: bool = False,
+    allow_archived: bool = False,
 ) -> CustomBenchmark | None:
-    """Fence new refinement work against admitted source deletion."""
+    """Fence new refinement work against archived or deleting sources."""
     if benchmark_id is None:
         return None
     query = sa.select(CustomBenchmark).where(
@@ -81,6 +85,8 @@ async def live_refinement_benchmark(
             "Source benchmark deletion has started; "
             "finish deletion and choose another source",
         )
+    if benchmark.archived_at is not None and not allow_archived:
+        raise HTTPException(409, "Source benchmark is archived; choose another source")
     return benchmark
 
 
@@ -91,6 +97,7 @@ async def owned_refinement(
     *,
     lock: bool = False,
     activation_lock: bool = False,
+    allow_archived: bool = False,
 ) -> SkillRefinement:
     """Load an owned revision without reading any of its source evidence."""
     row = (
@@ -104,7 +111,9 @@ async def owned_refinement(
     if conversation is None or conversation.owner_id != principal.user_id:
         raise HTTPException(404, "Skill refinement not found")
     if lock:
-        await live_refinement_benchmark(db, conversation.benchmark_id, lock=True)
+        await live_refinement_benchmark(
+            db, conversation.benchmark_id, lock=True, allow_archived=allow_archived
+        )
         if activation_lock:
             await db.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
@@ -914,7 +923,12 @@ async def decide(
 ) -> None:
     """Record human rejection or compare-and-swap a privately active skill revision."""
     row = await owned_refinement(
-        db, principal, row.refinement_id, lock=True, activation_lock=True
+        db,
+        principal,
+        row.refinement_id,
+        lock=True,
+        activation_lock=True,
+        allow_archived=decision.decision == "rollback",
     )
     if decision.decision != "rollback":
         row = await authorized_refinement(db, principal, row.refinement_id)
