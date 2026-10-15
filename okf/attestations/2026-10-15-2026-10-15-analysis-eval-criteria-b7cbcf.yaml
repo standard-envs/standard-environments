@@ -23,3 +23,9 @@
   kind: reread
   status: pass
   method: "Read retained source TOML wording against companion reward.toml inclusion and exact path/content assertions for all three generated analysis fixtures. No runtime changes; removing the inclusion clause is mutation-checked. Other sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:54:50Z"
+  kind: reread
+  status: pass
+  method: "Read mixed-weight visibility contract against unchanged list and both inspector renderers. Strengthened row-level weight visibility and input assertions; inverted hero row condition fails the regression. Added callback documentation. Other sections not reread."

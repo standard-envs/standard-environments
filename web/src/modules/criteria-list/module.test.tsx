@@ -201,10 +201,15 @@ it("keeps native criteria read-only for a writer", () => {
 });
 
 it("keeps supported weights editable beside a read-only rubric", () => {
+  /** Keep the supported input usable without exposing read-only weights or totals. */
   const supported = { ...criteria.criteria[0], editable: true };
   const advanced = { ...supported, id: "advanced", editable: false, weight: -1 };
   render(<CriteriaList instanceId="mixed" config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
     data={{ criteria: { aggregation: "reported", criteria: [supported, advanced] } }}
     actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }} capabilities={CAPS} />);
   expect(screen.getAllByRole("spinbutton", { name: "weight" })).toHaveLength(1);
+  expect(screen.getByRole("spinbutton", { name: "weight" })).toBeEnabled();
+  expect(screen.getByRole("spinbutton", { name: "weight" })).toHaveValue(1);
+  expect(screen.queryByText("w -1")).toBeNull();
+  expect(screen.queryByText(/0 weight|0w/)).toBeNull();
 });
