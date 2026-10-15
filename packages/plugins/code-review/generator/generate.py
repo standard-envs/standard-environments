@@ -547,7 +547,9 @@ WORKDIR {a["workdir"]}
 
 def _reviewer_collect(findings: Path) -> str:
     """Shell that copies one reviewer's findings file, never a link, to /logs/artifacts."""
-    return f"if [ -f {findings} ] && [ ! -L {findings} ]; then cp -- {findings} /logs/artifacts/; fi"
+    return (
+        f"if [ -f {findings} ] && [ ! -L {findings} ]; then cp -- {findings} /logs/artifacts/; fi"
+    )
 
 
 def team_toml(b: dict, case: dict, rows: list[dict], name: str | None = None) -> str:
