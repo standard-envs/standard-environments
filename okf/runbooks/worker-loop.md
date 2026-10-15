@@ -1042,7 +1042,10 @@ execution is terminal, finish uses the retained agent to publish a refreshed sig
 before deleting the run secret, even when the analysis is gone; credential revocation
 and replacement still prevent publishing. This requires the launch result
 (secret version/source reference); the retained record stores no secret metadata. A slow staging (a whole round's
-files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
+files) shows as a long `plugin_run_stage` activity, not a lane stall. Input reads
+and uploads heartbeat with a one-minute timeout, so worker loss retries before the
+one-hour staging limit. Activities scheduled before this change retain their old timeout.
+Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).

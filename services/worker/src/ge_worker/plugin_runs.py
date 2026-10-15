@@ -60,6 +60,7 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
+from ge_worker.activities import heartbeating
 
 logger = logging.getLogger(__name__)
 
@@ -302,9 +303,10 @@ class PluginRunActivities:
                 if any(s.status == AnalysisStatus.QUEUED for s in sources):
                     return STAGE_WAIT
         # No transaction is held while the inputs are read and uploaded.
-        skill, recorded = await stage_plugin_run(
-            target, found, sessionmaker=deps.sessions, reads=deps.reads
-        )
+        async with heartbeating():
+            skill, recorded = await stage_plugin_run(
+                target, found, sessionmaker=deps.sessions, reads=deps.reads
+            )
         async with deps.sessions() as session, session.begin():
             analysis = await session.get(Analysis, UUID(analysis_id))
             if not self._owns(analysis):

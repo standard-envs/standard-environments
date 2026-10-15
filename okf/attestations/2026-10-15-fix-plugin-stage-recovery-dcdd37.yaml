@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/plugin-stage-recovery"
+  at: "2026-10-15T16:46:41Z"
+  kind: reread
+  status: pass
+  method: "Read plugin staging and recovery passages against PluginRunWorkflow.run, PluginRunActivities.stage and heartbeating; both regressions failed before and all 68 workflow/activity tests passed afterward. Remaining note sections were not reverified."
+  details: "Staging reads and uploads heartbeat; newly scheduled staging has a one-minute heartbeat timeout while retaining the one-hour execution limit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/plugin-stage-recovery"
+  at: "2026-10-15T16:46:41Z"
+  kind: reread
+  status: pass
+  method: "Read plugin staging and recovery passages against PluginRunWorkflow.run, PluginRunActivities.stage and heartbeating; both regressions failed before and all 68 workflow/activity tests passed afterward. Remaining note sections were not reverified."
+  details: "Staging reads and uploads heartbeat; newly scheduled staging has a one-minute heartbeat timeout while retaining the one-hour execution limit."

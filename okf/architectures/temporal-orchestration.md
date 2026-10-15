@@ -218,7 +218,10 @@ job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.pat
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, polls
 every 30 s, then retries finish with its secret intact until hand-back and filing
-succeed, before deleting the secret (`okf/architectures/run-submission.md`). Launch
+succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
+heartbeats during input reads and uploads, with a one-minute heartbeat timeout
+and a one-hour execution limit; a lost worker retries under the three-attempt policy.
+Already scheduled activities retain the timeouts recorded in their history. Launch
 cancellation waits for activity completion while a shield keeps the cancellation
 request on the workflow, even when launch does not heartbeat. A patch marker preserves
 TRY_CANCEL for earlier workflow histories. A failure after execution starts carries

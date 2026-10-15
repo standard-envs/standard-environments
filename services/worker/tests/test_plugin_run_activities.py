@@ -1441,3 +1441,31 @@ async def test_staging_retains_private_source_provenance(
     async with sessions() as session:
         analysis = await session.get(Analysis, analysis_id)
         assert analysis.owner_only
+
+
+async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """The real staging activity stays live while its input upload is awaiting IO."""
+    import asyncio
+
+    from temporalio.testing import ActivityEnvironment
+
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    heartbeat = asyncio.Event()
+
+    async def upload(*args, **kwargs):
+        """Wait for a real activity heartbeat while the upload is pending."""
+        await asyncio.wait_for(heartbeat.wait(), timeout=1)
+        return "cas:x/y", {}
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", upload)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    env = ActivityEnvironment()
+    env.on_heartbeat = lambda *details: heartbeat.set()
+    assert await env.run(activities.stage, str(analysis_id)) == "cas:x/y"
+    assert heartbeat.is_set()
