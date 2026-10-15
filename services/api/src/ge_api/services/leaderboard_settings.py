@@ -51,6 +51,7 @@ async def read_settings(
         BenchmarkLeaderboardTask(task_id=r[0], task_digest=r[1], task_name=r[2])
         for r in records
     ]
+    current_ids = {t.task_id for t in tasks}
     return BenchmarkLeaderboardSettings(
         version=canonical_run_group_digest(
             {
@@ -60,7 +61,9 @@ async def read_settings(
                 else sorted(map(str, benchmark.leaderboard_task_ids)),
             }
         ),
-        task_ids=benchmark.leaderboard_task_ids,
+        task_ids=None
+        if benchmark.leaderboard_task_ids is None
+        else [task for task in benchmark.leaderboard_task_ids if task in current_ids],
         tasks=tasks,
         archived=benchmark.archived_at is not None,
     )

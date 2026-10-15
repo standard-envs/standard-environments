@@ -567,7 +567,10 @@ async def read_benchmark_leaderboard(
 @router.get(
     "/{benchmark_id}/leaderboard/settings",
     response_model=BenchmarkLeaderboardSettings,
-    responses=_ERRORS,
+    responses={
+        **_ERRORS,
+        503: {"description": "Leaderboard settings deadline or capacity exceeded"},
+    },
 )
 async def read_leaderboard_settings(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
@@ -585,16 +588,23 @@ async def read_leaderboard_settings(
                 return leaderboard_response(await read_settings(session, benchmark))
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+    except LeaderboardCapacityExceeded as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    except TimeoutError as exc:
         raise HTTPException(
-            503, detail=str(exc) or "leaderboard settings query timed out"
+            503,
+            detail=str(exc) or "leaderboard settings query timed out",
+            headers={"Retry-After": "1"},
         ) from exc
 
 
 @router.put(
     "/{benchmark_id}/leaderboard/settings",
     response_model=BenchmarkLeaderboardSettings,
-    responses=_ERRORS,
+    responses={
+        **_ERRORS,
+        503: {"description": "Leaderboard settings deadline or capacity exceeded"},
+    },
 )
 async def update_leaderboard_settings(
     benchmark_id: UUID,
@@ -625,7 +635,11 @@ async def update_leaderboard_settings(
         raise http_error(exc) from exc
     except RunGroupRefused as exc:
         raise HTTPException(409, detail=str(exc)) from exc
-    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+    except LeaderboardCapacityExceeded as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    except TimeoutError as exc:
         raise HTTPException(
-            503, detail=str(exc) or "leaderboard settings update timed out"
+            503,
+            detail=str(exc) or "leaderboard settings update timed out",
+            headers={"Retry-After": "1"},
         ) from exc

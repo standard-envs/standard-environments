@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched note bodies for leaderboard_task_ids, leaderboard settings, schema readiness, ALEMBIC_HEAD and leaderboard; only worker admission timing is mentioned. Bodies not otherwise reread."
   details: "Dependency-only: run-submission updates the schema-head sentence; task selection adds no worker scheduling or Task QA execution behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:19:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read Overall leaderboard against settings API, snapshot loading, and review regression tests."
+  details: "Document projected settings IDs, compact revision metadata reads, and retryable deadline responses."

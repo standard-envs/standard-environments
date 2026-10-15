@@ -26143,6 +26143,9 @@
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Leaderboard settings deadline or capacity exceeded"
           }
         },
         "summary": "Read Leaderboard Settings",
@@ -26194,6 +26197,9 @@
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Leaderboard settings deadline or capacity exceeded"
           }
         },
         "summary": "Update Leaderboard Settings",

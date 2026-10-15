@@ -145,3 +145,85 @@ async def test_retention_refusal_rolls_back_settings(
     monkeypatch.setattr(custom_benchmark_limits, "BENCHMARK_SNAPSHOT_COUNT_LIMIT", 0)
     assert (await _save(client, benchmark, [str(tasks[0].task_id)])).status_code == 409
     assert (await _settings(client, benchmark)).json()["task_ids"] is None
+
+
+async def test_selection_history_reads_only_requested_members(
+    client, session, users, monkeypatch
+):
+    """Unused historical member documents cannot exhaust the interactive byte budget."""
+    from ge_api import leaderboard_budget
+    from ge_api.services.run_groups import retain_benchmark_snapshot
+
+    benchmark, tasks = await _benchmark(session, 60)
+    group = await _launch(session, benchmark, tasks[:1], tasks)
+    await _trial(session, group, tasks[0], reward=0.4)
+    await _save(client, benchmark, [str(tasks[0].task_id)])
+    revisions = []
+    for omitted in tasks[1:]:
+        revisions.append(
+            await retain_benchmark_snapshot(
+                session,
+                benchmark.benchmark_id,
+                {str(t.task_id): t.digest for t in tasks if t != omitted},
+            )
+        )
+    monkeypatch.setattr(leaderboard_budget, "MAX_READ_BYTES", 100_000)
+    response = await _read(client, benchmark)
+    assert response.status_code == 200
+    assert response.json()["items"][0]["mean_score"] == 0.4
+    assert len(response.json()["revisions"]) == 61
+    historical = await _read(client, benchmark, revision=revisions[0])
+    assert historical.status_code == 200
+    assert (
+        next(r for r in historical.json()["revisions"] if r["digest"] == revisions[0])[
+            "task_count"
+        ]
+        == 59
+    )
+
+
+async def test_settings_return_only_remaining_selected_ids(client, session, users):
+    """A surviving selection can round-trip through the API after membership removal."""
+    benchmark, tasks = await _benchmark(session, 3)
+    await _save(client, benchmark, [str(t.task_id) for t in tasks[:2]])
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[0].task_id,
+        )
+    )
+    settings = (await _settings(client, benchmark)).json()
+    assert settings["task_ids"] == [str(tasks[1].task_id)]
+    assert (
+        await _save(client, benchmark, settings["task_ids"], settings["version"])
+    ).status_code == 200
+
+
+@pytest.mark.parametrize("method", ["get", "put"])
+async def test_settings_deadlines_and_openapi(
+    client, session, users, monkeypatch, method
+):
+    """Both settings operations advertise their retryable deadline response."""
+    import asyncio
+
+    from ge_api import leaderboard_admission
+    from ge_api.main import create_app
+
+    benchmark, _ = await _benchmark(session, 1)
+    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
+    monkeypatch.setattr(
+        leaderboard_admission, "PRINCIPAL_SLOTS", {OWNER: asyncio.Semaphore(0)}
+    )
+    response = (
+        await _settings(client, benchmark)
+        if method == "get"
+        else await _save(client, benchmark, None, "token")
+    )
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "1"
+    assert (
+        "503"
+        in create_app().openapi()["paths"][
+            "/custom-benchmarks/{benchmark_id}/leaderboard/settings"
+        ][method]["responses"]
+    )

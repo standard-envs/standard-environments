@@ -56,6 +56,7 @@ async def _snapshot_evidence(
     benchmark_id: UUID,
     groups: Sequence[RunGroup],
     budget: ReadBudget,
+    revision: str | None,
 ) -> tuple[
     dict[str, dict[str, str]],
     dict[UUID, dict[str, str]],
@@ -81,9 +82,9 @@ async def _snapshot_evidence(
                 RunGroupTaskRevision.group_id.in_(ids)
             ),
         ):
-            revision: RunGroupTaskRevision = record[0]
-            overrides[revision.group_id][str(revision.task_id)] = (
-                revision.revision_digest
+            slot_revision: RunGroupTaskRevision = record[0]
+            overrides[slot_revision.group_id][str(slot_revision.task_id)] = (
+                slot_revision.revision_digest
             )
     for group in groups:
         selected = slots[group.group_id]
@@ -100,6 +101,9 @@ async def _snapshot_evidence(
             session,
             sa.select(BenchmarkMembershipSnapshot).where(
                 BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
+                BenchmarkMembershipSnapshot.digest.in_(
+                    {revision} | {g.benchmark_snapshot_digest for g in groups}
+                ),
             ),
         )
     }
@@ -107,7 +111,10 @@ async def _snapshot_evidence(
 
 
 async def leaderboard_snapshots(
-    session: AsyncSession, benchmark: CustomBenchmark, budget: ReadBudget
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    budget: ReadBudget,
+    revision: str | None,
 ) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID]]:
     """Resolve full membership using snapshots or matching historical digests."""
     members: list[CustomBenchmarkTask] = [
@@ -141,7 +148,7 @@ async def leaderboard_snapshots(
         )
     ]
     proven, overrides, retained = await _snapshot_evidence(
-        session, benchmark.benchmark_id, groups, budget
+        session, benchmark.benchmark_id, groups, budget, revision
     )
     snapshots.update(
         {
@@ -256,8 +263,17 @@ async def benchmark_leaderboard(
     """Rank complete rounds within one revision for the benchmark owner."""
     budget = ReadBudget()
     current, snapshots, pools, unresolved = await leaderboard_snapshots(
-        session, benchmark, budget
+        session, benchmark, budget, revision
     )
+    counts = {key: len(value) for key, value in snapshots.items()}
+    for record in await budget.read(
+        session,
+        sa.select(
+            BenchmarkMembershipSnapshot.digest,
+            sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members),
+        ).where(BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id),
+    ):
+        counts[record[0]] = record[1]
     chosen = current if revision is None else revision
     if chosen not in snapshots:
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
@@ -314,9 +330,9 @@ async def benchmark_leaderboard(
         revision=chosen,
         revisions=[
             BenchmarkLeaderboardRevision(
-                digest=key, task_count=len(value), current=key == current
+                digest=key, task_count=count, current=key == current
             )
-            for key, value in snapshots.items()
+            for key, count in counts.items()
         ],
         incomplete=progress,
         unresolved_group_ids=unresolved,

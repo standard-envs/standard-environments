@@ -655,15 +655,19 @@ launch, using typed run-group task slots collected by `_snapshot_evidence`; unre
 
 Leaderboard settings use `GET`/`PUT /custom-benchmarks/{id}/leaderboard/settings`.
 Null `custom_benchmarks.leaderboard_task_ids` follows all current tasks; an explicit
-selection includes only its current members. Removing members recalculates scores;
+selection includes only its current members; settings reads omit removed IDs while
+the version token covers the stored selection. Removing members recalculates scores;
 adding members expands only all-current mode. An empty intersection stays empty.
 The owner or an admin can edit live benchmarks; archived settings are read-only.
 The save token covers current membership and saved selection, so stale writes return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
 runs or changing benchmark membership. Historical selections remain available.
+Historical lists load only digests and task counts; full member documents are read
+only for run evidence or the requested revision.
 Settings reads/writes share leaderboard admission, deadline and response limits;
-task choices use the same bounded SQL reads. Capacity or deadline refusal is 503.
+task choices use the same bounded SQL reads. Capacity or deadline refusal is documented
+as 503; deadline responses include Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
 
