@@ -444,3 +444,61 @@ def test_the_upload_stream_does_not_load_authoring() -> None:
     )
 
     assert loaded.stdout.strip() == "False", loaded.stderr
+
+
+class _SlowStore(LocalFileStorage):
+    """A store whose small writes take a while, counting how many run at once."""
+
+    running = 0
+    most = 0
+
+    async def put_bytes(self, data, content_type=None):  # type: ignore[override]
+        """Store *data* after a pause, as a bucket's round trip would."""
+        type(self).running += 1
+        type(self).most = max(type(self).most, type(self).running)
+        try:
+            # Later members finish first, so the order entries land in is tested.
+            await asyncio.sleep(0.05 if data.startswith(b"first") else 0.01)
+            return await super().put_bytes(data, content_type=content_type)
+        finally:
+            type(self).running -= 1
+
+
+async def test_small_member_writes_overlap(tmp_path) -> None:
+    """A folder of many small files is not stored one bucket round trip at a time
+    (a 6,907-file eval case took 504 s that way and timed out its import)."""
+    _SlowStore.running = _SlowStore.most = 0
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and forty small files."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        for n in range(40):
+            _add_bytes(tar, f"inputs/{n}.json", f"{n}".encode())
+
+    stored = await store_streamed_bundle(
+        _SlowStore(tmp_path / "cas"), _chunks(_archive(build))
+    )
+
+    assert _SlowStore.most > 1
+    assert _SlowStore.most <= bundle_stream.SMALL_PUTS_IN_FLIGHT
+    assert len([e for e in stored.entries if not e.directory]) == 41
+
+
+async def test_a_repeated_path_keeps_its_last_member_when_writes_overlap(
+    tmp_path,
+) -> None:
+    """The first copy of a path is written slower than the last; the entry is still
+    the last member's, as a tar extraction would leave it."""
+    _SlowStore.running = _SlowStore.most = 0
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml and one path written twice."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        _add_bytes(tar, "notes.md", b"first copy")
+        _add_bytes(tar, "notes.md", b"last copy")
+
+    storage = _SlowStore(tmp_path / "cas")
+    stored = await store_streamed_bundle(storage, _chunks(_archive(build)))
+
+    notes = next(e for e in stored.entries if e.path == "notes.md")
+    assert await storage.get_bytes(notes.digest) == b"last copy"

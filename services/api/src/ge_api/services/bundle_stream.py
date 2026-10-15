@@ -7,8 +7,9 @@ import asyncio
 import io
 import queue
 import tarfile
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -37,6 +38,9 @@ MAX_MEMBER_PATH_BYTES = 4096
 _QUEUE_CHUNKS = 2
 #: Archive readers run here, never on the default pool their storage calls need.
 _READERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bundle-upload")
+#: Small members whose writes overlap the reading of later ones; each holds its bytes
+#: (at most SMALL_OBJECT_BYTES) until stored. One at a time took 504 s for 6,907 files.
+SMALL_PUTS_IN_FLIGHT = 16
 _END = object()
 
 _T = TypeVar("_T")
@@ -203,14 +207,28 @@ def _consume(
 
     def wait(coroutine: Awaitable[_T]) -> _T:
         """Run a storage call on the loop; a failure there is the store's."""
+        return result(asyncio.run_coroutine_threadsafe(coroutine, loop))  # type: ignore[arg-type]
+
+    def result(future: Future[_T]) -> _T:
+        """*future*'s value once done; a failure there is the store's."""
         try:
-            return asyncio.run_coroutine_threadsafe(coroutine, loop).result()  # type: ignore[arg-type]
+            return future.result()
         except UploadRefused:
             raise
         except Exception as exc:
             raise _StoreFailed from exc
 
     collected = _Collected()
+    #: Small-member writes still running, in member order: path, write, size, mode.
+    writing: deque[tuple[str, Future[StoredObject], int, int]] = deque()
+
+    def settle(keep: int) -> None:
+        """Wait for the oldest writes until at most *keep* run, recording each entry
+        in member order so a repeated path still keeps its last member."""
+        while len(writing) > keep:
+            path, future, size, mode = writing.popleft()
+            stored = result(future)
+            collected.entries[path] = LayerEntry(path, stored.digest, size, mode=mode)
 
     def unpack(size: int, *, header: bool = False) -> None:
         """Count *size* member bytes, or *header* bytes the reported size leaves out,
@@ -255,23 +273,41 @@ def _consume(
                 assert extracted is not None
                 scan = None if member_scan is None else member_scan(path, member.size)
                 source = io.BufferedReader(_ArchiveReader(extracted, scan))
+                mode = EXECUTABLE_MODE if member.mode & 0o111 else REGULAR_MODE
                 if member.size <= SMALL_OBJECT_BYTES:
-                    stored = wait(storage.put_bytes(read_exactly(source, member.size)))
+                    data = read_exactly(source, member.size)
+                    settle(SMALL_PUTS_IN_FLIGHT - 1)
+                    writing.append(
+                        (
+                            path,
+                            asyncio.run_coroutine_threadsafe(
+                                storage.put_bytes(data), loop
+                            ),
+                            member.size,
+                            mode,
+                        )
+                    )
                 else:
+                    settle(0)
                     stored = wait(storage.put_stream(source, size=member.size))
+                    collected.entries[path] = LayerEntry(
+                        path, stored.digest, member.size, mode=mode
+                    )
                 # A repeated path keeps its last member, so its last scan decides.
                 if scan is not None and scan.close():
                     collected.flagged.add(path)
                 else:
                     collected.flagged.discard(path)
-                mode = EXECUTABLE_MODE if member.mode & 0o111 else REGULAR_MODE
-                collected.entries[path] = LayerEntry(
-                    path, stored.digest, member.size, mode=mode
-                )
+            settle(0)
     except _StoreFailed as failed:
         raise failed.__cause__ from None  # type: ignore[misc]
     except (tarfile.TarError, EOFError, OSError) as exc:
         raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
+    finally:
+        # A refusal mid-stream still lets started writes finish before this returns.
+        for _, future, _, _ in writing:
+            with suppress(BaseException):
+                future.result()
     return collected
 
 
