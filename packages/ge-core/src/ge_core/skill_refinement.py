@@ -52,7 +52,7 @@ class Contract(BaseModel):
 
 
 class Source(Contract):
-    """An immutable, authorized excerpt and its original artifact locator."""
+    """An immutable authorized file reference, optionally carrying an excerpt."""
 
     id: str
     kind: str
@@ -79,7 +79,7 @@ class Packet(Contract):
     objective: str = Field(min_length=1, max_length=16000)
     base_digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
     files: list[SkillFile] = Field(min_length=1, max_length=200)
-    sources: list[Source] = Field(min_length=1, max_length=500)
+    sources: list[Source] = Field(min_length=1)
     feedback: list[str] = Field(default_factory=list)
 
 

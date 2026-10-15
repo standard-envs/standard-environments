@@ -659,7 +659,7 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     analysis = await session.get(Analysis, UUID(first.json()["analysis_id"]))
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
-    assert analysis.producer == "trace-to-skill@0.1.0"
+    assert analysis.producer == "trace-to-skill@0.2.0"
     assert not analysis.public_inputs
     analysis.status = terminal
     await session.commit()
@@ -1564,78 +1564,11 @@ async def test_refresh_isolates_missing_packet_and_get_is_read_only(
     assert again.json() == refreshed.json()
 
 
-@pytest.mark.parametrize("failed_read", [False, True])
-async def test_evidence_reads_are_bounded_concurrent_and_ordered(
-    session, api_app, bundle_storage, refinement, monkeypatch, failed_read
-):
-    """Independent reads overlap without reordering the retained source records."""
-    import asyncio
-    from unittest.mock import AsyncMock
-
-    from test_plugin_inputs import _reads
-
-    from ge_api import plugin_inputs
-
-    _, record, _ = refinement
-    blob = await bundle_storage.put_bytes(b"trace")
-    evidence = [LayerEntry(f"trace-{i}.txt", blob.digest, 5) for i in range(35)]
-    monkeypatch.setattr(
-        plugin_inputs, "record_inputs", AsyncMock(return_value=list(evidence))
-    )
-    original = bundle_storage.get_prefix
-    active = peak = calls = 0
-
-    async def read(digest, limit):
-        """Yield once so simultaneous storage requests can be counted."""
-        nonlocal active, peak, calls
-        if digest != blob.digest:
-            return await original(digest, limit)
-        active += 1
-        calls += 1
-        call = calls
-        peak = max(peak, active)
-        try:
-            await asyncio.sleep(0)
-            if failed_read and call == 1:
-                raise FileNotFoundError("missing retained evidence")
-            return await original(digest, limit)
-        finally:
-            active -= 1
-
-    monkeypatch.setattr(bundle_storage, "get_prefix", read)
-    if failed_read:
-        with pytest.raises(FileNotFoundError, match="missing retained evidence"):
-            await service.refinement_inputs(
-                session,
-                _reads(api_app, AsyncMock(return_value=None)),
-                Principal(user_id=ADMIN, role=Role.ADMIN),
-                UUID(record["refinement_id"]),
-            )
-        assert calls == 16
-        assert active == 0
-        return
-    entries = await service.refinement_inputs(
-        session,
-        _reads(api_app, AsyncMock(return_value=None)),
-        Principal(user_id=ADMIN, role=Role.ADMIN),
-        UUID(record["refinement_id"]),
-    )
-    assert 1 < peak <= 16
-    assert active == 0
-    packet_entry = next(entry for entry in entries if entry.path == "packet.json")
-    packet = Packet.model_validate_json(
-        await bundle_storage.get_bytes(packet_entry.digest)
-    )
-    assert [s.path for s in packet.sources if s.path.startswith("trace-")] == [
-        entry.path for entry in evidence
-    ]
-
-
 @pytest.mark.parametrize("body", [b"", b"retained", b"x" * 20000])
-async def test_evidence_prefix_retains_empty_files_and_bounds_content(
+async def test_evidence_inventory_retains_empty_files_and_full_artifacts(
     session, api_app, bundle_storage, refinement, monkeypatch, body
 ):
-    """Empty sources survive staging while large sources keep a bounded excerpt."""
+    """Empty and large sources retain their exact artifact references."""
     from unittest.mock import AsyncMock
 
     from test_plugin_inputs import _reads
@@ -1660,14 +1593,15 @@ async def test_evidence_prefix_retains_empty_files_and_bounds_content(
         await bundle_storage.get_bytes(packet_entry.digest)
     )
     source = next(source for source in packet.sources if source.path == evidence.path)
-    assert source.text == body[:16000].decode()
+    assert source.text == ""
+    assert source.omitted_bytes == len(body)
     assert await bundle_storage.get_bytes(evidence.digest) == body
 
 
 async def test_oversized_evidence_rejected_before_prefix_reads(
     session, api_app, bundle_storage, refinement, monkeypatch
 ):
-    """Source limits stop excerpt downloads before any evidence body is read."""
+    """Inventory byte limits reject oversized packets without evidence reads."""
     from unittest.mock import AsyncMock
 
     from test_plugin_inputs import _reads
@@ -1680,7 +1614,8 @@ async def test_oversized_evidence_rejected_before_prefix_reads(
     monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=entries))
     prefix = AsyncMock(wraps=bundle_storage.get_prefix)
     monkeypatch.setattr(bundle_storage, "get_prefix", prefix)
-    with pytest.raises(ValueError, match="499 evidence files"):
+    monkeypatch.setattr(service, "MAX_PACKET_BYTES", 1024)
+    with pytest.raises(ValueError, match="16 MiB"):
         await service.refinement_inputs(
             session,
             _reads(api_app, AsyncMock(return_value=None)),
@@ -3025,13 +2960,20 @@ async def test_native_trace_enumeration_stops_before_excess_copy(api_app, monkey
             ),
         )
     )
-    with pytest.raises(ValueError, match="499 evidence"):
-        await service.analysis_trace_entries(reads, Analysis(analysis_id=uuid4()))
-    assert seen == {"listed": 500, "opened": 499, "closed": True}
+    analysis = Analysis(analysis_id=uuid4())
+    entry = LayerEntry(
+        f"analyst-traces/{analysis.analysis_id}/0", "sha256:" + "0" * 64, 5
+    )
+    with pytest.raises(ValueError, match="16 MiB"):
+        await service.analysis_trace_entries(
+            reads, analysis, max_source_bytes=3 * service._source_bytes(entry)
+        )
+    assert seen == {"listed": 4, "opened": 3, "closed": True}
 
 
+@pytest.mark.parametrize("near_full_baseline", [False, True])
 async def test_native_trace_budget_is_shared_across_selected_analyses(
-    session, api_app, bundle_storage, refinement, monkeypatch
+    session, api_app, bundle_storage, refinement, monkeypatch, near_full_baseline
 ):
     """Reports and receipts consume the same budget as all selected native traces."""
     import io
@@ -3098,7 +3040,22 @@ async def test_native_trace_budget_is_shared_across_selected_analyses(
             ),
         )
     )
-    with pytest.raises(ValueError, match="499 evidence"):
+    monkeypatch.setattr(service, "MAX_PACKET_BYTES", 200000)
+    if near_full_baseline:
+        from ge_core.skill_refinement import SkillFile, content_digest
+
+        content = "x" * 198500
+        baseline = await session.get(SkillOverlay, row.base_overlay_id)
+        files = [
+            SkillFile(
+                path="SKILL.md",
+                digest=content_digest(content.encode()),
+                content=content,
+            )
+        ]
+        assert len(service._packet_bytes(row, baseline, files, [])) < 200000
+        monkeypatch.setattr(service, "_editable_files", AsyncMock(return_value=files))
+    with pytest.raises(ValueError, match="16 MiB"):
         await service._collect_refinement_evidence(
             session,
             reads,
@@ -3106,9 +3063,11 @@ async def test_native_trace_budget_is_shared_across_selected_analyses(
             row,
             service.plugins_root(),
         )
-    assert len(opened) == 495
+    if near_full_baseline:
+        assert opened == []
+        return
     assert sum(str(analyses[0].analysis_id) in name for name in opened) == 300
-    assert sum(str(analyses[1].analysis_id) in name for name in opened) == 195
+    assert 0 < sum(str(analyses[1].analysis_id) in name for name in opened) < 300
     assert closed == [True, True]
 
 

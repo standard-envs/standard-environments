@@ -57,8 +57,8 @@ from ge_core.skill_refinement import (
 )
 
 PLUGIN = "trace-to-skill"
-MAX_EVIDENCE_FILES = 499
-EVIDENCE_LIMIT_ERROR = "Refinement has more than 499 evidence files; select fewer runs"
+MAX_PACKET_BYTES = 16 * 1024 * 1024
+EVIDENCE_LIMIT_ERROR = "Refinement packet exceeds 16 MiB; select fewer files or runs"
 
 
 async def live_refinement_benchmark(
@@ -592,15 +592,19 @@ async def _collect_refinement_evidence(
                     "previous-candidate.json", prior_blob.digest, len(prior_bytes)
                 )
             )
-    remaining = MAX_EVIDENCE_FILES - sum(
-        not entry.directory and bool(entry.digest) for entry in entries
-    )
-    if remaining < 0:
-        raise ValueError(EVIDENCE_LIMIT_ERROR)
+    files = await _editable_files(storage, row, baseline_entries)
+    sources = [
+        _evidence_source(entry)
+        for entry in entries
+        if not entry.directory and entry.digest
+    ]
+    remaining = MAX_PACKET_BYTES - len(_packet_bytes(row, baseline, files, sources))
     for analysis in analyses:
-        traces = await analysis_trace_entries(reads, analysis, max_files=remaining)
+        traces = await analysis_trace_entries(
+            reads, analysis, max_source_bytes=remaining
+        )
         entries.extend(traces)
-        remaining -= len(traces)
+        remaining -= sum(_source_bytes(entry) for entry in traces)
     return entries, baseline, baseline_entries
 
 
@@ -611,56 +615,13 @@ async def _store_refinement_packet(
     baseline_entries: tuple[LayerEntry, ...],
     entries: list[LayerEntry],
 ) -> tuple[str, str]:
-    """Store bounded excerpts and the input manifest without changing SQL state."""
+    """Store the file inventory and input manifest without reading evidence bodies."""
     files = await _editable_files(storage, row, baseline_entries)
-    evidence_files = [
-        entry for entry in entries if not entry.directory and entry.digest
+    sources = [
+        _evidence_source(entry)
+        for entry in entries
+        if not entry.directory and entry.digest
     ]
-    if len(evidence_files) > MAX_EVIDENCE_FILES:
-        raise ValueError(EVIDENCE_LIMIT_ERROR)
-
-    async def read_prefix(entry: LayerEntry) -> bytes:
-        """Read one bounded excerpt, including a retained empty artifact."""
-        assert entry.digest
-        return await storage.get_prefix(entry.digest, 16000)
-
-    bodies: list[bytes] = []
-    for start in range(0, len(evidence_files), 16):
-        results = await asyncio.gather(
-            *(read_prefix(entry) for entry in evidence_files[start : start + 16]),
-            return_exceptions=True,
-        )
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
-            bodies.append(result)
-    sources = []
-    for entry, body in zip(evidence_files, bodies, strict=True):
-        assert entry.digest
-        # TM-30 accepts trace injection until 2026-11-12 (security-threat-model.md).
-        # Private instruction bundles still require credential-owner agreement.
-        text = body.decode("utf-8", errors="replace")
-        if entry.path == "previous-candidate.json":
-            kind = "previous_proposal"
-        elif entry.path.startswith("analyst-traces/"):
-            kind = "analyst_execution"
-        elif entry.path.startswith("executed-skills/"):
-            kind = "executed_skill"
-        elif entry.path.startswith(("reports/", "execution-receipts/")):
-            kind = "analysis_report"
-        else:
-            kind = "benchmark_execution"
-        sources.append(
-            Source(
-                id=content_digest(entry.path.encode()) + ":" + entry.digest,
-                kind=kind,
-                digest=entry.digest,
-                path=entry.path,
-                locator="file prefix; full file staged at this path",
-                text=text,
-                omitted_bytes=max(0, (entry.size or 0) - len(body)),
-            )
-        )
     data = _packet_bytes(row, baseline, files, sources)
     stored = await storage.put_bytes(data)
     packet_digest = stored.digest
@@ -674,6 +635,35 @@ async def _store_refinement_packet(
         encode_layer_manifest(sorted(entries, key=lambda e: e.path))
     )
     return packet_digest, manifest.digest
+
+
+def _evidence_source(entry: LayerEntry) -> Source:
+    """Bind a discoverable file to its immutable bytes without an eager excerpt."""
+    assert entry.digest
+    if entry.path == "previous-candidate.json":
+        kind = "previous_proposal"
+    elif entry.path.startswith("analyst-traces/"):
+        kind = "analyst_execution"
+    elif entry.path.startswith("executed-skills/"):
+        kind = "executed_skill"
+    elif entry.path.startswith(("reports/", "execution-receipts/")):
+        kind = "analysis_report"
+    else:
+        kind = "benchmark_execution"
+    return Source(
+        id=content_digest(entry.path.encode()) + ":" + entry.digest,
+        kind=kind,
+        digest=entry.digest,
+        path=entry.path,
+        locator="full file staged at this path; read before citing",
+        text="",
+        omitted_bytes=entry.size or 0,
+    )
+
+
+def _source_bytes(entry: LayerEntry) -> int:
+    """Count serialized inventory bytes including the list separator."""
+    return len(_evidence_source(entry).model_dump_json().encode()) + 1
 
 
 async def _editable_files(
@@ -718,15 +708,15 @@ def _packet_bytes(
         ],
     )
     data = packet.model_dump_json().encode()
-    if len(data) > 16 * 1024 * 1024:
-        raise ValueError("Refinement packet exceeds 16 MiB; select fewer files or runs")
+    if len(data) > MAX_PACKET_BYTES:
+        raise ValueError(EVIDENCE_LIMIT_ERROR)
     return data
 
 
 async def read_packet(storage: ObjectStorage, digest: str) -> Packet:
     """Read bounded retained packet bytes and verify their address before parsing."""
-    data = await storage.get_prefix(digest, 16 * 1024 * 1024 + 1)
-    if len(data) > 16 * 1024 * 1024 or content_digest(data) != digest:
+    data = await storage.get_prefix(digest, MAX_PACKET_BYTES + 1)
+    if len(data) > MAX_PACKET_BYTES or content_digest(data) != digest:
         raise TaskTreeUnavailable("Retained packet does not match its content address")
     return Packet.model_validate_json(data)
 
@@ -1101,7 +1091,7 @@ async def publish_override(
 
 
 async def analysis_trace_entries(
-    reads: Any, analysis: Analysis, *, max_files: int = MAX_EVIDENCE_FILES
+    reads: Any, analysis: Analysis, *, max_source_bytes: int = MAX_PACKET_BYTES
 ) -> list[LayerEntry]:
     """Retain the analyst's own native and ATIF evidence separately from its report."""
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
@@ -1115,26 +1105,28 @@ async def analysis_trace_entries(
     entries: list[LayerEntry] = []
     try:
         async for name in store.names(prefix):
-            if len(entries) >= max_files:
-                raise ValueError(EVIDENCE_LIMIT_ERROR)
             relative = name.removeprefix(prefix)
             if not relative or ".." in PurePosixPath(relative).parts:
                 raise ValueError("Invalid analyst trace path")
 
+            path = f"analyst-traces/{analysis.analysis_id}/{relative}"
+            minimum = LayerEntry(path, "sha256:" + "0" * 64, 0)
+            if _source_bytes(minimum) > max_source_bytes:
+                raise ValueError(EVIDENCE_LIMIT_ERROR)
             stream = await asyncio.to_thread(store.open_read, name)
             try:
                 size = await asyncio.to_thread(stream.seek, 0, 2)
+                if _source_bytes(replace(minimum, size=size)) > max_source_bytes:
+                    raise ValueError(EVIDENCE_LIMIT_ERROR)
                 await asyncio.to_thread(stream.seek, 0)
                 blob = await reads.services.storage.put_stream(stream, size=size)
             finally:
                 await asyncio.to_thread(stream.close)
-            entries.append(
-                LayerEntry(
-                    f"analyst-traces/{analysis.analysis_id}/{relative}",
-                    blob.digest,
-                    blob.size_bytes,
-                )
-            )
+            entry = LayerEntry(path, blob.digest, blob.size_bytes)
+            max_source_bytes -= _source_bytes(entry)
+            if max_source_bytes < 0:
+                raise ValueError(EVIDENCE_LIMIT_ERROR)
+            entries.append(entry)
     finally:
         await store.close()
     if not entries:
@@ -1256,4 +1248,17 @@ async def source_excerpt(
     source = next((item for item in packet.sources if item.id == source_id), None)
     if source is None:
         raise HTTPException(404, "Source is outside the retained refinement packet")
+    if not source.text and source.kind != "human_requirement":
+        try:
+            body = await storage.get_prefix(source.digest, 16000)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(
+                409, "Retained refinement evidence is unavailable"
+            ) from exc
+        source = source.model_copy(
+            update={
+                "text": body.decode("utf-8", errors="replace"),
+                "omitted_bytes": max(0, source.omitted_bytes - len(body)),
+            }
+        )
     return source.model_dump()
