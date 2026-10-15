@@ -393,6 +393,8 @@ Rules that keep it honest:
 Run-group reads materialize the selected groups' per-trial reward status summary
 once per query before counting outcomes. Public and private benchmark groups use
 the same summary; outcome precedence and retry authority are unchanged.
+Outcome counts use trial-ID membership in the summary's errored and scored sets,
+avoiding a join that repeatedly scans the summary for each trial.
 
 Retained job metrics use membership in the authoritative `(group_id, task_id, job_id)`
 set instead of joining that set to every lineage job. A job remains authoritative

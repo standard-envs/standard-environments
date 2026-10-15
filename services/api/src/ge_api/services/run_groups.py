@@ -2017,12 +2017,20 @@ async def _run_group_reads(
                 (
                     sa.or_(
                         Trial.exception_type.is_not(None),
-                        sa.func.coalesce(reward_statuses.c.has_errored, False),
+                        Trial.trial_id.in_(
+                            sa.select(reward_statuses.c.trial_id).where(
+                                reward_statuses.c.has_errored
+                            )
+                        ),
                     ),
                     "void",
                 ),
                 (
-                    sa.func.coalesce(reward_statuses.c.has_scored, False),
+                    Trial.trial_id.in_(
+                        sa.select(reward_statuses.c.trial_id).where(
+                            reward_statuses.c.has_scored
+                        )
+                    ),
                     "scored",
                 ),
                 else_="unscored",
@@ -2032,7 +2040,6 @@ async def _run_group_reads(
             ),
         )
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
-        .outerjoin(reward_statuses, reward_statuses.c.trial_id == Trial.trial_id)
         .subquery()
     )
     retained_outcomes = await session.execute(
