@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -106,6 +106,28 @@ describe("AnalysisView", () => {
     expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(ANALYSIS_ID, "results.csv", expect.any(AbortSignal));
   });
 
+  it("scrolls to cited headings after loading and on repeated same-file clicks", async () => {
+    const user = userEvent.setup();
+    const scroll = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    renderView();
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path, content: path === "SUMMARY.md"
+        ? "[Details](sections/tool_api_use/summary.md#evidence-1)"
+        : "## Evidence\nFirst section.\n## Evidence\nSecond section.\n[Again](#evidence-1)\n[Unicode](#caf%C3%A9)\n###### Café",
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    }));
+    await user.click(await screen.findByRole("button", { name: "Details" }));
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(scroll.mock.instances.at(-1)).toBe(screen.getAllByRole("heading", { name: "Evidence" })[1]);
+    scroll.mockClear();
+    await user.click(screen.getByRole("button", { name: "Again" }));
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.instances[0]).toBe(screen.getAllByRole("heading", { name: "Evidence" })[1]);
+    await user.click(screen.getByRole("button", { name: "Unicode" }));
+    await waitFor(() => expect(scroll.mock.instances.at(-1)).toBe(screen.getByRole("heading", { name: "Café" })));
+  });
+
   it("does not rescan a large manifest for each citation", async () => {
     let pathReads = 0;
     const files = [file("SUMMARY.md")];
@@ -182,6 +204,7 @@ describe("AnalysisView", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
     CONTENT["results.csv"] = RESULTS_CSV;
   });
 

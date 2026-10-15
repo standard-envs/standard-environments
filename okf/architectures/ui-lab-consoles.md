@@ -436,6 +436,9 @@ because the results table only supports the results/comparison schema. It encode
 the current manifest path before resolving relative citations, including parent
 directories and URL-encoded names. A memoized set checks readable manifest membership
 before selecting a file, without rescanning the manifest for each citation.
+Markdown section citations preserve decoded fragments and scroll after the target
+file renders, including same-file links. GitHub-style heading slugs have a unique
+viewer prefix; lookup stays inside the report, including duplicate headings.
 External links and destinations absent from that set keep ordinary link behavior. This applies to public and private reports, including
 comparison and refinement reports; remote Markdown images remain disabled.
 

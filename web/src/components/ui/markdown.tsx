@@ -11,6 +11,7 @@
 
 import type { ComponentPropsWithoutRef } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 
 import { cn } from "@/lib/utils";
@@ -34,10 +35,10 @@ const COMPONENTS: Components = {
     <ol className="my-1.5 list-decimal pl-4 marker:text-faint">{children}</ol>
   ),
   li: ({ children }) => <li className="my-0.5">{children}</li>,
-  h1: ({ children }) => <h1 className="markdown-heading text-text">{children}</h1>,
-  h2: ({ children }) => <h2 className="markdown-heading text-text">{children}</h2>,
-  h3: ({ children }) => <h3 className="markdown-heading text-text">{children}</h3>,
-  h4: ({ children }) => <h4 className="markdown-heading text-text">{children}</h4>,
+  h1: ({ children, id }) => <h1 id={id} className="markdown-heading text-text">{children}</h1>,
+  h2: ({ children, id }) => <h2 id={id} className="markdown-heading text-text">{children}</h2>,
+  h3: ({ children, id }) => <h3 id={id} className="markdown-heading text-text">{children}</h3>,
+  h4: ({ children, id }) => <h4 id={id} className="markdown-heading text-text">{children}</h4>,
   blockquote: ({ children }) => (
     <blockquote className="my-1.5 border-l border-border pl-2.5 text-faint">
       {children}
@@ -84,15 +85,17 @@ export function Markdown({
   className,
   images = true,
   components,
+  headingPrefix,
 }: {
   children: string;
   className?: string;
   images?: boolean;
   components?: Components;
+  headingPrefix?: string;
 }) {
   return (
     <div className={cn("text-sm leading-[1.7] break-words", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...(images ? COMPONENTS : NO_IMAGES), ...components }}>
+      <ReactMarkdown rehypePlugins={headingPrefix ? [[rehypeSlug, { prefix: headingPrefix }]] : []} remarkPlugins={[remarkGfm]} components={{ ...(images ? COMPONENTS : NO_IMAGES), ...components }}>
         {children}
       </ReactMarkdown>
     </div>

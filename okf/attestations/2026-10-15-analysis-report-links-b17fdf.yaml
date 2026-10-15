@@ -12,3 +12,17 @@
   status: pass
   method: "Read the citation paragraph against encoded reportFile bases, the memoized readablePaths set, root results.csv restriction and 40 passing report-view tests. Special-directory and unsupported-CSV regressions fail on the earlier code; restoring linear manifest scans fails the large-report regression. The rest of this note was not reread."
   details: "Report-relative Markdown and root results.csv citations use a memoized manifest index; other CSVs retain ordinary link behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analysis-report-links"
+  at: "2026-10-15T23:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa.md for web/package, Markdown, render, dependency and assistant-ui references. Only the shared web dependency manifest changed for optional report-viewer heading anchors; Task QA code was not changed and this note was not reread in full."
+  details: "The optional rehype-slug integration is enabled only by AnalysisView; Task QA Markdown callers do not request heading anchors."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-report-links"
+  at: "2026-10-15T23:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read the report citation paragraph against reportFile fragment decoding, scoped post-render scrolling and optional Markdown heading anchors. The 42 report-view tests pass; the new fragment regression failed on the previous code. The remainder of this note was not reread."
+  details: "Retained Markdown citations preserve section targets, with prefixed GitHub-style heading IDs and repeat-click navigation."
