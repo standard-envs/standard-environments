@@ -89,3 +89,17 @@
   status: pass
   method: "Read revision-set construction and projection, saved harness-version validation and unknown-group recovery against the updated Overall leaderboard paragraphs. Focused regressions reproduce all four findings before the fixes, including same-family version loss, duplicate labels, evidence removal and stale group links. The remainder of the note was not reread."
   details: "Retain every family version/digest deterministically with matching-task slot overrides; identify harnesses in labels, recover removed group URLs and allow duplication of visible saved harness versions."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:06:50Z"
+  kind: reread
+  status: pass
+  method: "Read only the public configuration projection paragraph and private Overall leaderboard mapper/counting paragraphs against leaderboard_serialization.py, dataset_leaderboard.py and its private callers. Compared all three moved definitions by AST with only public-name renames; bodies are equivalent. Counter regression reproduces100identity reads for10rows before the fix. Remaining note sections were not reread."
+  details: "Record the neutral unchanged public configuration/judge serializer and linear run count/exclusion summaries; public identity and disclosure semantics are preserved."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:06:50Z"
+  kind: reread
+  status: pass
+  method: "Read only the public configuration projection paragraph and private Overall leaderboard mapper/counting paragraphs against leaderboard_serialization.py, dataset_leaderboard.py and its private callers. Compared all three moved definitions by AST with only public-name renames; bodies are equivalent. Counter regression reproduces100identity reads for10rows before the fix. Remaining note sections were not reread."
+  details: "Record the neutral unchanged public configuration/judge serializer and linear run count/exclusion summaries; public identity and disclosure semantics are preserved."

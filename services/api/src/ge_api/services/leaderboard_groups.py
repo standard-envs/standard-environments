@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.leaderboard_budget import MAX_AGGREGATION_CELLS, ReadBudget, capacity_error
+from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     LeaderboardComparisonGroup,
@@ -34,7 +35,6 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
 )
 from ge_api.services.dataset_leaderboard import (
-    _public_configuration,
     eligible_round_trials,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
@@ -205,6 +205,7 @@ async def read_groups(
     """Expose visible task families and observed allowed-value choices with a token."""
     budget = ReadBudget()
     rows, slots, runs = await _evidence(session, benchmark, principal, budget)
+    eligible_counts = Counter(row["round_pool"] for row in rows)
     families: dict[tuple[str, str], dict[str, Any]] = {}
     saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots, budget)
@@ -272,9 +273,7 @@ async def read_groups(
             LeaderboardGroupRunChoice(
                 group_id=r[0].group_id,
                 created_at=r[0].created_at,
-                eligible_trials=sum(
-                    row["round_pool"] == str(r[0].group_id) for row in rows
-                ),
+                eligible_trials=eligible_counts[str(r[0].group_id)],
             )
             for r in runs
         ],
@@ -589,7 +588,7 @@ async def comparison_leaderboard(
         row.original_configurations = [
             {
                 "configuration_id": key,
-                **_public_configuration(value, []).model_dump(mode="json"),
+                **public_configuration(value, []).model_dump(mode="json"),
             }
             for key, value in sorted(originals.items())
         ]
@@ -614,8 +613,9 @@ async def comparison_leaderboard(
         )
         aggregated.append(row)
     ranked = rank_rows(aggregated)
+    eligible_run_ids = {row["round_pool"] for row in rows}
     exclusions["Runs without eligible graded attempts"] = sum(
-        not any(r["round_pool"] == str(run[0].group_id) for r in rows)
+        str(run[0].group_id) not in eligible_run_ids
         for run in runs
         if selected_runs is None or str(run[0].group_id) in selected_runs
     )

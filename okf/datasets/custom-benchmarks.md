@@ -18,6 +18,7 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
+  - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
@@ -192,6 +193,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
+  - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
@@ -709,6 +711,8 @@ ignored, and a family with no visible version still makes the group unavailable.
 Current membership and historical slot choices both apply the shared task visibility
 predicate; revoking a share cannot keep a family selectable solely through old slots.
 The API declares fixed response models for task-family choices and legacy run choices.
+Run eligible-attempt totals and empty-run exclusions summarize evidence in one pass,
+then use per-run count or membership lookups rather than rescan it for each run.
 
 The editor defines groups by task families, a fixed inclusive numeric version
 range for every task, and allowed harness/version pairs. All matching runs
@@ -733,7 +737,10 @@ Preview reports resulting partitions, contributing runs, task coverage and exclu
 counts before saving. Every lane uses the existing graded-evidence eligibility and
 retry-root deduplication; each partition ranks only balanced complete rounds with
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
-comparisons through `leaderboard_scoring.py`. Snapshot reconstruction and row
+comparisons through `leaderboard_scoring.py`. Public leaderboard, Run scores and
+both private scorers share the unchanged public configuration/judge mapper in
+`leaderboard_serialization.py`; shared scoring does not import a dataset mapper.
+Snapshot reconstruction and row
 partition projection remain separate from that scoring. Details retain public
 original configuration variants and each executed task ID, version, digest and
 trial. Mixed harness fields say Mixed rather than displaying the first variant.

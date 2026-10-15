@@ -8,8 +8,8 @@ from uuid import UUID
 # Harbor is commit-pinned; adapter tests exercise these estimators before upgrades.
 from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 
+from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
-from ge_api.services.dataset_leaderboard import _public_configuration
 from ge_api.services.run_groups import canonical_run_group_digest
 
 
@@ -48,7 +48,7 @@ def aggregate_configuration(
     documents = {
         canonical_run_group_digest(r["judge"]): r["judge"] for r in selected or ordered
     }
-    configuration = _public_configuration(
+    configuration = public_configuration(
         rows[0]["config"],
         [
             {"judge": documents[key], "trial_count": count}

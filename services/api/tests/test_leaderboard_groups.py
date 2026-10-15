@@ -738,3 +738,44 @@ async def test_duplicate_retains_visible_saved_versions_after_evidence_is_remove
     refused = await _save(client, benchmark, after, invalid)
     assert refused.status_code == 422
     assert "observed harness versions" in refused.text
+
+
+async def test_run_counts_and_empty_run_exclusions_traverse_evidence_linearly(
+    client, session, users, monkeypatch
+):
+    """Keep per-run summaries linear in eligible evidence, including empty runs."""
+    from ge_api.services import leaderboard_groups
+
+    benchmark, versions, _ = await seed_comparison_evidence(session)
+    for _ in range(5):
+        await _launch(session, benchmark, versions[1], versions[1])
+    reads = rows_seen = 0
+    original = leaderboard_groups._evidence
+
+    class CountedRow(dict):
+        """Count evidence visits without measuring wall-clock timings."""
+
+        def __getitem__(self, key):
+            """Observe the run-identity lookups used by summary aggregation."""
+            nonlocal reads
+            reads += key == "round_pool"
+            return super().__getitem__(key)
+
+    async def counted_evidence(*args, **kwargs):
+        """Keep production evidence and record how often summaries traverse it."""
+        nonlocal rows_seen
+        rows, slots, runs = await original(*args, **kwargs)
+        rows_seen += len(rows)
+        return [CountedRow(row) for row in rows], slots, runs
+
+    monkeypatch.setattr(leaderboard_groups, "_evidence", counted_evidence)
+    settings = await _settings(client, benchmark)
+    assert (
+        sorted(run["eligible_trials"] for run in settings["run_groups"])
+        == [0] * 5 + [2] * 5
+    )
+    assert reads <= 2 * rows_seen
+    reads = rows_seen = 0
+    page = await _preview(client, benchmark, comparison_document(settings))
+    assert page["exclusions"]["Runs without eligible graded attempts"] == 5
+    assert reads <= 2 * rows_seen
