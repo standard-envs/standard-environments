@@ -321,7 +321,9 @@ async def list_target_analyses(
     round_id: RoundQuery = None,
     group_id: GroupQuery = None,
     job_ids: JobQuery = None,
-    # Every analysis unless asked otherwise: the Analyze tab lists and deletes them all.
+    # Security review (PR 973), shown invalid: no cap without a measured need.
+    # Each row is a launched or uploaded analysis; list_analyses reads pages of 50.
+    # The Analyze tab lists and deletes them all.
     limit: Annotated[int | None, Query(ge=1)] = None,
     comparisons: bool = False,
 ) -> list[AnalysisRead]:
