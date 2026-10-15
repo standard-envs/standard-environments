@@ -33,6 +33,11 @@ def test_real_analysis_eval_rubrics_keep_scales_and_penalties(case: str) -> None
     documents = {d.path: d.content for d in result.rubric_documents}
     assert documents[citation.path] == dict(sources)[citation.path]
     assert documents[hazard.path] == dict(sources)[hazard.path]
+    companions = {
+        path: content for path, content in sources if path.endswith("/reward.toml")
+    }
+    assert companions
+    assert {path: documents[path] for path in companions} == companions
 
 
 @pytest.mark.parametrize(

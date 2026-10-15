@@ -17,3 +17,9 @@
   kind: reread
   status: pass
   method: "Read shared rubric projection and weight-display paragraphs against pinned RewardKit criterion construction/weight validation, source-only shared config, and per-criterion weight visibility in list and both inspectors. API and UI regressions fail before fixes and pass afterward. Other sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T19:52:25Z"
+  kind: reread
+  status: pass
+  method: "Read retained source TOML wording against companion reward.toml inclusion and exact path/content assertions for all three generated analysis fixtures. No runtime changes; removing the inclusion clause is mutation-checked. Other sections not reread."
