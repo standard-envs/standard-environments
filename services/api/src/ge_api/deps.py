@@ -304,8 +304,8 @@ async def get_current_user(request: Request) -> Principal:
 
 #: Methods that only read; an account with no name may still view.
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
-#: Reads sent as POST only to carry a long id list; add any new batch read here.
-_READ_POSTS = frozenset({"/runs/by-tasks"})
+#: Lookups sent as POST only to carry an id list; they create nothing. Add new ones.
+_READ_POSTS = frozenset({"/runs/by-tasks", "/custom-benchmarks/match"})
 
 
 def require_complete_profile(request: Request, principal: Principal) -> None:

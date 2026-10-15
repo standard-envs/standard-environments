@@ -40,3 +40,10 @@
   status: pass
   method: "Read the new sentence against deps._READ_POSTS and require_complete_profile; test_an_incomplete_profile_reads_a_batch_sent_as_post failed before the set was added and passes now."
   details: "Batch reads sent as POST count as reads"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T15:15:46Z"
+  kind: reread
+  status: pass
+  method: "Read the read-POST sentence against deps._READ_POSTS. All 95 POST routes in openapi.json were listed and the read-shaped ones checked: only /runs/by-tasks and /custom-benchmarks/match create nothing; the delete and draft previews lead into contributions. test_an_incomplete_profile_reads_a_lookup_sent_as_post[/custom-benchmarks/match] failed before and passes now."
+  details: "custom-benchmarks/match counts as a read"

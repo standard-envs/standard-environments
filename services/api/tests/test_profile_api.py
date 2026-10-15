@@ -410,16 +410,23 @@ async def test_an_incomplete_profile_cannot_contribute(
     assert (response.status_code, response.json()["detail"]) == (403, _CONTRIBUTE)
 
 
-async def test_an_incomplete_profile_reads_a_batch_sent_as_post(api_app, client, users):
-    """Review (PR, pre-push): `/runs/by-tasks` is a POST only to carry its task list;
-    it reads graded runs, so viewing it needs no profile."""
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/runs/by-tasks", {"task_ids": [_SOME_ID]}),
+        ("/custom-benchmarks/match", {"task_ids": [_SOME_ID]}),
+    ],
+)
+async def test_an_incomplete_profile_reads_a_lookup_sent_as_post(
+    api_app, client, users, path, body
+):
+    """Review (pre-push; gitar, PR 956): these POST only to carry an id list and
+    create nothing, so viewing them needs no profile."""
     from ge_core.ports.identity import Role
 
     _oidc_account(api_app, "dev-dev", Role.DEV, complete=False)
     response = await client.post(
-        "/runs/by-tasks",
-        headers={"Authorization": "Bearer session"},
-        json={"task_ids": [_SOME_ID]},
+        path, headers={"Authorization": "Bearer session"}, json=body
     )
     assert response.status_code != 403, response.json()
 
