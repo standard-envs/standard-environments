@@ -129,10 +129,10 @@ async def test_configuration_differences_never_pool(
     assert len(page["incomplete"]) == 2
 
 
-async def test_revision_change_separates_history_and_reordering_does_not(
+async def test_removal_recalculates_and_reordering_preserves_revision(
     client, session, users
 ):
-    """Old membership remains selectable and never supplies a newer revision's task."""
+    """Removal reuses exact-version grades and keeps the original task set readable."""
     benchmark, tasks = await _benchmark(session, 2)
     group = await _launch(session, benchmark, tasks, tasks)
     for task in tasks:
@@ -152,7 +152,8 @@ async def test_revision_change_separates_history_and_reordering_does_not(
     )
     current = (await _read(client, benchmark)).json()
     assert current["revision"] != before["revision"]
-    assert not current["items"]
+    assert current["items"][0]["task_count"] == 1
+    assert current["items"][0]["mean_score"] == 1.0
     historical = (await _read(client, benchmark, revision=before["revision"])).json()
     assert historical["items"][0]["task_count"] == 2
     assert (await _read(client, benchmark, revision="unknown")).status_code == 404

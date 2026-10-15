@@ -33,3 +33,21 @@ export async function fetchBenchmarkLeaderboard(benchmarkId: string, revision: s
   if (revision) params.set("revision", revision);
   return pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard?${params}`, { signal }));
 }
+
+const settingsSchema = z.object({
+  version: z.string(), task_ids: z.array(z.string().uuid()).nullable(), archived: z.boolean(),
+  tasks: z.array(z.object({ task_id: z.string().uuid(), task_digest: z.string(), task_name: z.string() })),
+});
+export type LeaderboardSettings = z.infer<typeof settingsSchema>;
+
+/** Load selectable tasks and a token that detects concurrent membership changes. */
+export async function fetchLeaderboardSettings(benchmarkId: string, signal?: AbortSignal) {
+  return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, { signal }));
+}
+
+/** Save all-current or an explicit task subset without starting another run. */
+export async function saveLeaderboardSettings(benchmarkId: string, version: string, taskIds: string[] | null) {
+  return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, {
+    method: "PUT", body: JSON.stringify({ version, task_ids: taskIds }),
+  }));
+}

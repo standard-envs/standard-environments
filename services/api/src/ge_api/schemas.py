@@ -3532,6 +3532,30 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     )
 
 
+class BenchmarkLeaderboardSettingsWrite(BaseModel):
+    """A current membership token and all-current or explicit task selection."""
+
+    version: str
+    task_ids: list[UUID] | None = Field(max_length=100_000)
+
+
+class BenchmarkLeaderboardTask(BaseModel):
+    """One selectable exact task version in the current benchmark."""
+
+    task_id: UUID
+    task_digest: str
+    task_name: str
+
+
+class BenchmarkLeaderboardSettings(BaseModel):
+    """Saved selection and bounded current task choices with a concurrency token."""
+
+    version: str
+    task_ids: list[UUID] | None
+    tasks: list[BenchmarkLeaderboardTask]
+    archived: bool
+
+
 class BenchmarkLeaderboardEvidence(BaseModel):
     """One original fractional grade and its pooled round membership."""
 

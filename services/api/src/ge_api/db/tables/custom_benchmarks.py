@@ -58,6 +58,7 @@ class CustomBenchmark(Base):
     tags: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
+    leaderboard_task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     deletion_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

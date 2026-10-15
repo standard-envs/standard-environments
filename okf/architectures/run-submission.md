@@ -2796,5 +2796,5 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses leaderboard snapshot head `f6b8a02d913c`, following
-merge `d6a3f2189b07` for metrics, identity and evaluation sets.
+Runtime schema readiness uses leaderboard selection head `a73d6b904e12`, following
+Task QA merge revision `e947b955d610`.
