@@ -530,8 +530,9 @@ it("offers all rounds for a paginated singleton and omits first-job aggregate to
   await user.click(screen.getByRole("button", { name: /Actions for run/ }));
   await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
   expect(load).toHaveBeenCalledOnce();
-  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2, skillOverlay: { ...first.skillOverlay!, overlayId: "upload-two", label: "second upload" } }]} /></QueryClientProvider>);
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2, skillOverlay: { ...first.skillOverlay!, overlayId: "upload-two", label: "second upload" } }, { ...first, jobId: "different-skills", trialIds: ["different-skill-trial"], costUsd: 4, skillOverlay: { ...first.skillOverlay!, manifestDigest: "different-content" } }]} /></QueryClientProvider>);
   expect(screen.getByRole("table", { name: "Individual rounds" })).toBeInTheDocument();
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(3);
   expect(screen.getByText("$3.00")).not.toHaveAttribute("title");
   const aggregate = screen.getByText("2 rounds").closest("tr")!;
   expect(within(aggregate).queryByText(/lanes 8/)).not.toBeInTheDocument();

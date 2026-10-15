@@ -185,6 +185,7 @@ export function TaskRunExpansion({
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetching, isError]);
 
+  /** Drain older history serially after Show all rounds, stopping on an error. */
   useEffect(() => {
     if (loadAllRounds && hasNextPage && !isFetching && !isError) {
       void fetchNextPage({ cancelRefetch: false });

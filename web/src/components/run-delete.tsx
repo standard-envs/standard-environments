@@ -12,8 +12,8 @@ import { useIdentity } from "@/lib/identity";
 
 import { errorText } from "./delete-notes";
 
-/** A ⋯ menu on one of the viewer's own finished runs: Delete run…, previewed then
-    confirmed in place; another user's run, or one still pending or running, shows none. */
+/** Render optional row actions; only writable, owned, finished runs offer deletion.
+ * Deletion is previewed and confirmed in place. */
 export function RunDeleteMenu({ run, items = [] }: { run: Run; items?: readonly RowMenuItem[] }) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
