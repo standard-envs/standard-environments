@@ -2793,8 +2793,8 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
             yield json.dumps(safe_key, ensure_ascii=False)
         else:
             # Downloads scrub with the shape-only `scrub`, which registers no credential
-            # objects (no `scrub_composite`), so no enclosing container has a composite to
-            # match; the parsed path before streaming used the same scrubber.
+            # objects (no `scrub_composite`), so no enclosing container has a composite
+            # to match; the parsed path before streaming used the same scrubber.
             safe = scrub_structure(value, scrub, containing_key=context())
             yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
