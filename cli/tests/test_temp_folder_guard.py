@@ -25,6 +25,8 @@ CODE_SUFFIXES = frozenset({".sh", ".toml", ".service", ".yml", ".yaml"})
 #: JavaScript tooling (build scripts, configs); the web app's own source is not read.
 JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"})
 WEB_SOURCE = "web/src/"
+#: OKF attestation records (`ge-okf attest`), written as prose and never executed.
+ATTESTATIONS = "okf/attestations/"
 #: `tempfile` calls that pick the OS temp folder unless given `dir=`.
 TEMPFILE_CALLS = frozenset(
     {
@@ -85,6 +87,10 @@ def kind(path: str, text: str = "") -> str | None:
     name = Path(path).name
     shell = name.endswith(".sh") or ("." not in name and text.startswith("#!"))
     if path.startswith((*APP_ROOTS, WEB_SOURCE)) or _is_test_data(path):
+        return None
+    if path.startswith(ATTESTATIONS):
+        # Prose records of what a reviewer read; YAML here is never run, so naming a
+        # path such as /tmp in a finding is not a use of the temp folder.
         return None
     dockerfile = name.startswith("Dockerfile") or name.endswith(".Dockerfile")
     if _is_test(path):
@@ -476,13 +482,14 @@ def test_the_guard_reads_commands_and_not_prose(
         ("services/api/tests/data/harbor-dataset-v1/tasks/x/tests/Dockerfile", None),
         ("web/tooling/build.cts", "js"),
         ("web/scripts/extract-trials.test.mjs", None),
+        ("okf/attestations/2026-10-15-shared-step-regrade-99ad3d.yaml", None),
     ],
 )
 def test_the_guard_reads_tools_and_docs_and_leaves_the_app_and_tests(
     path: str, expected: str | None
 ) -> None:
     """Dockerfiles by either naming, scripts (a test's shell script too), workflows and
-    docs are read; the app's source, Python and JS tests and test data are not."""
+    docs are read; the app's source, tests, test data and OKF attestations are not."""
     assert kind(path) == expected
 
 
