@@ -1860,6 +1860,10 @@ async def _run_group_reads(
         sa.select(
             current_jobs.c.group_id,
             current_jobs.c.task_id,
+            Task.org,
+            Task.name,
+            Task.version,
+            DraftRevision.sequence,
             representative_jobs.c.job_id.label("representative_job_id"),
             current_jobs.c.job_id.label("current_job_id"),
             JobSubmission.status,
@@ -1870,6 +1874,17 @@ async def _run_group_reads(
             JobSubmission.wait_reason,
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+        .join(Task, Task.task_id == current_jobs.c.task_id)
+        .outerjoin(
+            RunGroupTaskRevision,
+            sa.and_(
+                RunGroupTaskRevision.group_id == current_jobs.c.group_id,
+                RunGroupTaskRevision.task_id == current_jobs.c.task_id,
+            ),
+        )
+        .outerjoin(
+            DraftRevision, DraftRevision.revision_id == RunGroupTaskRevision.revision_id
+        )
         .join(
             representative_jobs,
             sa.and_(
@@ -2005,9 +2020,14 @@ async def _run_group_reads(
     execution_phase_stages: dict[UUID, list[tuple[SandboxPhase, SandboxStage]]] = {
         group.group_id: [] for group in groups
     }
+    task_labels: dict[tuple[UUID, UUID], tuple[str, int, int | None]] = {}
     for (
         group_id,
         task_id,
+        task_org,
+        task_name,
+        task_version,
+        draft_sequence,
         representative_job_id,
         current_job_id,
         status,
@@ -2017,6 +2037,11 @@ async def _run_group_reads(
         external_ref,
         wait_reason,
     ) in children:
+        task_labels[(group_id, task_id)] = (
+            f"{task_org}/{task_name}",
+            task_version,
+            draft_sequence,
+        )
         _, statuses = child_states.setdefault(
             (group_id, task_id), (representative_job_id, [])
         )
@@ -2049,6 +2074,9 @@ async def _run_group_reads(
             ChildStateProjection(
                 read=RunGroupChildRead(
                     task_id=task_id,
+                    task_name=task_labels[(group_id, task_id)][0],
+                    task_version=task_labels[(group_id, task_id)][1],
+                    draft_revision_sequence=task_labels[(group_id, task_id)][2],
                     job_id=representative_job_id,
                     # The drill-down opens the execution the status describes (166).
                     current_job_id=current[0] if len(current) == 1 else None,

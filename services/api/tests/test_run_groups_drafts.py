@@ -177,6 +177,12 @@ async def test_a_mapped_task_runs_its_draft_revision_in_its_slot(
         headers=as_user(OWNER),
     )
     assert response.status_code == 202, response.text
+    children = {row["task_id"]: row for row in response.json()["children"]}
+    assert (
+        children[str(tasks[0].task_id)]["draft_revision_sequence"] == revision.sequence
+    )
+    assert children[str(tasks[1].task_id)]["draft_revision_sequence"] is None
+    assert children[str(tasks[0].task_id)]["task_version"] == tasks[0].version
     group_id = UUID(response.json()["group_id"])
     jobs = {
         job.task_id: job
