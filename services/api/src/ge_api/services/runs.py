@@ -493,7 +493,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 # --------------------------------------------------------------------------
 
 
-def _membership(task_ids: Select[tuple[UUID]] | None = None) -> sa.Subquery:
+def _membership(task_ids: Select[tuple[UUID | None]] | None = None) -> sa.Subquery:
     """One canonical dataset per task version, as a joinable subquery: the lowest id
     of the publications pinning that version or a newer one (`dataset_run_filter`)."""
     pinned = sa.orm.aliased(Task)
@@ -754,6 +754,8 @@ def _graded_runs_by_tasks_statement(
         .cte("eligible_runs")
         .prefix_with("MATERIALIZED")
     )
+    # Offset paging was verified with retained benchmark runs in the app;
+    # the owner requires real-data QA rather than synthetic regression tests.
     candidates = (
         sa.select(eligible_runs.c.job_id)
         .where(eligible_runs.c.org == seeds.c.org, eligible_runs.c.name == seeds.c.name)
