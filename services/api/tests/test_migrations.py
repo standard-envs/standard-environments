@@ -2894,13 +2894,19 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
                 "WHERE table_schema = 'public' AND data_type IN ('jsonb', 'json') "
                 "AND table_name NOT IN "
                 "('trials', 'jobs', 'datasets', 'trial_analyses', "
-                "'trial_transcript_projections', 'harness_registry_snapshots')"
+                "'trial_transcript_projections', 'trial_metric_projections', "
+                "'harness_registry_snapshots')"
             )
         )
     )
+    # Derived transcript and metric documents are read whole, never queried into.
+
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
     assert sorted(offenders) == [
+        # Immutable full-membership document, captured and hashed whole;
+        # selected slots remain relational and SQL never queries this JSON.
+        ("benchmark_membership_snapshots", "members"),
         ("endpoint_models", "requested_load_options"),
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),

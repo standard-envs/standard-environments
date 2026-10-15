@@ -325,3 +325,17 @@
   status: pass
   method: "Read shared file/member limits, metadata expansion bound, both archive forms and library search predicate against the note. Inspected four pre-fix archive failures, 123 package/source and final 79 package passes; two pre-fix search failures and 17 library passes. Ruff, mypy, TypeScript and ESLint pass."
   details: "Preserve file-budget parity with explicit directory headers; restore benchmark/catalog ID discovery."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T13:50:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the three merge conflict regions and migration graph; preserved both UI paragraphs and model exports. Verified 15 focused migration/API tests; the rest of both architecture notes was not re-read."
+  details: "Reconcile main without dropping harness or metrics documentation; chain the unmerged harness migration after f6b8a02d913c and preserve f36b7a91c204 as the runtime head."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T13:50:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the three merge conflict regions and migration graph; preserved both UI paragraphs and model exports. Verified 15 focused migration/API tests; the rest of both architecture notes was not re-read."
+  details: "Reconcile main without dropping harness or metrics documentation; chain the unmerged harness migration after f6b8a02d913c and preserve f36b7a91c204 as the runtime head."

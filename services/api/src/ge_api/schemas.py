@@ -3507,6 +3507,52 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     )
 
 
+class BenchmarkLeaderboardEvidence(BaseModel):
+    """One original fractional grade and its pooled round membership."""
+
+    task_id: UUID
+    task_name: str
+    trial_id: UUID
+    job_id: UUID
+    group_id: UUID
+    round_number: int
+    score: float
+    included: bool
+
+
+class BenchmarkLeaderboardRevision(BaseModel):
+    """An immutable exact task set available for comparison."""
+
+    digest: str
+    task_count: int
+    current: bool
+
+
+class BenchmarkLeaderboardRow(BaseModel):
+    """One distinct configuration's balanced complete rounds and supporting grades."""
+
+    configuration_id: str
+    configuration: DatasetLeaderboardConfigurationRead
+    rank: int | None = None
+    mean_score: float | None
+    completed_rounds: int
+    task_count: int
+    covered_tasks: int
+    next_round_covered_tasks: int
+    pass_at_k: dict[str, float]
+    evidence: list[BenchmarkLeaderboardEvidence]
+
+
+class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
+    """Ranked configurations with revision selection and unranked coverage."""
+
+    benchmark_id: UUID
+    revision: str
+    revisions: list[BenchmarkLeaderboardRevision]
+    incomplete: list[BenchmarkLeaderboardRow]
+    unresolved_group_ids: list[UUID]
+
+
 class CompletedRoundMemberRead(BaseModel):
     """One trial counted in a completed round, with the job and run group it ran in."""
 
@@ -4018,3 +4064,96 @@ class AnalysisDetailRead(AnalysisRead):
     round_number: int | None = Field(default=None, ge=1)
     entry_file: str
     files: list[TaskTreeEntryRead]
+
+
+class ObservedJobRead(BaseModel):
+    """Indexed job fields needed for metrics and frozen configuration identity."""
+
+    status: str
+    environment: str
+    trial_ids: list[UUID]
+    draft_revision_id: UUID | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    model_quantization: str | None = None
+    judge_model_quantization: str | None = None
+    model_sampling: dict[str, float | int | str] | None = None
+    judge_model_sampling: dict[str, float | int | str] | None = None
+    model_parallel_slots: int | None = None
+    model_load_settings: dict[str, str | list[str]] = Field(default_factory=dict)
+
+
+class ObservedTaskRead(BaseModel):
+    """Visible task identity for executions that have no trial label."""
+
+    org: str
+    name: str
+    digest: str | None = None
+
+
+class TraceTurnRead(BaseModel):
+    """Recorded numeric usage for one agent turn; missing measurements stay null."""
+
+    turn: int = Field(ge=1)
+    input_tokens: float | None = Field(ge=0, allow_inf_nan=False)
+    output_tokens: float | None = Field(ge=0, allow_inf_nan=False)
+    cached_tokens: float | None = Field(ge=0, allow_inf_nan=False)
+    cost_usd: float | None = Field(ge=0, allow_inf_nan=False)
+
+
+class TraceMetadataRead(BaseModel):
+    """Recorded trajectory format and agent identity without transcript content."""
+
+    schema_version: str
+    agent: str
+    version: str | None
+    model: str | None
+
+
+class TraceMeasurementRead(BaseModel):
+    """A trace measurement with its source and observed versus eligible coverage."""
+
+    value: float | None = Field(ge=0, allow_inf_nan=False)
+    source: str
+    covered: int = Field(ge=0)
+    eligible: int = Field(ge=0)
+
+
+class TraceStepMetricsRead(BaseModel):
+    """Observed turn and tool-call counts for a retained task step."""
+
+    turns: int = Field(ge=0)
+    tool_calls: int = Field(ge=0)
+
+
+class TraceProjectionRead(BaseModel):
+    """Compact trace fields shared by cold reads and cached snapshot entries."""
+
+    trace_status: Literal["available", "unavailable"]
+    trace_steps: list[TraceTurnRead] = Field(default_factory=list)
+    trace_metadata: TraceMetadataRead | None = None
+    metrics: dict[str, TraceMeasurementRead] = Field(default_factory=dict)
+    tools: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    inner_tools: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    commands: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
+
+
+class ObservabilitySnapshotRead(BaseModel):
+    """Authorized indexed records and current numeric trace projections."""
+
+    group: RunGroupRead | None
+    lineage: list[RunGroupAttemptExecutionRead]
+    jobs: dict[str, ObservedJobRead]
+    trials: dict[str, TrialDetail]
+    tasks: dict[str, ObservedTaskRead]
+    projections: dict[str, TraceProjectionRead]
+
+
+class TraceMetricsRead(BaseModel):
+    """State and source revision of a compact trace projection."""
+
+    state: Literal["available", "unavailable", "pending"]
+    revision: str
+    projection: TraceProjectionRead | None = None
+    reason: Literal["projection_limit"] | None = None

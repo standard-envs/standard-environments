@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildExport, csvCell, EXECUTION_COLUMNS, EXPORT_COLUMN_VERSION } from "./analysis-export";
 import { configurationKey, type ExecutionMetrics } from "./observability";
-import { fetchRunObservability } from "./run-observability";
+import { fetchRunObservability } from "./test-support/run-observability";
 
 const GROUP = "99999999-9999-4999-8999-999999999999";
 const TASK = "11111111-1111-4111-8111-111111111111";
@@ -14,7 +14,8 @@ const FAILED_TASK_DIGEST = `sha256:${"b".repeat(64)}`;
 
 // Shapes follow recorded run-group, lineage, job and trial API responses; only the answer-key
 // text and ids are replaced.
-vi.mock("./run-groups-client", () => ({
+vi.mock("./run-groups-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./run-groups-client")>(),
   fetchRunGroup: vi.fn(async () => ({ environment: "gcpbatch", targets: [{ harness: "codex", harnessVersion: "0.162.1", modelName: "openrouter/anthropic/claude-haiku-5.5",
     modelProvider: "openai", reasoningEffort: "provider_default", judge: { backend: "claude-code", model: "claude-haiku-5-5", effort: null }, credentialSource: "platform" }] })),
   fetchRunGroupLineage: vi.fn(async () => ({ nextCursor: null, items: [

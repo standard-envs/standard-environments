@@ -1,6 +1,13 @@
 import type { RoundJudge } from "@/data/dataset-client";
 
-import { frozenValuesLabel } from "./completed-runs-table";
+/** Frozen values as "name value" pairs; an argument list reads as it was typed. */
+export function frozenValuesLabel(
+  values: Readonly<Record<string, number | string | readonly string[]>>,
+): string[] {
+  return Object.entries(values).map(
+    ([name, value]) => `${name} ${typeof value === "object" ? value.join(" ") : value}`,
+  );
+}
 
 /** A round's frozen model values after its name, e.g. " · temperature 0.6 · cache_type_kv q8_0";
     they are what tells two rounds on one model apart. */

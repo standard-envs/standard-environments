@@ -1859,6 +1859,10 @@ Missing, foreign, mutable, or unavailable digests produce named admission
 refusals; source dependency failures never trigger per-task image publishing.
 See [source image approval](source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+At admission, configured `GE_RUNNER__SOURCE_IMAGE_MIRRORS` replace registry
+prefixes while preserving approved digests for Docker and GCP Batch source
+builds. Individual jobs and run groups freeze those mirror references for both
+environment and verifier images; existing jobs keep their recorded references.
 
 ## Isolated source-build networking (GE-265A)
 
@@ -1960,10 +1964,19 @@ See [Task QA](task-qa.md) for the separate conversation runtime.
 
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
-Analysis-only projections continue to exclude agent evidence. The run dashboard and CSV
-export read a trial with recorded steps one trajectory per step, through the trial
-artifacts route at `steps/<step>/agent/trajectory.json` (`trajectoryArtifactPaths`); a
-trial without recorded steps reads `agent/trajectory.json`.
+Analysis-only projections continue to exclude agent evidence. Analyze charts and CSV
+exports consume compact numeric projections in `trial_metric_projections`, populated
+on a cold authorized read without adding artifact I/O to ingestion. Cache entries bind to the retained
+source revision and extractor version; changed, unreadable and purged sources do not
+reuse them. Private and public reads apply the existing trace-visibility predicate
+before every cache lookup. The final write check locks the job against purge after
+artifact I/O finishes. Missing sources are not permanently cached.
+
+The metrics reader uses the shared bounded artifact reader, in recorded step order,
+and keeps missing steps uncovered. It excludes copied context and preserves measured
+zero separately from missing values; trace costs remain separate from indexed cost.
+Only numeric turn metrics, counts and trace metadata enter this cache. Original
+trajectories and native transcripts remain in their existing stores and viewers.
 
 The runner uses two GCS buckets, and each kind of file is written to exactly one of them.
 Harbor Analyze stores its wrapper bundle and Markdown report in shared CAS, referenced
@@ -2658,3 +2671,20 @@ requires a suggestions list, as the staged plugin reader does.
 
 If a saved-report reference appears after benchmark run purging, final deletion keeps
 the benchmark and returns the completed run deletions with outcome `kept`.
+
+Private benchmark launches reference a full exact membership snapshot, including
+when the selection contains one task. Each benchmark stores a membership digest
+once in `benchmark_membership_snapshots`, avoiding copies per launch. An owner-scoped
+transaction lock enforces the shared 256 MiB / 10,000-snapshot retention quota
+before a new revision is inserted; exceeding it refuses the launch without committing
+child jobs, while existing revisions remain reusable. Preparation captures
+this membership with the source digest in one query; finalization applies
+the executed revision overrides to the snapshot. The overall private leaderboard
+uses this snapshot to pool comparable attempts across launches; see
+[custom benchmarks](../datasets/custom-benchmarks.md#overall-leaderboard).
+
+Owner deletion and admin run purge also remove `trial_metric_projections` rows;
+keeping a trial audit row does not retain its derived metrics.
+
+Runtime schema readiness uses leaderboard snapshot head `f6b8a02d913c`, following
+merge `d6a3f2189b07` for metrics, identity and evaluation sets.

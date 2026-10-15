@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import leaderboard_admission
 from ge_api.performance import RequestTimingMiddleware, measure_stage
 from ge_api.testing import as_user
 
@@ -260,12 +261,12 @@ async def test_leaderboard_queue_timing_measures_admission_only(
     monkeypatch.setattr(performance, "perf_counter", clock)
     monkeypatch.setattr(occupied_slot, "acquire", acquire)
     monkeypatch.setattr(datasets, "publication_exists", missing_publication)
-    monkeypatch.setattr(datasets, "_LEADERBOARD_PROCESS_SLOTS", asyncio.Semaphore(1))
-    monkeypatch.setattr(datasets, "_LEADERBOARD_PRINCIPAL_SLOTS", {})
+    monkeypatch.setattr(leaderboard_admission, "PROCESS_SLOTS", asyncio.Semaphore(1))
+    monkeypatch.setattr(leaderboard_admission, "PRINCIPAL_SLOTS", {})
     if blocked_slot == "principal":
-        datasets._LEADERBOARD_PRINCIPAL_SLOTS["dev-admin"] = occupied_slot
+        leaderboard_admission.PRINCIPAL_SLOTS["dev-admin"] = occupied_slot
     else:
-        monkeypatch.setattr(datasets, "_LEADERBOARD_PROCESS_SLOTS", occupied_slot)
+        monkeypatch.setattr(leaderboard_admission, "PROCESS_SLOTS", occupied_slot)
     request = asyncio.create_task(
         client.get(
             "/datasets/00000000-0000-0000-0000-000000000001/leaderboard",

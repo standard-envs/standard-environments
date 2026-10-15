@@ -1,3 +1,4 @@
+import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
@@ -62,15 +63,6 @@ export function runModelLabel(run: Run): string {
       `${configurationModelLabel(configuration.modelProvider, configuration.modelName)}${configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}`,
     withQuant(displayRunModels(run.model), run.modelQuantization),
   ) ?? "—";
-}
-
-/** Frozen values as "name value" pairs; an argument list reads as it was typed. */
-export function frozenValuesLabel(
-  values: Readonly<Record<string, number | string | readonly string[]>>,
-): string[] {
-  return Object.entries(values).map(
-    ([name, value]) => `${name} ${typeof value === "object" ? value.join(" ") : value}`,
-  );
 }
 
 /** What a self-hosted run froze, e.g. "context_length 128000 · temperature 0.6": its
@@ -179,12 +171,15 @@ export function CompletedRunsTable({
   ariaLabel,
   showTask = false,
   showVersion = false,
+  scrollContained = false,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
   showTask?: boolean;
   /** Set for one task's runs across its versions: each row names the version it ran. */
   showVersion?: boolean;
+  /** The caller supplies scrolling; keep headers visible inside that viewport. */
+  scrollContained?: boolean;
 }) {
   // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
   const showConfiguration = runs.some(hasConfigurationNote);
@@ -204,9 +199,9 @@ export function CompletedRunsTable({
     "Details",
   ];
   return (
-    <div className="overflow-x-auto">
+    <div className={scrollContained ? undefined : "overflow-x-auto"}>
       <table aria-label={ariaLabel} className="w-full text-left">
-        <thead>
+        <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
           <tr className="border-b border-border-soft text-faint">
             {headings.map((heading) => (
               <th key={heading} scope="col" className="px-3 py-2 font-normal">

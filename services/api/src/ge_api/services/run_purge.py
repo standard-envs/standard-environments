@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
 )
 from ge_api.services.run_outputs import (
@@ -428,6 +429,7 @@ async def _purge_one_job(
     live_relay_store: LiveRelayStore,
     data_root: Path,
 ) -> PurgeJobOutcome:
+    """Purge job artifacts and derived metrics under the ingestion lock."""
     # The lock `ingest_job_result` takes, held to this job's commit: a grade cannot
     # land between the eligibility read below and the deletes.
     job = await session.scalar(
@@ -468,6 +470,13 @@ async def _purge_one_job(
             job_id, job.environment, False, bucket_deleted, freed, "local", str(failed)
         )
 
+    await session.execute(
+        sa.delete(TrialMetricProjection).where(
+            TrialMetricProjection.trial_id.in_(
+                sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+            )
+        )
+    )
     job.purged_at = datetime.now(UTC)
     await session.flush()
     return PurgeJobOutcome(
