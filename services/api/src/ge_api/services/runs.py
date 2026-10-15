@@ -87,7 +87,11 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import (
+    public_task_trial_clause,
+    trial_visible_to,
+    visible_to,
+)
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
@@ -699,6 +703,7 @@ async def list_runs(
                 )
                 for row in fetched
             ],
+            principal,
         ),
         total or 0,
     )
@@ -858,7 +863,7 @@ async def list_graded_runs_by_tasks(
         )
 
     selected = [row for task_id in requested for row in grouped[task_id][:limit]]
-    hydrated = iter(await _hydrate_run_rows(session, selected))
+    hydrated = iter(await _hydrate_run_rows(session, selected, principal))
     result: dict[UUID, tuple[list[RunRow], bool]] = {}
     for task_id in requested:
         count = min(len(grouped[task_id]), limit)
@@ -870,7 +875,7 @@ async def list_graded_runs_by_tasks(
 
 
 async def _hydrate_run_rows(
-    session: AsyncSession, fetched: Sequence[RunRowSeed]
+    session: AsyncSession, fetched: Sequence[RunRowSeed], principal: Principal | None
 ) -> list[RunRow]:
     """Attach bounded trial/config/replacement projections to selected jobs."""
     job_ids = [row.job.job_id for row in fetched]
@@ -882,9 +887,19 @@ async def _hydrate_run_rows(
         retained_costs,
         retained_summaries,
     ) = await _trial_evidence_by_job(session, job_ids)
-    rewards = await trial_reward_summaries(
-        session, [trial_id for ids in trials.values() for trial_id in ids]
-    )
+    readable_trial_ids = (
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(
+                    [trial_id for ids in trials.values() for trial_id in ids]
+                ),
+                trial_visible_to(principal)
+                if principal
+                else public_task_trial_clause(),
+            )
+        )
+    ).all()
+    rewards = await trial_reward_summaries(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     self_hosted = await _self_hosted_models_by_job(session, job_ids)
     return [
@@ -898,6 +913,7 @@ async def _hydrate_run_rows(
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]
                 for trial_id in trials.get(row.job.job_id, ())
+                if trial_id in rewards
             },
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(

@@ -502,12 +502,13 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
   const members: Run[] = [
     first, { ...first, jobId: "b", trialIds: ["t2"], trialRewards: { t2: 0.5 } },
     { ...first, jobId: "c", taskVersion: 5 }, { ...first, jobId: "d", evaluationConfigurationUnresolvedCount: 1 },
+    { ...first, jobId: "different-config", evaluationConfigurations: [{ ...config, digest: "other-config", reasoningEffort: "high" }] },
     { ...first, jobId: "e", modelSampling: { temperature: 0.7 } },
     { ...first, jobId: "f", trialIds: ["t3"], modelLoadSettings: { speculative_decoding: "auto", gpu_memory_mode: "balanced" }, modelParallelSlots: 8 },
   ];
   const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds moreRoundsAvailable runs={members} />);
   const table = screen.getByRole("table", { name: "Grouped runs" });
-  expect(within(table).getAllByRole("row")).toHaveLength(5);
+  expect(within(table).getAllByRole("row")).toHaveLength(6);
   expect(within(table).getByText("3 loaded rounds")).toBeInTheDocument();
   expect(within(table).getByText("1.00 · partial history")).toBeInTheDocument();
   expect(within(table).getByText("$0.00 · partial history")).toBeInTheDocument();

@@ -558,7 +558,7 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
   Matching task versions and resolved evaluation configurations aggregate in the task history.
-  Details pair each retained trial with its score; missing scores remain unknown. The row menu
+  Details pair each readable trial with its score; missing or restricted scores remain unknown. The row menu
   offers Show all rounds, with a four-row scroll region. Opening it loads remaining history
   pages serially so matching older rounds join the aggregate; counts say loaded rounds while
   more pages remain, and aggregate grades and costs say partial history. Mixed or unresolved

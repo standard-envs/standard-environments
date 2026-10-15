@@ -2459,3 +2459,21 @@ async def test_run_keeps_each_trials_own_score(client, session, corpus) -> None:
     assert row["best_reward"] > 0
     assert row["trial_rewards"][str(trial.trial_id)] == 0.0
     assert len(row["trial_rewards"]) == 2
+
+
+async def test_run_hides_restricted_trial_scores(client, session, corpus) -> None:
+    """Public run access does not expose an owner-only trial's individual score."""
+    trial = await _trial(
+        session,
+        job=corpus["bench_failed"],
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.25},
+    )
+    trial.owner_only = True
+    await session.flush()
+    stranger = _row(await _page(client, STRANGER), corpus["bench_failed"])
+    assert str(trial.trial_id) in stranger["trial_ids"]
+    assert str(trial.trial_id) not in stranger["trial_rewards"]
+    owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
+    assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
