@@ -98,11 +98,10 @@ shows resource totals side by side and plots paired task-score deltas around zer
 The existing narrative analysis remains separately accessible.
 
 Older analyses do not need regeneration for these charts: the dashboard can read
-existing run-group lineage, jobs and indexed trials. Four concurrent job reads bound
-fan-out. Trace metrics load automatically for every selected run through the existing authorized primary
-trace reader and ATIF projection. Missing or unreadable traces remain unknown.
-The richer visual component is enabled on custom benchmarks only, per the user's
-requested rollout scope; standard benchmark reporting remains the reference.
+one batched indexed snapshot per run or round. Compact trace metrics load
+automatically through the shared authorized artifact reader and ATIF projection.
+Missing or unreadable traces remain unknown. Public and private benchmarks now
+share the visual component.
 
 Browser validation used Haiku group `5414046e` and DeepSeek group `7bc32c0b`.
 Both have six scored zeroes and six execution failures. Haiku's recorded cost is
@@ -274,8 +273,7 @@ or errored grading is not filled with these values.
 Telemetry is cached independently of status polling. Comparisons use supported hosted
 reports, retain history and source IDs, bound source waits, align file limits, preserve
 coverage in charts, and use a shared paired-score fixture. Trace
-loading remains automatic as requested; four trial reads run at once across all
-selected runs, and cancellation stops queued reads after the bounded in-flight work.
+loading remains automatic as requested; four compact requests per run and two retained reads per API process run at once, and cancellation stops queued reads after the bounded in-flight work.
 
 
 PR feedback fixes preserve each distinct trial when lineage slots share a job, and
@@ -334,8 +332,8 @@ separate. Since Harbor 0.24, `ra_metrics.criterion_scores` walks RewardKit 0.2's
 without them remain readable but are excluded from aggregation with an availability
 count. GE Analyze chooses hosted run-analysis reports before newest/ready selection,
 so uploaded reports cannot replace its master or enable unsupported comparisons.
-Standard benchmark copy describes indexed and saved metrics; automatic trace
-enrichment and the richer dashboard remain custom-benchmark features. A staging
+Public rounds and private run groups now share the dashboard and automatic compact
+trace enrichment. A staging
 regression materializes the published skill and verifies predecessor recommendations
 and the authoritative source report ID; removing that bundle entry fails the test.
 
@@ -605,12 +603,67 @@ Saved `metrics.json` rows have no requested target and keep keying on recorded f
 
 A trial of a task that declares steps, even one, keeps its trajectories at
 `steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
-`MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
-tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
-records no steps, so the dashboard takes each saved row's steps from the live projection's
-row for the same trial (`withIndexedSteps`) before it loads traces; that live read is
-best-effort, and the trace cache key adds that live read's time when it supplied the steps,
-so a refresh with newer step records reloads the traces. A failed slot's `auth_route` is
+`MultiStepTrial`). The compact metrics reader reads each recorded step in order, so turns and
+tool calls fill for them in the dashboard and `steps.csv`. The indexed snapshot supplies
+step records; a saved metrics fallback retains only the step records it contains.
+A failed slot's `auth_route` is
 its launch target's credential route when one target is unambiguous. A harness that folds a
 whole run into one agent step (goose) is re-folded from its raw transcript only for a root
-trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.
+trajectory through the shared native projector; a step trajectory is read as recorded.
+
+
+## Batched comparison reads
+
+The Metrics workspace caps selection at eight runs for both benchmark kinds; oversized
+URL selections show a refusal before any metric requests and retain the selection.
+The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
+`run_group` or `round`. It returns authorized indexed trials, task names, job settings,
+lineage and current compact trace projections together. Public round readers receive
+the same public-safe quantization, sampling and parallelism as the run surface;
+private load arguments become fingerprints for nonowners. Both observability routes use
+private, no-store responses with principal variation headers. Saved-analysis files are a
+fallback for failed indexed requests, except explicit size refusals; Metrics does not
+load those files first or replace refused live data with stale saved measurements.
+Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
+fetch full trajectory bodies. Both responses share a typed compact projection contract,
+preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
+Cold reads of the same trial serialize through a fixed-size lock pool per API process
+and recheck the cache; successful cache writes commit before waiters proceed.
+Completed traces with deterministic reader or projection refusals cache a small refusal
+tied to source revision and extractor version; changed evidence can be retried.
+When readable siblings survive permanent parse refusals, their partial projection is
+cached with coverage unchanged. Missing or transient siblings prevent that admission.
+Running traces remain uncached. Retained coverage counters are normalized to bounded
+nonnegative integers before projection.
+Missing or temporarily unreadable traces remain retryable without a permanent negative
+cache, since files can become readable without a database revision change.
+Public-round trials without jobs retain indexed measurements and unavailable trace
+coverage; the client skips their cold trace requests instead of showing retry errors.
+The browser coalesces trace progress over 100 ms before rebuilding chart reports;
+completion publishes the full result immediately, and cancellation clears queued updates.
+Public rounds and private run groups omit copied job-wide gateway counters unless the
+full job has one trial; per-trial counters remain, and sibling trial IDs are not exposed.
+
+GE Analyze status reads report metadata without live snapshots or metric-file downloads;
+the Metrics fallback alone reads saved metric files after ordinary live-read failures.
+Charts derive differing configuration fields across the whole selected run set.
+Charts show model, harness/version, effort and submission time. Configuration rows
+name the recorded fields that differ rather than assigning config ordinals. Task
+names come from the batched task map when the trial has none. Full labels are
+available on hover or keyboard focus; raw identifiers remain in evidence controls.
+
+Owner deletion and admin run purge also remove `trial_metric_projections` rows;
+keeping a trial audit row does not retain its derived metrics.
+
+Compact chart projections are limited to 1 MiB of encoded JSON, 256 UTF-8 bytes per
+map key, and 1,024 entries per tool, command, metric, or step map. Both public and
+private reads reject oversized projections without caching their oversized payload or
+publishing partial counts; the UI explains the limit and raw evidence remains available.
+
+A typed metrics-source result carries the trajectory and original per-source final
+metrics; the general artifact reader still returns only the trajectory document.
+The metrics layer extracts `final_metrics.total_cost_usd` from those source records,
+never from artifact-supplied extras or synthesized playback totals.
+Readable source names retain measured zero turns and tool calls for empty or copied-only
+steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
+not an infinite measurement. Extractor version 4 invalidates older projections.

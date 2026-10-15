@@ -99,6 +99,7 @@ from ge_api.db.tables.harbor import (
     Model,
     Trial,
     TrialAnalysis,
+    TrialMetricProjection,
     TrialReward,
     TrialTranscriptProjection,
 )
@@ -340,6 +341,7 @@ __all__ = [
     "Trial",
     "TrialAnalysis",
     "TrialCriterionResult",
+    "TrialMetricProjection",
     "TrialReward",
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",

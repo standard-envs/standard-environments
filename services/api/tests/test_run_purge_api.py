@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     RunPurgePreviewToken,
     Trial,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
 )
 from ge_api.services import run_group_lanes
@@ -350,6 +351,29 @@ async def test_a_purge_frees_each_lanes_own_record_then_stamps(
     so an older worker's leftover is not this purge's; a docker run's is its folder."""
     runs_root = _point_data_root(api_app, tmp_path / "ge-data")
     job = await _job(session, runs_root, environment=lane, with_phase=True, phase=phase)
+    trial_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="metrics",
+            task_name="acme/unindexed",
+            agent_name="codex",
+            submitted_by=RUNNER,
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+    session.add(
+        TrialMetricProjection(
+            trial_id=trial_id,
+            source_revision="source",
+            extractor_version=1,
+            document={"tools": {"exec": 1}},
+        )
+    )
+    await session.flush()
     bucket_root = tmp_path / "lane-bucket"
     store = LocalNamedObjectStore(bucket_root)
     await store.write(f"jobs/{job.job_id}/{phase}/live/meta.json", b"{}")
@@ -382,6 +406,7 @@ async def test_a_purge_frees_each_lanes_own_record_then_stamps(
     # O1 (principal, 2026-09-21): the files go and the row stays, stamped.
     await session.refresh(job)
     assert job.purged_at is not None
+    assert await session.get(TrialMetricProjection, trial_id) is None
 
 
 async def test_a_blob_shared_with_another_job_survives(
