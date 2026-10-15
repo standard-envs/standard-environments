@@ -3745,15 +3745,13 @@ class RunRead(BaseModel):
 
 
 class TaskRunBatchRequest(BaseModel):
-    """A bounded first page for several task result groups.
-
-    The product limit caps hydration independently of either input's own limit.
-    """
+    """A bounded page per task; the task-by-row product caps total hydration."""
 
     model_config = ConfigDict(extra="forbid")
 
     task_ids: list[UUID] = Field(min_length=1, max_length=500)
     limit: int = Field(default=20, ge=1, le=50)
+    offset: int = Field(default=0, ge=0)
 
     @field_validator("task_ids")
     @classmethod

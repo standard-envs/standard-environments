@@ -493,12 +493,12 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
 # --------------------------------------------------------------------------
 
 
-def _membership() -> sa.Subquery:
+def _membership(task_ids: Select[tuple[UUID]] | None = None) -> sa.Subquery:
     """One canonical dataset per task version, as a joinable subquery: the lowest id
     of the publications pinning that version or a newer one (`dataset_run_filter`)."""
     pinned = sa.orm.aliased(Task)
     ran = sa.orm.aliased(Task)
-    return (
+    statement = (
         sa.select(
             ran.task_id.label("task_id"),
             ran.digest.label("task_digest"),
@@ -509,8 +509,10 @@ def _membership() -> sa.Subquery:
         .join(ran, pinned_version_of(ran, pinned))
         .distinct(ran.task_id, ran.digest)
         .order_by(ran.task_id, ran.digest, CanonicalDatasetTask.dataset_id)
-        .subquery()
     )
+    if task_ids is not None:
+        statement = statement.where(ran.task_id.in_(task_ids))
+    return statement.subquery()
 
 
 def _order_by(
@@ -705,6 +707,7 @@ def _graded_runs_by_tasks_statement(
     *,
     task_ids: Sequence[UUID],
     limit: int,
+    offset: int = 0,
 ) -> Select:
     """Materialize completion checks once, then take each task's bounded page."""
     requested_tasks = (
@@ -759,6 +762,7 @@ def _graded_runs_by_tasks_statement(
             eligible_runs.c.job_id.desc(),
         )
         .limit(limit + 1)
+        .offset(offset)
         .correlate(seeds)
         .lateral("candidate_runs")
     )
@@ -771,7 +775,11 @@ def _graded_runs_by_tasks_statement(
         .join(candidates, sa.true())
         .cte("candidate_jobs")
     )
-    membership = _membership()
+    membership = _membership(
+        sa.select(JobSubmission.task_id).where(
+            JobSubmission.job_id.in_(sa.select(candidate_jobs.c.job_id))
+        )
+    )
     reward_summary = _best_reward_summary(sa.select(candidate_jobs.c.job_id))
     statement = (
         sa.select(
@@ -818,6 +826,7 @@ async def list_graded_runs_by_tasks(
     *,
     task_ids: Sequence[UUID],
     limit: int,
+    offset: int = 0,
 ) -> dict[UUID, tuple[list[RunRow], bool]]:
     """The newest completed graded runs per task in one bounded query."""
     requested = list(task_ids)
@@ -828,6 +837,7 @@ async def list_graded_runs_by_tasks(
         principal,
         task_ids=requested,
         limit=limit,
+        offset=offset,
     )
     fetched = (await session.execute(statement)).all()
     grouped: dict[UUID, list[RunRowSeed]] = {task_id: [] for task_id in requested}

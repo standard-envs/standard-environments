@@ -6,11 +6,11 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
 import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
-import { fetchRuns, type RunPage, type TaskRunBatchPage } from "@/data/runs-client";
+import { fetchTaskRunBatch, type TaskRunBatchPage } from "@/data/runs-client";
 import { useTaskRunBatch } from "@/data/runs-hooks";
 
 const GRADED_RUN_PAGE_SIZE = 20;
-const BATCH_GRADED_RUN_PAGE_SIZE = 5;
+const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
 
 /** Which task rows show their graded runs, and how each expansion fetches its first page.
  * `gradedTaskIds` are the page's tasks known to have runs; "Show all" batches them. */
@@ -21,7 +21,10 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
   const allExpanded =
     gradedTaskIds.length > 0 && gradedTaskIds.every((taskId) => expansion.has(taskId));
   const batchTaskIds = gradedTaskIds.filter((taskId) => expansion.get(taskId) === "batch");
-  const batchRuns = useTaskRunBatch(userId, batchTaskIds, BATCH_GRADED_RUN_PAGE_SIZE, {
+  const batchPageSize = Math.min(
+    GRADED_RUN_PAGE_SIZE, Math.floor(MAX_BATCH_GRADED_RUN_ROWS / Math.max(1, batchTaskIds.length)),
+  );
+  const batchRuns = useTaskRunBatch(userId, batchTaskIds, batchPageSize, {
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
   });
 
@@ -130,21 +133,18 @@ export function TaskRunExpansion({
     queryKey: ["runs", "task-scroll", devUserId, taskId, batchResult !== undefined],
     initialPageParam: 0,
     /** Reuse the batch first page, then fetch older graded runs by offset. */
-    queryFn: async ({ pageParam, signal }): Promise<RunPage | TaskRunBatchPage | null> => {
+    queryFn: async ({ pageParam, signal }): Promise<TaskRunBatchPage | null> => {
       if (pageParam === 0 && batchResult) return batchResult.page ?? null;
-      const page = await fetchRuns({
-        taskId, allVersions: true, gradedOnly: true,
-        sort: "submitted_at", order: "desc",
-        limit: GRADED_RUN_PAGE_SIZE, offset: pageParam,
-      }, signal);
+      const page = (await fetchTaskRunBatch(
+        [taskId], GRADED_RUN_PAGE_SIZE, signal, pageParam,
+      ))?.get(taskId);
       if (!page && pageParam > 0) throw new Error("Graded runs unavailable.");
       return page ?? null;
     },
     /** Continue at the next offset only while the last page reports more runs. */
     getNextPageParam: (page) => {
       if (!page || page.items.length === 0) return undefined;
-      const more = "hasMore" in page ? page.hasMore : page.offset + page.limit < page.total;
-      return more ? page.offset + page.limit : undefined;
+      return page.hasMore ? page.offset + page.limit : undefined;
     },
     enabled: !batchResult || batchResult.page !== undefined,
     // Refresh every loaded page so older rows stay current in both expansion modes.
@@ -157,7 +157,7 @@ export function TaskRunExpansion({
     if (batchResult?.page && (previousBatch.current.page !== batchResult.page
       || previousBatch.current.updatedAt !== batchResult.updatedAt)) {
       previousBatch.current = { page: batchResult.page, updatedAt: batchResult.updatedAt };
-      void refetch();
+      void refetch({ cancelRefetch: false });
     }
   }, [batchResult?.page, batchResult?.updatedAt, refetch]);
 

@@ -754,14 +754,18 @@ Its first pages come from one bounded `POST /runs/by-tasks` read: the server
 applies the same visibility and completed-grade predicate per requested task,
 reading the runs of every version sharing its `org/name` (2026-10-12),
 fetches one look-ahead row to report `has_more`, and caps both task count and
-total requested rows. Completion eligibility is materialized once across the
+total requested rows. The UI requests up to 20 rows per task initially, reducing
+that size when necessary to keep the batch within 2,500 rows. Completion eligibility is materialized once across the
 requested tasks before their per-task limits are applied. The route serializes
 reads per principal, admits at most four process-wide, and applies one ten-second
 deadline to slot wait plus query and hydration; expiry returns `503` with a
 one-second retry hint. Each expanded task has its own keyboard-accessible scroll
 region, capped at 32rem or 60vh, with sticky column headers. Scrolling near the
-bottom automatically appends older runs through the ordinary task-filtered runs
-read with `all_versions=true`; there are no Previous/Next controls. Loaded rows
+bottom automatically appends older runs through `POST /runs/by-tasks` with an
+`offset`; there are no Previous/Next controls. The query limits run IDs before
+hydrating rows and restricts dataset membership to task versions on that page.
+Continuation uses `has_more`, without an exact total-count query. Polling does not
+cancel a continuation already in flight. Loaded rows
 remain available when scrolling upward, and a failed continuation keeps those
 rows visible with a retry action. Refreshes retain the scroll viewport. Expansion changes presentation only; it does not select tasks, create
 runs, or combine grades across tasks. Each row renders its persisted evaluation
