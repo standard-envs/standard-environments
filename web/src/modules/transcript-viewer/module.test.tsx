@@ -11,6 +11,7 @@ import type { ModuleCapabilities } from "../types";
 import TranscriptViewer from "./module";
 import { transcriptViewerConfigSchema } from "./manifest";
 import type { TranscriptViewerConfig } from "./manifest";
+import { outlineTrajectory, segmentTimeline } from "./trajectory-turns";
 
 /**
  * The transcript viewer's own state.
@@ -982,6 +983,28 @@ describe("long messages", () => {
         );
       });
       expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(600);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("counts each turn's header in an off-screen segment's placeholder", () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      /** Nothing to watch. */
+      observe() {}
+      /** Nothing to release. */
+      disconnect() {}
+    });
+    try {
+      const steps = Array.from({ length: 900 }, (_, i) => [
+        step({ id: `u${i}`, kind: "setup", name: "User request", detail: `ask ${i}` }),
+        step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+      ]).flat();
+      renderViewer(transcriptWith(steps));
+      const middle = segmentTimeline(outlineTrajectory(steps).turns)[1]!;
+      const placeholder = document.querySelector<HTMLElement>('div[aria-hidden="true"][style]')!;
+      expect(middle.parts.length).toBeGreaterThan(50);
+      expect(placeholder.style.height).toBe(`${(middle.lineCount + middle.parts.length) * 32}px`);
     } finally {
       vi.unstubAllGlobals();
     }

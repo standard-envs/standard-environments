@@ -423,7 +423,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       {segments.map((segment, index) => (
         <LazySegment
           key={segment.id}
-          rows={segment.lineCount}
+          // Each part draws a turn header when the chrome shows.
+          rows={segment.lineCount + (outline.multiTurn || running ? segment.parts.length : 0)}
           eager={index === 0 || index === segments.length - 1}
         >
           {segment.parts.map((part) => (
