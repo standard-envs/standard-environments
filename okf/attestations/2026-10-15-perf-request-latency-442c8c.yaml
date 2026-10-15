@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/request-latency"
+  at: "2026-10-15T19:33:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Two axes section against reward_statuses, trial_outcomes and retained_outcomes; checked trial ID non-null membership and failed/void/scored precedence. Other sections were not re-verified."
+  details: "Outcome counting uses errored and scored trial-ID membership instead of a repeated summary join."
