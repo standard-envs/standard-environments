@@ -3567,14 +3567,31 @@ class LeaderboardGroupPartition(BaseModel):
     eligible_trials: int
 
 
+class LeaderboardGroupTaskChoice(BaseModel):
+    """One visible task family and its available numeric versions."""
+
+    task_id: UUID
+    task_name: str
+    org: str
+    versions: list[int]
+
+
+class LeaderboardGroupRunChoice(BaseModel):
+    """One visible benchmark run retained for API compatibility."""
+
+    group_id: UUID
+    created_at: datetime
+    eligible_trials: int
+
+
 class LeaderboardGroupsRead(BaseModel):
     """Saved groups and bounded visible configuration choices."""
 
     version: str
     archived: bool
     groups: list[LeaderboardComparisonGroup]
-    tasks: list[dict[str, Any]]
-    run_groups: list[dict[str, Any]]
+    tasks: list[LeaderboardGroupTaskChoice]
+    run_groups: list[LeaderboardGroupRunChoice]
     task_versions: list[int]
     harness_versions: dict[str, list[str]]
 

@@ -16,13 +16,13 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
   onSaved: (id: string) => Promise<void>; onClose: () => void; onReload?: () => void;
 }) {
   const [settings] = useState(initialSettings);
-  const [group, setGroup] = useState(initial);
+  const [group, setGroup] = useState<ComparisonGroup>({ ...initial, run_group_ids: null });
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewLeaderboardGroup>>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [filter, setFilter] = useState("");
   const versions = [...new Set([...settings.task_versions, group.task_version_from, group.task_version_to])].sort((a, b) => a - b);
-  const valid = !group.unavailable && group.name.trim() && (group.legacy || (group.task_ids.length > 0 && group.task_version_from <= group.task_version_to && Object.keys(group.harness_versions).length > 0 && Object.values(group.harness_versions).every((v) => v.length > 0) && (group.run_group_ids === null || group.run_group_ids.length > 0)));
+  const valid = !group.unavailable && group.name.trim() && (group.legacy || (group.task_ids.length > 0 && group.task_version_from <= group.task_version_to && Object.keys(group.harness_versions).length > 0 && Object.values(group.harness_versions).every((v) => v.length > 0)));
 
   /** Discard a preview when its pending settings change. */
   function edit(patch: Partial<ComparisonGroup>) { setGroup({ ...group, ...patch }); setPreview(undefined); }
@@ -61,11 +61,7 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
           <label>Task version comparisons <select aria-label="Task version comparisons" value={group.task_versions} onChange={(e) => edit({ task_versions: e.target.value as "combine" | "separate" })}><option value="combine">Combine allowed versions</option><option value="separate">Separate version sets</option></select></label>
         </div>
         <p className="text-sm text-muted">The inclusive range stays fixed until edited. New versions outside it are excluded. Separate keeps each run’s executed task version set in its own leaderboard.</p>
-        <div><h4>Contributing runs</h4>
-          <label className="block"><input type="radio" name="group-runs" checked={group.run_group_ids === null} onChange={() => edit({ run_group_ids: null })} /> All benchmark runs, including new eligible runs</label>
-          <label className="block"><input type="radio" name="group-runs" checked={group.run_group_ids !== null} onChange={() => edit({ run_group_ids: settings.run_groups.map((r) => r.group_id) })} /> Selected run groups</label>
-          {group.run_group_ids !== null && <div className="max-h-48 overflow-auto">{settings.run_groups.map((run) => <label className="block" key={run.group_id}><input type="checkbox" checked={group.run_group_ids?.includes(run.group_id)} onChange={(e) => edit({ run_group_ids: e.target.checked ? [...group.run_group_ids!, run.group_id] : group.run_group_ids!.filter((id) => id !== run.group_id) })} /> Run {run.group_id.slice(0, 8)} · {new Date(run.created_at).toLocaleString()} · {run.eligible_trials} eligible attempts</label>)}</div>}
-        </div>
+        <p className="text-sm text-muted">All runs matching these task, version and harness settings contribute automatically, including new eligible runs.</p>
         <details><summary className="cursor-pointer border border-border-soft p-2">Harnesses and versions ({Object.keys(group.harness_versions).length} selected)</summary>{Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group.harness_versions).map(([h, v]) => [h, [...new Set([...(settings.harness_versions[h] ?? []), ...v])]])) }).map(([harness, allowed]) => <fieldset key={harness} className="my-2"><legend><label><input type="checkbox" checked={harness in group.harness_versions} onChange={(e) => {
           const next = { ...group.harness_versions }; if (e.target.checked) next[harness] = allowed; else delete next[harness]; edit({ harness_versions: next });
         }} /> {harness}</label></legend><div className="ml-6 flex flex-wrap gap-4">{allowed.map((version) => <label key={version}><input type="checkbox" disabled={!(harness in group.harness_versions)} checked={group.harness_versions[harness]?.includes(version) ?? false} onChange={(e) => edit({ harness_versions: { ...group.harness_versions, [harness]: e.target.checked ? [...group.harness_versions[harness], version] : group.harness_versions[harness].filter((v) => v !== version) } })} /> {version}</label>)}</div></fieldset>)}</details>

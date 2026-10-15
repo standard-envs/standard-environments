@@ -11822,6 +11822,65 @@
         "title": "LeaderboardGroupPartition",
         "type": "object"
       },
+      "LeaderboardGroupRunChoice": {
+        "description": "One visible benchmark run retained for API compatibility.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "eligible_trials": {
+            "title": "Eligible Trials",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "created_at",
+          "eligible_trials"
+        ],
+        "title": "LeaderboardGroupRunChoice",
+        "type": "object"
+      },
+      "LeaderboardGroupTaskChoice": {
+        "description": "One visible task family and its available numeric versions.",
+        "properties": {
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_name",
+          "org",
+          "versions"
+        ],
+        "title": "LeaderboardGroupTaskChoice",
+        "type": "object"
+      },
       "LeaderboardGroupsRead": {
         "description": "Saved groups and bounded visible configuration choices.",
         "properties": {
@@ -11848,8 +11907,7 @@
           },
           "run_groups": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/LeaderboardGroupRunChoice"
             },
             "title": "Run Groups",
             "type": "array"
@@ -11863,8 +11921,7 @@
           },
           "tasks": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/LeaderboardGroupTaskChoice"
             },
             "title": "Tasks",
             "type": "array"

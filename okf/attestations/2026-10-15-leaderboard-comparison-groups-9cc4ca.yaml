@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: searched skill2env-authoring.md for leaderboard, retained.byte, account.wide, TM-14, TM-15 and security-threat-model. Matches are source/dependency/history references, with no saved-group quota passage; the note body was not reread. The changed threat-model subsection records only the principal-deferred saved-group account quota and existing bounds."
   details: "Security follow-up documentation only; no Skill2Env behavior, limits or controls changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:52:59Z"
+  kind: reread
+  status: pass
+  method: "Read the group editor, read_groups/_visible_tasks and fixed choice response models against the updated Overall leaderboard paragraphs. Checked shared visible_to against member_rows_query; membership/slot share-revocation regressions fail with the original helper and pass after. Other sections were not reread."
+  details: "Groups in the editor use tasks, numeric version range and harness rules with automatic matching runs; editing clears older explicit run filters. Document shared task visibility and typed existing task/run choices."

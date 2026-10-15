@@ -556,3 +556,73 @@ async def test_oversized_group_response_rolls_back_settings(
     )
     assert response.status_code == 200, response.text
     assert response.json() == before
+
+
+@pytest.mark.parametrize("source", ["membership", "slots"])
+async def test_revoked_task_share_removes_choices_and_saved_family_access(
+    client, session, users, source
+):
+    """Revocation applies to both current members and historical slot choices."""
+    from test_custom_benchmark_rounds_api import _benchmark
+
+    from ge_api.db.tables import TaskShare
+    from ge_core.models.task import TaskVisibility
+
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.contributor_id = STRANGER
+    task.visibility = TaskVisibility.SHARED
+    session.add(TaskShare(task_id=task.task_id, user_id=OWNER, granted_by=STRANGER))
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, task)
+    if source == "slots":
+        await session.execute(
+            sa.delete(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await session.execute(sa.delete(TaskShare).where(TaskShare.task_id == task.task_id))
+    await session.flush()
+    current = await _settings(client, benchmark)
+    assert current["tasks"] == []
+    saved = next(g for g in current["groups"] if g["group_id"] == group["group_id"])
+    assert saved["unavailable"] is True
+    assert saved["task_ids"] == []
+    assert str(task.task_id) not in str(current)
+    response = await _read(client, benchmark, group_id=group["group_id"])
+    assert response.status_code == 404
+    assert "unavailable" in response.text
+
+
+@pytest.mark.parametrize(
+    "field,record",
+    [
+        ("tasks", {"task_id": str(uuid4()), "task_name": "Alpha", "org": "owner"}),
+        (
+            "run_groups",
+            {"group_id": str(uuid4()), "created_at": "2026-10-15T00:00:00Z"},
+        ),
+    ],
+)
+def test_group_choice_response_records_require_their_documented_fields(field, record):
+    """Reject incomplete fixed-shape public choices at the API boundary."""
+    from pydantic import ValidationError
+
+    from ge_api.schemas import LeaderboardGroupsRead
+
+    document = dict(
+        version="token",
+        archived=False,
+        groups=[],
+        tasks=[],
+        run_groups=[],
+        task_versions=[],
+        harness_versions={},
+    )
+    document[field] = [record]
+    with pytest.raises(ValidationError):
+        LeaderboardGroupsRead.model_validate(document)

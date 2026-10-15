@@ -23,8 +23,10 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     LeaderboardComparisonGroup,
     LeaderboardGroupPartition,
+    LeaderboardGroupRunChoice,
     LeaderboardGroupsRead,
     LeaderboardGroupsWrite,
+    LeaderboardGroupTaskChoice,
 )
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.custom_benchmarks import (
@@ -43,7 +45,7 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.run_groups import canonical_run_group_digest
-from ge_api.services.visibility import run_group_evidence_allowed
+from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
 
 LEGACY_GROUP_ID = UUID(int=0)
@@ -130,17 +132,26 @@ async def _evidence(
 async def _visible_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
+    principal: Principal,
     slots: list[Any],
     budget: ReadBudget,
 ) -> list[Task]:
     """Read the task families visible through current membership or authorized slots."""
-    current = await budget.read(
+    tasks = await budget.read(
         session,
-        sa.select(Task)
-        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id),
+        sa.select(Task).where(
+            visible_to(principal),
+            sa.or_(
+                Task.task_id.in_({r[1].task_id for r in slots}),
+                Task.task_id.in_(
+                    sa.select(CustomBenchmarkTask.task_id).where(
+                        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+                    )
+                ),
+            ),
+        ),
     )
-    return [r[0] for r in current] + [r[1] for r in slots]
+    return [r[0] for r in tasks]
 
 
 def _selected_families(
@@ -195,7 +206,7 @@ async def read_groups(
     rows, slots, runs = await _evidence(session, benchmark, principal, budget)
     families: dict[tuple[str, str], dict[str, Any]] = {}
     saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
-    visible_tasks = await _visible_tasks(session, benchmark, slots, budget)
+    visible_tasks = await _visible_tasks(session, benchmark, principal, slots, budget)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
         await budget.read(session, sa.select(Task).where(Task.task_id.in_(saved_ids)))
@@ -255,15 +266,15 @@ async def read_groups(
             )
             for g in groups
         ],
-        tasks=list(families.values()),
+        tasks=[LeaderboardGroupTaskChoice.model_validate(f) for f in families.values()],
         run_groups=[
-            {
-                "group_id": str(r[0].group_id),
-                "created_at": r[0].created_at.isoformat(),
-                "eligible_trials": sum(
+            LeaderboardGroupRunChoice(
+                group_id=r[0].group_id,
+                created_at=r[0].created_at,
+                eligible_trials=sum(
                     row["round_pool"] == str(r[0].group_id) for row in rows
                 ),
-            }
+            )
             for r in runs
         ],
         task_versions=sorted({v for f in families.values() for v in f["versions"]}),
@@ -285,7 +296,7 @@ async def write_groups(
         )
     validate_groups(current, body.groups)
     retained = {g["group_id"]: g for g in benchmark.leaderboard_groups or []}
-    tasks = {t["task_id"]: t for t in current.tasks}
+    tasks = {str(t.task_id): t for t in current.tasks}
     benchmark.leaderboard_groups = [
         retained[str(g.group_id)]
         if g.unavailable
@@ -293,8 +304,8 @@ async def write_groups(
             **g.model_dump(mode="json"),
             "task_families": {
                 str(task_id): [
-                    tasks[str(task_id)]["org"],
-                    tasks[str(task_id)]["task_name"],
+                    tasks[str(task_id)].org,
+                    tasks[str(task_id)].task_name,
                 ]
                 for task_id in g.task_ids
             },
@@ -316,8 +327,8 @@ def validate_groups(
     ) != len(groups):
         raise CustomBenchmarkInvalid("use unique group names and identities")
     prior = {g.group_id: g for g in current.groups}
-    visible_runs = {r["group_id"] for r in current.run_groups}
-    tasks = {t["task_id"] for t in current.tasks}
+    visible_runs = {str(r.group_id) for r in current.run_groups}
+    tasks = {str(t.task_id) for t in current.tasks}
     for group in groups:
         group.name = group.name.strip()
         if group.unavailable:
@@ -433,22 +444,21 @@ def _partition_rows(
     for source in rows:
         family = (source["task_org"], source["family_name"])
         config = source["config"]
-        reason = (
-            "Run group not selected"
-            if selected_runs is not None and source["round_pool"] not in selected_runs
-            else "Task family not selected"
-            if family not in families
-            else "Task version outside range"
-            if not group.task_version_from
+        reason = None
+        if selected_runs is not None and source["round_pool"] not in selected_runs:
+            reason = "Run group not selected"
+        elif family not in families:
+            reason = "Task family not selected"
+        elif (
+            not group.task_version_from
             <= source["executed_version"]
             <= group.task_version_to
-            else "Harness not allowed"
-            if config["harness"] not in group.harness_versions
-            else "Harness version not allowed"
-            if config["harness_version"]
-            not in group.harness_versions[config["harness"]]
-            else None
-        )
+        ):
+            reason = "Task version outside range"
+        elif config["harness"] not in group.harness_versions:
+            reason = "Harness not allowed"
+        elif config["harness_version"] not in group.harness_versions[config["harness"]]:
+            reason = "Harness version not allowed"
         if reason:
             exclusions[reason] += 1
             continue
@@ -512,7 +522,7 @@ async def comparison_leaderboard(
     )
     selected_families = _selected_families(benchmark, group, chosen)
     families = {family: str(task_id) for task_id, family in selected_families.items()}
-    visible_tasks = await _visible_tasks(session, benchmark, slots, budget)
+    visible_tasks = await _visible_tasks(session, benchmark, principal, slots, budget)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     if group_unavailable(
         group, selected_families, visible_families, {r[0].group_id for r in runs}

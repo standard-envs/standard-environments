@@ -704,10 +704,15 @@ in their JSONB settings. Removing an unlaunched representative task version leav
 the comparison readable and editable when another authorized version remains.
 Only visible task choices supply that identity on save; client family metadata is
 ignored, and a family with no visible version still makes the group unavailable.
+Current membership and historical slot choices both apply the shared task visibility
+predicate; revoking a share cannot keep a family selectable solely through old slots.
+The API declares fixed response models for task-family choices and legacy run choices.
 
-Explicit groups select task families across versions, all benchmark runs or named
-contributing run groups, a fixed inclusive numeric version range for every task,
-and allowed harness/version pairs. New runs contribute only when their values
+The editor defines groups by task families, a fixed inclusive numeric version
+range for every task, and allowed harness/version pairs. All matching runs
+contribute automatically, including future eligible runs. Editing an older group
+clears its explicit run filter on save; the existing API run fields remain for
+compatibility. New runs contribute only when their values
 match those selections; new task versions outside the saved range stay excluded.
 Separate creates independent leaderboard partitions; Combine pools only allowed
 values. Task-version partitions preserve each run's full selected version/digest
