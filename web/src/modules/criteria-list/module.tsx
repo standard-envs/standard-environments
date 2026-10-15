@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import type { Criterion, JsonValue } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
 import { Chip, Glyph } from "@/components/ui/chip";
-import { aggregationLabel, criterionKey } from "@/lib/criterion-key";
+import { aggregationLabel, criterionKey, criterionShowsWeight } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -85,7 +85,7 @@ export default function CriteriaList({
                 key={criterionKey(criterion)}
                 instanceId={instanceId}
                 criterion={criterion}
-                config={{ ...config, showWeights }}
+                config={{ ...config, showWeights: config.showWeights && criterionShowsWeight(criterion, data.criteria.aggregation) }}
                 canWrite={capabilities.canWrite && criterion.editable !== false}
                 onWeight={(w) => actions["criteria.setWeight"](criterion.id, w)}
                 onStatement={(statement) =>

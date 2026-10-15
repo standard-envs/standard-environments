@@ -27,7 +27,8 @@ def test_real_analysis_eval_rubrics_keep_scales_and_penalties(case: str) -> None
     assert len(citation.config["criterion"]["levels"]) == 4
     hazard = next(c for c in result.criteria if c.id == "weaken-grader")
     assert hazard.weight == -1.0
-    assert hazard.config["scoring"]["aggregation"] == "weighted-sum"
+    assert "scoring" not in hazard.config
+    assert 'aggregation = "weighted-sum"' in dict(sources)[hazard.path]
     assert not citation.editable and not hazard.editable
     documents = {d.path: d.content for d in result.rubric_documents}
     assert documents[citation.path] == dict(sources)[citation.path]
@@ -142,3 +143,72 @@ def test_source_annotations_are_json_serializable() -> None:
         == "2026-10-15"
     )
     assert wire["rubric_documents"][0]["content"] == source
+
+
+@pytest.mark.parametrize(
+    "criterion",
+    [
+        "weight=-1",
+        'type="likert"\npoints=1',
+        'type="numeric"\nmin=2\nmax=1',
+    ],
+)
+def test_read_only_projection_matches_runtime_rejections(criterion):
+    """Advanced projection validates runtime weights and every output format."""
+    from ge_api.services.authoring import AuthoringValidationError
+
+    scoring = (
+        "" if criterion == "weight=-1" else '[scoring]\naggregation="weighted-sum"\n'
+    )
+    source = (
+        "[judge]\n"
+        + scoring
+        + '[[criterion]]\nname="quality"\ndescription="Quality"\n'
+        + criterion
+    )
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        project_criteria_sources([("tests/quality/judge.toml", source)])
+
+
+def test_unnamed_read_only_criterion_uses_runtime_identity():
+    """Valid unnamed rubric criteria retain RewardKit's derived identity."""
+    source = (
+        '[judge]\n[[criterion]]\ndescription="Evidence is grounded"\n'
+        'type="rubric"\nlevels=["bad", "good"]'
+    )
+    projection = project_criteria_sources([("tests/quality/judge.toml", source)])
+    assert projection.criteria[0].id == "evidence_is_grounded"
+
+
+def test_read_only_shared_config_is_not_multiplied_per_criterion():
+    """A large judge table remains once in the source rather than once per criterion."""
+    from ge_api.authoring_schemas import TaskCriteriaRead
+
+    source = (
+        '[judge]\nfiles=["'
+        + "x" * 10000
+        + '"]\n[scoring]\naggregation="weighted-sum"\n'
+    )
+    source += "".join(
+        f'[[criterion]]\nname="c{i}"\ndescription="Quality {i}"\n' for i in range(100)
+    )
+    projection = project_criteria_sources([("tests/quality/judge.toml", source)])
+    wire = TaskCriteriaRead.model_validate(projection).model_dump_json()
+    assert len(wire.encode()) < len(source.encode()) * 5
+    assert projection.rubric_documents[0].content == source
+
+
+@pytest.mark.parametrize("weight", ['"2.5"', "10001"])
+def test_read_only_projection_uses_validated_weights(weight):
+    """Runtime-supported scalar values survive source projection normalization."""
+    source = (
+        '[judge]\n[scoring]\naggregation="weighted-sum"\n'
+        '[[criterion]]\ndescription="Evidence is grounded"\n'
+        f'weight={weight}\ntype="likert"\npoints="7"'
+    )
+    projection = project_criteria_sources([("tests/quality/judge.toml", source)])
+    assert projection.criteria[0].weight == float(weight.strip('"'))
+    assert projection.criteria[0].config["criterion"]["points"] == 7
+    assert projection.rubric_documents[0].content == source

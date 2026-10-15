@@ -23,3 +23,8 @@ export function criterionForGrade<C extends Pick<Criterion, "id" | "dimension">>
 export function aggregationLabel(aggregation: Aggregation): string {
   return aggregation === "reported" ? "verifier-defined scoring" : aggregation;
 }
+
+/** Preserve declared editable weights when another rubric defines its own scoring. */
+export function criterionShowsWeight(criterion: Pick<Criterion, "editable">, aggregation: Aggregation): boolean {
+  return aggregation !== "reported" || criterion.editable === true;
+}

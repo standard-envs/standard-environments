@@ -7,8 +7,8 @@ import re
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import PurePosixPath
-from typing import Any, Literal, cast
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,10 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 # Only RewardKit aggregation policies can be edited through TOML.
+if TYPE_CHECKING:
+    from rewardkit.models import Criterion, JudgeTomlConfig
+
+
 _AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
 
 
@@ -334,44 +338,24 @@ def _programmatic_records(source: str, path: str) -> tuple[_ProgrammaticRecord, 
 
 
 def _source_judge_criteria(
-    raw: dict[str, Any], path: str, serialized: dict[str, Any]
+    validated: JudgeTomlConfig, criteria: list[Criterion], path: str
 ) -> tuple[CriterionProjection, ...]:
-    """Preserve valid RewardKit scoring that the structured editor cannot express."""
-    from rewardkit.models import Rubric
-
-    result = []
-    for index, item in enumerate(raw["criterion"]):
-        identifier = item.get("id") or item.get("name")
-        weight = item.get("weight", 1.0)
-        if (
-            not isinstance(identifier, str)
-            or not identifier
-            or isinstance(weight, bool)
-            or not isinstance(weight, (int, float))
-            or not math.isfinite(weight)
-            or abs(weight) > 10_000
-        ):
-            raise ValueError("judge rubric is invalid")
-        if item.get("type") == "rubric":
-            Rubric(levels=item.get("levels", ()))
-        result.append(
-            CriterionProjection(
-                id=identifier,
-                statement=item["description"],
-                kind="judge",
-                path=path,
-                dimension=_dimension(path, PurePosixPath(path).parent.name),
-                function="rk.llm_judge",
-                config={
-                    "criterion": serialized["criterion"][index],
-                    "judge": serialized["judge"],
-                    "scoring": serialized.get("scoring", {}),
-                },
-                weight=float(weight),
-                editable=False,
-            )
+    """Project runtime criteria without duplicating shared source configuration."""
+    serialized = validated.model_dump(mode="json", exclude_unset=True)
+    return tuple(
+        CriterionProjection(
+            id=criterion.id or criterion.name or "",
+            statement=criterion.description,
+            kind="judge",
+            path=path,
+            dimension=_dimension(path, PurePosixPath(path).parent.name),
+            function="rk.llm_judge",
+            config={"criterion": serialized["criterion"][index]},
+            weight=validated.criterion[index].weight,
+            editable=False,
         )
-    return tuple(result)
+        for index, criterion in enumerate(criteria)
+    )
 
 
 def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
@@ -384,14 +368,21 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     if not isinstance(judge_table, Mapping) or not isinstance(criterion_tables, list):
         raise ValueError("judge rubric is invalid")
     # The pinned RewardKit refuses unknown keys at discovery; refuse them here first.
-    from rewardkit.models import JudgeTomlConfig
+    from rewardkit.models import JudgeTomlConfig, normalize_aggregation
+    from rewardkit.reward import _validate_weights
+    from rewardkit.runner import _build_criteria_from_toml
 
     # RewardKit requires nonempty criteria and each description before either path;
     # empty-list and missing-description fallbacks would bypass that contract.
     validated = JudgeTomlConfig.model_validate(raw)
+    runtime_criteria = _build_criteria_from_toml(validated.criterion, Path(path))
+    _validate_weights(
+        (item.weight for item in validated.criterion),
+        normalize_aggregation(validated.scoring.aggregation),
+    )
     if (
         validated.scoring.aggregation.replace("-", "_") == "required_pass"
-        and all(item.optional for item in validated.criterion)
+        and all(item.optional for item in runtime_criteria)
     ) or (
         validated.judge.judge not in {"claude-code", "codex"}
         and validated.judge.mode == "batched"
@@ -401,9 +392,7 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     if validated.scoring.aggregation.replace("-", "_") not in _AGGREGATIONS or any(
         item.type == "rubric" or item.weight < 0 for item in validated.criterion
     ):
-        return _source_judge_criteria(
-            raw, path, validated.model_dump(mode="json", exclude_unset=True)
-        )
+        return _source_judge_criteria(validated, runtime_criteria, path)
     judge = judge_table.get("judge", "anthropic/claude-sonnet-4-6")
     model = judge_table.get("model", judge)
     mode = judge_table.get("mode", "batched")
@@ -418,10 +407,10 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     # The dimension is the rubric's folder, as RewardKit names it.
     dimension = _dimension(path, PurePosixPath(path).parent.name)
     projected: list[CriterionProjection] = []
-    for item in criterion_tables:
+    for index, item in enumerate(criterion_tables):
         if not isinstance(item, Mapping):
             raise ValueError("judge rubric is invalid")
-        criterion_id = item.get("id") or item.get("name")
+        criterion_id = runtime_criteria[index].id or runtime_criteria[index].name
         description = item.get("description", "")
         output_type = item.get("type", "binary")
         weight = item.get("weight", 1.0)

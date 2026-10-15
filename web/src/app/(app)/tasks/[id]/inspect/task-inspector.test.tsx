@@ -232,6 +232,20 @@ describe("TaskInspector", () => {
     expect(screen.queryByText(/weight/i)).toBeNull();
   });
 
+  it.each(["standard", "hero"])("shows supported weights in a mixed %s inspector", async (view) => {
+    const task = inspection();
+    const supported = { ...task.criteria.criteria[0], editable: true };
+    const advanced = { ...supported, id: "advanced", editable: false, statement: "Advanced rubric", weight: -1 };
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue({ ...task, criteria: { ...task.criteria, aggregation: "reported", criteria: [supported, advanced] } });
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    if (view === "hero") {
+      renderHeroInspector();
+      await userEvent.click(await screen.findByRole("tab", { name: /Evaluation/ }));
+    } else renderInspector();
+    expect(await screen.findByText("Advanced rubric")).toBeVisible();
+    expect(screen.getByText(view === "hero" ? "Weight" : "weight 2")).toBeVisible();
+  });
+
   it("feeds alternate renderers the same task, manifest, runs, and permissions", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
