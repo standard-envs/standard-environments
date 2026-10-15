@@ -158,6 +158,23 @@ def test_the_team_runs_as_seven_reviewer_steps_then_the_graded_validator(made):
     assert baked.read_text() == (GEN.SKILLS / "review-orchestrator" / "SKILL.md").read_text()
 
 
+def test_every_step_grades_from_collected_files_so_harbor_can_regrade(made):
+    """Harbor's regrade needs every step verifier separate; reviewers read a collected copy."""
+    from ge_core.harbor.regrade_policy import harbor_regrade_refusal
+
+    task, _, _ = made
+    text = (task / "task.toml").read_text()
+    assert harbor_regrade_refusal(text) is None
+    steps = tomllib.loads(text)["steps"]
+    for step in steps[:-1]:
+        r = step["name"]
+        (hook,) = step["verifier"]["collect"]
+        assert f"findings.{r}.json /logs/artifacts/" in hook["command"]
+        check = (task / "steps" / r / "tests" / "test.sh").read_text()
+        assert f"/logs/artifacts/findings.{r}.json" in check
+        assert (task / "steps" / r / "tests" / "Dockerfile").is_file()
+
+
 def test_no_golden_text_reaches_any_agent_step(made):
     """The golden comments appear only in the separate grader's files."""
     task, _, _ = made

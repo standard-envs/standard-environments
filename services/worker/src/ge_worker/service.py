@@ -181,6 +181,10 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
+from ge_core.harbor.regrade_policy import (
+    agent_outputs_recorded,
+    recorded_trial_complete,
+)
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
@@ -362,17 +366,12 @@ _ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
+    """A recorded agent-phase failure, or an agent run (any step's) with no result."""
     payload = trial.harbor_payload
     failure = payload.get(ATTEMPT_FAILURE_KEY)
     if isinstance(failure, dict):
         return failure.get("phase") == "agent"
-    step_results = payload.get("step_results")
-    if isinstance(step_results, list) and step_results:
-        return not all(
-            isinstance(step, dict) and step.get("agent_result") is not None
-            for step in step_results
-        )
-    return payload.get("agent_result") is None
+    return not agent_outputs_recorded(payload)
 
 
 async def _job_grading_failure_is_retryable(
@@ -3717,14 +3716,7 @@ class JobService:
             trial_dir = (root / trial.trial_name).resolve()
             if trial_dir.parent != root:
                 continue
-            required = (
-                trial_dir / "config.json",
-                trial_dir / "result.json",
-                trial_dir / "artifacts" / "manifest.json",
-            )
-            if not (trial_dir / "agent").is_dir() or not all(
-                path.is_file() for path in required
-            ):
+            if not recorded_trial_complete(trial_dir):
                 continue
             try:
                 # The API's admission bounds apply here too (Codex PR 397 r7).

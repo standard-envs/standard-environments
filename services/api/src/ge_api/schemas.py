@@ -1614,6 +1614,20 @@ class GradingRetryRequest(BaseModel):
     #: Reviewed judge selectors (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, effort)
     #: applied over the source job's; validated like a submission's `env`.
     env: dict[str, str] | None = None
+    #: Another version of the trial's task (same org and name) to grade against;
+    #: None takes the trial's own version when Harbor can regrade it, else the newest.
+    task_id: UUID | None = None
+
+
+class GradingTaskVersionRead(BaseModel):
+    """One version of a trial's task a grading retry may target."""
+
+    task_id: UUID
+    version: int
+    #: Why Harbor cannot regrade against this version; None when it can.
+    refusal: str | None = None
+    #: The version a retry without `task_id` grades against.
+    default: bool = False
 
 
 class GradingRetryRead(BaseModel):
@@ -2426,6 +2440,8 @@ class TrialDetail(TrialRead):
     #: The source job's `REWARDKIT_JUDGE`; None when it ran without a judge,
     #: so a judge-graded task regraded as-is finishes unscored again.
     grading_source_judge: str | None = None
+    #: The task versions a grading retry may target, newest first (submitter only).
+    grading_task_versions: list[GradingTaskVersionRead] = Field(default_factory=list)
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
 

@@ -37,7 +37,7 @@ import math
 import shutil
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -101,10 +101,7 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
-from ge_api.services.regrade import (
-    stored_task_regrade_reasons,
-    task_regrade_refusal_reason,
-)
+from ge_api.services.regrade import default_regrade_choice, regrade_task_choices
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -145,9 +142,20 @@ from ge_core.harbor.provider_support import (
     compaction_lands,
     compaction_setting_for,
 )
+from ge_core.harbor.regrade_policy import (
+    agent_outputs_recorded,
+    recorded_trial_complete,
+)
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.lanes import RUNNER_IMAGE_LANES
-from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
+from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
+    LayerManifestError,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+    read_layer_manifest,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -1567,6 +1575,7 @@ async def retry_grading_job(
     storage: ObjectStorage,
     judge_credential_id: UUID | None = None,
     env: Mapping[str, str] | None = None,
+    task_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
@@ -1576,8 +1585,8 @@ async def retry_grading_job(
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
-    """Queue one native Harbor regrade against retained agent evidence. Any
-    retained trial qualifies; *env* may pick another reviewed judge."""
+    """Queue one native Harbor regrade against retained agent evidence. *env* may
+    pick another reviewed judge, *task_id* another version of the trial's task."""
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
@@ -1636,19 +1645,19 @@ async def retry_grading_job(
     )
     if replacement is not None and grading_replacement_is_active(replacement):
         return replacement
-    if trial.harbor_payload.get("agent_result") is None:
+    if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
-    task = (
-        await session.scalar(
-            sa.select(Task).where(Task.task_id == trial.task_id, visible_to(principal))
-        )
-        if trial.task_id
-        else None
+    choices = await regrade_task_choices(
+        session, trial, principal=principal, storage=storage
     )
-    if task is None:
-        raise JobSubmissionRefused(f"no task {trial.task_id}")
-    if trial.task_digest != task.digest:
-        raise JobSubmissionRefused("retained evidence does not match the task digest")
+    choice = (
+        next((c for c in choices if c.task.task_id == task_id), None)
+        if task_id is not None
+        else default_regrade_choice(choices, trial)
+    )
+    if choice is None:
+        raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
+    task = choice.task
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     source = locked_jobs.get(grading.source_agent_job_id or trial.job_id)
@@ -1657,15 +1666,15 @@ async def retry_grading_job(
         raise JobSubmissionRefused(source_refusal or GRADING_OUTPUTS_UNAVAILABLE)
     if lane := lane_refusal(source.environment):
         raise JobSubmissionRefused(lane)
-    refusal = task_regrade_refusal_reason(
-        await stored_task_regrade_reasons(task, storage=storage)
-    )
-    if refusal is not None:
-        raise JobSubmissionRefused(refusal)
+    if choice.refusal is not None:
+        raise JobSubmissionRefused(choice.refusal)
     config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
+    # Harbor matches a recorded trial to the task by name and steps, never digest,
+    # so any version of the same task can grade it; ingest files it under that one.
+    config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
     evidence_digest: str | None
     if source.environment in WORKER_LOCAL_ENVIRONMENTS:
-        evidence_digest = await _local_regrade_evidence_digest(source, trial)
+        evidence_digest = await _local_regrade_evidence_digest(source, trial, storage)
         config["n_attempts"] = 1
         config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
     else:
@@ -1854,20 +1863,59 @@ def grading_evidence_refusal(source: JobSubmission | None, trial: Trial) -> str 
         visible = _retained_trial_dir(source.output_dir, trial.trial_name).is_dir()
     except JobSubmissionRefused as exc:
         return str(exc)
-    if visible or trial.artifacts_digest is not None:
+    if visible or trial.artifacts_digest is not None or shipped_output_digest(source):
         return None
     return GRADING_OUTPUTS_UNAVAILABLE
 
 
-async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) -> str:
+def shipped_output_digest(source: JobSubmission) -> str | None:
+    """457: the bucket tree a worker-local lane shipped (`LOCAL_SHIP_PHASE`), if any."""
+    return next(
+        (
+            row.output_digest
+            for row in source.provider_phases
+            if row.phase == LOCAL_SHIP_PHASE and row.output_digest
+        ),
+        None,
+    )
+
+
+async def _shipped_trial_digest(
+    source: JobSubmission, trial: Trial, storage: ObjectStorage
+) -> str | None:
+    """The evidence digest of one trial in its job's shipped tree, read from the
+    tree's manifest alone; the worker re-hashes the rebuilt folder before running."""
+    ship_digest = shipped_output_digest(source)
+    if ship_digest is None:
+        return None
+    try:
+        entries = decode_layer_manifest(await read_layer_manifest(storage, ship_digest))
+    except (OSError, ValueError, LayerManifestError) as exc:
+        raise JobSubmissionRefused(
+            "retained agent outputs are temporarily unavailable"
+        ) from exc
+    prefix = f"{LOCAL_JOBS_SUBDIR}/{source.job_id}/{trial.trial_name}/"
+    subtree = [
+        replace(entry, path=entry.path.removeprefix(prefix))
+        for entry in entries
+        if entry.path.startswith(prefix)
+    ]
+    if not subtree:
+        return None
+    if (
+        len(subtree) > REGRADE_EVIDENCE_MAX_ENTRIES
+        or sum(entry.size or 0 for entry in subtree) > REGRADE_EVIDENCE_MAX_BYTES
+    ):
+        raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE)
+    return digest_bytes(encode_layer_manifest(subtree))
+
+
+async def _local_regrade_evidence_digest(
+    source: JobSubmission, trial: Trial, storage: ObjectStorage
+) -> str:
     """The digest of the worker-local trial tree a docker regrade will symlink."""
     assert source.output_dir is not None  # grading_source_refusal checked
     trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
-    required_files = (
-        trial_dir / "config.json",
-        trial_dir / "result.json",
-        trial_dir / "artifacts" / "manifest.json",
-    )
     if trial_dir.exists():
         try:
             evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
@@ -1879,13 +1927,13 @@ async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) ->
             if "exceeds" in str(exc):
                 raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
             raise JobSubmissionRefused("retained agent outputs are invalid") from exc
-        if not (trial_dir / "agent").is_dir() or not all(
-            path.is_file() for path in required_files
-        ):
+        if not recorded_trial_complete(trial_dir):
             raise JobSubmissionRefused("retained agent outputs are incomplete")
         return evidence_digest
     if trial.artifacts_digest is not None:
         return trial.artifacts_digest
+    if (shipped := await _shipped_trial_digest(source, trial, storage)) is not None:
+        return shipped
     raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
 
 
@@ -2083,14 +2131,7 @@ async def _shipped_trial_dir(
 ) -> Path:
     """457: the source's local folder is gone; rebuild this one trial from the
     bucket tree `_ship_local_output` recorded (`LOCAL_SHIP_PHASE`)."""
-    ship_digest = next(
-        (
-            row.output_digest
-            for row in source.provider_phases
-            if row.phase == LOCAL_SHIP_PHASE and row.output_digest
-        ),
-        None,
-    )
+    ship_digest = shipped_output_digest(source)
     if storage is None or ship_digest is None:
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
     root = shipped_regrade_root(bundle_root, job.job_id)

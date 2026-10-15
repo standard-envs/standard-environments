@@ -38,11 +38,16 @@ def _trial(
     *,
     task_digest: str = TASK_DIGEST,
     source: UUID | None = None,
+    source_task_digest: str | None = None,
     manifest: bytes = b'{"entries":[]}',
+    steps: tuple[str, ...] = (),
 ) -> Path:
+    """One recorded trial; with *steps*, each step keeps its own artifacts manifest
+    and there is none at the top, as Harbor writes a multi-step trial."""
     trial = root / f"trial-{trial_id.hex[:8]}"
-    (trial / "artifacts").mkdir(parents=True)
-    (trial / "artifacts" / "manifest.json").write_bytes(manifest)
+    for unit in [trial / "steps" / step for step in steps] or [trial]:
+        (unit / "artifacts").mkdir(parents=True)
+        (unit / "artifacts" / "manifest.json").write_bytes(manifest)
     payload: dict = {
         "id": str(trial_id),
         "verifier_result": {"rewards": {"reward": 1.0}},
@@ -54,7 +59,7 @@ def _trial(
             "action": "regrade",
             "type": "local",
             "trial_id": str(source),
-            "task": {"name": "t", "digest": task_digest},
+            "task": {"name": "t", "digest": source_task_digest or task_digest},
         }
     (trial / "lock.json").write_text(json.dumps(lock))
     return trial
@@ -239,6 +244,58 @@ def test_each_mutated_predicate_names_its_reason(
         # semantic predicate under test is what differs.
         tree.write_handle()
     assert tree.inspect() == FilesystemEvidence("invalid", reason, False)
+
+
+def test_a_regrade_against_another_task_version_is_attested(tmp_path: Path) -> None:
+    """The grader may run a newer version of the task; its source must be the agent's."""
+    tree = Tree(tmp_path)
+    shutil.rmtree(tree.grader_out)
+    _trial(
+        tree.grader_out,
+        tree.grader_trial_id,
+        task_digest="sha256:" + "3" * 64,
+        source=tree.agent_trial_id,
+        source_task_digest=TASK_DIGEST,
+    )
+    (tree.grader_out / "result.json").write_text(json.dumps({"id": str(tree.job_id)}))
+    tree.write_handle()
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+def _multi_step_tree(tmp_path: Path, grader_manifest: bytes) -> Tree:
+    """A Tree whose agent and grader trials are multi-step (manifests per step)."""
+    tree = Tree(tmp_path)
+    for out, trial_id, source in (
+        (tree.agent_out, tree.agent_trial_id, None),
+        (tree.grader_out, tree.grader_trial_id, tree.agent_trial_id),
+    ):
+        shutil.rmtree(out)
+        _trial(
+            out,
+            trial_id,
+            source=source,
+            steps=("security", "validator"),
+            manifest=grader_manifest if source else b'{"entries":[]}',
+        )
+        (out / "result.json").write_text(json.dumps({"id": str(tree.job_id)}))
+    tree.write_handle()
+    return tree
+
+
+def test_a_multi_step_regrade_compares_every_step_manifest(tmp_path: Path) -> None:
+    """Harbor records a multi-step trial's manifests per step, none at the top."""
+    tree = _multi_step_tree(tmp_path, b'{"entries":[]}')
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+def test_a_multi_step_regrade_with_a_changed_step_manifest_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A step whose recorded artifacts differ was not regraded from the source."""
+    tree = _multi_step_tree(tmp_path, b'{"entries":[1]}')
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_source_trial_mismatch", False
+    )
 
 
 def test_cancelled_grader_trial_is_absent(tmp_path: Path) -> None:

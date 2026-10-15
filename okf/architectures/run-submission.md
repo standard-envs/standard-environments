@@ -782,11 +782,28 @@ do not become retryable. This adds no credential substitution or budget authorit
   handle already in the grader phase. An operator's Retry failed of the same slot
   reruns the agent, and an operator's Regrade grades it again (2026-10-07, below).
 - **Any retained trial is regradable** (`POST /trials/{trial_id}/retry-grading`,
-  principal 2026-09-15). The only gates are evidence and concurrency: the trial
-  must carry an `agent_result`, its source must be an ordinary Harbor run whose
-  evidence is still reachable, the task digest must still match, and no
-  replacement may be queued or running (`grading_replacement_is_active`; a
-  finished one, however it ended, is history). What went wrong last time is
+  principal 2026-09-15). The only gates are evidence and concurrency: every agent
+  run must have recorded a result (each step's for a multi-step trial,
+  `regrade_policy.agent_outputs_recorded`), its source must be an ordinary Harbor
+  run whose evidence is still reachable, Harbor must be able to regrade the
+  chosen task version (`harbor_regrade_refusal`: every step's verifier, or the
+  task's, resolves to separate mode), and no replacement may be queued or running
+  (`grading_replacement_is_active`; a finished one, however it ended, is history).
+  Since 2026-10-15 the request may name `task_id`, any version of the trial's task
+  (same org and name) the user can see, and the job grades against that archive;
+  without it the trial's own version is used when Harbor can regrade it, else the
+  newest that can (`regrade.default_regrade_choice`). The digest no longer has to
+  match: Harbor matches a recorded trial to a task by name, steps and artifact
+  coverage. Ingest files the regraded trial under the version it was graded
+  against. The trial page lists the versions (`grading_task_versions`) and shows
+  a version select when more than one can grade the trial. This applies on every
+  lane with grader-only regrade (docker and the worker-local lanes, gcpbatch). A
+  worker-local trial's recorded evidence is complete when its config, result and
+  every unit's `agent/` and artifacts manifest exist (each `steps/<name>/` for a
+  multi-step trial, `regrade_policy.recorded_trial_complete`); once its folder is
+  gone, submit takes the trial's digest from the shipped tree's manifest when no
+  digest was retained (`_shipped_trial_digest`), and the worker re-hashes the
+  rebuilt folder against it before running. What went wrong last time is
   reported on the trial's `attempt_failure`, not used as a gate. The request
   may name a `judge_credential_id` and reviewed `env` selectors; selectors go
   through the same `build_job_env` rule a submission uses; a request that

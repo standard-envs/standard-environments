@@ -20,6 +20,7 @@ from ge_core.harbor.evidence import (
     EvidenceInvalidReason,
     FilesystemEvidence,
 )
+from ge_core.harbor.regrade_policy import recorded_units
 from ge_core.layer_manifest import (
     LayerEntry,
     LayerManifestError,
@@ -365,19 +366,23 @@ def _trial_reason[P: TaskPath](
     grader_digest = (lock.get("task") or {}).get("digest")
     agent_digest = (agent_lock.get("task") or {}).get("digest")
     source_digest = (source.get("task") or {}).get("digest")
-    if (
-        not grader_digest
-        or grader_digest != agent_digest
-        or source_digest != agent_digest
-    ):
+    # The grader may run any version of the task (2026-10-15); what must hold is
+    # that the trial it regraded is the agent's own run of the task it recorded.
+    if not grader_digest or source_digest != agent_digest:
         return "batch_task_digest_mismatch"
-    try:
-        grader_manifest = (grader_trial / "artifacts" / "manifest.json").read_bytes()
-        agent_manifest = (agent_trial / "artifacts" / "manifest.json").read_bytes()
-    except OSError:
+    agent_units = recorded_units(agent_trial)
+    grader_units = recorded_units(grader_trial)
+    if agent_units.keys() != grader_units.keys():
         return "batch_source_trial_mismatch"
-    if grader_manifest != agent_manifest:
-        return "batch_source_trial_mismatch"
+    for step, agent_unit in agent_units.items():
+        grader_unit = grader_units[step]
+        try:
+            grader_manifest = (grader_unit / "artifacts" / "manifest.json").read_bytes()
+            agent_manifest = (agent_unit / "artifacts" / "manifest.json").read_bytes()
+        except OSError:
+            return "batch_source_trial_mismatch"
+        if grader_manifest != agent_manifest:
+            return "batch_source_trial_mismatch"
     return None
 
 
