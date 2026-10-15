@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Trial,
     TrialAnalysis,
     TrialCriterionResult,
+    TrialMetricProjection,
     TrialReward,
     TrialTranscriptProjection,
 )
@@ -358,6 +359,11 @@ async def delete_owned_runs(
             local = await _purge_local(job, data_root)
             step = "database"
             trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
+            await session.execute(
+                sa.delete(TrialMetricProjection).where(
+                    TrialMetricProjection.trial_id.in_(trial_ids)
+                )
+            )
             await session.execute(
                 sa.delete(TrialTranscriptProjection).where(
                     TrialTranscriptProjection.trial_id.in_(trial_ids)

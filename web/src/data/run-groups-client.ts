@@ -87,7 +87,7 @@ const progressWireSchema = z.object({
   grader_running_count: z.number().int().nonnegative().default(0),
 });
 
-const groupWireSchema = z.object({
+export const groupWireSchema = z.object({
   group_id: z.string().uuid(),
   dataset_id: z.string().uuid().nullable(),
   custom_benchmark_id: z.string().uuid().nullable().default(null),
@@ -207,7 +207,7 @@ const laneReadinessWireSchema = z.object({
   lanes: z.array(laneWireSchema),
 });
 
-const lineageWireSchema = z.object({
+export const lineageWireSchema = z.object({
   slot_id: z.string().uuid(),
   task_id: z.string().uuid(),
   task_ordinal: z.number().int().nonnegative(),
@@ -596,7 +596,8 @@ export interface SubmitRunGroupInput {
   };
 }
 
-function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
+/** Map a run group's wire fields to its UI representation. */
+export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
   return {
     groupId: wire.group_id,
     datasetId: wire.dataset_id,

@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { buildExport } from "@/data/analysis-export";
-import { fetchRunObservability, loadRunTraces } from "@/data/run-observability";
+import { fetchRunGroups } from "@/data/run-groups-client";
+import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
+import { fetchRunObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
 import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -43,14 +45,65 @@ vi.mock("@/data/analyses-client", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
 afterEach(cleanup);
 
 /** Mount the real comparison view with isolated query state. */
 function mount(kind: "custom" | "dataset" = "custom") {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts /></QueryClientProvider>);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
 }
+
+/** Public round selection must load its snapshot and render its recorded metrics. */
+it("labels, filters and loads public rounds by their recorded configuration", async () => {
+  const roundId = "33333333-3333-4333-8333-333333333333";
+  vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValueOnce({
+    items: [{
+      configuration: { digest: "sha256:round", modelProvider: "openai", modelName: "round-model", modelQuantization: null,
+        harness: "round-harness", harnessVersion: "2.3.4", reasoningEffort: "medium", agentOptions: {}, judges: [] },
+      contributors: [], roundNumber: 7, score: .8, completedAt: "2026-10-13T12:00:00Z", taskCount: 6,
+      costUsd: null, costCoveredTasks: 0, runtimeSeconds: null, runtimeCoveredTasks: 0, attemptCount: 6,
+      importedTaskCount: 0, olderVersionTaskCount: 0, roundId, latestAnalysisId: null,
+    }],
+    total: 1, limit: 200, offset: 0, taskCount: 6, nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0,
+  });
+  const original = vi.mocked(fetchRunObservability).getMockImplementation()!;
+  vi.mocked(fetchRunObservability).mockImplementation(async (id, signal, kind) => {
+    const indexed = await original(id, signal, kind);
+    return id === roundId ? { ...indexed, executions: indexed.executions.map((entry) => ({
+      ...entry, harness: "round-harness", model: "round-model", reward: .73,
+      configuration: { agent_version: "2.3.4", reasoning_effort: "medium" },
+    })) } : indexed;
+  });
+  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(original); });
+  const user = userEvent.setup();
+  const view = mount("dataset");
+  const label = "round-model · round-harness@2.3.4 · medium · Round 7";
+  expect(await screen.findByText(label)).toBeInTheDocument();
+  await user.click(screen.getByText(/Choose runs and baseline/));
+  const filter = screen.getByRole("textbox", { name: "Filter runs by model, harness or date" });
+  for (const term of ["round-model", "round-harness@2.3.4", "medium"]) {
+    await user.clear(filter);
+    await user.type(filter, term);
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: `Select ${roundId}` })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: `Select ${FIRST}` })).not.toBeInTheDocument();
+  }
+  await user.click(screen.getByRole("checkbox", { name: `Select ${roundId}` }));
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
+  // Next rerenders search-param consumers after navigation; the history-only mock needs that signal.
+  view.rerender(<BenchmarkAnalyze source={{ kind: "dataset", id: FIRST }} hasPrompts />);
+  await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledWith(
+    roundId, expect.any(AbortSignal), "round",
+  ));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Inspect run" }), roundId);
+  await waitFor(() => expect(screen.getAllByText("0.73").some((node) => node.closest("details") === null)).toBe(true));
+  expect(screen.getAllByText("0.73").find((node) => node.closest("details") === null)).toBeVisible();
+});
 
 it("loads a saved report's multi-step traces with the steps the live projection recorded", async () => {
   // The saved metrics.json rows (fetchAnalysisFile above) carry no steps, as ra_metrics writes them.
@@ -58,12 +111,12 @@ it("loads a saved report's multi-step traces with the steps the live projection 
     output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
   vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
     execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], steps }] }) as never);
   onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
   mount();
   await screen.findByText(/1 matched tasks/);
   await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything(), expect.any(Function)));
 });
 
 it("keeps showing a saved report when the live read that adds its steps fails", async () => {
@@ -86,17 +139,17 @@ it("reloads a saved report's traces once Refresh fills in the steps an earlier l
   await screen.findByText(/1 matched tasks/);
   vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
     execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, steps }] }) as never);
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], steps }] }) as never);
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything()));
+    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything(), expect.any(Function)));
 });
 
 it("reloads a saved report's traces when Refresh brings newer step records", async () => {
   /** The live projection of FIRST's trial with the given step names. */
   const live = (names: string[]) => async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
     execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {},
+    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [],
     steps: names.map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
       output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} })) }] });
   vi.mocked(fetchRunObservability).mockImplementation(live(["security"]) as never);
@@ -108,14 +161,14 @@ it("reloads a saved report's traces when Refresh brings newer step records", asy
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
     expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST,
-      steps: [expect.objectContaining({ step_name: "security" }), expect.objectContaining({ step_name: "tests" })] })]) }), expect.anything()));
+      steps: [expect.objectContaining({ step_name: "security" }), expect.objectContaining({ step_name: "tests" })] })]) }), expect.anything(), expect.any(Function)));
 });
 
 it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
   const user = userEvent.setup();
   mount();
   await screen.findByText(/1 matched tasks · 1 improved/);
-  expect(screen.getAllByText("Missed edge case", { exact: false })).toHaveLength(2);
+  expect(fetchAnalysisFile).not.toHaveBeenCalled();
   expect(screen.getByRole("radio", { name: `Baseline ${FIRST}` })).toBeChecked();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
@@ -226,18 +279,14 @@ it("does not enable comparison from uploaded reports alone", async () => {
   vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [{ analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" }] as never);
   const user = userEvent.setup();
   mount();
-  await screen.findByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.");
+  expect(await screen.findAllByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.")).toHaveLength(2);
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
 });
 
 it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope", async (kind) => {
   mount(kind);
-  if (kind === "custom") expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
-  else {
-    expect(screen.getByText(/Indexed trial measurements and saved report metrics/)).toBeInTheDocument();
-    expect(screen.queryByText(/trace behavior load automatically/)).not.toBeInTheDocument();
-  }
+  expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
 });
 
 
@@ -327,6 +376,7 @@ it("offers no export on a public dataset leaderboard", async () => {
 
 it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
   vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);
+  vi.mocked(fetchRunObservability).mockResolvedValueOnce({ schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{ execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] });
   mount();
   expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
@@ -335,8 +385,71 @@ it("shows missing capability metadata as unavailable instead of an Unclassified 
 it("shows a run's agent time subtotal as a clock duration", async () => {
   /** A saved metrics.json for run *id*: one scored execution with 965.9 s of agent time. */
   const report = (id: string) => ({ content: JSON.stringify({ schema: 1, extractor_version: 1, scope: "agent time", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available", metrics: { agent_execution_seconds: { value: 965.9, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {} }] }) });
-  vi.mocked(fetchAnalysisFile).mockImplementation(async (id) => report(id) as never);
+  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ ...JSON.parse(report(id).content), executions: JSON.parse(report(id).content).executions.map((e: object) => ({ ...e, criteria: [] })) }));
   mount();
   expect(await screen.findAllByText("Agent time: 16:06 (1/1 complete)")).not.toHaveLength(0);
   expect(screen.queryByText(/Agent time: 965\.9/)).not.toBeInTheDocument();
+});
+
+
+/** An admission refusal must not trigger an unbounded saved-report read. */
+it.each([true, false])("shows a snapshot size refusal without saved-report fallback; saved report: %s", async (savedExists) => {
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  if (!savedExists) vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  const refusal = new ObservabilitySizeError();
+  vi.mocked(fetchRunObservability).mockRejectedValue(refusal);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+
+  mount();
+
+  expect((await screen.findAllByText(refusal.message)).length).toBeGreaterThan(0);
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+  expect(fetchAnalysis).not.toHaveBeenCalled();
+  expect(fetchAnalysisFile).not.toHaveBeenCalled();
+  expect(screen.queryByText(/1 matched tasks/)).not.toBeInTheDocument();
+});
+
+/** Oversized links must not start snapshots; reducing selection resumes bounded loading. */
+it.each(["custom", "dataset"] as const)("bounds aggregate Metrics selections for %s benchmarks", async (kind) => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind, id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const items = Array.from({ length: 10 }, (_, index) => ({ ...page.items[0], groupId: `selected-${index}` }));
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  window.history.replaceState(null, "", `/?view=analyze&${items.slice(0, 9).map((item) => `compare=${item.groupId}`).join("&")}`);
+  const view = mount(kind);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select 8 or fewer runs to load Metrics");
+  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(loadRunTraces).not.toHaveBeenCalled();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+  const user = userEvent.setup();
+  await user.click(screen.getByText(/Choose runs and baseline/));
+  expect(screen.getByRole("checkbox", { name: "Select selected-9" })).toBeDisabled();
+  await user.click(screen.getByRole("checkbox", { name: "Select selected-8" }));
+  view.rerender(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />);
+  await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledTimes(8));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select selected-8" })).toBeDisabled();
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
+});
+
+/** Analysis status does not load unused live snapshots, even for an oversized shared selection. */
+it.each([true, false])("reads Analysis status without live snapshots; saved report: %s", async (savedExists) => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const analyses = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  const page = await original({ kind: "custom", id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const items = Array.from({ length: 9 }, (_, index) => ({ ...page.items[0], groupId: `analysis-${index}` }));
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
+  if (!savedExists) vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); vi.mocked(fetchAnalyses).mockImplementation(analyses); });
+  window.history.replaceState(null, "", `/?view=analyze&${items.map((item) => `compare=${item.groupId}`).join("&")}`);
+  mount();
+  await screen.findByRole("alert");
+  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
+  else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report for this run yet/)).toHaveLength(9));
+  expect(fetchAnalysisFile).not.toHaveBeenCalled();
+  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(loadRunTraces).not.toHaveBeenCalled();
 });

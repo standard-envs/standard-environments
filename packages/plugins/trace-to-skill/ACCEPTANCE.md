@@ -47,5 +47,15 @@ Refinement `58112d33-42b1-42f6-bf2a-ef0ae461153e` launched paired groups
 `c742d4ae-77d8-482b-ad5a-a78fcfe3e35d` and
 `81907009-bc52-4f98-ad4d-17a59d5acf54` with the corrected task. Both use Codex
 GPT-6-Luna and the same Codex GPT-6-Luna evaluator. Private activation was refused
-while the earlier comparison was incomplete. Completed evaluation, activation and
-rollback still require live proof.
+while the earlier comparison was incomplete. Both arms completed with one scored trial, zero void trials and zero unscored
+trials. The browser showed baseline reward 0.7147 and candidate reward 0.2301;
+the candidate received a -0.5 hazards component. One case does not establish
+quality improvement, and this result does not support adopting the candidate.
+
+The browser then activated the candidate privately in the isolated database and
+rolled it back, with both transitions and review feedback visible. The final
+state is `rolled_back`. Production activation was not performed.
+
+The source layout compatibility patch remains outside the separate evaluation
+worktree, which was not modified. Its generator still needs that correction
+before unmodified generated tasks can be used for this comparison.

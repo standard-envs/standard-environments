@@ -344,6 +344,18 @@ class TrialTranscriptProjection(Base):
     projected_at: Mapped[datetime] = created_at()
 
 
+class TrialMetricProjection(Base):
+    """Chart metrics bound to retained evidence and extractor version."""
+
+    __tablename__ = "trial_metric_projections"
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
+    )
+    source_revision: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    extractor_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
 class HarnessRegistrySnapshot(Base):
     """The harness registry one image's Harbor and proof ledger produce (SN-U13),
     shared by every API replica of that image and overwritten by each refresh."""
