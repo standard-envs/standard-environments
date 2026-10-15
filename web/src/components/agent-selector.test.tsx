@@ -4691,7 +4691,30 @@ describe("stored CLI lists (main VM)", () => {
     );
 
     expect(screen.queryByText(/has not listed this sign-in/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Refresh codex models" })).toBeNull();
+  });
+
+  it("offers a refresh on a good list, so a model the account gained since appears", async () => {
+    let finish: () => void = () => undefined;
+    const onRelist = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+      card,
+      onRelist,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+
+    expect(onRelist).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: "codex" }),
+      CREDENTIAL_ID,
+    );
+    const refreshing = screen.getByRole("button", { name: "Refresh codex models" });
+    expect(refreshing).toBeDisabled();
+    expect(refreshing).toHaveTextContent("refreshing models…");
+    finish();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh codex models" })).toBeEnabled(),
+    );
   });
 
   it("shows a failed list's reason with a refresh action", async () => {

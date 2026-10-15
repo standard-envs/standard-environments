@@ -44,6 +44,8 @@ import {
 import {
   type CardPick,
   cardRowKey,
+  LISTING_DEADLINE_MS,
+  LISTING_POLL_MS,
   listingPollInterval,
   stalledIfOverdue,
   withListingWait,
@@ -806,12 +808,25 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
     // The card waits afresh from the re-read, so it polls again instead of
     // staying stalled on the wait that ran out.
     async (pick: CardPick, credentialId: string) => {
-      await api.refreshCredentialModels(credentialId);
       const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
+      // A row offering several sign-ins carries each one's list on its choice.
+      const listedAt = () => {
+        const row = queryClient.getQueryData<AgentRosterEntry>(queryKey);
+        const choice = row?.credentialChoices?.find((c) => c.credentialId === credentialId);
+        return (choice?.modelCatalog ?? row?.modelCatalog)?.observedAt;
+      };
+      const before = listedAt();
+      await api.refreshCredentialModels(credentialId);
       queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
         row ? withoutListingWait(row) : row,
       );
       await queryClient.refetchQueries({ queryKey, exact: true });
+      // A good list keeps serving until the new one lands: re-read until it does.
+      const deadline = Date.now() + LISTING_DEADLINE_MS;
+      while (before !== undefined && listedAt() === before && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, LISTING_POLL_MS));
+        await queryClient.refetchQueries({ queryKey, exact: true });
+      }
     },
     [devUserId, queryClient],
   );

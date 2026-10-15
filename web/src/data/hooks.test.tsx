@@ -18,6 +18,7 @@ import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
+import { LISTING_POLL_MS } from "@/lib/harness-versions";
 import { MODULE_REGISTRY } from "@/modules/registry";
 import {
   queryKeys,
@@ -4233,6 +4234,113 @@ describe("usePickerRoster", () => {
     expect(
       mounted.result.current.rows.get("codex@0.158.0")?.listingWait?.since,
     ).toBeGreaterThan(0);
+  });
+
+  it("relists a good list and waits until the new list lands", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("antigravity-cli")],
+      unreadable: [],
+    });
+    const listed = (observedAt: string, choices: string[]) => ({
+      ...row("antigravity-cli"),
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices,
+        freshness: "fresh" as const,
+        observedAt,
+        userListed: true,
+      },
+    });
+    const before = listed("2026-10-15T19:42:39Z", ["antigravity/gemini-3.8-flash"]);
+    const after = listed("2026-10-15T23:20:00Z", [
+      "antigravity/gemini-4-argon",
+      "antigravity/gemini-3.8-flash",
+    ]);
+    // The old list serves until the main VM's new one lands, a poll later.
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockResolvedValueOnce(before as never)
+      .mockResolvedValueOnce(before as never)
+      .mockResolvedValue(after as never);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    const pick = { harness: "antigravity-cli" };
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+    let done = false;
+    const relisted = mounted.result.current.relist(pick, "cred-1").then(() => {
+      done = true;
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(done).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LISTING_POLL_MS);
+      await relisted;
+    });
+
+    expect(models).toHaveBeenCalledTimes(3);
+    await waitFor(() =>
+      expect(mounted.result.current.rows.get("antigravity-cli")?.modelCatalog.choices).toContain(
+        "antigravity/gemini-4-argon",
+      ),
+    );
+    vi.useRealTimers();
+  });
+
+  it("waits on the refreshed sign-in's own list when the row offers several", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("antigravity-cli")],
+      unreadable: [],
+    });
+    const catalog = (observedAt: string, choices: string[]) => ({
+      state: "credential_derived" as const,
+      choices,
+      freshness: "fresh" as const,
+      observedAt,
+      userListed: true,
+    });
+    // Two sign-ins: the row's own catalog is empty and each choice carries its list
+    // (dev-admin's AGY 1 and AGY 2, 2026-10-15).
+    const twoSignIns = (agyOne: ReturnType<typeof catalog>) => ({
+      ...row("antigravity-cli"),
+      modelCatalog: { state: "credential_derived" as const, choices: [] },
+      credentialChoices: [
+        { credentialId: "agy-1", kind: "oauth_subscription", source: "byo_oauth", label: "AGY 1", preferred: false, modelCatalog: agyOne },
+        { credentialId: "agy-2", kind: "oauth_subscription", source: "byo_oauth", label: "AGY 2", preferred: false, modelCatalog: catalog("2026-10-15T19:42:38Z", ["antigravity/gemini-3.8-flash"]) },
+      ],
+    });
+    const before = twoSignIns(catalog("2026-10-15T19:42:39Z", ["antigravity/gemini-3.8-flash"]));
+    const after = twoSignIns(
+      catalog("2026-10-15T23:45:11Z", ["antigravity/gemini-4-argon", "antigravity/gemini-3.8-flash"]),
+    );
+    const models = vi
+      .spyOn(api, "fetchAgentModels")
+      .mockResolvedValueOnce(before as never)
+      .mockResolvedValueOnce(before as never)
+      .mockResolvedValue(after as never);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    const pick = { harness: "antigravity-cli" };
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+    const relisted = mounted.result.current.relist(pick, "agy-1");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LISTING_POLL_MS);
+      await relisted;
+    });
+
+    expect(models).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 
   const listingRow = () => ({

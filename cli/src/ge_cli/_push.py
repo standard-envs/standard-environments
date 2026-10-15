@@ -353,6 +353,33 @@ def upload_skills(
     return response.json()
 
 
+def refresh_models(
+    login: Login, client: httpx.Client, credential_id: str | None
+) -> list[tuple[str, str, str]]:
+    """Ask the platform to list your sign-ins' models again (only `credential_id`'s
+    when named); returns `(label, harness, version)` per listing it queued."""
+    if credential_id is None:
+        listed = client.get(f"{login.url}/settings/credentials", headers=login.headers)
+        if listed.status_code != 200:
+            raise PushRefused(f"credentials refused: {_detail(listed)}")
+        targets = [(row["credential_id"], row["label"]) for row in listed.json()]
+    else:
+        targets = [(credential_id, credential_id)]
+    queued: list[tuple[str, str, str]] = []
+    for target, label in targets:
+        response = client.post(
+            f"{login.url}/settings/credentials/{target}/models/refresh",
+            headers=login.headers,
+        )
+        if response.status_code != 200:
+            raise PushRefused(f"refresh refused for {label}: {_detail(response)}")
+        queued.extend(
+            (label, row["harness"], row["version"])
+            for row in response.json()["requested"]
+        )
+    return queued
+
+
 def bundle_files(bundle: bytes) -> list[dict[str, Any]]:
     """The files of a packed *bundle* as an upload session lists them: path, sha256,
     size and whether it is executable, so the list is of the bytes that were checked."""
