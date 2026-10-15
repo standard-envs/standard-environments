@@ -308,6 +308,8 @@ def aggregate_configuration(
         BenchmarkLeaderboardEvidence(
             task_id=row.get("executed_task_id", UUID(task_id)),
             task_digest=row["task_digest"],
+            configuration_id=row.get("original_config_digest", row["config_digest"]),
+            task_version=row.get("task_version") or None,
             task_name=row["task_name"],
             trial_id=row["trial_id"],
             job_id=row["job_id"],
@@ -437,8 +439,25 @@ async def benchmark_leaderboard(
     revision: str | None,
     limit: int,
     offset: int,
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within one revision for the benchmark owner."""
+    """Rank complete rounds within a saved group or legacy benchmark revision."""
+    if group_id is not None:
+        from ge_api.services.leaderboard_groups import (
+            comparison_leaderboard,
+            saved_groups,
+        )
+
+        group = next(
+            (g for g in saved_groups(benchmark) if g.group_id == group_id), None
+        )
+        if group is None:
+            raise BenchmarkRevisionNotFound("unknown leaderboard group")
+        if not group.legacy:
+            return await comparison_leaderboard(
+                session, benchmark, principal, group, partition_id, limit, offset
+            )
     budget = ReadBudget()
     (
         current,

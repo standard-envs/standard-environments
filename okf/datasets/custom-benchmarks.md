@@ -16,6 +16,8 @@ sources:
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
+  - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "web/src/components/leaderboard-groups.tsx"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
@@ -186,6 +188,8 @@ covers:
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
+  - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "web/src/components/leaderboard-groups.tsx"
   - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "web/src/data/custom-benchmark-leaderboard.ts"
@@ -666,6 +670,35 @@ judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
 
 ## Overall leaderboard
+
+Saved comparison groups are named, owner-scoped settings on the benchmark, selected
+from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL
+parameters and query-cache identities. Create, rename, edit and duplicate operate
+on a settings snapshot; saving detects concurrent edits, and archived benchmarks
+are read-only. The initial Group 1 preserves the legacy task-source settings and
+scores until customized; the existing settings and revision endpoints still work.
+
+Explicit groups select task families across versions, all benchmark runs or named
+contributing run groups, a fixed inclusive numeric version range for every task,
+and allowed harness/version pairs. New runs contribute only when their values
+match those selections; new task versions outside the saved range stay excluded.
+Separate creates independent leaderboard partitions; Combine pools only allowed
+values. Task-version partitions preserve each run's full selected version/digest
+set, using retained membership proof for partial launches and execution overrides
+for drafts. Harness-version partitions identify the harness as well as its version.
+Model, reasoning, sampling, quantization, load settings and other frozen fields
+remain distinct rows unless the group explicitly combines the harness fields.
+
+Preview reports resulting partitions, contributing runs, task coverage and exclusion
+counts before saving. Every lane uses the existing graded-evidence eligibility and
+retry-root deduplication; each partition ranks only balanced complete rounds with
+the existing fractional mean and Harbor pass@k estimator. Details retain public
+original configuration variants and each executed task ID, version, digest and
+trial. Mixed harness fields say Mixed rather than displaying the first variant.
+Unavailable saved task families or private source runs are masked and the comparison
+is refused instead of shrinking its required task set or disclosing private IDs.
+Group edits never change task membership, launches, grades, trials or retained files.
+
 
 The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,

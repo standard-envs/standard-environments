@@ -11,6 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission, leaderboard_budget
 from ge_api.db.tables import CustomBenchmark
@@ -33,6 +34,9 @@ from ge_api.schemas import (
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
     DeletionConfirm,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupsRead,
+    LeaderboardGroupsWrite,
     Page,
     TaxonomyAxisRead,
     TaxonomyRegistryRead,
@@ -68,6 +72,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_reads import task_reads
+from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
 router = APIRouter(prefix="/custom-benchmarks", tags=["custom-benchmarks"])
@@ -530,6 +535,8 @@ async def read_benchmark_leaderboard(
     session: DbSession,
     settings: ApiConfig,
     revision: Annotated[str | None, Query()] = None,
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Response:
@@ -546,6 +553,8 @@ async def read_benchmark_leaderboard(
                     row.benchmark,
                     principal,
                     revision=revision,
+                    group_id=group_id,
+                    partition_id=partition_id,
                     limit=min(limit, settings.max_page_size),
                     offset=offset,
                 )
@@ -648,5 +657,104 @@ async def update_leaderboard_settings(
         raise HTTPException(
             503,
             detail=str(exc) or "leaderboard settings update timed out",
+            headers={"Retry-After": "1"},
+        ) from exc
+
+
+@router.get("/{benchmark_id}/leaderboard/groups", response_model=LeaderboardGroupsRead)
+async def read_leaderboard_groups(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> Response:
+    """Read owner-visible saved comparison groups and configuration choices."""
+    return await comparison_group_operation(benchmark_id, principal, session)
+
+
+@router.put("/{benchmark_id}/leaderboard/groups", response_model=LeaderboardGroupsRead)
+async def update_leaderboard_groups(
+    benchmark_id: UUID,
+    body: LeaderboardGroupsWrite,
+    principal: Contributor,
+    session: DbSession,
+) -> Response:
+    """Replace saved comparison settings without mutating source evidence."""
+    return await comparison_group_operation(benchmark_id, principal, session, body=body)
+
+
+@router.post(
+    "/{benchmark_id}/leaderboard/groups/preview",
+    response_model=BenchmarkLeaderboardPage,
+)
+async def preview_leaderboard_group(
+    benchmark_id: UUID,
+    body: LeaderboardComparisonGroup,
+    principal: CurrentUser,
+    session: DbSession,
+) -> Response:
+    """Preview independent partitions and exclusion reasons before saving."""
+    return await comparison_group_operation(
+        benchmark_id, principal, session, preview=body
+    )
+
+
+async def comparison_group_operation(
+    benchmark_id: UUID,
+    principal: Principal,
+    session: AsyncSession,
+    *,
+    body: LeaderboardGroupsWrite | None = None,
+    preview: LeaderboardComparisonGroup | None = None,
+) -> Response:
+    """Share bounded admission, ownership and optimistic write handling."""
+    from ge_api.services.leaderboard_groups import (
+        comparison_leaderboard,
+        read_groups,
+        validate_groups,
+        write_groups,
+    )
+
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                benchmark = await load_owned(
+                    session,
+                    principal,
+                    benchmark_id,
+                    for_update=body is not None,
+                    for_share=body is None,
+                )
+                result: BaseModel
+                if body is not None:
+                    require_live(benchmark)
+                    result = await write_groups(session, benchmark, principal, body)
+                elif preview is not None:
+                    validate_groups(
+                        await read_groups(session, benchmark, principal), [preview]
+                    )
+                    result = await comparison_leaderboard(
+                        session, benchmark, principal, preview, None, 50, 0
+                    )
+                else:
+                    result = await read_groups(session, benchmark, principal)
+                response = leaderboard_response(result)
+                if body is not None:
+                    await session.commit()
+                return response
+    except (
+        CustomBenchmarkNotFound,
+        CustomBenchmarkConflict,
+        CustomBenchmarkInvalid,
+    ) as exc:
+        raise http_error(exc) from exc
+    except BenchmarkRevisionNotFound as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    except LeaderboardCapacityExceeded as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            503,
+            detail="leaderboard groups query timed out",
             headers={"Retry-After": "1"},
         ) from exc

@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:16:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section against leaderboard_groups.py, custom_benchmark_leaderboard.py, leaderboard-groups.tsx and custom-benchmark-leaderboard.tsx; updated saved groups and partition behavior. Other sections were not reverified."
+  details: "Saved groups, fixed ranges, explicit contributing runs, independent partitions, provenance and unavailable evidence handling."

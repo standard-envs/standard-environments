@@ -1,0 +1,516 @@
+"""Saved comparison filters project eligible evidence without changing its source."""
+
+from collections import Counter, defaultdict
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    BenchmarkMembershipSnapshot,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    RunGroup,
+    RunGroupTask,
+    RunGroupTaskRevision,
+    Task,
+    Trial,
+)
+from ge_api.leaderboard_budget import MAX_AGGREGATION_CELLS, ReadBudget, capacity_error
+from ge_api.schemas import (
+    BenchmarkLeaderboardPage,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupPartition,
+    LeaderboardGroupsRead,
+    LeaderboardGroupsWrite,
+)
+from ge_api.services.custom_benchmark_leaderboard import (
+    BenchmarkRevisionNotFound,
+    aggregate_configuration,
+)
+from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkInvalid,
+)
+from ge_api.services.dataset_leaderboard import (
+    _public_configuration,
+    eligible_round_trials,
+)
+from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.visibility import run_group_evidence_allowed
+from ge_core.ports.identity import Principal
+
+LEGACY_GROUP_ID = UUID(int=0)
+
+
+def saved_groups(benchmark: CustomBenchmark) -> list[LeaderboardComparisonGroup]:
+    """Represent an untouched benchmark with its exact legacy comparison."""
+    return (
+        [
+            LeaderboardComparisonGroup.model_validate(g)
+            for g in benchmark.leaderboard_groups
+        ]
+        if benchmark.leaderboard_groups is not None
+        else [
+            LeaderboardComparisonGroup(
+                group_id=LEGACY_GROUP_ID, name="Group 1", legacy=True
+            )
+        ]
+    )
+
+
+async def _evidence(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    budget: ReadBudget,
+) -> tuple[list[dict[str, Any]], list[Any], list[Any]]:
+    """Read visible runs, pinned task families and eligible lineage leaves."""
+    scope = (
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        RunGroup.submitted_by == benchmark.owner_id,
+        run_group_evidence_allowed(principal),
+    )
+    runs = await budget.read(
+        session,
+        sa.select(RunGroup)
+        .where(*scope)
+        .order_by(RunGroup.created_at, RunGroup.group_id),
+    )
+    slots = await budget.read(
+        session,
+        sa.select(
+            RunGroupTask.group_id,
+            Task,
+            sa.func.coalesce(
+                RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
+            ),
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .outerjoin(
+            RunGroupTaskRevision,
+            sa.and_(
+                RunGroupTaskRevision.group_id == RunGroupTask.group_id,
+                RunGroupTaskRevision.task_id == RunGroupTask.task_id,
+            ),
+        )
+        .where(*scope),
+    )
+    eligible = eligible_round_trials(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
+        rank_samples=True,
+    )
+    rows = [
+        dict(r._mapping)
+        for r in await budget.read(
+            session,
+            sa.select(
+                eligible,
+                Trial.task_digest,
+                Trial.job_id,
+                Trial.task_name,
+                Task.org.label("task_org"),
+                Task.name.label("family_name"),
+                Task.version.label("executed_version"),
+            )
+            .join(Trial, Trial.trial_id == eligible.c.trial_id)
+            .join(Task, Task.task_id == Trial.task_id),
+        )
+    ]
+    return rows, slots, runs
+
+
+async def read_groups(
+    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
+) -> LeaderboardGroupsRead:
+    """Expose visible task families and observed allowed-value choices with a token."""
+    budget = ReadBudget()
+    rows, slots, runs = await _evidence(session, benchmark, principal, budget)
+    current = await budget.read(
+        session,
+        sa.select(Task)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id),
+    )
+    families: dict[tuple[str, str], dict[str, Any]] = {}
+    saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
+    visible_tasks = [r[0] for r in current] + [r[1] for r in slots]
+    visible_families = {(task.org, task.name) for task in visible_tasks}
+    saved_rows = (
+        await budget.read(session, sa.select(Task).where(Task.task_id.in_(saved_ids)))
+        if saved_ids
+        else []
+    )
+    saved = [r for r in saved_rows if (r[0].org, r[0].name) in visible_families]
+    visible_ids = {task.task_id for task in visible_tasks} | {
+        r[0].task_id for r in saved
+    }
+    for task in [r[0] for r in saved] + [r[0] for r in current] + [r[1] for r in slots]:
+        family = families.setdefault(
+            (task.org, task.name),
+            {
+                "task_id": str(task.task_id),
+                "task_name": task.name,
+                "org": task.org,
+                "versions": [],
+            },
+        )
+        family["versions"] = sorted(set(family["versions"]) | {task.version})
+    harnesses: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        harnesses[row["config"]["harness"]].add(row["config"]["harness_version"])
+    legacy = await read_settings(session, benchmark, principal, budget)
+    groups = saved_groups(benchmark)
+    return LeaderboardGroupsRead(
+        version=canonical_run_group_digest(
+            {
+                "groups": [g.model_dump(mode="json") for g in groups],
+                "legacy": legacy.version,
+            }
+        ),
+        archived=benchmark.archived_at is not None,
+        groups=[
+            g.model_copy(
+                update={
+                    "task_ids": [],
+                    "run_group_ids": [],
+                    "harness_versions": {},
+                    "unavailable": True,
+                }
+            )
+            if not g.legacy
+            and (
+                not set(g.task_ids) <= visible_ids
+                or (
+                    g.run_group_ids is not None
+                    and not set(g.run_group_ids) <= {r[0].group_id for r in runs}
+                )
+            )
+            else g
+            for g in groups
+        ],
+        tasks=list(families.values()),
+        run_groups=[
+            {
+                "group_id": str(r[0].group_id),
+                "created_at": r[0].created_at.isoformat(),
+                "eligible_trials": sum(
+                    row["round_pool"] == str(r[0].group_id) for row in rows
+                ),
+            }
+            for r in runs
+        ],
+        task_versions=sorted({v for f in families.values() for v in f["versions"]}),
+        harness_versions={h: sorted(v) for h, v in sorted(harnesses.items())},
+    )
+
+
+async def write_groups(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    body: LeaderboardGroupsWrite,
+) -> LeaderboardGroupsRead:
+    """Validate and replace comparison settings under the benchmark row lock."""
+    current = await read_groups(session, benchmark, principal)
+    if current.version != body.version:
+        raise CustomBenchmarkConflict(
+            "leaderboard groups or choices changed; reload settings and try again"
+        )
+    validate_groups(current, body.groups)
+    retained = {g.group_id: g for g in saved_groups(benchmark)}
+    benchmark.leaderboard_groups = [
+        (retained[g.group_id] if g.unavailable else g).model_dump(mode="json")
+        for g in body.groups
+    ]
+    benchmark.updated_at = datetime.now(UTC)
+    await session.flush()
+    return await read_groups(session, benchmark, principal)
+
+
+def validate_groups(
+    current: LeaderboardGroupsRead, groups: list[LeaderboardComparisonGroup]
+) -> None:
+    """Refuse foreign choices and malformed comparisons without changing evidence."""
+    if len({g.group_id for g in groups}) != len(groups) or len(
+        {g.name.strip().casefold() for g in groups}
+    ) != len(groups):
+        raise CustomBenchmarkInvalid("use unique group names and identities")
+    prior = {g.group_id: g for g in current.groups}
+    visible_runs = {r["group_id"] for r in current.run_groups}
+    tasks = {t["task_id"] for t in current.tasks}
+    for group in groups:
+        group.name = group.name.strip()
+        if group.unavailable:
+            if prior.get(group.group_id) == group:
+                continue
+            raise CustomBenchmarkInvalid(
+                "group evidence is unavailable; choose visible tasks and runs"
+            )
+        if not group.name:
+            raise CustomBenchmarkInvalid("group name must not be blank")
+        if group.legacy:
+            if not any(
+                group.model_dump(exclude={"name", "group_id"})
+                == before.model_dump(exclude={"name", "group_id"})
+                for before in current.groups
+                if before.legacy
+            ):
+                raise CustomBenchmarkInvalid(
+                    "legacy comparisons must preserve their original settings"
+                )
+            continue
+        if (
+            not group.task_ids
+            or len(set(group.task_ids)) != len(group.task_ids)
+            or not set(map(str, group.task_ids)) <= tasks
+        ):
+            raise CustomBenchmarkInvalid("select unique visible task families")
+        if group.task_version_from > group.task_version_to:
+            raise CustomBenchmarkInvalid("task version From must not exceed To")
+        if group.run_group_ids is not None and (
+            not group.run_group_ids
+            or len(set(group.run_group_ids)) != len(group.run_group_ids)
+            or not set(map(str, group.run_group_ids)) <= visible_runs
+        ):
+            raise CustomBenchmarkInvalid("select visible contributing run groups")
+        if not group.harness_versions or any(
+            not versions or len(set(versions)) != len(versions)
+            for versions in group.harness_versions.values()
+        ):
+            raise CustomBenchmarkInvalid(
+                "select allowed harnesses and at least one version per harness"
+            )
+        allowed = current.harness_versions
+        previous = prior.get(group.group_id)
+        for harness, versions in group.harness_versions.items():
+            retained = previous.harness_versions.get(harness, []) if previous else []
+            if not set(versions) <= set(allowed.get(harness, [])) | set(retained):
+                raise CustomBenchmarkInvalid("select observed harness versions")
+
+
+async def comparison_leaderboard(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    group: LeaderboardComparisonGroup,
+    partition_id: str | None,
+    limit: int,
+    offset: int,
+) -> BenchmarkLeaderboardPage:
+    """Filter eligible attempts and score partitions with original provenance."""
+    budget = ReadBudget()
+    rows, slots, runs = await _evidence(session, benchmark, principal, budget)
+    chosen = await budget.read(
+        session, sa.select(Task).where(Task.task_id.in_(group.task_ids))
+    )
+    families = {(r[0].org, r[0].name): str(r[0].task_id) for r in chosen}
+    current_tasks = await budget.read(
+        session,
+        sa.select(Task)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id),
+    )
+    visible_families = {(r[1].org, r[1].name) for r in slots} | {
+        (r[0].org, r[0].name) for r in current_tasks
+    }
+    if (
+        len(families) != len(group.task_ids)
+        or not set(families) <= visible_families
+        or (
+            group.run_group_ids is not None
+            and not set(group.run_group_ids) <= {r[0].group_id for r in runs}
+        )
+    ):
+        raise BenchmarkRevisionNotFound(
+            "saved tasks or runs are unavailable; edit the group to choose evidence"
+        )
+    members = {tid: "*" for tid in families.values()}
+    vectors: dict[str, dict[str, list[Any]]] = defaultdict(dict)
+    snapshots = await budget.read(
+        session,
+        sa.select(BenchmarkMembershipSnapshot).where(
+            BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
+            BenchmarkMembershipSnapshot.digest.in_(
+                {r[0].benchmark_snapshot_digest for r in runs}
+            ),
+        ),
+    )
+    snapshot_members = {r[0].digest: r[0].members for r in snapshots}
+    snapshot_ids = {
+        UUID(m["task_id"]) for snapshot in snapshot_members.values() for m in snapshot
+    }
+    snapshot_tasks = (
+        {
+            str(r[0].task_id): r[0]
+            for r in await budget.read(
+                session, sa.select(Task).where(Task.task_id.in_(snapshot_ids))
+            )
+        }
+        if snapshot_ids
+        else {}
+    )
+    for run_record in runs:
+        run = run_record[0]
+        for member in snapshot_members.get(run.benchmark_snapshot_digest, []):
+            task = snapshot_tasks.get(member["task_id"])
+            if task and (task.org, task.name) in families:
+                vectors[str(run.group_id)][families[(task.org, task.name)]] = [
+                    task.version,
+                    member["task_digest"],
+                ]
+    for slot_record in slots:
+        gid, task, digest = slot_record[:3]
+        if (task.org, task.name) in families:
+            vectors[str(gid)][families[(task.org, task.name)]] = [task.version, digest]
+    partitions: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    labels: dict[str, str] = {}
+    exclusions: Counter[str] = Counter()
+    selected_runs = (
+        None if group.run_group_ids is None else set(map(str, group.run_group_ids))
+    )
+    for source in rows:
+        family = (source["task_org"], source["family_name"])
+        config = source["config"]
+        reason = (
+            "Run group not selected"
+            if selected_runs is not None and source["round_pool"] not in selected_runs
+            else "Task family not selected"
+            if family not in families
+            else "Task version outside range"
+            if not group.task_version_from
+            <= source["executed_version"]
+            <= group.task_version_to
+            else "Harness not allowed"
+            if config["harness"] not in group.harness_versions
+            else "Harness version not allowed"
+            if config["harness_version"]
+            not in group.harness_versions[config["harness"]]
+            else None
+        )
+        if reason:
+            exclusions[reason] += 1
+            continue
+        dimensions: dict[str, Any] = {}
+        parts = []
+        if group.task_versions == "separate":
+            vector = vectors[source["round_pool"]]
+            dimensions["task_versions"] = vector
+            numeric_versions = {value[0] for value in vector.values()}
+            version_label = (
+                f"Task v{next(iter(numeric_versions))}"
+                if len(numeric_versions) == 1
+                else "Mixed task versions"
+            )
+            revision_label = canonical_run_group_digest(vector)[7:15]
+            parts.append(f"{version_label} · revision set {revision_label}")
+        if group.harnesses == "separate":
+            dimensions["harness"] = config["harness"]
+            parts.append(config["harness"])
+        if group.harness_version_mode == "separate":
+            dimensions["harness_version"] = [
+                config["harness"],
+                config["harness_version"],
+            ]
+            parts.append("Harness v" + config["harness_version"])
+        pid = canonical_run_group_digest(
+            {"group_id": str(group.group_id), **dimensions}
+        )
+        labels[pid] = " · ".join(parts) or "All allowed values combined"
+        projected = dict(config)
+        if group.harnesses == "combine":
+            projected.pop("harness", None)
+        if group.harness_version_mode == "combine":
+            projected.pop("harness_version", None)
+        record = {
+            **source,
+            "executed_task_id": source["task_id"],
+            "task_id": UUID(families[family]),
+            "task_version": source["executed_version"],
+            "original_config_digest": source["config_digest"],
+            "config_digest": canonical_run_group_digest(projected),
+        }
+        partitions[pid].append(record)
+    if len(rows) * max(len(members), 1) > MAX_AGGREGATION_CELLS:
+        raise capacity_error()
+    options = [
+        LeaderboardGroupPartition(
+            partition_id=pid,
+            label=labels[pid],
+            run_group_ids=sorted({UUID(r["round_pool"]) for r in records}),
+            covered_tasks=len({r["task_id"] for r in records}),
+            task_count=len(members),
+            eligible_trials=len(records),
+        )
+        for pid, records in sorted(partitions.items(), key=lambda item: labels[item[0]])
+    ]
+    selected = partition_id or (options[0].partition_id if options else None)
+    if partition_id and partition_id not in partitions:
+        raise BenchmarkRevisionNotFound(
+            "unknown comparison partition; reload group settings"
+        )
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for record in partitions.get(selected or "", []):
+        grouped[record["config_digest"]].append(record)
+    aggregated = []
+    for records in grouped.values():
+        row = aggregate_configuration(records, members)
+        originals = {r["original_config_digest"]: r["config"] for r in records}
+        row.original_configurations = [
+            {
+                "configuration_id": key,
+                **_public_configuration(value, []).model_dump(mode="json"),
+            }
+            for key, value in sorted(originals.items())
+        ]
+        for field in ("harness", "harness_version"):
+            values = {r["config"][field] for r in records}
+            if len(values) > 1:
+                setattr(
+                    row.configuration,
+                    field,
+                    "Mixed (" + ", ".join(sorted(values)) + ")",
+                )
+        row.configuration.digest = row.configuration_id
+        aggregated.append(row)
+    ranked = sorted(
+        (r for r in aggregated if r.mean_score is not None),
+        key=lambda r: (-round(r.mean_score or 0, 12), r.configuration_id),
+    )
+    previous = None
+    rank = 0
+    for index, row in enumerate(ranked, 1):
+        score = round(row.mean_score or 0, 12)
+        if score != previous:
+            rank = index
+        row.rank = rank
+        previous = score
+    exclusions["Runs without eligible graded attempts"] = sum(
+        not any(r["round_pool"] == str(run[0].group_id) for r in rows)
+        for run in runs
+        if selected_runs is None or str(run[0].group_id) in selected_runs
+    )
+    return BenchmarkLeaderboardPage(
+        items=ranked[offset : offset + limit],
+        total=len(ranked),
+        limit=limit,
+        offset=offset,
+        benchmark_id=benchmark.benchmark_id,
+        group_id=group.group_id,
+        partition_id=selected,
+        partitions=options,
+        exclusions=dict(exclusions),
+        revision=canonical_run_group_digest(group.model_dump(mode="json")),
+        revisions=[],
+        incomplete=sorted(
+            (r for r in aggregated if r.mean_score is None),
+            key=lambda r: (-r.covered_tasks, r.configuration_id),
+        ),
+        unresolved_group_ids=[],
+        ignore_task_versions=group.task_versions == "combine",
+    )

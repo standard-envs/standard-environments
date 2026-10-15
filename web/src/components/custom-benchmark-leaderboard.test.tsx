@@ -218,3 +218,25 @@ it("keeps history selectable when the current source is unavailable", async () =
   expect(fetch.mock.calls.some(([url]) => url.includes(encodeURIComponent(OLD)))).toBe(true);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+
+it("keeps group and partition navigation in requests and URLs without stale comparison scores", async () => {
+  const second = "11111111-0000-4000-8000-0000000000bb";
+  const group = { group_id: ID, name: "Group 1", legacy: false, task_ids: [ID], run_group_ids: null, task_version_from: 1, task_version_to: 3, harness_versions: { codex: ["1.0"] }, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
+  let finish!: (value: object) => void;
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups")) return { version: "groups", archived: false, groups: [group, { ...group, group_id: second, name: "Group 2" }], tasks: [], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
+    if (url.includes(`group_id=${second}`)) return new Promise<object>((resolve) => { finish = resolve; });
+    return page();
+  });
+  await screen.findByLabelText("Leaderboard group");
+  await screen.findAllByText("0.1400");
+  fireEvent.change(screen.getByLabelText("Leaderboard group"), { target: { value: second } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes(`group_id=${second}`))).toBe(true));
+  expect(screen.queryByText("0.1400")).not.toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBe(second);
+  finish(page({ items: [row({ mean_score: 0.95 })], partition_id: CURRENT, partitions: [{ partition_id: CURRENT, label: "Combined", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 }] }));
+  expect(await screen.findByText("0.9500")).toBeInTheDocument();
+  expect(screen.getByLabelText("Comparison partition")).toHaveValue(CURRENT);
+  window.history.replaceState(null, "", "/");
+});
