@@ -192,10 +192,10 @@ function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Ru
   const groups = new Map<string, Run[]>();
   for (const run of runs) {
     const configs = run.evaluationConfigurations ?? [];
-    // Eligible singletons use this same identity before siblings load; their open
-    // disclosure therefore survives older pages or a newer matching job.
+    // Eligible singletons keep this identity as siblings load. The configuration
+    // digest includes skill content; owner-only overlay metadata cannot define grouping.
     const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay?.manifestDigest, run.continuation, run.modelSampling])
+      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.continuation, run.modelSampling])
       : run.jobId;
     const group = groups.get(key) ?? [];
     group.push(run);

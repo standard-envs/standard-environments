@@ -524,19 +524,19 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
 it("offers all rounds for a paginated singleton and omits first-job aggregate tooltips", async () => {
   const user = userEvent.setup();
   const load = vi.fn();
-  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: { skill_overlay: "same-content" }, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
   const first = run({ taskId: "task", taskVersion: 1, jobId: "one", trialIds: ["one-trial"], costUsd: 1, modelParallelSlots: 8, skillOverlay: { overlayId: "upload-one", label: "first upload", folders: ["review"], manifestDigest: "same-content" }, evaluationConfigurations: [config] });
   const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="History" groupRounds moreRoundsAvailable onShowAllRounds={load} runs={[first]} />);
   await user.click(screen.getByRole("button", { name: /Actions for run/ }));
   await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
   expect(load).toHaveBeenCalledOnce();
-  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2, skillOverlay: { ...first.skillOverlay!, overlayId: "upload-two", label: "second upload" } }, { ...first, jobId: "different-skills", trialIds: ["different-skill-trial"], costUsd: 4, skillOverlay: { ...first.skillOverlay!, manifestDigest: "different-content" } }]} /></QueryClientProvider>);
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2, skillOverlay: { ...first.skillOverlay!, overlayId: "upload-two", label: "second upload" } }, { ...first, jobId: "different-skills", evaluationConfigurations: [{ ...config, digest: "different-skill-config", agentOptions: { skill_overlay: "different-content" } }], trialIds: ["different-skill-trial"], costUsd: 4, skillOverlay: { ...first.skillOverlay!, manifestDigest: "different-content" } }, { ...first, jobId: "non-owned", trialIds: ["non-owned-trial"], costUsd: 3, skillOverlay: undefined }]} /></QueryClientProvider>);
   expect(screen.getByRole("table", { name: "Individual rounds" })).toBeInTheDocument();
-  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(3);
-  expect(screen.getByText("$3.00")).not.toHaveAttribute("title");
-  const aggregate = screen.getByText("2 rounds").closest("tr")!;
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
+  expect(screen.getByText("$6.00")).not.toHaveAttribute("title");
+  const aggregate = screen.getByText("3 rounds").closest("tr")!;
   expect(within(aggregate).queryByText(/lanes 8/)).not.toBeInTheDocument();
   expect(within(aggregate).queryByText(/first upload/)).not.toBeInTheDocument();
-  expect(screen.getByText("2 rounds")).not.toHaveAttribute("title");
-  expect(screen.getByText("2 rounds")).not.toHaveAttribute("aria-label");
+  expect(screen.getByText("3 rounds")).not.toHaveAttribute("title");
+  expect(screen.getByText("3 rounds")).not.toHaveAttribute("aria-label");
 });
