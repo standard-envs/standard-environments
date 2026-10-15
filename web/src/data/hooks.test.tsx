@@ -4375,9 +4375,13 @@ it("preserves recorded partial usage when terminal playback replaces the transcr
   await waitFor(() => expect(mounted.result.current.resources.transcript?.retainedMetrics).toEqual(retainedMetrics));
 });
 
-it("shows a finished trial's recorded status while its stream replays", async () => {
+it.each([
+  ["error", "error"],
+  ["complete", "complete"],
+  ["running", "running"],
+] as const)("shows a recorded %s trial as %s while its stream replays", async (recorded, shown) => {
   const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
-  vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, status: "error" });
+  vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, status: recorded });
   vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
     await onEvent({
       type: "state",
@@ -4390,8 +4394,8 @@ it("shows a finished trial's recorded status while its stream replays", async ()
   const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
 
   await waitFor(() => expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain("replayed"));
-  expect(mounted.result.current.resources.transcript?.status).toBe("error");
-  expect(mounted.result.current.resources.transcript?.phase ?? null).toBeNull();
+  expect(mounted.result.current.resources.transcript?.status).toBe(shown);
+  if (shown !== "running") expect(mounted.result.current.resources.transcript?.phase ?? null).toBeNull();
 });
 
 it("summarizes a huge argument without splitting the whole value into lines", () => {
