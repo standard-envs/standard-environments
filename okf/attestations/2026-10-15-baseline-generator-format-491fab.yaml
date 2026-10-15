@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "codex/baseline-generator-format"
+  at: "2026-10-15T21:39:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared both generator/generate.py and tests/test_generator.py against main2e85817d1; Ruff reports the same baseline formatting failures. Applied only argument wrapping and one blank line; parsed ASTs before/after are identical. Code-review plugin note not reread; no generator behavior changed."
+  details: "Mechanical baseline formatter repair for the shared first-push gate."
