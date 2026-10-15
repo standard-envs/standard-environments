@@ -391,13 +391,17 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
                 // is capped at 2 MiB, and the transcript viewer renders agent-written
                 // Markdown the same way; truncating would hide part of the report.
                 <Markdown images={false} components={{
+                  /** Open retained citations here and preserve ordinary links elsewhere. */
                   a: ({ children, href }) => {
                     const destination = href ? reportFile(href, file.data.path, detail.files) : null;
-                    return destination ? (
-                      <button type="button" className="text-accent underline underline-offset-2" onClick={() => setSelected(destination)}>
+                    if (!destination) return <MarkdownLink href={href}>{children}</MarkdownLink>;
+                    /** Select the decoded manifest path rather than the citation URL. */
+                    const openReport = () => setSelected(destination);
+                    return (
+                      <button type="button" className="text-accent underline underline-offset-2" onClick={openReport}>
                         {children}
                       </button>
-                    ) : <MarkdownLink href={href}>{children}</MarkdownLink>;
+                    );
                   },
                 }}>{withoutComments(file.data.content)}</Markdown>
               )

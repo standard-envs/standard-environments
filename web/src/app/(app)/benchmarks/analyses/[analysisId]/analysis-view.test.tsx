@@ -119,7 +119,14 @@ describe("AnalysisView", () => {
       path: "SUMMARY.md", content: `[Evidence](${href})`,
       digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
     });
-    expect(await screen.findByRole(retained ? "button" : "link", { name: "Evidence" })).toBeInTheDocument();
+    const citation = await screen.findByRole(retained ? "button" : "link", { name: "Evidence" });
+    expect(citation).toBeInTheDocument();
+    if (retained) {
+      await userEvent.setup().click(citation);
+      expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(
+        ANALYSIS_ID, "sections/tool_api_use/summary.md", expect.any(AbortSignal),
+      );
+    }
   });
 
   it("opens a refinement report without querying an empty jobs target", async () => {
