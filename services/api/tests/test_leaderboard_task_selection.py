@@ -307,3 +307,25 @@ async def test_admin_can_read_and_update_another_owners_selection(
     assert (await _settings(client, benchmark)).json()["task_ids"] == selected
     await session.refresh(benchmark)
     assert benchmark.owner_id == OWNER
+
+
+async def test_large_historical_selection_uses_bounded_query_parameters(
+    client, session, users
+):
+    """Large historical membership does not overflow SQL bind limits."""
+    from uuid import UUID
+
+    from ge_api.services.run_groups import retain_benchmark_snapshot
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=0.4)
+    members = {str(UUID(int=i + 1)): tasks[0].digest for i in range(32_767)}
+    members[str(tasks[0].task_id)] = tasks[0].digest
+    revision = await retain_benchmark_snapshot(session, benchmark.benchmark_id, members)
+    response = await _read(client, benchmark, revision=revision)
+    assert response.status_code == 200
+    page = response.json()
+    assert page["items"] == []
+    assert page["incomplete"][0]["task_count"] == 32_768
+    assert page["incomplete"][0]["covered_tasks"] == 1

@@ -13,6 +13,7 @@ import sqlalchemy as sa
 # Harbor is commit-pinned; the adapter test imports and exercises these helpers.
 # A broken upgrade fails that test before deployment; no local estimator fallback.
 from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_budget
@@ -285,15 +286,20 @@ async def benchmark_leaderboard(
     selected_pools = list(pools)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
+        selected_membership = sa.func.jsonb_each_text(
+            sa.literal(members, type_=JSONB)
+        ).table_valued("key", "value")
         statement = (
             sa.select(eligible, Trial.task_digest, Trial.job_id, Trial.task_name)
             .join(Trial, Trial.trial_id == eligible.c.trial_id)
-            .where(
-                eligible.c.round_pool.in_(selected_pools),
-                sa.tuple_(Trial.task_id, Trial.task_digest).in_(
-                    [(UUID(task), digest) for task, digest in members.items()]
+            .join(
+                selected_membership,
+                sa.and_(
+                    Trial.task_id == sa.cast(selected_membership.c.key, sa.Uuid),
+                    Trial.task_digest == selected_membership.c.value,
                 ),
             )
+            .where(eligible.c.round_pool.in_(selected_pools))
         )
         for result in await budget.read(session, statement):
             record = result._mapping

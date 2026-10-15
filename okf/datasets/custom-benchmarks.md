@@ -688,6 +688,7 @@ and a ten-second deadline including the queue and ownership read. A timeout retu
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
 read statement. An empty size probe returns immediately at that read snapshot.
+Exact task/version filtering joins one JSON membership parameter, avoiding per-task SQL binds for large historical sets.
 Snapshot reconstruction and scoring each allow at most 250,000
 actual reconstructed membership cells, independent of later benchmark growth. Serialization stays inside admission and responses cap at 8 MiB.
 Exceeding capacity returns 503 without Retry-After, never partial rankings; individual
