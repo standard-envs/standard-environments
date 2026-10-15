@@ -503,16 +503,17 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
     first, { ...first, jobId: "b", trialIds: ["t2"], trialRewards: { t2: 0.5 } },
     { ...first, jobId: "c", taskVersion: 5 }, { ...first, jobId: "d", evaluationConfigurationUnresolvedCount: 1 },
     { ...first, jobId: "e", modelSampling: { temperature: 0.7 } },
+    { ...first, jobId: "f", trialIds: ["t3"], modelLoadSettings: { speculative_decoding: "auto", gpu_memory_mode: "balanced" }, modelParallelSlots: 8 },
   ];
   const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds moreRoundsAvailable runs={members} />);
   const table = screen.getByRole("table", { name: "Grouped runs" });
   expect(within(table).getAllByRole("row")).toHaveLength(5);
-  expect(within(table).getByText("2 loaded rounds")).toBeInTheDocument();
+  expect(within(table).getByText("3 loaded rounds")).toBeInTheDocument();
   expect(within(table).getByText("1.00 · partial history")).toBeInTheDocument();
   expect(within(table).getByText("$0.00 · partial history")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
   await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
-  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(3);
-  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
   expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(5);
 });

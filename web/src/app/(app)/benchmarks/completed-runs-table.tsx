@@ -194,7 +194,7 @@ function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Ru
     // Eligible singletons use this same identity before siblings load; their open
     // disclosure therefore survives older pages or a newer matching job.
     const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay, run.continuation, run.modelSampling, run.modelLoadSettings, run.modelParallelSlots])
+      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay, run.continuation, run.modelSampling])
       : run.jobId;
     const group = groups.get(key) ?? [];
     group.push(run);
