@@ -317,9 +317,11 @@ A linked revision also receives the prior candidate as a proposal, not evidence.
 New packets inventory evidence without downloading prefixes or limiting the file count to 499.
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
 Construction and retained packet reads use the same size limit.
-Report files, receipts and prior proposals consume the same inventory byte budget as analyst traces;
+Report files, receipts and prior proposals consume the same inventory byte budget as analyst traces.
 The remaining trace budget first reserves serialized baseline, objective, feedback and framing bytes.
-Trace enumeration stops before opening a file whose metadata cannot fit the remaining budget.
+Trace enumeration rejects minimum path metadata that cannot fit before opening the file.
+After opening, it measures the file size and checks the resulting metadata before CAS upload;
+refusal closes the stream and named-object store.
 The agent selects staged files to read and cites their packet source IDs. Empty and large files
 remain in the inventory; empty `text` means content was not preloaded. Citation reads fetch a
 16,000-byte prefix on demand from the authorized source digest and report omitted bytes.
