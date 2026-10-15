@@ -79,9 +79,9 @@ The rules are in `CLAUDE.md`:
     with its reason (`CLAUDE.md` Code rule 8).
 13. No band-aids: a rule is fixed where it lives, so every task, lane, harness and provider
     gets it, never by reshaping one task, caller or dataset around it (`CLAUDE.md` Code rule 9).
-14. A merge releases itself through CI, Build images, Migrate database and Deploy; each stage
-    is reported from its run's logs tied to the merge commit, as the
-    [migrations runbook](approved-database-migrations.md) describes (`CLAUDE.md` After merge).
+14. A merge starts its own release chain (CI, Build images, Migrate database, Deploy); each
+    stage is reported from its run's logs tied to the merge commit, as the
+    [main VM runbook](main-vm.md) describes (`CLAUDE.md` After merge).
 
 ## Verifier Invocation Protocol
 

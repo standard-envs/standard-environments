@@ -81,9 +81,9 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## After merge
 
-1. A merge releases itself through CI, Build images, Migrate database and Deploy; never ask the principal to migrate, deploy, dispatch a duplicate workflow or grant local migrator access because a PR merged.
-2. Report each stage only from its run's logs tied to the merge commit, never from a badge or a downstream run's `headSha`, as `okf/runbooks/approved-database-migrations.md` "Tracing a merge's release" describes.
-3. Follow a running release to its outcome and repair a failed one as that section's recovery paragraph says, never by migrating by hand, changing IAM or rolling back the schema.
+1. A merge starts its own release chain (CI, Build images, Migrate database, Deploy), which may find nothing to release or stop at `DEPLOY_PAUSED`; never ask the principal to migrate, deploy, dispatch a duplicate workflow or grant local migrator access because a PR merged.
+2. Report each stage only from its run's logs tied to the merge commit, never from a badge or a downstream run's `headSha`, as "Tracing a merge's release" in `okf/runbooks/main-vm.md` describes.
+3. Follow a running release to its outcome and repair a failed stage through its own runbook (`main-vm.md` for Build images and Deploy, `approved-database-migrations.md` for Migrate), never by migrating by hand, changing IAM or rolling back the schema.
 
 ## Agents
 
