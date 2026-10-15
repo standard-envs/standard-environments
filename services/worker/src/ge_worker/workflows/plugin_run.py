@@ -43,6 +43,7 @@ class PluginRunWorkflow:
     async def run(self, analysis_id: str) -> None:
         """Stage, launch, follow and file one run."""
         launched: Launched | None = None
+        launch_handle: workflow.ActivityHandle[Launched] | None = None
         seen = Seen(state=ExecutionState.FAILED, message="the plugin run did not start")
         try:
             skill = STAGE_WAIT
@@ -69,13 +70,23 @@ class PluginRunWorkflow:
             if not skill:
                 seen = Seen(state=ExecutionState.CANCELLED)
                 return
-            launched = await workflow.execute_activity(
+            recover_launch = workflow.patched("plugin-run-started-recovery")
+            launch_handle = workflow.start_activity(
                 "plugin_run_launch",
                 args=[analysis_id, skill],
                 start_to_close_timeout=_STEP_TIMEOUT,
                 retry_policy=RetryPolicy(maximum_attempts=1),
-                cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+                cancellation_type=(
+                    workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
+                    if recover_launch
+                    else workflow.ActivityCancellationType.TRY_CANCEL
+                ),
                 result_type=Launched,
+            )
+            launched = (
+                await asyncio.shield(launch_handle)
+                if recover_launch
+                else await launch_handle
             )
             if not launched.execution:
                 seen = Seen(state=ExecutionState.CANCELLED)
@@ -93,22 +104,26 @@ class PluginRunWorkflow:
                     return
                 await workflow.sleep(_LOOK_EVERY)
         except ActivityError as exc:
-            if isinstance(exc.cause, ApplicationError) and exc.cause.type in (
-                STARTED_FAILURE,
-                STARTED_CANCELLED,
+            launched = _started_result(exc) or launched
+            if (
+                isinstance(exc.cause, ApplicationError)
+                and exc.cause.type == STARTED_CANCELLED
             ):
-                launched = Launched.model_validate(exc.cause.details[0])
-                if exc.cause.type == STARTED_CANCELLED:
-                    seen = Seen(state=ExecutionState.CANCELLED)
-                    raise CancelledError("cancelled during launch") from exc
+                seen = Seen(state=ExecutionState.CANCELLED)
+                raise CancelledError("cancelled during launch") from exc
             if isinstance(exc.cause, CancelledError):
                 # An operator cancelled the workflow mid-activity: as below.
                 seen = Seen(state=ExecutionState.CANCELLED)
                 raise
             seen = Seen(state=ExecutionState.FAILED, message=_reason(exc))
         except asyncio.CancelledError:
-            # An operator cancelled the workflow; finish still runs and stops the run.
             seen = Seen(state=ExecutionState.CANCELLED)
+            if launch_handle is not None and recover_launch and launched is None:
+                launch_handle.cancel()
+                try:
+                    launched = await launch_handle
+                except ActivityError as exc:
+                    launched = _started_result(exc)
             raise
         finally:
             # Review (PR 827), edge case: a terminated workflow skips this; operators
@@ -119,6 +134,17 @@ class PluginRunWorkflow:
                 args=[analysis_id, seen, launched],
                 start_to_close_timeout=_STEP_TIMEOUT,
             )
+
+
+def _started_result(exc: ActivityError) -> Launched | None:
+    """Recover execution metadata serialized by a launch that already started."""
+    cause = exc.cause
+    if isinstance(cause, ApplicationError) and cause.type in (
+        STARTED_FAILURE,
+        STARTED_CANCELLED,
+    ):
+        return Launched.model_validate(cause.details[0])
+    return None
 
 
 def _reason(exc: ActivityError) -> str:

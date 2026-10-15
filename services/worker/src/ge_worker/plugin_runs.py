@@ -409,6 +409,9 @@ class PluginRunActivities:
                     # A cancelled run still needs its handle for polling and cleanup.
                     analysis.execution = execution
                     analysis.started_at = datetime.now(UTC)
+            if analysis is None:
+                # Persist the recovery handle before cancellation can fail.
+                await deps.jobs.cancel(execution)
         except BaseException as exc:
             message = str(exc)
             try:
@@ -426,9 +429,6 @@ class PluginRunActivities:
             raise ApplicationError(
                 message, recovery, type=failure_type, non_retryable=True
             ) from exc
-        if analysis is None:
-            # Persist the recovery handle before cancellation can fail.
-            await deps.jobs.cancel(execution)
         return Launched(
             execution=execution, secret_version=version, secret_ref=secret_ref
         )

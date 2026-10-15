@@ -40,3 +40,11 @@ async def test_final_usage_is_immutable(session, operation):
             await session.execute(
                 statement.where(AnalysisUsageFinalization.analysis_id == key)
             )
+
+
+@pytest.mark.parametrize("count", [-1, 2**63, "5", 1.5])
+async def test_invalid_usage_does_not_block_cleanup(session, count):
+    """Unsupported or out-of-range counts cannot reach a bigint column."""
+    key = uuid4()
+    await retain_final_usage(session, key, {"output_tokens": count})
+    assert await session.get(AnalysisUsageFinalization, key) is None

@@ -140,8 +140,14 @@ async def test_a_launch_finishing_after_delete_retains_its_handle(
         from unittest.mock import AsyncMock
 
         jobs.cancel = AsyncMock(side_effect=RuntimeError("cancel unavailable"))
-        with pytest.raises(RuntimeError, match="cancel unavailable"):
+        from temporalio.exceptions import ApplicationError
+
+        with pytest.raises(ApplicationError, match="cancel unavailable") as failure:
             await activities.launch(str(analysis_id), "cas:x/y")
+        recovered = Launched.model_validate(failure.value.details[0])
+        assert recovered.execution == EXECUTION
+        assert recovered.secret_version
+        assert recovered.secret_ref
     else:
         launched = await activities.launch(str(analysis_id), "cas:x/y")
         assert launched.execution == EXECUTION
@@ -408,6 +414,10 @@ async def test_recording_failure_retains_handle_until_terminal_cleanup(
             await activities.launch(str(key), "cas:x/y")
     finally:
         sa.event.remove(Session, "before_commit", fail_recording)
+    from ge_worker.plugin_runs import STARTED_CANCELLED, STARTED_FAILURE
+
+    assert failure.value.type == (STARTED_CANCELLED if interrupted else STARTED_FAILURE)
+    assert failure.value.non_retryable
     launched = Launched.model_validate(failure.value.details[0])
     assert launched.execution == EXECUTION
     if cancel_fails:

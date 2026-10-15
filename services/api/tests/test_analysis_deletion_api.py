@@ -532,8 +532,9 @@ async def test_deleted_run_only_accepts_one_late_execution_handle(
             await session.execute(sa.delete(DeletedAnalysisRun))
 
 
+@pytest.mark.parametrize("report", [TREE, None])
 async def test_delete_keeps_unfiled_result_tree_for_manual_cleanup(
-    client, session, users, run_files
+    client, session, users, run_files, report
 ) -> None:
     """Deleting a cancelled run retains the report root before removing result.json."""
     from ge_core.plugin_exec import PluginResult, result_name
@@ -543,12 +544,16 @@ async def test_delete_keeps_unfiled_result_tree_for_manual_cleanup(
     await session.commit()
     await run_files.write(
         result_name(row.analysis_id),
-        PluginResult(exit_code=0, report=TREE).model_dump_json().encode(),
+        PluginResult(exit_code=0, report=report, usage={"output_tokens": 7})
+        .model_dump_json()
+        .encode(),
     )
     preview = await _preview(client, row.analysis_id)
     response = await _confirm(client, row.analysis_id, preview.json()["preview_token"])
     assert response.status_code == 200, response.text
-    assert await session.get(DeletedAnalysisTree, TREE) is not None
+    assert (await session.get(DeletedAnalysisTree, TREE) is not None) == bool(report)
+    usage = await session.get(AnalysisUsageFinalization, row.analysis_id)
+    assert usage is not None and usage.output_tokens == 7
     assert not await run_files.exists(result_name(row.analysis_id))
 
 
@@ -593,12 +598,17 @@ async def test_result_roots_survive_a_later_prefix_failure(
         comparison = await _comparison(session, root, by=None)
         comparison_id, root_id = comparison.analysis_id, root.analysis_id
         await session.commit()
+        counts = {root_id: 8, comparison_id: 9}
         for analysis_id, digest in zip(
             (root_id, comparison_id), sorted(roots), strict=True
         ):
             await store.write(
                 result_name(analysis_id),
-                PluginResult(exit_code=0, report=digest, usage={"output_tokens": 8})
+                PluginResult(
+                    exit_code=0,
+                    report=digest,
+                    usage={"output_tokens": counts[analysis_id]},
+                )
                 .model_dump_json()
                 .encode(),
             )
@@ -630,6 +640,8 @@ async def test_result_roots_survive_a_later_prefix_failure(
         usage = await session.get(AnalysisUsageFinalization, root_id)
         assert usage is not None and usage.output_tokens == 8
         assert usage.input_tokens is None
+        comparison_usage = await session.get(AnalysisUsageFinalization, comparison_id)
+        assert comparison_usage is not None and comparison_usage.output_tokens == 9
         assert await _exists(session, root_id)
         assert await _exists(session, comparison_id)
         root = await session.get(Analysis, root_id)
