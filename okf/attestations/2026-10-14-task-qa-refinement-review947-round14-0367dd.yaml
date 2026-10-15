@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:04:03Z"
+  kind: reread
+  status: pass
+  method: "Read launch idempotence, terminal collection, inherited feedback and UI recovery paths against focused regression tests"
+  details: "Failed/cancelled execution now refuses relaunch and remains attached to its revision; child execution preserves owner-only old analysis access. Authenticated human reasons alone enter packets; new system feedback uses outcome. Plugin settings and revision links point to their sections; overlay selection clears active-skill intent. No migration or live provider acceptance."

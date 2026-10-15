@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Task QA conversations"
-description: "Private, selected-evidence chat and approved prompt comparisons."
+description: "Private evidence chat, prompt comparisons and evaluated skill revisions."
 resource: "services/api/src/ge_api/routers/task_qa.py"
 status: draft
 tags: [architecture, task-qa, plugins]
@@ -13,6 +13,23 @@ covers:
   - "images/plugin-run/Dockerfile"
   - "infra/gcpbatch/main.tf"
   - "infra/main-vm/env.example"
+  - "packages/ge-core/src/ge_core/skill_refinement.py"
+  - "packages/plugins/trace-to-skill/plugin.toml"
+  - "packages/plugins/trace-to-skill/README.md"
+  - "packages/plugins/trace-to-skill/src/plugin/skills/trace-to-skill/SKILL.md"
+  - "packages/plugins/trace-to-skill/src/scripts/check.py"
+  - "packages/plugins/trace-to-skill/src/app/instruction.md"
+  - "packages/plugins/trace-to-skill/src/config/fetch-rules.toml"
+  - "services/api/src/ge_api/services/skill_refinement.py"
+  - "services/api/src/ge_api/refinement_schemas.py"
+  - "services/api/src/ge_api/db/tables/skill_refinements.py"
+  - "services/api/migrations/versions/20261014_skill_refinement.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_metrics.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_benchmark_snapshots.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
+  - "web/src/components/task-qa/refinement.tsx"
+  - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
   - "packages/ge-core/src/ge_core/claude_conversation.py"
@@ -41,6 +58,8 @@ covers:
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/authoring.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
+  - "services/api/src/ge_api/plugin_inputs.py"
+  - "services/api/src/ge_api/services/analyses.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
@@ -59,6 +78,8 @@ covers:
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
   - "web/src/app/(app)/settings/plugins.tsx"
+  - "web/src/app/(app)/settings/settings-sections.ts"
+  - "web/src/app/(app)/settings/settings-surface.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/page.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/task-inspector.tsx"
@@ -102,6 +123,8 @@ messages; sequence numbers replay events without duplicating text. Stop interrup
 the native turn and preserves the conversation. A closed SSE transport reconnects
 from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
 each turn. Changing the task, run, report or editable-file selection requires Apply.
+Open questions can be sent with no selected evidence. The composer and message API
+accept an empty scope; ownership, revision and credential checks still apply.
 While Apply saves, evidence controls and Send stay disabled until the saved revision
 loads. Rejected actions refresh saved state, including evidence-revision conflicts.
 Context events update the selection directly; history can advance its revision
@@ -254,6 +277,211 @@ repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains
 the comparison and run-group links. An approved edit is not evidence of improvement;
 inspect the completed evaluations before using the existing manual PR flow.
+
+## Skill refinement
+
+The no-op merge revision `e947d6a3f218` joins refinement revision `d912f46ac830`
+and metrics/evaluation revision `d6a3f2189b07`. The later no-op merge `e947f6b8a02d`
+joins that head with benchmark membership snapshot revision `f6b8a02d913c`.
+The no-op merge `e947b79d42e8` joins that history with harness quota head
+`b79d42e8a016`. The no-op merge `e947b955d610` joins that history with analysis
+usage head `b955d610a015`; runtime expects this single head with all histories retained.
+
+The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
+plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
+there is no separate standalone service or database. The initial scope is private
+Task QA for admins. Registered plugins opt in through `skill.editable` prose paths.
+Run-analysis declares its skill and briefing templates. An invalid plugin registry
+omits plugin targets without hiding readable owned overlays. A missing or corrupt
+overlay manifest hides only that overlay. Uploaded skill overlays are offered only
+inside a private benchmark; My Tasks retains plugin targets. Discovery reads at most
+the 100 newest owned overlay manifests, ordered by creation time and ID, so generated
+history cannot make CAS reads unbounded. Older overlays remain addressable by ID.
+Code review uses the benchmark path.
+
+Preparation freezes the complete skill overlay, selected editable files, objective
+and evidence scope. Preparation reads the selected final baseline as bounded UTF-8
+text and rejects an editable/objective/feedback packet already over 16 MiB. The full
+evidence packet is checked during staging before Cloud Run starts; adding evidence
+can still exceed that cap. Uploaded report-only analyses lack analyst execution and
+are refused for refinement, while remaining usable in ordinary Task QA.
+Explicit benchmark overlay selections stay authoritative even
+when the benchmark has an active revision. A request UUID deduplicates preparation. Staging retains one
+packet and input manifest: editable baseline bytes, source identities and digests,
+16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
+The plugin publisher combines retained and synthesized input directories without
+duplicate paths, preserving file modes and empty folders.
+A linked revision also receives the prior candidate as a proposal, not evidence.
+At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
+the evidence count is checked before downloading file excerpts. Report files, execution
+receipts and prior proposals reserve slots before native trace copying; all selected
+analyses share the remaining budget, and excess traces are refused before opening them. Empty artifacts remain
+in the packet with empty excerpts; CAS reads use a positive 16,000-byte limit and still
+reject missing objects. Prefix reads run in batches of at most 16, preserving source
+order and draining a failed batch before propagating its original storage error.
+Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
+without retained execution traces refuse staging instead of inventing coverage.
+Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
+source kinds. Selected analyses with private overrides stage the actually executed
+overlay manifest and full files as owned `executed_skill` evidence, separately from
+the editable baseline. Execution receipts name both overlays and manifest digests,
+flag content mismatches, and never infer execution identity from the current pointer.
+They use `execution-receipts/<analysis_id>.json`, separate from uploaded `reports/` paths;
+the shipped refinement skill reads this reserved receipt path.
+Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. The staging coordinator delegates
+evidence collection and CAS packet assembly, then reauthorizes under a row lock
+before persisting the winning snapshot. These artifacts can
+contain prompt injection. Trace-to-skill uses the existing credential-bearing,
+egress-enabled plugin sandbox: TM-30 explicitly accepts that shipped-plugin evidence
+risk through November 12, 2026; evidence instructions do not isolate credentials.
+This acceptance does not cover substituting another user’s private instruction bundle,
+which admission and execution reject through the credential-owner check.
+
+GET lists saved revisions without mutation in newest-first pages (20 by default,
+50 maximum). The panel exposes older/newer pages and an Activated revisions only
+filter using current activation pointers. The panel automatically POSTs refresh
+for the displayed page while polling; collection commits each revision separately and marks malformed outputs
+invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep
+the revision retryable. Collection and cited-source reads share a bounded packet
+reader that checks the retained digest before parsing. Citation artifact failures
+return 409 after authorization without exposing altered text; missing source IDs
+still return 404. Diff reads also
+isolate unavailable artifacts, and the panel keeps polling with adoption disabled
+until review artifacts recover. Analysis listings batch revision/conversation lookup
+and reauthorize each distinct frozen benchmark/context once per request, including
+failed authorization results. Distinct source scopes still receive separate checks.
+Shared analysis listings scan bounded pages after source authorization, so unreadable
+recent reports cannot consume the requested limit or hide older readable reports.
+Refinement list/refresh checks session ownership before per-revision authorization;
+revoked current or historical conversation sources cannot hide recovery metadata.
+Conversation content still requires every retained source scope to be readable.
+Revoked evidence yields only owner recovery
+metadata, with no objective, paths, candidate, feedback or report content.
+
+A completed candidate must name this refinement, existing editable paths, exact
+baseline digests and known evidence IDs. The API checks these independently of the
+plugin's final check, scans replacement text for secrets, and creates a complete
+candidate overlay with unchanged files and modes preserved. Generated trees obey the
+same unpacked-byte and entry limits as uploaded overlays. Candidate output cannot
+replace trusted checker code. The panel shows diffs, claims, counterexamples and
+retained source excerpts. Rejection records feedback; another attempt links to the
+rejected revision and carries that feedback forward. An insufficient-evidence result
+retains full SUMMARY.md with `no_candidate` status; history stores only its first
+4,096 characters and analysis/path reference. It produces no adoptable overlay.
+System summaries and validator errors use `outcome`; only reasons with an authenticated
+actor enter the next packet as human feedback, including when reading older history.
+Failed or cancelled induction marks the revision terminal. Relaunch refuses with
+a create-revision instruction; Revise preserves the prior execution and its access checks.
+
+Evaluation uses the existing comparison launcher with two frozen skill overlays.
+Overlay discovery and preparation require a private benchmark; public and unscoped
+conversations offer plugin targets only. Discovery refuses archived sources and sources marked for deletion.
+Preparation shares the source benchmark lock before locking its conversation, and
+refuses archived sources and committed deletion before retaining a revision. Legacy
+archives still allow owned activation reset and rollback; admitted deletion retains
+its existing recovery fence. Benchmark deletion refuses while a linked induction is
+queued; cancel it or wait for completion first. Generic analysis deletion refuses
+executions still referenced by a refinement, preserving its retained history.
+Idempotent preparation replays reauthorize the saved revision scope even after conversation evidence changes;
+revoked sources return 404, while history retains redacted recovery metadata.
+New induction launches take the activation-target lock before the refinement row
+and require the frozen active baseline to remain current. Evaluation shares that
+baseline check; an already-linked queued induction reuses its immutable execution
+even if the activation pointer subsequently changes.
+The evaluation picker fetches 100 tasks per page and retains at most 200 selections
+across pages. The picker offers private benchmarks only; a benchmark-overlay revision is restricted
+to its target benchmark, while plugin revisions can select another private benchmark.
+For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
+skills can run on separately authored analysis eval tasks. The evaluator is not
+rewritten by refinement. Harbor empties each injected skill folder before copying
+the complete overlay. Evaluation tasks must keep case inputs and trusted checker
+files outside that folder and reference those stable paths; data baked inside the
+replaced folder is removed. Model, judge, effort, repetition and lane settings must
+match between arms. Configuration share-locks the evaluation benchmark and requires
+every selected task to be a current member before retaining a proposal. Evaluation
+admission locks the source benchmark, activation target, refinement and proposal in
+that order through the comparison transaction. It refuses a changed active baseline,
+so reset, replacement or rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
+chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
+approval rules remain unchanged.
+Controlled comparison reruns reauthorize the same frozen proposal before submission,
+including task selection, overlay identities and current activation state. Successful
+submission changes the effective evaluation pair while retaining prior comparison and
+group IDs. Failed submission and idempotent replay do not replace that pair. Adoption
+checks the effective pair's completed, scored trials; a failed rerun is not adoptable.
+
+Activation requires both comparison arms to finish with every planned trial scored,
+plus an explicit human decision and reason. Adoption and rejection reauthorize the
+frozen evidence; ownership-only rollback/reset remain available for recovery. Completion alone does not claim improved
+quality. The decision retains the evaluation summary and atomically replaces the
+user's active pointer only if its expected predecessor still matches. Plugin
+activation affects that user's newly admitted executions of the same plugin version.
+Queued-launch deduplication includes the resolved overlay identity, so resetting or
+changing the active skill admits a distinct run while preserving existing work.
+A private override must belong to the configured credential owner, checked at admission
+and again by the worker before staging and secret materialization. Shared sponsored
+launches still work for shipped plugin instructions. Before staging any private
+override, the installed plugin name/version must match the admitted producer; a
+deployment change refuses the queued override and requires a fresh launch.
+New admissions use the shipped bundle until a compatible revision is prepared.
+Settings treats plugin compatibility as unverified when registry discovery fails
+on an invalid package; owned pointers and reset remain available. It shows
+incompatible revisions and lets the owner reset any active pointer
+without reading its source evidence. Every signed-in owner can also reset through
+Settings → Private skill revisions after losing the admin role; ownership and the
+expected active pointer are still checked. Benchmark activation supplies the overlay only
+when the user opts into `use_active_skill` and supplies no explicit overlay.
+The submit route freezes the resolved overlay in the saved launch request and each
+child job configuration; omitting the opt-in retains the image default. Frozen
+QA experiments refuse that opt-in so the approved arms cannot change. Request replay retains the original run. Rollback restores
+the previous pointer or the shipped default. Cross-version fallback records a visible
+system outcome separate from the unchanged human reason; incompatible predecessors remain superseded and stale candidates must be
+prepared again against the current baseline. Neither action changes queued work.
+
+Generated refinement overlays carry a durable owner-only marker. Their frozen job
+records, groups, ingested trials and derived analyses retain that privacy independently
+of revision history or nullable job links. Other admins cannot read or launch those
+bundles, select their jobs in QA, or retrieve their run details, logs and trial artifacts.
+Live trial previews and final streamed trajectories enforce the same owner policy
+before output reads, for UUIDs and live references on local and remote lanes.
+Ordinary uploaded overlays and executions retain existing admin access. Downgrade
+refuses while private execution evidence remains rather than dropping its access marker.
+Native Harbor trial analysis inherits source privacy in a job-level `owner_only` config
+marker at admission and staging; derived trials retain it after source and job deletion.
+Recommendation follow-ups inherit predecessor privacy even after an override reset;
+admission and staging still authorize the predecessor before copying recommendations.
+Operators can cancel private jobs, groups or plugin analyses through admin-only `operator-cancel` routes
+that return only an acceptance acknowledgment; private read projections stay denied.
+
+Refinement evidence reads reauthorize their frozen scope; using or clearing an
+owned activation does not require access to its old evidence. The My Tasks run picker applies the shared owner-only job predicate before pagination.
+Generic plugin
+diagnostics apply source authorization to refinements, private overlays and derived
+comparisons across inventories, file lists, individual downloads and archives.
+Inventories scan bounded batches until the requested number of authorized rows is
+found or history ends; unreadable recent runs cannot hide older readable runs.
+Benchmark rounds and overall leaderboards apply owner-only group, trial and job
+privacy before aggregation, including snapshot metadata and failure counts.
+Ordinary admin diagnostics retain their established access policy. Benchmark deletion
+refuses while it would remove an active revision or a rollback predecessor; the
+owner can reset that activation in Settings first. Reset marks the revision rolled
+back as it clears the pointer. Rollback and deletion pins use the same reachable
+predecessor chain, stopping at a reset or shipped default while retaining the full
+audit history. Mutations lock the source benchmark, target activation and revision
+rows in that order. Deletion holds the benchmark lock through validated purge admission
+and commits `deletion_started_at` with the purge audit before deleting any artifacts.
+Activation refuses marked sources even after cancellation, storage failure or disconnect.
+Retrying deletion completes recovery; invalid confirmations roll back without a fence.
+Removed or invalid plugin packages return the same activation conflict as a changed
+version, rather than an internal error. Refinement reports open with their own heading and no empty jobs-history lookup.
+The QA broker reauthorizes each listed revision's frozen evidence before returning
+its objective; revoked rows expose only owned ID/status/unavailable metadata, while
+healthy siblings remain readable. It can list and read revisions; it cannot launch,
+activate or reject them. Target, context, candidate metadata, feedback and activation
+history documents are retained in JSONB; candidate file bodies stay in CAS; SQL queries use relational identities.
+Schema downgrade refuses while refinement rows, refinement executions or ordinary
+analyses with a retained private-overlay identity remain, even if their source
+benchmark and refinement chain have already been deleted.
 
 ## Deployment and validation
 

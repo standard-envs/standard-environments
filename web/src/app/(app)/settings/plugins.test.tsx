@@ -46,6 +46,7 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
 
   expect(await screen.findByText("Launches wait until a CLI, model and credential are picked.")).toBeInTheDocument();
   expect(screen.getByText("Supported harnesses: codex.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Manage private skill revisions" })).toHaveAttribute("href", "/settings?section=skill-revisions");
   expect(screen.getByText(/run's agent holds the credential while it reads the run's files/)).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "how its runs are made" })).toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:22:56Z"
+  kind: reread
+  status: pass
+  method: "Reread Skill refinement staging and retained-artifact paragraphs against refinement_inputs and its extracted evidence/CAS helpers; other sections not reread."
+  details: "Document the coordinator\u2019s evidence collection, CAS assembly and locked reauthorization/persistence boundary; runtime contract unchanged."

@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note headings and references to trials, visibility, private evidence and results. Changes affect private refinement provenance and access only; scoring, outcomes and Skill2Env lifecycle were not reread or reverified."
+  details: "Dependency impact from shared results/run/visibility services; unchanged outcome computation and generated-task workflow."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note headings and references to trials, visibility, private evidence and results. Changes affect private refinement provenance and access only; scoring, outcomes and Skill2Env lifecycle were not reread or reverified."
+  details: "Dependency impact from shared results/run/visibility services; unchanged outcome computation and generated-task workflow."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:51:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dataset ingestion references; only the upstream dataset-loading note changed to document retained privacy. Temporal workflow topology and scheduling were not reread or reverified."
+  details: "No Temporal workflow or scheduling changes."

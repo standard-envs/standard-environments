@@ -14,7 +14,7 @@ from sqlalchemy.orm import aliased
 from ge_api.db.tables import JobSubmission, Task
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.trial_policy import completed_graded_run
-from ge_api.services.visibility import ran_a_draft
+from ge_api.services.visibility import job_evidence_allowed, ran_a_draft
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
@@ -45,11 +45,12 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             .correlate(JobSubmission),
             completed_graded_run(),
             JobSubmission.purged_at.is_(None),
+            job_evidence_allowed(principal),
             ~generated,
             ~draft,
         )
     if principal.is_admin:
-        return sa.true()
+        return job_evidence_allowed(principal)
     own = JobSubmission.submitted_by == principal.user_id
     # Load-bearing: an outer query may join Task; this correlate keeps the
     # EXISTS's Task local instead of binding it to that outer FROM.
@@ -69,7 +70,10 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         )
         .correlate(JobSubmission)
     )
-    return sa.or_(own, sa.and_(public_task, ~generated, ~draft))
+    return sa.and_(
+        job_evidence_allowed(principal),
+        sa.or_(own, sa.and_(public_task, ~generated, ~draft)),
+    )
 
 
 def task_versions(

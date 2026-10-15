@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T12:22:12Z"
+  kind: reread
+  status: pass
+  method: "Read schema revision, both migration parents, and the Task QA schema and refinement sections; checked migration round-trip and ORM parity output. Other runtime sections were not re-audited."
+  details: "Document the no-op merge joining existing refinement and metric histories; live acceptance is recorded separately."

@@ -24,13 +24,17 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.storage import ObjectStorage
 
+# This pure core contract keeps manifest editability and candidate scope identical;
+# it has no API, worker, registry or orchestration dependencies.
+from ge_core.skill_refinement import EDITABLE_PROSE_SUFFIXES, is_normalized_relative
+
 MANIFEST_NAME = "plugin.toml"
 
 #: Where `plugins_root` looks below a checkout or the image's `/app`.
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
-TargetKind = Literal["round", "run_group", "jobs", "comparison"]
+TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement"]
 
 
 def plugins_root() -> Path | None:
@@ -64,6 +68,17 @@ class SkillSpec(_Strict):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     entry: str
     include: tuple[str, ...] = ()
+    editable: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def editable_prose(self) -> SkillSpec:
+        """Only normalized prose paths may be offered for generated revisions."""
+        for value in self.editable:
+            if not is_normalized_relative(value) or not value.endswith(
+                EDITABLE_PROSE_SUFFIXES
+            ):
+                raise ValueError("editable skill files must be normalized prose paths")
+        return self
 
 
 class InputSpec(_Strict):
@@ -250,6 +265,24 @@ def _load(folder: Path) -> Plugin:
     missing = [path.name for path in folders if not path.is_dir()]
     if missing:
         raise PluginManifestError(f"{name}: skill folders {missing} are missing")
+    for relative in manifest.skill.editable:
+        parts = PurePosixPath(relative).parts
+        source = (
+            entry
+            if relative == "SKILL.md"
+            else next(
+                (
+                    path.joinpath(*parts[1:])
+                    for path in folders
+                    if path.name == parts[0]
+                ),
+                None,
+            )
+        )
+        if source is None or not source.is_file():
+            raise PluginManifestError(
+                f"{name}: editable file {relative!r} is not shipped"
+            )
     rules = _inside(folder, manifest.inputs.omit_suffixes_from, name)
     try:
         suffixes = tomllib.loads(rules.read_text(encoding="utf-8"))["archive_suffixes"]
@@ -355,14 +388,18 @@ async def publish_skill(
         entries.append(entry)
     if inputs:
         under = f"{name}/{found.inputs.folder}"
-        folders = {under}
+        folders = {under: LayerEntry(under, directory=True)}
         for entry in inputs:
-            parents = PurePosixPath(entry.path).parents
-            folders.update(
-                f"{under}/{parent}" for parent in parents if str(parent) != "."
-            )
-            entries.append(replace(entry, path=f"{under}/{entry.path}"))
-        entries.extend(LayerEntry(path, directory=True) for path in sorted(folders))
+            for parent in PurePosixPath(entry.path).parents:
+                if str(parent) != ".":
+                    path = f"{under}/{parent}"
+                    folders.setdefault(path, LayerEntry(path, directory=True))
+            relocated = replace(entry, path=f"{under}/{entry.path}")
+            if entry.directory:
+                folders[relocated.path] = relocated
+            else:
+                entries.append(relocated)
+        entries.extend(folders[path] for path in sorted(folders))
     version = _version_file(found)
     stored = await storage.put_bytes(version)
     entries.append(

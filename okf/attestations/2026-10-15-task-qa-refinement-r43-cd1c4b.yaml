@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T15:32:55Z"
+  kind: reread
+  status: pass
+  method: "Read archive/deletion preparation and recovery paragraphs against live_refinement_benchmark, owned_refinement, decide and reset; unrelated note sections not re-verified."
+  details: "Legacy archive refuses new refinement work while existing reset and rollback recovery remains available."

@@ -1,0 +1,7 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:30:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial/dataset references after the dataset-loading note triggered this transitive dependency; did not reread the note. No Temporal execution or workflow behavior changed."
+  details: "Trial stream ownership documentation only affects the source note; dependency acknowledged."

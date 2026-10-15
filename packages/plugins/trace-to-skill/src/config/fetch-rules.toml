@@ -1,0 +1,5 @@
+# Archive names remain in the recorded inventory; individual trace files are staged.
+archive_suffixes = [
+  ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst",
+  ".zip", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar",
+]

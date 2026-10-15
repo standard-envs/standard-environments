@@ -111,7 +111,7 @@ async def list_overlays(
 async def read_overlay(
     principal: CurrentUser, session: DbSession, overlay_id: UUID
 ) -> SkillOverlayRead:
-    """The overlay to its owner or an admin; anyone else gets 404."""
+    """Private refinements stay owner-only; ordinary uploads retain admin access."""
     try:
         row = await load_skill_overlay(session, principal, overlay_id)
     except SkillOverlayNotFound as exc:

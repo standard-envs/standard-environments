@@ -37,8 +37,9 @@ async def _recommendations_manifest(api_app) -> str:  # noqa: ANN001
     return manifest.digest
 
 
+@pytest.mark.parametrize("private_previous", [False, True])
 async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
-    client, session, users, api_app
+    client, session, users, api_app, private_previous
 ) -> None:
     """Prior recommendations require access and a distinct launch identity."""
     from uuid import uuid4
@@ -46,6 +47,7 @@ async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
     await _set_up(client)
     group_id = (await _custom_run_group(session, OWNER)).group_id
     previous = Analysis(
+        owner_only=private_previous,
         analysis_id=uuid4(),
         target_kind="run_group",
         group_id=(await _custom_run_group(session, OWNER)).group_id,
@@ -71,6 +73,17 @@ async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
     row = await session.get(Analysis, UUID(contextual.json()["analysis_id"]))
     assert row.previous_analysis_id == previous.analysis_id
     assert row.public_inputs is False
+    assert row.owner_only is private_previous
+    if private_previous:
+        foreign = await _launch(
+            client, ADMIN, group_id=group_id, previous_analysis_id=previous.analysis_id
+        )
+        assert foreign.status_code == 404
+        path = f"/analyses/{row.analysis_id}"
+        assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+        await session.delete(previous)
+        await session.commit()
+        assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
     strangers_group = (await _custom_run_group(session, STRANGER)).group_id
     denied = await _launch(
         client,

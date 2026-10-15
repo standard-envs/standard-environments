@@ -35,7 +35,7 @@ from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.plugin_runs import load, parties_active
 from ge_api.services.run_groups import can_read_run_group, read_run_group
-from ge_api.services.runs import skill_overlay_read
+from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.visibility import visible_to
 from ge_api.task_qa_schemas import QaContext, QaCreate, QaMessage, QaRuntimeEvent
@@ -361,8 +361,7 @@ async def authorize_context(
             )
         )
         if len(jobs) != len(direct_jobs) or any(
-            job.task_id not in task_ids
-            or (not principal.is_admin and job.submitted_by != principal.user_id)
+            job.task_id not in task_ids or not viewer_owns(job, principal)
             for job in jobs
         ):
             raise HTTPException(404, "A selected task run is unavailable")
@@ -422,13 +421,21 @@ async def runtime_allowed(
         )
 
 
+async def owned_session(
+    db: AsyncSession, principal: Principal, session_id: UUID, *, lock: bool = False
+) -> TaskQaSession:
+    """Check ownership without authorizing any retained conversation content."""
+    row = await db.get(TaskQaSession, session_id, with_for_update=lock)
+    if row is None or row.owner_id != principal.user_id:
+        raise HTTPException(404, "Task QA conversation not found")
+    return row
+
+
 async def session_for(
     db: AsyncSession, principal: Principal, session_id: UUID, *, lock: bool = False
 ) -> TaskQaSession:
     """Check conversation ownership and all retained source scopes before reading."""
-    row = await db.get(TaskQaSession, session_id, with_for_update=lock)
-    if row is None or row.owner_id != principal.user_id:
-        raise HTTPException(404, "Task QA conversation not found")
+    row = await owned_session(db, principal, session_id, lock=lock)
     await authorize_context(db, principal, row.benchmark_id, row.context)
     checked = {json.dumps(row.context, sort_keys=True)}
     for context in await db.scalars(
@@ -538,8 +545,6 @@ async def submit_message(
     ):
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
     context = await authorize_context(db, principal, row.benchmark_id, row.context)
-    if not context.get("task_ids") and not context.get("group_ids"):
-        raise HTTPException(422, "Select tasks or completed runs before asking Task QA")
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
         .where(TaskQaTurn.session_id == row.session_id)

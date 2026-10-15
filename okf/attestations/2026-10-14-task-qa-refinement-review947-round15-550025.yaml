@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:15:14Z"
+  kind: reread
+  status: pass
+  method: "Read session ownership/content authorization and both worker input publishers against real published-baseline staging and revoked-history regressions"
+  details: "Owned recovery listings authorize each revision independently of revoked conversation history; conversation reads remain denied. Shared publisher deduplicates explicit/synthesized input directories and preserves empty directories and file modes. stage_plugin_run tests use the actual plugin-published baseline and replay retained inputs through both shipped and override publishing. No live provider execution or deployment."

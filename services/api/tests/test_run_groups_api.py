@@ -479,6 +479,7 @@ async def test_cancelled_docker_probe_is_killed(monkeypatch) -> None:
 async def test_receipt_eligible_groups_pool_across_attributed_users(
     client, session, users
 ) -> None:
+    """Pool compatible attributed runs while excluding another owner’s private group."""
     dataset_id, tasks = await _benchmark(session, count=1)
     first = await client.post(
         "/run-groups",
@@ -543,6 +544,18 @@ async def test_receipt_eligible_groups_pool_across_attributed_users(
     assert paged.json()["limit"] == 1
     assert paged.json()["offset"] == 1
     assert paged.json()["members"] == expected_members[1:]
+    private = await session.get(RunGroup, UUID(second.json()["group_id"]))
+    private.owner_only = True
+    await session.commit()
+    for reader in (USER, "dev-admin"):
+        restricted = await client.get(
+            f"/run-groups/{first.json()['group_id']}/cohort", headers=as_user(reader)
+        )
+        assert restricted.status_code == 200, restricted.text
+        assert restricted.json()["run_count"] == 1
+        assert [member["group_id"] for member in restricted.json()["members"]] == [
+            first.json()["group_id"]
+        ]
 
 
 @pytest.mark.parametrize(
@@ -1031,6 +1044,7 @@ async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_e
     pre_pr_intent["run"].pop("max_spend_per_run_usd")  # absent before the launch limit
     pre_pr_intent["run"].pop("compaction")  # absent before the compaction switch
     pre_pr_intent["run"].pop("skill_overlay_id")  # absent before skill overlays
+    pre_pr_intent["run"].pop("use_active_skill")  # absent before refinement
     pre_pr_intent["run"].pop("task_drafts")  # absent before draft slots
     pre_pr_intent["selection"]["task_ids"] = sorted(
         pre_pr_intent["selection"]["task_ids"]
@@ -1071,6 +1085,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent["run"].pop("max_spend_per_run_usd")  # absent before the launch limit
     legacy_intent["run"].pop("compaction")  # absent before the compaction switch
     legacy_intent["run"].pop("skill_overlay_id")  # absent before skill overlays
+    legacy_intent["run"].pop("use_active_skill")  # absent before refinement
     legacy_intent["run"].pop("task_drafts")  # absent before draft slots
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
@@ -2659,3 +2674,38 @@ async def test_run_group_uses_complete_retained_trial_cost(
     )
     assert response.status_code == 200, response.text
     assert response.json()["cost_usd"] == expected
+
+
+async def test_operator_can_stop_private_group_without_reading_child_ids(
+    client, session, users
+):
+    """Operators stop running group children without a private read."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="operator-stop"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    group = await session.get(RunGroup, group_id)
+    group.owner_only = True
+    jobs = list((await session.scalars(sa.select(JobSubmission))).all())
+    assert jobs
+    for job in jobs:
+        job.harbor_job_config = {**job.harbor_job_config, "owner_only": True}
+        job.status = RunStatus.RUNNING
+    await session.flush()
+    path = f"/run-groups/{group_id}"
+    assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404
+    denied = await client.post(path + "/operator-cancel", headers=as_user(USER))
+    assert denied.status_code == 403
+    response = await client.post(
+        path + "/operator-cancel", headers=as_user("dev-admin")
+    )
+    assert response.status_code == 202, response.text
+    assert response.json() == {"accepted": True}
+    for job in jobs:
+        await session.refresh(job)
+        assert job.cancel_requested_at is not None
+    assert (await client.get(path, headers=as_user("dev-admin"))).status_code == 404

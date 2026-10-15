@@ -161,7 +161,8 @@ def can_read_run_group(
 ) -> TypeIs[RunGroup]:
     """A run group exists and its submitter, or an admin, is asking."""
     return group is not None and (
-        principal.is_admin or group.submitted_by == principal.user_id
+        group.submitted_by == principal.user_id
+        or (principal.is_admin and not group.owner_only)
     )
 
 
@@ -302,6 +303,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         if intent.get(source) is None:
             intent.pop(source, None)  # the unused source keeps older digests
     run = intent["run"]
+    if not body.run.use_active_skill:
+        run.pop("use_active_skill", None)
     sandbox = run.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("disk_gb") is None:
         sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
@@ -962,6 +965,8 @@ async def finalize_run_group(
         raise RunGroupRefused("an existing run group cannot be finalized again")
     if not jobs:
         raise RunGroupRefused("run-group fan-out created no child jobs")
+    from ge_api.services.visibility import private_job
+
     snapshots = tuple(execution_snapshot(job) for job in jobs)
     snapshot = snapshots[0]
     selected_by_id = {row.task.task_id: row for row in prepared.tasks}
@@ -1057,6 +1062,7 @@ async def finalize_run_group(
     )
     executed_digests = {str(row.task.task_id): row.ran.digest for row in prepared.tasks}
     group = RunGroup(
+        owner_only=any(private_job(job) for job in jobs),
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
         custom_benchmark_id=body.custom_benchmark_id,
@@ -1337,6 +1343,7 @@ async def read_run_group_cohort(
     limit: int,
     offset: int,
 ) -> RunGroupCohortRead:
+    """Page receipt-eligible comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
     if not can_read_run_group(anchor, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
@@ -1410,6 +1417,10 @@ async def read_run_group_cohort(
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest
             == anchor.comparison_fingerprint_digest,
+            sa.or_(
+                RunGroup.owner_only.is_(False),
+                RunGroup.submitted_by == principal.user_id,
+            ),
         )
         .group_by(current_jobs.c.group_id, RunGroup.planned_trial_count)
         .having(
@@ -1554,9 +1565,26 @@ async def cancel_run_group(
     return await read_run_group(session, group_id, principal)
 
 
-async def request_group_cancel(session: AsyncSession, group: RunGroup) -> None:
-    """Marks a locked group and its unstarted or failed runs cancelled; the caller
-    has already authorized the cancel and commits."""
+async def operator_cancel_run_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> None:
+    """Stop current children and future retries without returning private group data."""
+    if not principal.is_admin:
+        raise RunGroupForbidden("operator cancellation requires admin")
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
+    )
+    if group is None:
+        raise RunGroupNotFound("no run group")
+    await request_group_cancel(session, group, include_running=True)
+    await session.commit()
+
+
+async def request_group_cancel(
+    session: AsyncSession, group: RunGroup, *, include_running: bool = False
+) -> None:
+    """Record group cancellation; operators may also stop current running children.
+    The caller holds the group lock, authorizes the request and commits."""
     current_job_ids = (
         sa.select(RunGroupAttemptCurrentExecution.job_id)
         .join(
@@ -1579,10 +1607,10 @@ async def request_group_cancel(session: AsyncSession, group: RunGroup) -> None:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
         )
-        # A trial whose agent runs or that reached its grader finishes and grades;
-        # the group's own timestamp keeps it from being retried if it fails.
+        # Ordinary cancellation lets started trials finish; operator cancellation
+        # stops them too. The group timestamp prevents further automatic retries.
         unstarted = job.status not in _TERMINAL and not _has_started(job)
-        if unstarted or failed:
+        if unstarted or failed or (include_running and job.status not in _TERMINAL):
             job.cancel_requested_at = job.cancel_requested_at or requested_at
 
 
@@ -1646,11 +1674,17 @@ async def list_run_groups(
     limit: int,
     offset: int,
 ) -> tuple[list[RunGroupRead], int]:
+    """List authorized groups and their total for a dataset or private benchmark."""
     filters = [
         RunGroup.dataset_id == dataset_id
         if dataset_id is not None
         else RunGroup.custom_benchmark_id == custom_benchmark_id
     ]
+    filters.append(
+        sa.or_(
+            RunGroup.owner_only.is_(False), RunGroup.submitted_by == principal.user_id
+        )
+    )
     if not principal.is_admin:
         filters.append(RunGroup.submitted_by == principal.user_id)
     total = await session.scalar(

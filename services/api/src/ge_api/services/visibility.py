@@ -11,7 +11,14 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from ge_api.db.tables import DraftRevisionRun, JobSubmission, Task, TaskShare, Trial
+from ge_api.db.tables import (
+    DraftRevisionRun,
+    JobSubmission,
+    RunGroup,
+    Task,
+    TaskShare,
+    Trial,
+)
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
@@ -86,17 +93,66 @@ def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     return sa.or_(own, curated, published, shared)
 
 
+def private_job(job: JobSubmission) -> bool:
+    """Whether a frozen run record carries owner-only skill instructions."""
+    record = (job.harbor_job_config or {}).get("skill_overlay")
+    return (job.harbor_job_config or {}).get("owner_only") is True or (
+        isinstance(record, dict) and record.get("owner_only") is True
+    )
+
+
+def job_evidence_allowed(principal: Principal | None) -> sa.ColumnElement[bool]:
+    """Private skill execution evidence stays with its submitter."""
+    private = sa.or_(
+        sa.func.coalesce(
+            JobSubmission.harbor_job_config["owner_only"].as_boolean(), False
+        ),
+        sa.func.coalesce(
+            JobSubmission.harbor_job_config["skill_overlay"]["owner_only"].as_boolean(),
+            False,
+        ),
+    )
+    return sa.or_(
+        sa.func.coalesce(private, False).is_(False),
+        JobSubmission.submitted_by == principal.user_id if principal else sa.false(),
+    )
+
+
+def run_group_evidence_allowed(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Owner-only group metadata is visible only to its submitting principal."""
+    return sa.or_(group.owner_only.is_(False), group.submitted_by == principal.user_id)
+
+
+def trial_evidence_allowed(principal: Principal) -> sa.ColumnElement[bool]:
+    """Persisted trial privacy survives removal of its job or refinement history."""
+    foreign_job = (
+        sa.exists()
+        .where(JobSubmission.job_id == Trial.job_id, ~job_evidence_allowed(principal))
+        .correlate(Trial)
+    )
+    return sa.and_(
+        sa.or_(Trial.owner_only.is_(False), Trial.submitted_by == principal.user_id),
+        ~foreign_job,
+    )
+
+
 def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Authorize retained trial access independently of whether its job was purged."""
+    allowed = trial_evidence_allowed(principal)
     if principal.is_admin:
-        return sa.true()
-    return sa.or_(Trial.submitted_by == principal.user_id, public_task_trial_clause())
+        return allowed
+    return sa.and_(
+        allowed,
+        sa.or_(Trial.submitted_by == principal.user_id, public_task_trial_clause()),
+    )
 
 
 def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Return readable trials whose jobs remain in the caller's run projections."""
     if principal.is_admin:
-        return sa.true()
+        return trial_readable_to(principal)
     unpurged = ~sa.exists().where(
         JobSubmission.job_id == Trial.job_id, JobSubmission.purged_at.is_not(None)
     ).correlate(Trial)
@@ -126,6 +182,10 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
     return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
+            Trial.owner_only.is_(False),
+            ~sa.exists()
+            .where(JobSubmission.job_id == Trial.job_id, ~job_evidence_allowed(None))
+            .correlate(Trial),
             ~ran_a_draft(Trial.job_id).correlate(Trial),
             ~sa.exists()
             .where(

@@ -2,6 +2,8 @@
 
 EVIDENCE_TOOLS = (
     "context",
+    "refinements",
+    "refinement",
     "run",
     "trials",
     "task_files",
@@ -25,6 +27,9 @@ TOOL_SPEC = [
             "required when selected arms have different revisions or overlays. "
             "Use source=skill_overlay for the injected manifest's listed paths; "
             "source=task reads the task bundle. "
+            "refinements lists this conversation’s skill proposals; refinement takes "
+            "refinement_id to read its diff, evidence claims and evaluation; "
+            "add source_id to read a cited excerpt. "
             "Listings accept offset or directory; "
             "text reads accept offset/search. prepare_proposal requires request_id "
             "UUID, rationale and changes containing path, base_digest and full "

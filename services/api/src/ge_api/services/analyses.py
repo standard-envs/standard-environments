@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
@@ -98,6 +99,7 @@ class AnalysisTargetSpec:
     job_ids: tuple[UUID, ...] = ()
     analysis_ids: tuple[UUID, ...] = ()
     baseline_analysis_id: UUID | None = None
+    refinement_id: UUID | None = None
 
 
 def recommendation_followup_error(
@@ -161,6 +163,22 @@ def target_spec(
     )
 
 
+def target_owner_only(
+    target: CompletedRound | RunGroup | list[JobSubmission] | list[Analysis],
+) -> bool:
+    """Propagate private execution provenance into retained derived reports."""
+    from ge_api.services.visibility import private_job
+
+    if isinstance(target, RunGroup):
+        return bool(target.owner_only)
+    if isinstance(target, list):
+        return any(
+            private_job(row) if isinstance(row, JobSubmission) else row.owner_only
+            for row in target
+        )
+    return False
+
+
 async def resolve_target(
     session: AsyncSession,
     spec: AnalysisTargetSpec,
@@ -170,6 +188,11 @@ async def resolve_target(
 ) -> CompletedRound | RunGroup | list[JobSubmission] | list[Analysis]:
     """The target's rows, or `AnalysisTargetMissing` for one the caller cannot read; an
     upload passes *finished_only*, so its jobs must be finished runs."""
+    if spec.kind is AnalysisTarget.REFINEMENT:
+        from ge_api.services.skill_refinement import authorized_refinement
+
+        await authorized_refinement(session, principal, spec.refinement_id)
+        return []
     if spec.kind is AnalysisTarget.COMPARISON:
         sources = list(
             await session.scalars(
@@ -287,6 +310,7 @@ async def store_analysis(
     except AnalysisTargetMissing as exc:
         raise AnalysisRefused(f"{exc} is gone") from exc
     row = Analysis(
+        owner_only=target_owner_only(target),
         target_kind=spec.kind,
         group_id=spec.group_id,
         manifest_digest=streamed.manifest.digest,
@@ -362,6 +386,25 @@ def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) 
     return may_read_analysis_metrics(analysis, principal) or narrative
 
 
+async def retained_refinement_analysis_ids(
+    session: AsyncSession, ids: Sequence[UUID]
+) -> set[UUID]:
+    """Return executions whose retained refinement revision still requires them."""
+    from ge_api.db.tables.skill_refinements import SkillRefinement
+
+    if not ids:
+        return set()
+    return {
+        analysis_id
+        for analysis_id in await session.scalars(
+            sa.select(SkillRefinement.analysis_id).where(
+                SkillRefinement.analysis_id.in_(ids)
+            )
+        )
+        if analysis_id is not None
+    }
+
+
 async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
@@ -399,6 +442,7 @@ async def analysis_facts(
     )
     every_job = {job_id for named in job_ids.values() for job_id in named}
     owners: dict[UUID, str | None] = {}
+    private_jobs: set[UUID] = set()
     if every_job:
         found_owners = await session.execute(
             sa.select(JobSubmission.job_id, JobSubmission.submitted_by).where(
@@ -406,6 +450,16 @@ async def analysis_facts(
             )
         )
         owners = {job_id: owner for job_id, owner in found_owners.all()}
+        from ge_api.services.visibility import job_evidence_allowed
+
+        private_jobs = set(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id.in_(every_job),
+                    ~job_evidence_allowed(principal),
+                )
+            )
+        )
 
     comparison_ids = [
         row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON
@@ -429,12 +483,96 @@ async def analysis_facts(
     else:
         source_facts = None
 
+    refinement_access: set[UUID] = set()
+    private_rows = [
+        row
+        for row in rows
+        if row.submitted_by == principal.user_id
+        and (
+            row.target_kind == AnalysisTarget.REFINEMENT
+            or row.skill_overlay_id is not None
+        )
+    ]
+    if private_rows:
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+        from ge_api.db.tables.task_qa import TaskQaSession
+        from ge_api.services.task_qa import authorize_context
+
+        refinement_rows = list(
+            await session.execute(
+                sa.select(SkillRefinement, TaskQaSession)
+                .join(
+                    TaskQaSession,
+                    TaskQaSession.session_id == SkillRefinement.session_id,
+                )
+                .where(
+                    TaskQaSession.owner_id == principal.user_id,
+                    sa.or_(
+                        SkillRefinement.analysis_id.in_(
+                            [r.analysis_id for r in private_rows]
+                        ),
+                        SkillRefinement.candidate_overlay_id.in_(
+                            [
+                                r.skill_overlay_id
+                                for r in private_rows
+                                if r.skill_overlay_id
+                            ]
+                        ),
+                    ),
+                )
+            )
+        )
+        by_analysis = {
+            revision.analysis_id: (revision, conversation)
+            for revision, conversation in refinement_rows
+        }
+        by_overlay = {
+            revision.candidate_overlay_id: (revision, conversation)
+            for revision, conversation in refinement_rows
+        }
+        checked: dict[tuple[UUID | None, str], bool] = {}
+        for row in private_rows:
+            match = (
+                by_analysis.get(row.analysis_id)
+                if row.target_kind == AnalysisTarget.REFINEMENT
+                else by_overlay.get(row.skill_overlay_id)
+            )
+            if match is None:
+                continue
+            revision, conversation = match
+            key = (
+                conversation.benchmark_id,
+                json.dumps(revision.context, sort_keys=True),
+            )
+            if key not in checked:
+                try:
+                    await authorize_context(
+                        session, principal, conversation.benchmark_id, revision.context
+                    )
+                except HTTPException:
+                    checked[key] = False
+                else:
+                    checked[key] = True
+            if checked[key]:
+                refinement_access.add(row.analysis_id)
+
     def readable(row: Analysis) -> bool:
         """Whether the caller may read *row*: `viewer_owns` over every job it names."""
+        if row.owner_only and row.submitted_by != principal.user_id:
+            return False
+        if private_jobs.intersection(job_ids.get(row.analysis_id, [])):
+            return False
         if not row.public_inputs and not (
             principal.is_admin or row.submitted_by == principal.user_id
         ):
             return False
+        if (
+            row.skill_overlay_id is not None
+            and row.analysis_id not in refinement_access
+        ):
+            return False
+        if row.target_kind == AnalysisTarget.REFINEMENT:
+            return row.analysis_id in refinement_access
         if row.target_kind == AnalysisTarget.COMPARISON:
             sources = comparisons.get(row.analysis_id, [])
             return (
@@ -466,6 +604,7 @@ async def analysis_facts(
             return True
         return bool(named) and all(owners.get(j) == principal.user_id for j in named)
 
+    retained_refinements = await retained_refinement_analysis_ids(session, ids)
     return AnalysisFacts(
         job_ids=job_ids,
         current_revisions=revisions,
@@ -496,7 +635,10 @@ async def analysis_facts(
             if row.status == AnalysisStatus.QUEUED and may_cancel(row, principal)
         ),
         deletable=frozenset(
-            row.analysis_id for row in rows if may_delete(row, principal)
+            row.analysis_id
+            for row in rows
+            if may_delete(row, principal)
+            and row.analysis_id not in retained_refinements
         ),
     )
 
@@ -571,12 +713,38 @@ async def list_analyses(
         )
         if not principal.is_admin:
             query = query.where(Analysis.submitted_by == principal.user_id)
-    rows = await session.execute(
-        query.order_by(Analysis.created_at.desc(), Analysis.analysis_id.desc()).limit(
-            limit
+    query = query.where(
+        sa.or_(
+            Analysis.owner_only.is_(False), Analysis.submitted_by == principal.user_id
         )
     )
-    return [(row, name) for row, name in rows.all()]
+    result: list[tuple[Analysis, str | None]] = []
+    batch_size = max(limit, 50)
+    cursor = None
+    while len(result) < limit:
+        page = query
+        if cursor is not None:
+            page = page.where(
+                sa.tuple_(Analysis.created_at, Analysis.analysis_id) < cursor
+            )
+        rows = (
+            await session.execute(
+                page.order_by(
+                    Analysis.created_at.desc(), Analysis.analysis_id.desc()
+                ).limit(batch_size)
+            )
+        ).all()
+        if not rows:
+            break
+        facts = await analysis_facts(session, [row for row, _ in rows], principal)
+        result.extend(
+            (row, name) for row, name in rows if row.analysis_id in facts.readable
+        )
+        if len(rows) < batch_size:
+            break
+        last = rows[-1][0]
+        cursor = (last.created_at, last.analysis_id)
+    return result[:limit]
 
 
 async def require_comparison_metrics(

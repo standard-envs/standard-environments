@@ -189,6 +189,8 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "SkillActivation",
+    "SkillRefinement",
     "HarnessVersion",
     "BenchmarkMembershipSnapshot",
     "TaskQaSession",
@@ -379,6 +381,7 @@ from ge_api.db.tables.skill2env import (
     Skill2EnvTaskOrigin,
 )
 from ge_api.db.tables.skill_overlays import SkillOverlay
+from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import (
     TaskQaEvent,
     TaskQaProposal,

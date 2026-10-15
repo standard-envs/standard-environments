@@ -136,6 +136,20 @@ async def rerun_request(
             idempotency_key=key,
             run=runs[0],
         )
+    from ge_api.db.tables.task_qa import TaskQaProposal
+
+    proposal_id = (group.launch_request or {}).get("qa_proposal_id")
+    if proposal_id is None:
+        proposal_id = await session.scalar(
+            sa.select(TaskQaProposal.proposal_id).where(
+                sa.or_(
+                    TaskQaProposal.result["comparison_id"].astext == str(scope),
+                    TaskQaProposal.result.contains(
+                        {"evaluation_history": [{"comparison_id": str(scope)}]}
+                    ),
+                )
+            )
+        )
     return ComparisonRerun(
         RunGroupComparisonSubmitRequest(
             dataset_id=group.dataset_id,
@@ -143,6 +157,7 @@ async def rerun_request(
             selection=selection,
             idempotency_key=key,
             runs=runs,
+            qa_proposal_id=proposal_id,
         ),
         position=position,
         rerun_of=scope,

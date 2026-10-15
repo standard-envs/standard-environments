@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T14:16:50Z"
+  kind: reread
+  status: pass
+  method: "Read the runtime revision, both migration heads and table exports against the refinement persistence note."
+  details: "A no-op merge joins refinement and benchmark membership snapshot histories; both model exports remain available."
