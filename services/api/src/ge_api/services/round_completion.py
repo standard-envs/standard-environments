@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -39,7 +40,11 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     grading_replacement_order,
 )
-from ge_api.services.regrade import own_version_regrade_refusal
+from ge_api.services.regrade import (
+    stored_task_toml,
+    task_regrade_refusal_reason,
+    task_toml_regrade_reasons,
+)
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
@@ -232,17 +237,35 @@ async def _regradable(
         )
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
+    found = [
+        (trial, source, stored)
+        for trial, source, stored in rows.tuples()
+        if trial.task_id is not None and agent_outputs_recorded(trial.harbor_payload)
+    ]
+    # One concurrent read per distinct bundle; an unreadable one raises (a 503).
+    bundles = {stored.archive_digest: stored for _, _, stored in found}
+    texts = dict(
+        zip(
+            bundles,
+            await asyncio.gather(
+                *(stored_task_toml(task, storage=storage) for task in bundles.values())
+            ),
+            strict=True,
+        )
+    )
     candidates: dict[UUID, UUID] = {}
-    for trial, source, stored in rows.tuples():
-        if trial.task_id is None or trial.task_id in candidates:
-            continue
-        if not agent_outputs_recorded(trial.harbor_payload):
+    for trial, source, stored in found:
+        task_id = trial.task_id
+        if task_id is None or task_id in candidates:
             continue
         # Harbor's own rule (a shared step needs its record), as retry-grading applies.
-        if await own_version_regrade_refusal(stored, trial, storage) is not None:
+        reasons = task_toml_regrade_reasons(
+            stored, texts[stored.archive_digest], trial.harbor_payload
+        )
+        if task_regrade_refusal_reason(reasons) is not None:
             continue
         if grading_evidence_refusal(source, trial) is None:
-            candidates[trial.task_id] = trial.trial_id
+            candidates[task_id] = trial.trial_id
     # One read for every candidate's replacements, newest first per trial.
     newest: dict[UUID, JobSubmission] = {}
     for job in await session.scalars(

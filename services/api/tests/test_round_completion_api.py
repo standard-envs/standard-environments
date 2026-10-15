@@ -1401,6 +1401,43 @@ async def test_an_unreadable_task_bundle_answers_503_not_a_rerun(
     assert response.status_code == 503, response.text
 
 
+async def test_round_planning_reads_each_task_bundle_once(
+    client, session, users, fake_catalogs, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review, PR 978: a round may plan hundreds of tasks, so trials sharing a
+    bundle read its task.toml once, concurrently, not once per trial in turn."""
+    from ge_api.services import regrade
+
+    archive = await _two_step_archive(session, bundle_storage, tmp_path, "shared")
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    for child in children[1:]:
+        await _ungraded_trial(
+            session,
+            child,
+            task_digest=await _task_digest(session, child.task_id),
+            archive=archive,
+            agent_payload=_STEPS_RECORDED,
+        )
+    reads: list[str] = []
+    real = regrade.read_bundle_files
+
+    async def counted(storage, digest, names):
+        reads.append(digest)
+        return await real(storage, digest, names)
+
+    monkeypatch.setattr(regrade, "read_bundle_files", counted)
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(children[1].submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+    assert reads == [archive]
+
+
 async def test_a_multi_step_trial_with_an_unfinished_step_is_run_again(
     client, session, users, fake_catalogs, bundle_storage, tmp_path
 ) -> None:
