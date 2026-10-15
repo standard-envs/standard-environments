@@ -411,24 +411,30 @@ async def test_an_incomplete_profile_cannot_contribute(
 
 
 @pytest.mark.parametrize(
-    ("path", "body"),
+    ("path", "body", "answered"),
     [
-        ("/runs/by-tasks", {"task_ids": [_SOME_ID]}),
-        ("/custom-benchmarks/match", {"task_ids": [_SOME_ID]}),
+        ("/runs/by-tasks", {"task_ids": [_SOME_ID]}, 200),
+        # The handler's own answer for a task version it cannot find.
+        (
+            "/custom-benchmarks/match",
+            {"tasks": [{"task_id": _SOME_ID, "digest": "sha256:" + "0" * 64}]},
+            422,
+        ),
     ],
 )
 async def test_an_incomplete_profile_reads_a_lookup_sent_as_post(
-    api_app, client, users, path, body
+    api_app, client, users, path, body, answered
 ):
-    """Review (pre-push; gitar, PR 956): these POST only to carry an id list and
-    create nothing, so viewing them needs no profile."""
+    """Lookups that POST only to carry an id list create nothing, so an account
+    with no name reaches the handler and gets its answer, not the gate's 403."""
     from ge_core.ports.identity import Role
 
     _oidc_account(api_app, "dev-dev", Role.DEV, complete=False)
     response = await client.post(
         path, headers={"Authorization": "Bearer session"}, json=body
     )
-    assert response.status_code != 403, response.json()
+    assert response.status_code == answered, response.json()
+    assert response.json().get("detail") != _CONTRIBUTE
 
 
 async def test_an_incomplete_profile_can_still_save_itself(api_app, client, users):
