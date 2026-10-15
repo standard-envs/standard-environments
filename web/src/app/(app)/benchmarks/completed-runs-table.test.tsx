@@ -514,6 +514,7 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
   expect(within(table).getByText("$0.00 · partial history")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
   await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  // Jobs a, b and f match; speed-only differences do not split f from the group.
   expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
   rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
   expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(5);

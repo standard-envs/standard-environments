@@ -2529,3 +2529,23 @@ async def test_run_hides_restricted_trial_scores(
     assert str(trial.trial_id) not in stranger["trial_rewards"]
     owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
     assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
+
+
+async def test_trial_scores_bind_large_inventory_as_one_array() -> None:
+    """Large histories must not consume one PostgreSQL bind per retained trial."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.runs import trial_reward_summaries
+
+    result = MagicMock()
+    result.all.return_value = []
+    session = AsyncMock()
+    session.execute.return_value = result
+    await trial_reward_summaries(session, [uuid4() for _ in range(33000)])
+    statement = session.execute.call_args.args[0]
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
+    )
+    assert len(compiled.params) == 1

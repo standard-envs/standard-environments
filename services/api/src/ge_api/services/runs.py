@@ -238,19 +238,15 @@ def _best_reward_summary(
 async def trial_reward_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> dict[UUID, tuple[str | None, float | None]]:
-    """`pick_reward` per trial, for a whole page in one query.
-
-    The list projection needs a reward per row and `TrialRead` is built from a
-    `Trial` ORM object that has none -- the scores are rows in another table
-    precisely because a map inside jsonb cannot be queried across trials. One
-    `IN` over the page rather than a correlated subquery per row: the page is
-    already bounded by `max_page_size`, and the summary is not sorted on.
-    """
+    """Summarize each trial's score in one query using a single UUID-array bind."""
     if not trial_ids:
         return {}
     rows = await session.execute(
         sa.select(TrialReward.trial_id, TrialReward.dimension, TrialReward.value)
-        .where(TrialReward.trial_id.in_(list(trial_ids)))
+        .where(
+            TrialReward.trial_id
+            == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
+        )
         .order_by(TrialReward.trial_id, TrialReward.dimension)
     )
     grouped: dict[UUID, list[tuple[str, float | None]]] = {}
@@ -890,9 +886,8 @@ async def _hydrate_run_rows(
     readable_trial_ids = (
         await session.scalars(
             sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(
-                    [trial_id for ids in trials.values() for trial_id in ids]
-                ),
+                Trial.job_id.in_(job_ids),
+                authoritative_trial(Trial),
                 trial_visible_to(principal)
                 if principal
                 else public_task_trial_clause(),
