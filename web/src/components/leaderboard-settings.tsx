@@ -44,7 +44,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
         <div className="flex gap-4"><button type="button" onClick={() => setSelected(new Set(settings.tasks.map((task) => task.task_id)))}>Select all tasks</button><button type="button" onClick={() => setSelected(new Set())}>Clear selection</button></div>
         <div role="region" aria-label="Selectable leaderboard tasks" tabIndex={0} className="max-h-72 space-y-2 overflow-y-auto border border-border-soft p-2">
           {visible.map((task) => <label key={task.task_id} className="block">
-            <input type="checkbox" checked={selected.has(task.task_id)} onChange={(event) => {
+            <input type="checkbox" checked={selected.has(task.task_id)} onChange={/** Toggle one task while retaining all other choices. */ (event) => {
               const next = new Set(selected);
               if (event.target.checked) next.add(task.task_id); else next.delete(task.task_id);
               setSelected(next);
@@ -77,5 +77,5 @@ export function LeaderboardSettingsPanel({ benchmarkId, devUserId, onSaved, onCl
   const [reload, setReload] = useState(0);
   if (query.isPending || !query.isFetchedAfterMount) return <p>Loading leaderboard settings…</p>;
   if (query.isError) return <div role="alert">{query.error.message} <button onClick={() => void query.refetch()}>Try settings again</button><button onClick={onClose}>Cancel</button></div>;
-  return <SelectionForm key={reload} benchmarkId={benchmarkId} settings={query.data} onCancel={onClose} onSaved={onSaved} onReload={() => { void query.refetch().then(() => setReload((value) => value + 1)); }} />;
+  return <SelectionForm key={reload} benchmarkId={benchmarkId} settings={query.data} onCancel={onClose} onSaved={onSaved} onReload={/** Replace the edit snapshot only after an explicit reload. */ () => { void query.refetch().then(() => setReload((value) => value + 1)); }} />;
 }

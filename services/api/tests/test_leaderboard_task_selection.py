@@ -265,3 +265,21 @@ async def test_settings_save_marks_benchmark_recently_updated(client, session, u
     assert (await _save(client, benchmark, [str(tasks[0].task_id)])).status_code == 200
     await session.refresh(benchmark)
     assert benchmark.updated_at > previous
+
+
+async def test_admin_can_read_and_update_another_owners_selection(
+    client, session, users
+):
+    """Admins can manage settings while the benchmark retains its original owner."""
+    benchmark, tasks = await _benchmark(session, 2)
+    response = await _settings(client, benchmark, users["admin"])
+    assert response.status_code == 200
+    selected = [str(tasks[0].task_id)]
+    result = await _save(
+        client, benchmark, selected, response.json()["version"], users["admin"]
+    )
+    assert result.status_code == 200
+    assert result.json()["task_ids"] == selected
+    assert (await _settings(client, benchmark)).json()["task_ids"] == selected
+    await session.refresh(benchmark)
+    assert benchmark.owner_id == OWNER
