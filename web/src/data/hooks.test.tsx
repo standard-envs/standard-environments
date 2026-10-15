@@ -2140,6 +2140,25 @@ describe("useWorkspace with a live trial", () => {
     );
   });
 
+  it("drops a closed trial's whole transcript from the cache once nothing shows it", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(() => new Promise(() => {}));
+    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
+      kind: "trajectory",
+      trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", message: "x".repeat(1_000) }] },
+    });
+    const { client, Wrapper } = wrapper({ gcTime: 5 * 60_000 });
+    const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.resources.transcript?.steps.length).toBeGreaterThan(0));
+    const key = queryKeys.transcript(trialId, "dev-contributor");
+    expect(client.getQueryData(key)).toBeDefined();
+
+    mounted.unmount();
+
+    await waitFor(() => expect(client.getQueryCache().find({ queryKey: key })).toBeUndefined());
+  });
+
   it("passes the query's cancel signal to the recorded-trajectory read", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });

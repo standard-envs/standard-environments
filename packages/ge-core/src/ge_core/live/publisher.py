@@ -225,6 +225,9 @@ class LiveTrialPublisher:
 
         try:
             result = self._tail(trial, agent_name=agent_name, last_step_id=last_step_id)
+            if not result.source_exhausted:
+                # A record still being read publishes nothing yet; drain keeps polling.
+                self._retry_trials.add(trial)
             projected = result.projection.steps
             if task_dir is not None and last_step_id == 0 and result.cursor is not None:
                 projected = _open_on_the_request(task_dir, projected)

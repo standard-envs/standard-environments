@@ -1310,6 +1310,36 @@ def test_claude_code_streams_folded_steps_from_its_real_stream(tmp_path: Path) -
     assert batch.cursor.source == "agent/claude-code.txt"
 
 
+def test_drain_reads_a_final_record_spanning_many_polls(tmp_path: Path) -> None:
+    """A final structured record longer than several polls still reaches the stream:
+    the drain keeps polling while the tail has not reached the end of its source."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    final = "F" * (6 * 256 * 1024)
+    event = {
+        "type": "message",
+        "message": {
+            "id": "g1",
+            "role": "assistant",
+            "created": 1,
+            "content": [{"type": "text", "text": final}],
+        },
+    }
+    closing = {
+        "type": "message",
+        "message": {
+            "id": "g2",
+            "role": "assistant",
+            "created": 2,
+            "content": [{"type": "text", "text": "next"}],
+        },
+    }
+    transcript.write_text(json.dumps(event) + "\n" + json.dumps(closing) + "\n")
+
+    LiveTrialPublisher().drain(trial, job_id=uuid4(), agent_name="goose")
+
+    assert final in [step["message"] for step in read_steps(trial)]
+
+
 def test_meta_reports_the_raw_tier_for_a_text_only_harness(tmp_path: Path) -> None:
     trial, transcript = _raw_trial(tmp_path, agent="terminus-2")
     transcript.write_text("plain text")

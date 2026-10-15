@@ -699,6 +699,55 @@ async def test_projection_masks_the_runs_opaque_credential(
     assert row is not None and secret not in json.dumps(row.document)
 
 
+async def test_a_fresh_fold_folds_and_masks_under_one_slot(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """Folding and masking hold one slot throughout, so finished projections never
+    wait in memory for a second slot while new folds start."""
+    import asyncio
+
+    from ge_api.services import transcript_projection
+
+    acquisitions = 0
+
+    class CountingSlots(asyncio.Semaphore):
+        """The projection slots, counting each acquisition."""
+
+        async def acquire(self) -> bool:
+            """Count, then acquire."""
+            nonlocal acquisitions
+            acquisitions += 1
+            return await super().acquire()
+
+    monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", CountingSlots(2))
+    task = await _task(session, name="goose-one-slot")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    event = {
+        "type": "message",
+        "message": {
+            "id": "gen-1",
+            "role": "assistant",
+            "created": 1,
+            "content": [{"type": "text", "text": "folded"}],
+        },
+    }
+    _goose_txt(trial).write_text(json.dumps(event) + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert acquisitions == 1
+
+
 async def test_a_row_stored_unmasked_is_masked_when_read(
     client, api_app, session, users, tmp_path
 ) -> None:

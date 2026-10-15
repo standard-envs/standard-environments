@@ -1306,18 +1306,21 @@ async def get_trial_projected_transcript(
                 status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
             )
         try:
-            # A wait cancelled before a slot frees still releases the bucket client.
+            # A wait cancelled before a slot frees still releases the bucket client;
+            # the mask runs in the same call, so the slot is held until it is done.
             async with transcript_projection.PROJECTION_SLOTS:
                 projected = await _run_reader(
                     resolved,
-                    lambda artifacts: project_single_step_transcript(
-                        artifacts.trial_dir, artifacts.agent_name, artifacts.tree
+                    lambda artifacts: transcript_projection.masked_projection(
+                        project_single_step_transcript(
+                            artifacts.trial_dir, artifacts.agent_name, artifacts.tree
+                        ),
+                        scrubber,
                     ),
                 )
         finally:
             await resolved.aclose()
         # The request's session commits this when the response is sent.
-        projected = await transcript_projection.masked_off_loop(projected, scrubber)
         await transcript_projection.record_projection(session, trial_id, projected)
     if projected is None:
         raise HTTPException(

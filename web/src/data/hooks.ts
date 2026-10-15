@@ -1097,6 +1097,8 @@ export function useWorkspace(
       };
     },
     enabled: Boolean(recordedTrialId),
+    // A whole transcript leaves memory once nothing shows it; reopening reads it again.
+    gcTime: 0,
     // A queued trial is polled until it starts, so the page leaves "queued" by itself.
     refetchInterval: (query) => (query.state.data === null ? TRANSCRIPT_QUEUED_POLL_MS : false),
   });

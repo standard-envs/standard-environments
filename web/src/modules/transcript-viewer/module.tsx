@@ -613,6 +613,7 @@ function SetupRow({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const user = /user/i.test(step.name);
   const dense = config.density === "dense";
   return (
@@ -621,7 +622,7 @@ function SetupRow({
         <span className={cn("w-[13px] shrink-0", user ? "text-model" : "text-faint")}>
           {user ? <PersonIcon /> : <DocumentIcon />}
         </span>
-        <span className="min-w-0 flex-1 font-mono text-[12px] text-muted">{step.name}</span>
+        <span className="min-w-0 flex-1 font-mono text-[12px] text-muted">{name}</span>
         <Meta step={step} config={config} />
       </div>
       {step.detail ? (
@@ -655,6 +656,7 @@ function Prose({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const dense = config.density === "dense";
   const final = step.kind === "final";
   const error = step.kind === "error";
@@ -670,7 +672,7 @@ function Prose({
         >
           {final ? "✓" : error ? "✗" : <SpeechIcon />}
         </span>
-        <span className="min-w-0 flex-1 font-mono text-[12px]">{step.name}</span>
+        <span className="min-w-0 flex-1 font-mono text-[12px]">{name}</span>
         <Meta step={step} config={config} />
       </div>
       {step.detail ? (
@@ -706,6 +708,7 @@ function ReasoningRow({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const dense = config.density === "dense";
   return (
     <div className={cn("border-b border-border-soft px-3", dense ? "py-1" : "py-1.5")}>
@@ -720,7 +723,7 @@ function ReasoningRow({
           <BrainIcon />
         </span>
         <span className="flex min-w-0 flex-1 gap-2 font-mono text-[11.5px] text-faint">
-          <span>{step.name}</span>
+          <span>{name}</span>
           <span>· {step.detail.length.toLocaleString()} chars</span>
         </span>
         <Meta step={step} config={config} />
@@ -751,6 +754,7 @@ function ToolRow({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const expandable = Boolean(step.input || step.result || step.payload);
   const dense = config.density === "dense";
   const payloadId = `${instanceId}-${step.id}-payload`;
@@ -773,7 +777,7 @@ function ToolRow({
         <WrenchIcon />
       </span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2 font-mono text-[11.5px]">
-        <span className="shrink-0 text-[12px]">{step.name}</span>
+        <span className="shrink-0 text-[12px]">{name}</span>
         <span className={cn("min-w-0 flex-1 text-muted", !open && "truncate")}>{step.detail}</span>
         {status ? (
           <span className={cn("shrink-0 text-[10.5px] tabular-nums", step.failed ? "text-err" : "text-faint")}>

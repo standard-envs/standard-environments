@@ -426,6 +426,8 @@ export function Traces({
     queryKey: ["trial", trialId, "trace", open, devUserId],
     queryFn: ({ signal }) => fetchTrialTrace(trialId, open as string, signal),
     enabled: open !== null,
+    // A whole trace leaves memory once it is closed; reopening reads it again.
+    gcTime: 0,
   });
   const parsedTranscript = useMemo(() => {
     if (!content.data) return null;

@@ -837,6 +837,16 @@ describe("long messages", () => {
     expect(shown.length).toBeGreaterThan(95_521);
   });
 
+  it("masks a credential-shaped row name in every row kind, collapsed", () => {
+    renderViewer(transcriptWith([
+      step({ id: "s", kind: "setup", name: `setup ${secret}`, detail: "d" }),
+      step({ id: "t", kind: "tool", name: `tool ${secret}`, detail: "ls", input: "ls" }),
+      step({ id: "r", kind: "reasoning", name: `reason ${secret}`, detail: "why" }),
+      step({ id: "m", kind: "think", name: `say ${secret}`, detail: "hi" }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+  });
+
   it("does not mask a collapsed row's body", () => {
     const result = `x ${secret}`;
     renderViewer(transcriptWith([
