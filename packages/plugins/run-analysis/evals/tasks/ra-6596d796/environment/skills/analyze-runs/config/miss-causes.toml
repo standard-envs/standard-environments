@@ -1,0 +1,28 @@
+# Why a task's executions missed something the grader expected: an analysis names one cause per
+# miss, and a new cause is one table. `habit` says whether the miss carries a habit the master
+# summary can turn into a suggestion for the whole run.
+
+[not_examined]
+label = "Not examined"
+definition = "The agent never opened the part of the work where the miss was."
+habit = true
+
+[examined_not_tested]
+label = "Examined, not tested"
+definition = "The agent read that part but never tried the case that fails."
+habit = true
+
+[found_then_lost]
+label = "Found, then lost"
+definition = "The agent noticed the problem, but it did not reach the final output: dropped, merged away, filtered or rejected on the way."
+habit = true
+
+[unreachable]
+label = "Unreachable"
+definition = "The task, its files or the grader made the expected answer impossible to see or to score: a grader or environment suggestion, not a habit."
+habit = false
+
+[unknown]
+label = "Unknown"
+definition = "The files do not show which of the causes above it was."
+habit = false

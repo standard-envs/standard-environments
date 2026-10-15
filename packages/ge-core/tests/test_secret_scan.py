@@ -4,6 +4,7 @@ whole-file scan, in linear time, and package configs are read for auth."""
 from __future__ import annotations
 
 import io
+import re
 
 import pytest
 from secret_scan_support import PLATFORM, TOKEN, grows_linearly
@@ -309,4 +310,57 @@ def test_an_application_default_credentials_file_is_a_credential_file() -> None:
     """Google's ADC file holds a client secret and refresh token no shape matches."""
     assert secret_scan.secret_name(
         "home/.config/gcloud/application_default_credentials.json"
+    )
+
+
+def test_clean_input_scan_uses_fewer_shape_searches() -> None:
+    """The gating invariant checks grouped search passes without timing the host."""
+    assert 0 < len(secret_scan._UPLOAD_MATCHERS) < len(secret_scan._UPLOAD_SHAPES)
+
+
+@pytest.mark.parametrize("prefix", ["", " ", "x", "é", "_", "-", "\n"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-ant-oat01-" + "a" * 16,
+        "sk-ant-" + "a" * 16,
+        "sk-proj-" + "a" * 20,
+        "ghp_" + "a" * 16,
+        "AKIA" + "A" * 16,
+        "AIza" + "a" * 30,
+        "xoxb-" + "a" * 16,
+        "bEaReR " + "a" * 20,
+        "github_pat_" + "a" * 30,
+        "ya29." + "a" * 20,
+        "-----BEGIN RSA PRIVATE KEY-----",
+    ],
+)
+def test_grouped_shapes_preserve_matches_and_word_boundaries(
+    prefix: str, token: str
+) -> None:
+    """Keep each shape and its Unicode word-boundary behavior."""
+    for ending in ("", "x", "é", " ", "\n"):
+        for value in (token, token[:-1], token[:4]):
+            text = prefix + value + ending
+            expected = any(
+                pattern.search(text) for pattern in secret_scan._UPLOAD_SHAPES
+            )
+            assert any(p.search(text) for p in secret_scan._UPLOAD_MATCHERS) == expected
+
+
+@pytest.mark.parametrize("text", ["xbar", " aa", " zz", " hello", "no match"])
+def test_registry_extensions_keep_regex_semantics(
+    text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Alternatives, capture numbers and flags survive matcher construction."""
+    patterns = (
+        re.compile(r"\bfoo|bar"),
+        re.compile(r"\b(a)\1"),
+        re.compile(r"\b(z)\1"),
+        re.compile(r"\bHELLO", re.IGNORECASE),
+    )
+    monkeypatch.setattr(secret_scan, "_UPLOAD_SHAPES", patterns)
+    combined = secret_scan._upload_patterns()
+    assert any(p.search(text) for p in combined) == any(
+        p.search(text) for p in patterns
     )

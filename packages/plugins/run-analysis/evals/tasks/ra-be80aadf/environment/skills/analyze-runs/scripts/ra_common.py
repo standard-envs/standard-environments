@@ -34,7 +34,15 @@ INDEX_NAME = "run.json"
 RECOMMENDATIONS_NAME = "recommendations.json"
 PREVIOUS_DIR = "previous"
 #: Where a suggested change lands; the task's page shows `task_prompt` ones beside the prompt.
-SUGGESTION_WHERE = ("task_prompt", "grader", "environment", "agent_setup")
+#: A task analysis suggests changes to its own task. How the agent works is suggested once for
+#: the run by the master summary, from habits several task analyses recorded (2026-10-15).
+TASK_SUGGESTION_WHERE = ("grader", "environment")
+RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt")
+SUGGESTION_WHERE = (*RUN_SUGGESTION_WHERE[1:], *TASK_SUGGESTION_WHERE, RUN_SUGGESTION_WHERE[0])
+#: A run suggestion cites this many tasks that recorded its habit, or every task in a smaller run.
+RUN_SUGGESTION_TASKS = 2
+#: The `task` a verdict on an earlier run suggestion is listed under.
+WHOLE_RUN = "whole run"
 VERDICTS = ("improved", "no_change", "worse", "cant_tell")
 MAX_SUGGESTIONS = 3
 
@@ -99,6 +107,16 @@ def one_line(text: Any) -> str:
     return " ".join(re.sub(r"[`#]", "", str(text)).split())
 
 
+def habit_id(number: int) -> str:
+    """The id the master brief's habits table gives its row *number* (from 1), and a suggestion cites."""
+    return f"H{number}"
+
+
+def display_name(name: Any) -> str:
+    """A task name as a brief's table cell shows it, and as the master copies it back."""
+    return one_line(name).replace("|", "/")
+
+
 def passed(outcome: str, reward: float | None, bar: float | None) -> bool:
     """Whether a scored reward passes: above 0 by default, at or above a bar the caller set."""
     if outcome != "scored" or reward is None:
@@ -135,16 +153,32 @@ def single_task(index: dict[str, Any]) -> bool:
     return index["mode"] == "job" and len(index.get("job_ids") or [None]) <= 1
 
 
-def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
-    """The previous analysis's suggestions by task name; empty when none was fetched."""
+def task_suggestion_where(index: dict[str, Any]) -> tuple[str, ...]:
+    """The kinds a task analysis may suggest: all of them for one job, which has no master summary."""
+    return SUGGESTION_WHERE if single_task(index) else TASK_SUGGESTION_WHERE
+
+
+def _previous_suggestions(out: Path) -> list[dict[str, Any]]:
+    """The previous analysis's suggestions with an id; empty when none was fetched."""
     path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
     if not path.is_file():
-        return {}
+        return []
+    found = json.loads(path.read_text(encoding="utf-8")).get("suggestions", [])
+    return [item for item in found if isinstance(item, dict) and isinstance(item.get("id"), str)]
+
+
+def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
+    """The previous analysis's task suggestions by task name; a run suggestion goes to the master."""
     found: dict[str, list[dict[str, Any]]] = {}
-    for item in json.loads(path.read_text(encoding="utf-8")).get("suggestions", []):
-        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("task"), str):
+    for item in _previous_suggestions(out):
+        if isinstance(item.get("task"), str) and "tasks" not in item:
             found.setdefault(item["task"], []).append(item)
     return found
+
+
+def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
+    """The previous analysis's run suggestions, the ones that name their `tasks`."""
+    return [item for item in _previous_suggestions(out) if isinstance(item.get("tasks"), list)]
 
 
 def report_path(task: dict[str, Any]) -> str:
