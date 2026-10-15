@@ -1024,7 +1024,11 @@ for retry; cleanup removes it only after successful completion. Missing secrets 
 idempotent, while transient secret-read failures propagate. Deleted analyses retain deployment and execution in
 `deleted_analysis_runs`, so a lost launch activity result does not lose shutdown
 authority. A launch completing after deletion commits its handle before requesting
-cancellation; finish can recover that handle even if cancellation fails. Once the
+cancellation; finish can recover that handle even if cancellation fails. If recording
+the handle fails after launch, a typed activity failure carries the execution and
+secret references to finish. Workflow cancellation waits for that response and remains
+cancelled after recovering the handle. Deleted-result cleanup retains observed final
+token counts before removing files. Once the
 execution is terminal, finish uses the retained agent to publish a refreshed sign-in
 before deleting the run secret, even when the analysis is gone; credential revocation
 and replacement still prevent publishing. This requires the launch result

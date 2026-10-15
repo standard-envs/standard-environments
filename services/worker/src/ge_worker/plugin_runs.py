@@ -3,6 +3,7 @@ Run execution with the admin's credential in a per-run secret, follow it, file i
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
@@ -28,7 +30,7 @@ from ge_api.plugin_inputs import (
     staging_target,
 )
 from ge_api.plugin_result_files import read_plugin_result
-from ge_api.services.analysis_deletion import remember_deleted_analysis_trees
+from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -36,6 +38,7 @@ from ge_api.services.credentials import (
     publish_rotated_sign_in,
     refresh_subscription_credential_if_due,
 )
+from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
@@ -73,6 +76,9 @@ _UNSTARTED = (
     Analysis.agent.is_not(None),
     Analysis.execution.is_(None),
 )
+STARTED_FAILURE = "PluginRunStarted"
+STARTED_CANCELLED = "PluginRunStartedCancelled"
+
 _KINDS = {
     CredentialKind.OAUTH_SUBSCRIPTION: RunCredential.SIGNIN,
     CredentialKind.API_KEY: RunCredential.API_KEY,
@@ -403,10 +409,23 @@ class PluginRunActivities:
                     # A cancelled run still needs its handle for polling and cleanup.
                     analysis.execution = execution
                     analysis.started_at = datetime.now(UTC)
-        except BaseException:
-            # A started execution the row could not record would run unseen: stop it.
-            await deps.jobs.cancel(execution)
-            raise
+        except BaseException as exc:
+            message = str(exc)
+            try:
+                await deps.jobs.cancel(execution)
+            except Exception as cancel_exc:
+                message += f"; cancellation failed: {cancel_exc}"
+            recovery = Launched(
+                execution=execution, secret_version=version, secret_ref=secret_ref
+            ).model_dump()
+            failure_type = (
+                STARTED_CANCELLED
+                if isinstance(exc, (asyncio.CancelledError, CancelledError))
+                else STARTED_FAILURE
+            )
+            raise ApplicationError(
+                message, recovery, type=failure_type, non_retryable=True
+            ) from exc
         if analysis is None:
             # Persist the recovery handle before cancellation can fail.
             await deps.jobs.cancel(execution)
@@ -518,9 +537,15 @@ class PluginRunActivities:
             result = await read_plugin_result(deps.named, UUID(analysis_id))
             if kept is None:
                 # Deleted while it ran: drop anything the run uploaded after the delete.
-                if result is not None and result.report:
+                if result is not None:
                     async with deps.sessions() as session, session.begin():
-                        await remember_deleted_analysis_trees(session, {result.report})
+                        if result.report:
+                            await remember_deleted_analysis_trees(
+                                session, {result.report}
+                            )
+                        await retain_final_usage(
+                            session, UUID(analysis_id), result.usage
+                        )
                 await deps.named.delete_prefix(run_files(UUID(analysis_id)))
                 completed = True
                 return

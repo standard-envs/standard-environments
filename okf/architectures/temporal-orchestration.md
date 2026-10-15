@@ -218,7 +218,10 @@ job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.pat
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, polls
 every 30 s, then retries finish with its secret intact until hand-back and filing
-succeed, before deleting the secret (`okf/architectures/run-submission.md`). A
+succeed, before deleting the secret (`okf/architectures/run-submission.md`). Launch
+cancellation waits for activity completion. A failure after execution starts carries
+the handle and secret references in typed failure details; the workflow recovers them
+before finish, preserving cancellation when it was requested. A
 comparison target waits on source analyses during staging, before creating a credential
 secret or starting Cloud Run. Pending sources are checked after a 30-second workflow
 timer for at most 24 hours; expiry fails with an instruction to retry once the

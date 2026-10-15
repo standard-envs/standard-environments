@@ -183,7 +183,7 @@ async def test_deleted_finish_keeps_late_report_tree_for_manual_cleanup(
     sessions, store, tmp_path
 ) -> None:
     """Late result roots survive deletion of named run files even without a live row."""
-    from ge_api.db.tables import DeletedAnalysisTree
+    from ge_api.db.tables import AnalysisUsageFinalization, DeletedAnalysisTree
 
     analysis_id = await _seed(sessions, store)
     deps = _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
@@ -194,13 +194,24 @@ async def test_deleted_finish_keeps_late_report_tree_for_manual_cleanup(
     digest = "sha256:" + "a" * 64
     await deps.named.write(
         result_name(analysis_id),
-        PluginResult(exit_code=0, report=digest).model_dump_json().encode(),
+        PluginResult(
+            exit_code=0, report=digest, usage={"input_tokens": 12, "output_tokens": 3}
+        )
+        .model_dump_json()
+        .encode(),
     )
     await PluginRunActivities(deps).finish(
         str(analysis_id), Seen(state=ExecutionState.SUCCEEDED)
     )
     async with sessions() as session:
         assert await session.get(DeletedAnalysisTree, digest) is not None
+        usage = await session.get(AnalysisUsageFinalization, analysis_id)
+        assert usage is not None
+        assert (usage.input_tokens, usage.cached_input_tokens, usage.output_tokens) == (
+            12,
+            None,
+            3,
+        )
     assert not await deps.named.exists(result_name(analysis_id))
 
 
@@ -355,3 +366,72 @@ async def test_finish_retry_preserves_rotation_material(
             str(analysis_id), Seen(state=ExecutionState.FAILED), launched
         )
         assert secrets.deleted == [secret_id, secret_id]
+
+
+@pytest.mark.parametrize("cancel_fails", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_recording_failure_retains_handle_until_terminal_cleanup(
+    sessions, store, tmp_path, cancel_fails, interrupted
+):
+    """A failed handle commit carries cleanup metadata even when cancellation fails."""
+    import asyncio
+
+    from sqlalchemy.orm import Session
+    from temporalio.exceptions import ApplicationError
+
+    from ge_api.db.tables import DeletedAnalysisRun
+
+    key = await _seed(sessions, store)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, jobs, secrets)
+    activities = PluginRunActivities(deps)
+
+    def fail_recording(session):
+        """Fail only the transaction trying to retain the started execution."""
+        if any(
+            isinstance(row, Analysis) and row.execution == EXECUTION
+            for row in session.dirty
+        ):
+            if interrupted:
+                raise asyncio.CancelledError("recording cancelled")
+            raise RuntimeError("recording failed")
+
+    async def pending_cancel(name):
+        """A cancellation request supplies no terminal proof."""
+        if cancel_fails:
+            raise RuntimeError("cancellation unavailable")
+
+    jobs.cancel = pending_cancel
+    sa.event.listen(Session, "before_commit", fail_recording)
+    try:
+        with pytest.raises(ApplicationError, match="recording") as failure:
+            await activities.launch(str(key), "cas:x/y")
+    finally:
+        sa.event.remove(Session, "before_commit", fail_recording)
+    launched = Launched.model_validate(failure.value.details[0])
+    assert launched.execution == EXECUTION
+    if cancel_fails:
+        assert "cancellation unavailable" in str(failure.value)
+    async with sessions() as session, session.begin():
+        row = await session.get(Analysis, key)
+        session.add(
+            DeletedAnalysisRun(
+                analysis_id=key,
+                deleted_by=LAUNCHER,
+                status="cancelled",
+                deployment=row.deployment,
+            )
+        )
+        await session.delete(row)
+    await deps.named.write(
+        result_name(key), PluginResult(exit_code=0).model_dump_json().encode()
+    )
+    with pytest.raises(RuntimeError, match="cancellation unavailable|still stopping"):
+        await activities.finish(str(key), Seen(state=ExecutionState.FAILED), launched)
+    assert await deps.named.exists(result_name(key))
+    assert not secrets.deleted
+
+    jobs.cancel = FakeJobs.cancel.__get__(jobs)
+    await activities.finish(str(key), Seen(state=ExecutionState.FAILED), launched)
+    assert not await deps.named.exists(result_name(key))
+    assert secrets.deleted == [f"ge-plugin-{key}"]

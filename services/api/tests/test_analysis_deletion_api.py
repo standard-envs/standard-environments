@@ -9,7 +9,12 @@ import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER, STRANGER, _custom_run_group
 
-from ge_api.db.tables import Analysis, AnalysisSource, DeletedAnalysisTree
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
+    AnalysisUsageFinalization,
+    DeletedAnalysisTree,
+)
 from ge_api.testing import as_user
 
 ADMIN = "dev-admin"
@@ -593,7 +598,9 @@ async def test_result_roots_survive_a_later_prefix_failure(
         ):
             await store.write(
                 result_name(analysis_id),
-                PluginResult(exit_code=0, report=digest).model_dump_json().encode(),
+                PluginResult(exit_code=0, report=digest, usage={"output_tokens": 8})
+                .model_dump_json()
+                .encode(),
             )
         token = (
             await preview_analysis_deletion(session, root, principal)
@@ -620,6 +627,9 @@ async def test_result_roots_survive_a_later_prefix_failure(
             set(await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest)))
             == roots
         )
+        usage = await session.get(AnalysisUsageFinalization, root_id)
+        assert usage is not None and usage.output_tokens == 8
+        assert usage.input_tokens is None
         assert await _exists(session, root_id)
         assert await _exists(session, comparison_id)
         root = await session.get(Analysis, root_id)

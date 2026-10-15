@@ -8,11 +8,17 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, CancelledError
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
-    from ge_worker.plugin_runs import STAGE_WAIT, Launched, Seen
+    from ge_worker.plugin_runs import (
+        STAGE_WAIT,
+        STARTED_CANCELLED,
+        STARTED_FAILURE,
+        Launched,
+        Seen,
+    )
 
 #: Staging reads every trial's files; a run of a whole round takes minutes.
 _STAGE_TIMEOUT = timedelta(hours=1)
@@ -68,6 +74,7 @@ class PluginRunWorkflow:
                 args=[analysis_id, skill],
                 start_to_close_timeout=_STEP_TIMEOUT,
                 retry_policy=RetryPolicy(maximum_attempts=1),
+                cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 result_type=Launched,
             )
             if not launched.execution:
@@ -86,6 +93,14 @@ class PluginRunWorkflow:
                     return
                 await workflow.sleep(_LOOK_EVERY)
         except ActivityError as exc:
+            if isinstance(exc.cause, ApplicationError) and exc.cause.type in (
+                STARTED_FAILURE,
+                STARTED_CANCELLED,
+            ):
+                launched = Launched.model_validate(exc.cause.details[0])
+                if exc.cause.type == STARTED_CANCELLED:
+                    seen = Seen(state=ExecutionState.CANCELLED)
+                    raise CancelledError("cancelled during launch") from exc
             if isinstance(exc.cause, CancelledError):
                 # An operator cancelled the workflow mid-activity: as below.
                 seen = Seen(state=ExecutionState.CANCELLED)
