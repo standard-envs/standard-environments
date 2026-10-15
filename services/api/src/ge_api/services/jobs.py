@@ -101,7 +101,7 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
-from ge_api.services.regrade import default_regrade_choice, regrade_task_choices
+from ge_api.services.regrade import regrade_task_choices
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -1655,11 +1655,10 @@ async def retry_grading_job(
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
-    choice = (
-        next((c for c in choices if c.task.task_id == task_id), None)
-        if task_id is not None
-        else default_regrade_choice(choices, trial)
-    )
+    # Only a named task_id runs another version's verifier (Codex security review);
+    # the page names its preselected default, and an API call without one stays put.
+    wanted = task_id if task_id is not None else trial.task_id
+    choice = next((c for c in choices if c.task.task_id == wanted), None)
     if choice is None:
         raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
     task = choice.task

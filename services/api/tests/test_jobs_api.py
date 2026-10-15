@@ -3454,7 +3454,8 @@ async def test_grading_retry_targets_another_version_of_the_task(
 async def test_grading_retry_defaults_to_the_newest_regradable_version(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Nemotron 9936ea3f: its own version has a shared step, a newer one does not."""
+    """Nemotron 9936ea3f: its own version has a shared step, a newer one does not.
+    The page offers the newer one; the API switches only when it is named."""
     root = write_bundle(tmp_path / "shared-own")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
@@ -3472,14 +3473,23 @@ async def test_grading_retry_defaults_to_the_newest_regradable_version(
     detail = await client.get(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
     )
-    response = await client.post(
+    unnamed = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+    named = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(newer.task_id)},
         headers=as_user("dev-contributor"),
     )
 
     assert detail.json()["grading_retryable"] is True
-    assert response.status_code == 202, response.text
-    retry = await session.get(JobSubmission, response.json()["job_id"])
+    (default,) = [v for v in detail.json()["grading_task_versions"] if v["default"]]
+    assert default["task_id"] == str(newer.task_id)
+    # Codex security review: no task_id never runs another version's verifier.
+    assert unnamed.status_code == 409, unnamed.text
+    assert named.status_code == 202, named.text
+    retry = await session.get(JobSubmission, named.json()["job_id"])
     assert retry is not None
     assert retry.task_id == newer.task_id
 
