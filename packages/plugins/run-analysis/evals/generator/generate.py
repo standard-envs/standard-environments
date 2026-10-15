@@ -199,6 +199,11 @@ def skill_dir(b: dict, found: Plugin) -> str:
     return f"{b['agent']['skills_dir']}/{found.skill.name}"
 
 
+def inputs_dir(b: dict, found: Plugin) -> str:
+    """Recorded evidence survives replacement of the candidate skill directory."""
+    return f"{b['agent']['eval_dir']}/{found.inputs.folder}"
+
+
 def report_dir(b: dict, found: Plugin) -> str:
     """The folder the analyst writes its report in, as the app's run does."""
     return f"{b['agent']['home']}/{found.report.folder}"
@@ -208,18 +213,17 @@ def instruction(found: Plugin, case: dict, b: dict) -> str:
     """The app's own instruction for this target, with the skill and report where this image
     puts them."""
     return found.instruction(case["target"], list(case["target_ids"]), model=b["agent"]["model"],
-                             skill_dir=skill_dir(b, found), out=report_dir(b, found))  # fmt: skip
+                             skill_dir=skill_dir(b, found), out=report_dir(b, found),
+                             inputs=inputs_dir(b, found))  # fmt: skip
 
 
 def agent_dockerfile(b: dict, sh: dict, found: Plugin) -> str:
-    """The analyst's image: the skill with the frozen inputs inside, read-only, and the
-    untouched copy the collect hook checks with."""
+    """The analyst image keeps recorded inputs outside the replaceable skill folder."""
     i, a = sh["images"], b["agent"]
-    inputs = f"{skill_dir(b, found)}/{found.inputs.folder}"
+    inputs = inputs_dir(b, found)
     return f"""# harbor-canary GUID {b["canary"]}
-# The analyst's container: the shipped skill with one run's staged inputs, as the app installs
-# them, plus an untouched copy of the skill for the collect hook's check. Codex is installed here
-# so Harbor's Codex agent finds it behind the allowlist; any other agent installs itself.
+# Recorded inputs live under {inputs}, outside the replaceable skill directory.
+# The collect hook checks an untouched skill copy under {a["eval_dir"]}/skill.
 FROM {i["node"]} AS codex
 RUN npm install -g @openai/codex@{i["codex"]}
 
@@ -412,9 +416,9 @@ def task_toml(b: dict, sh: dict, found: Plugin, case: dict, keyed: bool, multi_s
     a, g = b["agent"], b["grader"]
     # -I: none of the analyst's PYTHON* variables or user site-packages load in the check.
     collect = (f"{a['python']} -I {a['eval_dir']}/collect_report.py --plugin {a['eval_dir']}/plugin.toml "
-               f"--skill {a['eval_dir']}/skill --inputs {skill_dir(b, found)}/{found.inputs.folder} "
+               f"--skill {a['eval_dir']}/skill --inputs {inputs_dir(b, found)} "
                f"--order {a['eval_dir']}/order.json --out {report_dir(b, found)} --artifacts /logs/artifacts")  # fmt: skip
-    build_hosts = [*sh["agent"]["build_hosts"], *g["extra_build_hosts"]]
+    build_hosts = list(dict.fromkeys([*sh["agent"]["build_hosts"], *g["extra_build_hosts"]]))
     judge_env = "\n".join(f'{name} = "${{{name}:-}}"' for name in sh["grader"]["judge_env"])
     return f"""# harbor-canary GUID {b["canary"]}
 schema_version = "{b["schema_version"]}"

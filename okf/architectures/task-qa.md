@@ -291,7 +291,9 @@ The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
 Task QA for admins. Registered plugins opt in through `skill.editable` prose paths.
-Run-analysis declares its skill and briefing templates. An invalid plugin registry
+Run-analysis declares its skill and briefing templates. Plugin instruction rendering
+accepts an explicit inputs directory for evaluation tasks; ordinary plugin launches
+retain the default inputs folder under the installed skill. An invalid plugin registry
 omits plugin targets without hiding readable owned overlays. A missing or corrupt
 overlay manifest hides only that overlay. Uploaded skill overlays are offered only
 inside a private benchmark; My Tasks retains plugin targets. Discovery reads at most

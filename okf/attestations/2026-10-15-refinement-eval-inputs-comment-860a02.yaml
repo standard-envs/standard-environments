@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "codex/refinement-eval-inputs"
+  at: "2026-10-15T16:39:49Z"
+  kind: reread
+  status: pass
+  method: "Read generated-layout paragraph against agent_dockerfile COPY operations and regenerated Dockerfile comments; other note sections not re-verified."
+  details: "Correct generated comments to identify separate evidence and untouched-skill locations."

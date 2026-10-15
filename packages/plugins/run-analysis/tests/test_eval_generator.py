@@ -661,3 +661,30 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path: Path) -> None:
     assert fresh == held
     for rel in fresh:
         assert (tmp_path / rel).read_bytes() == (committed / rel).read_bytes(), rel
+
+
+def test_recorded_cases_keep_inputs_outside_replaceable_skills() -> None:
+    """Recorded case instructions and collectors read inputs outside Harbor's skill overlay."""
+    bundle, shared = generate.load_bundle(GENERATOR / "bundle.toml")
+    found = generate.plugin("run-analysis", generate.PACKAGE.parent)
+    inputs = f"{bundle['agent']['eval_dir']}/{found.inputs.folder}"
+    for folder in sorted(generate.CASES.iterdir()):
+        if not (folder / "case.toml").is_file():
+            continue
+        case = generate.load_case(folder, found)
+        instruction = generate.instruction(found, case, bundle)
+        task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
+        assert f"--recorded {inputs}" in instruction
+        assert f"--inputs {inputs}" in task["verifier"]["collect"][0]["command"]
+    assert f"COPY inputs/ {inputs}/" in generate.agent_dockerfile(bundle, shared, found)
+
+
+def test_recorded_case_build_hosts_are_unique() -> None:
+    """The real shared and plugin host lists produce a valid deduplicated allowlist."""
+    bundle, shared = generate.load_bundle(GENERATOR / "bundle.toml")
+    found = generate.plugin("run-analysis", generate.PACKAGE.parent)
+    folder = next(p for p in sorted(generate.CASES.iterdir()) if (p / "case.toml").is_file())
+    case = generate.load_case(folder, found)
+    task = tomllib.loads(generate.task_toml(bundle, shared, found, case, False, False))
+    hosts = task["metadata"]["ge"]["build_network"]["allowed_hosts"]
+    assert len(hosts) == len(set(hosts))

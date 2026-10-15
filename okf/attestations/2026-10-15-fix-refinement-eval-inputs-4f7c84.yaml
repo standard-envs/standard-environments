@@ -1,0 +1,12 @@
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "codex/refinement-eval-inputs"
+  at: "2026-10-15T16:25:50Z"
+  kind: reread
+  status: pass
+  method: "Read the note against generate.py instruction, agent_dockerfile, task_toml and write_task; recorded-case regressions and committed regeneration test verify stable inputs and deduplicated hosts."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/refinement-eval-inputs"
+  at: "2026-10-15T16:25:50Z"
+  kind: reread
+  status: pass
+  method: "Scoped read of plugin refinement section against Plugin.instruction and generator caller; no other Task QA lifecycle behavior changed or reverified."

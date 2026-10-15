@@ -13,6 +13,7 @@ agent_timeout_sec = 21600
 name = "analyze-runs"
 entry = "src/plugin/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
+editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
 
 [inputs]
 # The folder inside the installed skill where the app stages its recorded responses and each
