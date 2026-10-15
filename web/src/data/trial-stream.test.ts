@@ -763,6 +763,35 @@ describe("trial traces", () => {
     ).resolves.toBeNull();
   });
 
+  it("downloads a cut trajectory whole when the server cannot fold it", async () => {
+    const whole = {
+      schema_version: "ATIF-v1.7",
+      agent: { name: "codex" },
+      steps: [
+        { step_id: 1, source: "user", message: "ask" },
+        { step_id: 2, source: "agent", message: "the whole answer" },
+      ],
+    };
+    const fetcher = routed({
+      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+        name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
+        size_bytes: 9_000_000, modified_at: null, truncated: true, text: "tail",
+      },
+      [`/trials/${TRIAL}/artifacts/projected-transcript`]: new Response("unavailable", { status: 503 }),
+      [`/trials/${TRIAL}/artifacts/agent/trajectory.json/download`]: new Response(JSON.stringify(whole), { status: 200 }),
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const source = await fetchRecordedTrajectory(TRIAL);
+
+    expect(source?.kind === "trajectory" && source.trajectory.steps.map((s) => s.message)).toEqual([
+      "ask",
+      "the whole answer",
+    ]);
+    expect(vi.mocked(fetcher).mock.calls.some(([url]) => String(url).endsWith("/download"))).toBe(true);
+  });
+
   it("reads the recorded trajectory from the sealed artifact", async () => {
     /* The measured case: no trial in the live database carries a trajectory in
        `harbor_payload` (`agent_result.rollout_details` is null for all eleven),
