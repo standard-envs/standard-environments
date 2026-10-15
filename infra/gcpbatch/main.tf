@@ -172,14 +172,14 @@ resource "google_project_iam_member" "worker_job_secrets" {
   }
 }
 
-# The same for each in-app plugin run's secret (`ge-plugin-<analysis id>`).
+# Plugin runs and Task QA generations each carry an isolated credential secret.
 resource "google_project_iam_member" "worker_plugin_secrets" {
   project = var.project_id
   role    = "roles/secretmanager.admin"
   member  = "serviceAccount:${google_service_account.worker.email}"
   condition {
     title      = "ge-plugin-secrets-only"
-    expression = "resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/ge-plugin-\")"
+    expression = "resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/ge-plugin-\") || resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/ge-task-qa-\")"
   }
 }
 
