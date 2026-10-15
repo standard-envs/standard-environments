@@ -33,8 +33,11 @@ that folder. Analyst tasks pass their stable input path through `--recorded`.
 ## Contract
 
 `inputs/packet.json` contains exact editable baseline text and digests, source IDs,
-excerpts, omitted byte counts and human feedback. Full source artifacts are staged
-beside it, along with the complete baseline bundle and any prior candidate.
+a file inventory and human feedback. Inventory entries name each file and digest;
+empty `text` means content was not preloaded, and `omitted_bytes` records its size.
+The agent selects full staged files to read. Citation excerpts load on demand.
+Full source artifacts are staged beside the packet, along with the complete
+baseline bundle and any prior candidate.
 Benchmark executions, analyst executions and analysis reports have
 separate source kinds. Analyst evidence includes the retained native/ATIF files;
 an analysis without retained execution evidence refuses staging.
