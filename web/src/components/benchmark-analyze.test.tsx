@@ -685,3 +685,27 @@ it("picking another analysis puts it in the URL and shows it", async () => {
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([OLDER]);
   await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
 });
+
+it("keeps the analyses list open after a pick", async () => {
+  twoAnalyses();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByText(/All analyses of this run/));
+  const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
+  await user.click(radios[1]);
+  expect(screen.getByText(/All analyses of this run/).closest("details")).toHaveAttribute("open");
+});
+
+it("drops a picked older analysis once GE Analyze is launched again, so the new report shows", async () => {
+  twoAnalyses();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
+  await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
+  await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
+});

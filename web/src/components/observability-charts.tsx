@@ -75,8 +75,8 @@ export function Distribution({ groups, value, label, money = false }: { groups: 
         <div className="min-w-0 text-xs"><ObservabilityLabel label={g.label} /></div>
         <svg viewBox="0 0 330 28" className="w-full overflow-visible">
           <line x1={x(lo)} x2={x(hi)} y1="14" y2="14" stroke="currentColor" />
-          <rect x={x(q1)} y="6" width={Math.max(1, x(q3) - x(q1))} height="16" fill={g.color ?? COLORS[0]} fillOpacity=".25" stroke={g.color ?? COLORS[0]}><title>{`${g.label}\nmin ${format(lo, money)} · p25 ${format(q1, money)} · median ${format(med, money)} · p75 ${format(q3, money)} · max ${format(hi, money)} · ${g.points.length} executions`}</title></rect>
-          <line x1={x(med)} x2={x(med)} y1="6" y2="22" stroke={g.color ?? COLORS[0]} strokeWidth="2" />
+          <rect x={x(q1)} y="6" width={Math.max(1, x(q3) - x(q1))} height="16" fill={g.color ?? BAR_NEUTRAL} fillOpacity=".25" stroke={g.color ?? BAR_NEUTRAL}><title>{`${g.label}\nmin ${format(lo, money)} · p25 ${format(q1, money)} · median ${format(med, money)} · p75 ${format(q3, money)} · max ${format(hi, money)} · ${g.points.length} executions`}</title></rect>
+          <line x1={x(med)} x2={x(med)} y1="6" y2="22" stroke={g.color ?? BAR_NEUTRAL} strokeWidth="2" />
           {g.points.map(({ e, v }) => <a key={e.execution_id} href={e.trial_id ? `/trials/${e.trial_id}` : undefined} aria-label={`${e.task_name ?? "Task name unavailable"}: ${format(v, money)}`}><circle cx={x(v)} cy="14" r="3" fill={g.color ?? COLORS[0]}><title>{`${e.task_name ?? "Task name unavailable"}: ${format(v, money)}`}</title></circle></a>)}
         </svg>
       </div>;

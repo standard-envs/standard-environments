@@ -205,8 +205,9 @@ out of that list. The report itself opens with a header naming its date, plugin
 version and model; a "Task analyses" list above the master analysis gives one row per
 `results.csv` row and opens that task's own report from its `analysis_path`. The
 Analyze surfaces render on a neutral palette (`.surface-neutral` in `globals.css`):
-blue marks links and selection, green, red and amber mark state, and a bar with no
-color of its own is neutral. Criterion performance and Tool activity scroll within a
+blue marks links and selection, green, red and amber mark state, and bars and box
+plots with no color of their own are neutral. A pick holds until GE Analyze is
+launched again, which clears it so the new report shows. Criterion performance and Tool activity scroll within a
 fixed height, like the run tables.
 
 Both views list only run groups with something to analyze. A group whose every slot

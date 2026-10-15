@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -254,16 +254,21 @@ function MetricsWorkspace({ chosen, reports, baseline }: WorkspaceProps & {
   </>;
 }
 
+/** Whether *key* is this run's report query in this workspace, whatever analysis it picked. */
+function sameRun(key: QueryKey | undefined, prefix: readonly unknown[]): boolean {
+  return key !== undefined && JSON.stringify(key.slice(0, prefix.length)) === JSON.stringify(prefix);
+}
+
 /** Thousands of tokens, or a dash when the run reported none. */
 function tokensIn(a: Analysis): string {
   return a.tokens == null ? "—" : `${Math.round(a.tokens.input / 1000).toLocaleString()}k`;
 }
 
 /** Every analysis of one run: choose the one shown, open it, or delete it. */
-function AnalysisList({ analyses, shown, pick }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (ids: readonly string[], id: string) => void }) {
+function AnalysisList({ analyses, shown, pick, open, setOpen }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (ids: readonly string[], id: string) => void; open: boolean; setOpen: (open: boolean) => void }) {
   if (!analyses.length) return null;
   const ids = analyses.map((a) => a.analysisId);
-  return <details className="rounded-lg border border-border-soft p-3">
+  return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="rounded-lg border border-border-soft p-3">
     <summary className="cursor-pointer text-sm text-faint">All analyses of this run · {analyses.length}</summary>
     <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr className="text-xs text-muted"><th className="pr-3">Shown</th><th className="pr-3">Started</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Tokens in</th><th className="pr-3">Status</th><th /></tr></thead>
@@ -281,10 +286,12 @@ function AnalysisList({ analyses, shown, pick }: { analyses: readonly Analysis[]
 }
 
 /** Render completed GE Analyze findings alongside pending and failed report states. */
-function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick }: WorkspaceProps & {
+function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen }: WorkspaceProps & {
   hasPrompts: boolean;
   openRecommendations: (analysisId: string) => void;
   pick: (ids: readonly string[], id: string) => void;
+  listsOpen: ReadonlySet<string>;
+  setListOpen: (id: string, open: boolean) => void;
 }) {
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
@@ -292,7 +299,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
       <h3 className="font-medium">{c.label}</h3>
       {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
       {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
-      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={pick} /> : null}
+      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={pick} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} />
@@ -406,6 +413,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const picked = params.getAll("analysis").filter(Boolean);
   const [filter, setFilter] = useState("");
   const [workspace, setWorkspace] = useState("metrics");
+  // Kept here so a pick, which reloads the run's report, leaves its list open.
+  const [listsOpen, setListsOpen] = useState<ReadonlySet<string>>(new Set());
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["analyze-candidates", identity.userId, source], queryFn: ({ signal }) => candidates(source, signal) });
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
@@ -438,6 +447,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const reports = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["analyze-metrics", identity.userId, c.target, workspace, picked],
     queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis", picked),
+    // A new pick keeps this run's current report on screen until the picked one loads.
+    placeholderData: <T,>(previous: T | undefined, previousQuery?: { queryKey: QueryKey }) => sameRun(previousQuery?.queryKey, ["analyze-metrics", identity.userId, c.target, workspace]) ? previous : undefined,
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
   const histories = useQueries({ queries: chosen.map((c) => ({
@@ -453,6 +464,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       const results = await Promise.allSettled(chosen.map((c) => launchAnalysis(c.target,
         previous && c.target.kind === "run_group" && previous.groupId === c.target.groupId ? undefined : previousId ?? undefined)));
       const failed = results.filter((r) => r.status === "rejected");
+      // A new analysis is what the next look wants, so an earlier pick stops pinning an old one.
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("analysis")) {
+        url.searchParams.delete("analysis");
+        router.replace(`${url.pathname}${url.search}`, { scroll: false });
+        rememberSelection(storageKey, url.searchParams);
+      }
       await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
       if (failed.length) throw new Error(`${failed.length} analysis launch(es) failed: ${failed.map((r) => String(r.reason)).join("; ")}`);
@@ -548,6 +566,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer runs to load Metrics. Your {available.length} selected runs are kept below; remove runs to continue.</p> : null}
     <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
-    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} /> : null}
+    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} /> : null}
   </section>;
 }

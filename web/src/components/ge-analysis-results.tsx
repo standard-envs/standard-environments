@@ -55,13 +55,13 @@ function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 px-4 py-2.5 text-left text-sm hover:bg-border-soft/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
       <span className={`inline-block h-2 w-2 rounded-full ${passed === "true" ? "bg-ok" : passed === "false" ? "bg-err" : "bg-faint"}`} aria-hidden />
       <span className="min-w-0"><span className="font-medium text-text">{row.task_name}</span>{cause ? <span className="ml-2 text-faint">{cause.replaceAll("_", " ")}</span> : null}</span>
-      <span className="tabular-nums text-faint">{passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded"}{row.reward ? ` · ${Number(row.reward).toFixed(2)}` : ""}</span>
+      <span className="tabular-nums text-faint">{passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded"}{Number.isFinite(Number.parseFloat(row.reward)) ? ` · ${Number.parseFloat(row.reward).toFixed(2)}` : ""}</span>
     </button>
     {open ? <div className="space-y-3 border-t border-border-soft bg-background/40 px-4 py-4 text-sm">
       {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
       {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
       {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
-      {path ? report.isPending ? <p role="status" className="text-faint">Loading the task report…</p> : report.error ? <p role="alert" className="text-err">The task report could not be read.</p> : <div className="max-h-[min(28rem,55vh)] max-w-[80ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{(report.data ?? "").replace(/<!--[\s\S]*?-->\s*/g, "")}</Markdown></div> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
+      {path ? report.isPending ? <p role="status" className="text-faint">Loading the task report…</p> : report.error ? <p role="alert" className="text-err">The task report could not be read.</p> : <div className="max-h-[min(28rem,55vh)] max-w-[80ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{(report.data ?? "").replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((?!https?:|\/|#)([^)]+)\)/g, `](${reportHref})`)}</Markdown></div> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
     </div> : null}
   </li>;
 }
