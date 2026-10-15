@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-from-gcs-only"
+  at: "2026-10-15T23:28:10Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-grading evidence and lane paragraphs of run-submission.md, its shared-CAS bullet, and worker-loop.md's local-lane regrade sentence against grading_evidence_refusal, _shipped_trial_digest, _local_regrade_evidence_digest, prepare_grading_retry, _shipped_trial_dir and _trial_name_refusal in services/api/src/ge_api/services/jobs.py and manifest_entry_bytes/tree_entries in packages/ge-core/src/ge_core/layer_manifest.py. The rest of both notes was not re-read."
+  details: "Regrade from GCS only (2026-10-15): a worker-local (docker, gke) regrade reads its trial only from the tree the run shipped (LOCAL_SHIP_PHASE), never a folder on disk; an unshipped run is refused as unavailable until docker-output-backfill ships it, and a retained digest does not stand in; submit applies the entry, byte and manifest bounds the worker's rehash applies (shared manifest_entry_bytes); a multi-segment trial name is refused."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/regrade-from-gcs-only"
+  at: "2026-10-15T23:28:10Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-grading evidence and lane paragraphs of run-submission.md, its shared-CAS bullet, and worker-loop.md's local-lane regrade sentence against grading_evidence_refusal, _shipped_trial_digest, _local_regrade_evidence_digest, prepare_grading_retry, _shipped_trial_dir and _trial_name_refusal in services/api/src/ge_api/services/jobs.py and manifest_entry_bytes/tree_entries in packages/ge-core/src/ge_core/layer_manifest.py. The rest of both notes was not re-read."
+  details: "Regrade from GCS only (2026-10-15): a worker-local (docker, gke) regrade reads its trial only from the tree the run shipped (LOCAL_SHIP_PHASE), never a folder on disk; an unshipped run is refused as unavailable until docker-output-backfill ships it, and a retained digest does not stand in; submit applies the entry, byte and manifest bounds the worker's rehash applies (shared manifest_entry_bytes); a multi-segment trial name is refused."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/regrade-from-gcs-only"
+  at: "2026-10-15T23:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade, retry-grading, output_dir and ship; none describes regrade evidence or these fixtures. The notes were not re-read in full."
+  details: "Dependency only: test_jobs_api.py, test_owned_run_deletion_feedback.py and test_durability.py changed only their regrade fixtures, which now ship the run folder in the worker layout before a regrade."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/regrade-from-gcs-only"
+  at: "2026-10-15T23:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade, retry-grading, output_dir and ship; none describes regrade evidence or these fixtures. The notes were not re-read in full."
+  details: "Dependency only: test_jobs_api.py, test_owned_run_deletion_feedback.py and test_durability.py changed only their regrade fixtures, which now ship the run folder in the worker layout before a regrade."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/regrade-from-gcs-only"
+  at: "2026-10-15T23:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for regrade, retry-grading, output_dir and ship; none describes regrade evidence or these fixtures. The notes were not re-read in full."
+  details: "Dependency only: test_jobs_api.py, test_owned_run_deletion_feedback.py and test_durability.py changed only their regrade fixtures, which now ship the run folder in the worker layout before a regrade."

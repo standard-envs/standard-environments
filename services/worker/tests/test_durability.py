@@ -54,6 +54,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     request_job_cancellation,
 )
+from ge_api.testing import local_trial_dir, ship_local_run
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.harbor.batch_evidence import tree_digest
@@ -857,13 +858,14 @@ async def test_grading_retry_prelaunch_cleanup_exhaustion_stays_grader_failure(
     )
     source.status = RunStatus.SUCCEEDED
     source.finished_at = datetime.now(UTC)
-    source.output_dir = str(tmp_path / "source-job")
     trial_name = "widget__retained"
-    trial_dir = Path(source.output_dir) / trial_name
+    trial_dir = local_trial_dir(tmp_path / "source-job", source, trial_name)
     (trial_dir / "artifacts").mkdir(parents=True)
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("retained")
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
+    # The worker ships the finished folder (457); a regrade reads only that tree.
+    await ship_local_run(session, source, service._services.storage)
     source_trial = Trial(
         trial_id=uuid4(),
         job_id=source.job_id,

@@ -154,6 +154,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    manifest_entry_bytes,
     read_layer_manifest,
 )
 from ge_core.models.credential import (
@@ -899,14 +900,6 @@ async def _lock_retry_scope_and_refuse_active(
         raise JobSubmissionRefused(
             f"active job {active.job_id} already exists for this task"
         )
-
-
-def _retained_trial_dir(source_output: str, trial_name: str) -> Path:
-    root = Path(source_output).resolve()
-    candidate = (root / trial_name).resolve()
-    if candidate.parent != root:
-        raise JobSubmissionRefused("retained trial path leaves its source job")
-    return candidate
 
 
 def _copy_job_env(rows: Sequence[JobEnv]) -> list[JobEnv]:
@@ -1889,22 +1882,28 @@ def bounded_tree_digest(trial_dir: Path) -> str:
     )
 
 
+TRIAL_PATH_REFUSAL = "retained trial path leaves its source job"
+
+
+def _trial_name_refusal(trial_name: str) -> str | None:
+    """A trial name is one folder inside its job's tree; anything else (`..`, a
+    separator) could name a path outside it once joined."""
+    if trial_name in {"", ".", ".."} or "/" in trial_name or "\\" in trial_name:
+        return TRIAL_PATH_REFUSAL
+    return None
+
+
 def grading_evidence_refusal(source: JobSubmission | None, trial: Trial) -> str | None:
-    """`grading_source_refusal`, plus: a worker-local tree this host cannot
-    see needs the worker's retained digest (Codex PR 397 r7: legacy gke rows)."""
+    """`grading_source_refusal`, plus: a worker-local run regrades only from the
+    tree it shipped to the bucket, never from a folder on any host's disk."""
     refusal = grading_source_refusal(source)
     if refusal is not None or source is None:
         return refusal
     if source.environment not in WORKER_LOCAL_ENVIRONMENTS:
         return None
-    assert source.output_dir is not None  # grading_source_refusal checked
-    try:
-        visible = _retained_trial_dir(source.output_dir, trial.trial_name).is_dir()
-    except JobSubmissionRefused as exc:
-        return str(exc)
-    if visible or trial.artifacts_digest is not None or shipped_output_digest(source):
-        return None
-    return GRADING_OUTPUTS_UNAVAILABLE
+    if (bad_path := _trial_name_refusal(trial.trial_name)) is not None:
+        return bad_path
+    return None if shipped_output_digest(source) else GRADING_OUTPUTS_UNAVAILABLE
 
 
 def shipped_output_digest(source: JobSubmission) -> str | None:
@@ -1946,34 +1945,22 @@ async def _shipped_trial_digest(
         or sum(entry.size or 0 for entry in subtree) > REGRADE_EVIDENCE_MAX_BYTES
     ):
         raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE)
+    # The bound the worker's rehash (`bounded_tree_digest`) applies to the rebuild.
+    charged = sum(manifest_entry_bytes(entry.path) for entry in subtree)
+    if charged > REGRADE_EVIDENCE_MAX_MANIFEST_BYTES:
+        raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE)
+    manifest = encode_layer_manifest(subtree)
     tree = ManifestTree(entries=tuple(subtree), files={})
     if not recorded_trial_complete(tree.root, trial.harbor_payload):
         raise JobSubmissionRefused("retained agent outputs are incomplete")
-    return digest_bytes(encode_layer_manifest(subtree))
+    return digest_bytes(manifest)
 
 
 async def _local_regrade_evidence_digest(
     source: JobSubmission, trial: Trial, storage: ObjectStorage
 ) -> str:
-    """The digest of the worker-local trial tree a docker regrade will symlink."""
-    assert source.output_dir is not None  # grading_source_refusal checked
-    trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
-    if trial_dir.exists():
-        try:
-            evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
-        except OSError as exc:
-            raise JobSubmissionRefused(
-                "retained agent outputs are temporarily unavailable"
-            ) from exc
-        except LayerManifestError as exc:
-            if "exceeds" in str(exc):
-                raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
-            raise JobSubmissionRefused("retained agent outputs are invalid") from exc
-        if not recorded_trial_complete(trial_dir, trial.harbor_payload):
-            raise JobSubmissionRefused("retained agent outputs are incomplete")
-        return evidence_digest
-    if trial.artifacts_digest is not None:
-        return trial.artifacts_digest
+    """The digest of a worker-local trial's evidence, read from the tree its run
+    shipped to the bucket (`LOCAL_SHIP_PHASE`); the worker re-hashes the rebuild."""
     if (shipped := await _shipped_trial_digest(source, trial, storage)) is not None:
         return shipped
     raise JobSubmissionRefused(GRADING_OUTPUTS_UNAVAILABLE)
@@ -2171,8 +2158,10 @@ async def _shipped_trial_dir(
     storage: ObjectStorage | None,
     bundle_root: Path,
 ) -> Path:
-    """457: the source's local folder is gone; rebuild this one trial from the
-    bucket tree `_ship_local_output` recorded (`LOCAL_SHIP_PHASE`)."""
+    """Rebuild this one trial from the bucket tree `_ship_local_output` recorded
+    (`LOCAL_SHIP_PHASE`), the only copy a regrade reads (457)."""
+    if (bad_path := _trial_name_refusal(trial.trial_name)) is not None:
+        raise JobSubmissionRefused(bad_path)
     ship_digest = shipped_output_digest(source)
     if storage is None or ship_digest is None:
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
@@ -2210,15 +2199,13 @@ async def prepare_grading_retry(
     if trial is None or trial.job_id is None:
         raise JobSubmissionRefused("grading retry source trial is unavailable")
     source = await session.get(JobSubmission, trial.job_id)
-    if source is None or source.output_dir is None:
+    if source is None:
         raise JobSubmissionRefused("grading retry source outputs are unavailable")
-    trial_dir = _retained_trial_dir(source.output_dir, trial.trial_name)
-    if not trial_dir.is_dir():
-        # 457: a worker-local lane ships its folder and, later, drops it; read
-        # the bucket instead of refusing a regrade the evidence still backs.
-        trial_dir = await _shipped_trial_dir(
-            job, source, trial, storage=storage, bundle_root=bundle_root
-        )
+    # The bucket is the record: rebuild the trial from its shipped tree, never
+    # from a run folder some host still holds (457 ships it, then removes it).
+    trial_dir = await _shipped_trial_dir(
+        job, source, trial, storage=storage, bundle_root=bundle_root
+    )
     try:
         evidence_digest = await asyncio.to_thread(bounded_tree_digest, trial_dir)
     except OSError as exc:

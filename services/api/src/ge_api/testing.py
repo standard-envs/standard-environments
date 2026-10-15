@@ -975,3 +975,24 @@ async def seed_cli_listing(
         reason=None,
         reported_version=version if row.per_version else None,
     )
+
+
+def local_trial_dir(root: Path, job: Any, trial_name: str) -> Path:
+    """Where a worker-local lane writes *trial_name* for *job* under *root*
+    (`<job_dir>/jobs/<job_id>/<trial>`); sets `job.output_dir` to match."""
+    output = root / str(job.job_id) / "jobs" / str(job.job_id)
+    job.output_dir = str(output)
+    return output / trial_name
+
+
+async def ship_local_run(session: AsyncSession, job: Any, storage: Any) -> None:
+    """Ship *job*'s run folder to *storage* the way the worker does (457) and
+    record its `LOCAL_SHIP_PHASE` row; a regrade reads only that tree."""
+    from ge_api.services.run_outputs import record_shipped, ship_run_folder
+
+    # Flush first: a refresh would drop an earlier ship's unflushed row.
+    await session.flush()
+    await session.refresh(job, ["provider_phases"])
+    shipped = await ship_run_folder(job, storage)
+    assert shipped is not None, "the job has no run folder in the worker layout"
+    record_shipped(job, shipped)

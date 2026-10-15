@@ -25,7 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_harness_registry
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -1627,16 +1627,18 @@ async def _self_hosted_grading_source(
     # Retained agent evidence whose verifier timed out: the regrade candidate.
     source.status = RunStatus.SUCCEEDED
     source.finished_at = datetime.now(UTC)
-    source_dir = tmp_path / "self-hosted-grading-source"
     trial_name = "widget__self-hosted"
-    trial_dir = source_dir / trial_name
+    trial_dir = local_trial_dir(
+        tmp_path / "self-hosted-grading-source", source, trial_name
+    )
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "agent" / "trajectory.json").write_text("[]")
     (trial_dir / "artifacts").mkdir()
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
-    source.output_dir = str(source_dir)
+    # The worker ships the finished folder (457); a regrade reads only that tree.
+    await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
     trial = Trial(
         trial_id=uuid4(),
