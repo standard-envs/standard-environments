@@ -304,6 +304,8 @@ async def get_current_user(request: Request) -> Principal:
 
 #: Methods that only read; an account with no name may still view.
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
+#: Reads sent as POST only to carry a long id list; add any new batch read here.
+_READ_POSTS = frozenset({"/runs/by-tasks"})
 
 
 def require_complete_profile(request: Request, principal: Principal) -> None:
@@ -312,6 +314,7 @@ def require_complete_profile(request: Request, principal: Principal) -> None:
         get_services(request).settings.identity.backend == "oidc"
         and not principal.profile_complete
         and request.method not in _READS
+        and request.url.path not in _READ_POSTS
         and request.url.path not in {"/identity/current", "/settings/profile"}
     ):
         raise HTTPException(

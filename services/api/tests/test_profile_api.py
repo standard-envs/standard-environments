@@ -410,6 +410,20 @@ async def test_an_incomplete_profile_cannot_contribute(
     assert (response.status_code, response.json()["detail"]) == (403, _CONTRIBUTE)
 
 
+async def test_an_incomplete_profile_reads_a_batch_sent_as_post(api_app, client, users):
+    """Review (PR, pre-push): `/runs/by-tasks` is a POST only to carry its task list;
+    it reads graded runs, so viewing it needs no profile."""
+    from ge_core.ports.identity import Role
+
+    _oidc_account(api_app, "dev-dev", Role.DEV, complete=False)
+    response = await client.post(
+        "/runs/by-tasks",
+        headers={"Authorization": "Bearer session"},
+        json={"task_ids": [_SOME_ID]},
+    )
+    assert response.status_code != 403, response.json()
+
+
 async def test_an_incomplete_profile_can_still_save_itself(api_app, client, users):
     """Saving the profile is how it completes, so that one write stays open."""
     from ge_core.ports.identity import Role

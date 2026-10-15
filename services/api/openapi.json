@@ -13545,7 +13545,7 @@
             "title": "Linkedin Url"
           },
           "profile_complete": {
-            "description": "Whether the account can enter the authenticated application.",
+            "description": "Whether the account may contribute: it has a first and last name.",
             "readOnly": true,
             "title": "Profile Complete",
             "type": "boolean"
@@ -13580,7 +13580,7 @@
         "type": "object"
       },
       "ProfileWrite": {
-        "description": "Required identity fields and optional links an account saves in its profile.",
+        "description": "Required names and optional links an account saves in its profile.",
         "properties": {
           "first_name": {
             "title": "First Name",
@@ -13602,8 +13602,15 @@
             "type": "string"
           },
           "linkedin_url": {
-            "title": "Linkedin Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
           },
           "website_url": {
             "anyOf": [
@@ -13619,8 +13626,7 @@
         },
         "required": [
           "first_name",
-          "last_name",
-          "linkedin_url"
+          "last_name"
         ],
         "title": "ProfileWrite",
         "type": "object"
