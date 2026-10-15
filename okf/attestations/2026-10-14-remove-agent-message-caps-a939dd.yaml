@@ -22,3 +22,15 @@
   kind: reread
   status: pass
   method: "Reread the trajectory download paragraph against trial_artifacts.py _json_events (MAX_JSON_DEPTH) after the PR 939 round-9 nesting fix"
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:14:02Z"
+  kind: reread
+  status: pass
+  method: "Read the TB12 relay row against live_relay.py: the read budget MAX_READ_BYTES is 32 MiB and a read loads at most one batch past it; reworded the cap to match."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read the TB12 and TM-25 relay rows against live_relay.py: MAX_READ_BYTES is 32 MiB and a read loads at most one batch past it (a batch is up to 64 MiB); reworded both rows to match."
