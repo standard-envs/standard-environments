@@ -3,7 +3,7 @@
   at: "2026-10-15T17:28:44Z"
   kind: reread
   status: pass
-  method: "Read the credential-check paragraphs against secret_scan._upload_pattern, _leaks and LeakScan, the shape registry and upload_secrets.member_scan. Verified grouped boundaries preserve the existing patterns and inspection budget. The rest of the architecture note was not re-read."
+  method: "Read the credential-check paragraphs against secret_scan._upload_pattern at 5d0e04f7b (renamed _upload_patterns in d1fd4f833), _leaks and LeakScan, the shape registry and upload_secrets.member_scan. Verified grouped boundaries preserve the existing patterns and inspection budget. The rest of the architecture note was not re-read."
   details: "Combine credential patterns under a shared word-boundary search to avoid repeated full-file passes."
 - note: "okf/architectures/task-qa.md"
   by: "codex/fix-scan-shape-matching"
