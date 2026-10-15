@@ -430,6 +430,13 @@ findings are labeled with analysis provenance. Individual launches do not implic
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
 
+The shared analysis detail viewer opens Markdown citations to retained `.md` and
+`.csv` files inside the report. It resolves paths relative to the current file,
+including parent directories and URL-encoded names, and checks manifest membership
+before selecting a file. External links and destinations absent from the manifest
+keep ordinary link behavior. This applies to public and private reports, including
+comparison and refinement reports; remote Markdown images remain disabled.
+
 ## Private Task QA
 
 Admins open Task QA from a tab after Prompts on private benchmarks. The inline

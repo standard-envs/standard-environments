@@ -9,23 +9,24 @@
  * default), so a model that emits a `<script>` tag renders it as text.
  */
 
+import type { ComponentPropsWithoutRef } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { cn } from "@/lib/utils";
 
-const COMPONENTS: Components = {
-  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
-  a: ({ children, href }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-accent underline underline-offset-2"
-    >
+/** Preserve ordinary links when a report does not handle their destination. */
+export function MarkdownLink({ children, href }: ComponentPropsWithoutRef<"a">) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
       {children}
     </a>
-  ),
+  );
+}
+
+const COMPONENTS: Components = {
+  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
+  a: MarkdownLink,
   ul: ({ children }) => (
     <ul className="my-1.5 list-disc pl-4 marker:text-faint">{children}</ul>
   ),
@@ -82,14 +83,16 @@ export function Markdown({
   children,
   className,
   images = true,
+  components,
 }: {
   children: string;
   className?: string;
   images?: boolean;
+  components?: Components;
 }) {
   return (
     <div className={cn("text-sm leading-[1.7] break-words", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={images ? COMPONENTS : NO_IMAGES}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...(images ? COMPONENTS : NO_IMAGES), ...components }}>
         {children}
       </ReactMarkdown>
     </div>

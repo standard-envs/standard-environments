@@ -8,7 +8,7 @@ import { useMemo, useState } from "react";
 import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { Markdown } from "@/components/ui/markdown";
+import { Markdown, MarkdownLink } from "@/components/ui/markdown";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { ManifestEntry } from "@/data/dataset-client";
 import {
@@ -66,6 +66,18 @@ function cell(name: string, value: string | undefined): string {
 /** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */
 function withoutComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->\s*/g, "");
+}
+
+/** Resolve file-relative citations only to readable files retained by this report. */
+function reportFile(href: string, current: string, files: readonly ManifestEntry[]): string | null {
+  if (/^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(href)) return null;
+  try {
+    const resolved = decodeURIComponent(new URL(href, `https://report.invalid/${current}`).pathname.slice(1));
+    return files.some((entry) => !entry.directory && entry.path === resolved && /\.(?:md|csv)$/i.test(entry.path))
+      ? resolved : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The report's readable files, grouped as the side list shows them. */
@@ -378,7 +390,16 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
                 // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
                 // is capped at 2 MiB, and the transcript viewer renders agent-written
                 // Markdown the same way; truncating would hide part of the report.
-                <Markdown images={false}>{withoutComments(file.data.content)}</Markdown>
+                <Markdown images={false} components={{
+                  a: ({ children, href }) => {
+                    const destination = href ? reportFile(href, file.data.path, detail.files) : null;
+                    return destination ? (
+                      <button type="button" className="text-accent underline underline-offset-2" onClick={() => setSelected(destination)}>
+                        {children}
+                      </button>
+                    ) : <MarkdownLink href={href}>{children}</MarkdownLink>;
+                  },
+                }}>{withoutComments(file.data.content)}</Markdown>
               )
             ) : null}
           </section>

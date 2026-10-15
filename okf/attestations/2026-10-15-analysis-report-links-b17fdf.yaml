@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-report-links"
+  at: "2026-10-15T22:54:29Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze subviews paragraph and added citation paragraph against AnalysisView reportFile, its Markdown override, the shared renderer, and the 33 passing report-view tests. The rest of this architecture note was not reread."
+  details: "Report-relative citations to retained Markdown and CSV files select the file in the shared public/private analysis viewer; external and unretained destinations keep ordinary link behavior."
