@@ -80,7 +80,7 @@ class LiveTrialPublisher:
         self._verifier_tailer = verifier_tailer or RawTextNativeTailer()
         self._retry_trials: set[Path] = set()
         # Trials whose stream file cannot take the waiting message: held paused.
-        self._full_trials: set[Path] = set()
+        self._full_trials: dict[Path, str] = {}  # each to the stream it filled
 
     @property
     def active_tail_count(self) -> int:
@@ -96,6 +96,11 @@ class LiveTrialPublisher:
         self._raw_tailer.evict(trial)
         self._verifier_tailer.evict(trial)
         self._retry_trials.discard(trial)
+
+    def release(self, trial: Path) -> None:
+        """Forget a trial that ended: its tails and its full-stream latch."""
+        self.evict(trial)
+        self._full_trials.pop(trial, None)
 
     def publish_degraded(
         self,
@@ -210,10 +215,9 @@ class LiveTrialPublisher:
             trial, job_id
         )
         if previous is not None and previous.state in _TERMINAL_STATES:
-            self.evict(trial)
-            self._full_trials.discard(trial)
+            self.release(trial)
             return previous
-        if trial in self._full_trials and previous is not None:
+        if self._full_trials.get(trial) == stream_ref and previous is not None:
             return previous  # the stream file only grows, so a retry cannot fit
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
@@ -299,7 +303,7 @@ class LiveTrialPublisher:
                         ),
                     )
                 except LiveStreamFull as exc:
-                    self._full_trials.add(trial)
+                    self._full_trials[trial] = stream_ref
                     raise TailLimitError(LIVE_PAUSED) from exc
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,
@@ -541,7 +545,7 @@ class LiveTrialPublisher:
             durable = write_meta(trial, meta)
             return durable
         finally:
-            self.evict(trial)
+            self.release(trial)
             remove_tail_cursor(trial)
 
     def _durable_state(

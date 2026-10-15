@@ -60,7 +60,7 @@ class TrialWatcher:
         """Release every speculative tail owned by one completed job."""
         output_dir = Path(os.path.abspath(output_dir))
         for trial in self._tracked_by_output.pop(output_dir, set()):
-            self._publisher.evict(trial)
+            self._publisher.release(trial)
 
     def watch_job(
         self,

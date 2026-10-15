@@ -7,6 +7,7 @@ import os
 import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
@@ -1822,6 +1823,34 @@ def test_a_full_live_stream_stays_paused_without_retailing_each_tick(
 
     assert again.detail == "live view paused; full text when the run ends"
     assert tails == []
+
+
+def test_a_full_stream_latch_is_released_when_the_trial_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Releasing the trial or publishing its terminal state drops the latch."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    written = (trial / ".ge-live" / "steps.jsonl").stat().st_size
+    monkeypatch.setattr(live_trajectory_module, "_MAX_TRAJECTORY_BYTES", written + 100)
+    with native.open("a") as stream:
+        stream.write(_message("user", "y" * 500, timestamp="t2") + "\n")
+
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    assert trial in publisher._full_trials
+    publisher.release(trial)
+    assert trial not in publisher._full_trials
+
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    assert trial in publisher._full_trials
+    with suppress(Exception):
+        publisher.publish_terminal(
+            trial, job_id=job_id, state=LiveStreamState.COMPLETE, trial_id=None
+        )
+    assert trial not in publisher._full_trials
 
 
 def test_a_three_mib_step_is_appended_and_read_back_whole(tmp_path: Path) -> None:
