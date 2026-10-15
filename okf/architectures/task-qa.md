@@ -356,7 +356,10 @@ Failed or cancelled induction marks the revision terminal. Relaunch refuses with
 a create-revision instruction; Revise preserves the prior execution and its access checks.
 
 Evaluation uses the existing comparison launcher with two frozen skill overlays.
-Overlay refinement admission requires a private benchmark before creating a revision.
+Overlay discovery and preparation require a private benchmark; public and unscoped
+conversations offer plugin targets only. Discovery refuses a source marked for deletion.
+Preparation shares the source benchmark lock before locking its conversation, and
+refuses committed deletion before retaining a revision.
 The evaluation picker fetches 100 tasks per page and retains at most 200 selections
 across pages. The picker offers private benchmarks only; a benchmark-overlay revision is restricted
 to its target benchmark, while plugin revisions can select another private benchmark.
@@ -368,8 +371,9 @@ files outside that folder and reference those stable paths; data baked inside th
 replaced folder is removed. Model, judge, effort, repetition and lane settings must
 match between arms. Configuration share-locks the evaluation benchmark and requires
 every selected task to be a current member before retaining a proposal. Evaluation
-admission holds the source benchmark/refinement locks before its proposal lock
-through the comparison transaction, so rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
+admission locks the source benchmark, activation target, refinement and proposal in
+that order through the comparison transaction. It refuses a changed active baseline,
+so reset, replacement or rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
 approval rules remain unchanged.
 

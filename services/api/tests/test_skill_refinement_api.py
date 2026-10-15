@@ -2200,7 +2200,7 @@ async def test_cited_packet_integrity_and_authorization(
     assert recovered.json()["text"] == packet.sources[0].text
 
 
-@pytest.mark.parametrize("benchmark_scope", [False, True])
+@pytest.mark.parametrize("benchmark_scope", [False, True, "public"])
 @pytest.mark.parametrize("damaged", [None, "missing", "corrupt"])
 async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays(
     client,
@@ -2223,6 +2223,11 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     if benchmark_scope:
         benchmark = await _create(client, user=ADMIN)
         conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+        if benchmark_scope == "public":
+            from ge_api.db.tables import CustomBenchmark
+
+            selected = await session.get(CustomBenchmark, conversation.benchmark_id)
+            selected.visibility = "public"
     if damaged:
         broken_overlay = await session.get(SkillOverlay, revision.base_overlay_id)
         broken_overlay.manifest_digest = (
@@ -2261,7 +2266,7 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     assert registered["label"] == "Run analysis"
     assert "analyze-runs/SKILL.md" in registered["paths"]
     assert "analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl" in registered["paths"]
-    if benchmark_scope:
+    if benchmark_scope is True:
         assert options[f"overlay:{owned.overlay_id}"] == {
             "key": f"overlay:{owned.overlay_id}",
             "overlay_id": str(owned.overlay_id),
@@ -3033,8 +3038,9 @@ async def test_refinement_history_pages_bound_reads_and_retain_active_access(
 
 
 @pytest.mark.parametrize("rejection_first", [True, False])
+@pytest.mark.parametrize("decision", ["reject", "reset"])
 async def test_evaluation_admission_serializes_with_rejection(
-    isolated_engine, rejection_first
+    isolated_engine, rejection_first, decision
 ):
     """Comparison admission and rejection retain one ordered transaction winner."""
     import asyncio
@@ -3108,6 +3114,31 @@ async def test_evaluation_admission_serializes_with_rejection(
         )
         seed.add(row)
         await seed.flush()
+        if decision == "reset":
+            from ge_api.db.tables.skill_refinements import SkillActivation
+
+            previous = SkillRefinement(
+                session_id=conversation.session_id,
+                request_id=uuid4(),
+                target={"key": "plugin:run-analysis"},
+                context={},
+                objective="previous",
+                base_overlay_id=overlay.overlay_id,
+                candidate_overlay_id=overlay.overlay_id,
+                status="active",
+            )
+            seed.add(previous)
+            await seed.flush()
+            previous_id = previous.refinement_id
+            row.target = {**row.target, "expected_active_id": str(previous_id)}
+            seed.add(
+                SkillActivation(
+                    owner_id=principal.user_id,
+                    target_key=row.target["key"],
+                    refinement_id=previous_id,
+                    history=[],
+                )
+            )
         proposal.result = {"refinement_id": str(row.refinement_id)}
         await seed.commit()
         row_id, proposal_id = row.refinement_id, proposal.proposal_id
@@ -3131,6 +3162,18 @@ async def test_evaluation_admission_serializes_with_rejection(
 
         async def reject():
             """Use the real decision lock and state transition."""
+            if decision == "reset":
+                from ge_api.refinement_schemas import SkillReset
+                from ge_api.routers.task_qa import reset_skill_activation
+
+                await reset_skill_activation(
+                    SkillReset(
+                        target_key="plugin:run-analysis", expected_active_id=previous_id
+                    ),
+                    principal,
+                    rejecting,
+                )
+                return
             candidate = await service.owned_refinement(rejecting, principal, row_id)
             await service.decide(
                 rejecting,
@@ -3152,7 +3195,12 @@ async def test_evaluation_admission_serializes_with_rejection(
                 await asyncio.wait_for(asyncio.shield(pending), 0.2)
             if rejection_first:
                 await rejecting.commit()
-                with pytest.raises(HTTPException, match="no longer available"):
+                with pytest.raises(
+                    HTTPException,
+                    match="Active skill changed"
+                    if decision == "reset"
+                    else "no longer available",
+                ):
                     await asyncio.wait_for(pending, 3)
             else:
                 await admission.commit()
@@ -3163,3 +3211,143 @@ async def test_evaluation_admission_serializes_with_rejection(
             await asyncio.gather(pending, return_exceptions=True)
             await admission.rollback()
             await rejecting.rollback()
+
+
+@pytest.mark.parametrize("target", ["plugin", "overlay"])
+async def test_preparation_refuses_committed_benchmark_deletion(
+    client, session, refinement, target
+):
+    """An admitted source purge blocks preparation for either target type."""
+    from datetime import UTC, datetime
+
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, body = refinement
+    benchmark = await _create(client, user=ADMIN)
+    source = await session.get(CustomBenchmark, UUID(benchmark["benchmark_id"]))
+    source.archived_at = datetime.now(UTC)
+    source.deletion_started_at = datetime.now(UTC)
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    conversation.benchmark_id = source.benchmark_id
+    await session.commit()
+    request_id = str(uuid4())
+    request = {**body, "request_id": request_id}
+    if target == "overlay":
+        request.pop("plugin")
+        request["overlay_id"] = record["base_overlay_id"]
+    response = await client.post(base, headers=as_user(ADMIN), json=request)
+    assert response.status_code == 409, response.text
+    assert "deletion" in response.text
+    import sqlalchemy as sa
+
+    assert (
+        await session.scalar(
+            sa.select(SkillRefinement).where(
+                SkillRefinement.request_id == UUID(request_id)
+            )
+        )
+        is None
+    )
+    targets = await client.get(
+        base.removesuffix("/refinements") + "/refinement-targets",
+        headers=as_user(ADMIN),
+    )
+    assert targets.status_code == 409
+
+
+async def test_preparation_waits_for_deletion_before_locking_conversation(
+    isolated_engine, bundle_storage, tmp_path, monkeypatch
+):
+    """Deletion wins without a benchmark/conversation lock-order inversion."""
+    import asyncio
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_task_tree_api import _published_task
+
+    from ge_api.db.tables import CustomBenchmark, User
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.refinement_schemas import RefinementCreate
+    from ge_api.routers.task_qa import prepare_refinement
+    from ge_core.models.task import TaskVisibility
+
+    monkeypatch.setenv(
+        "GE_PLUGINS_ROOT", str(Path(__file__).parents[3] / "packages/plugins")
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = Principal(user_id="prepare-race-owner", role=Role.ADMIN)
+    async with factory() as seed:
+        seed.add(User(user_id=principal.user_id, role=Role.ADMIN))
+        await seed.flush()
+        task = await _published_task(
+            seed,
+            bundle_storage,
+            tmp_path,
+            contributor_id=principal.user_id,
+            visibility=TaskVisibility.PRIVATE,
+        )
+        job = await _job(seed, principal.user_id)
+        job.task_id = task.task_id
+        benchmark = CustomBenchmark(
+            owner_id=principal.user_id,
+            name="race",
+            domain_keys=[],
+            capability_keys=[],
+            taxonomy_version="1",
+        )
+        seed.add(benchmark)
+        await seed.flush()
+        conversation = TaskQaSession(
+            owner_id=principal.user_id,
+            benchmark_id=benchmark.benchmark_id,
+            plugin_version="1",
+            model="fixture",
+            context_revision=1,
+            context={"task_ids": [str(task.task_id)], "job_ids": [str(job.job_id)]},
+        )
+        seed.add(conversation)
+        await seed.commit()
+        benchmark_id, session_id = benchmark.benchmark_id, conversation.session_id
+    body = RefinementCreate(
+        request_id=uuid4(),
+        objective="Check evidence",
+        plugin="run-analysis",
+        editable_paths=["analyze-runs/SKILL.md"],
+        expected_context_revision=1,
+    )
+    async with factory() as deleting, factory() as preparing:
+        benchmark = await deleting.get(
+            CustomBenchmark, benchmark_id, with_for_update=True
+        )
+        pending = asyncio.create_task(
+            prepare_refinement(session_id, body, principal, preparing, bundle_storage)
+        )
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(asyncio.shield(pending), 0.2)
+            await asyncio.wait_for(
+                deleting.get(TaskQaSession, session_id, with_for_update=True), 2
+            )
+            benchmark.deletion_started_at = datetime.now(UTC)
+            await deleting.commit()
+            with pytest.raises(HTTPException, match="deletion"):
+                await asyncio.wait_for(pending, 3)
+            await preparing.rollback()
+            assert (
+                await preparing.scalar(
+                    sa.select(sa.func.count()).select_from(SkillRefinement)
+                )
+                == 0
+            )
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+            await preparing.rollback()
+            await deleting.rollback()

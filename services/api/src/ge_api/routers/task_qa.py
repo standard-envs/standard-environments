@@ -733,11 +733,18 @@ async def refinement_targets(
     session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
 ) -> list[dict[str, Any]]:
     """List existing skill bundles without changing the conversation's evidence."""
-    from ge_api.services.skill_refinement import target_options
+    from ge_api.services.skill_refinement import (
+        live_refinement_benchmark,
+        target_options,
+    )
 
     conversation = await session_for(db, principal, session_id)
+    benchmark = await live_refinement_benchmark(db, conversation.benchmark_id)
     return await target_options(
-        db, storage, principal, include_overlays=conversation.benchmark_id is not None
+        db,
+        storage,
+        principal,
+        include_overlays=benchmark is not None and benchmark.visibility == "private",
     )
 
 
@@ -892,7 +899,7 @@ async def prepare_refinement(
     """Freeze a reviewable refinement request without launching paid work."""
     from ge_api.services.skill_refinement import create_refinement, refinement_record
 
-    conversation = await session_for(db, principal, session_id, lock=True)
+    conversation = await session_for(db, principal, session_id)
     row = await create_refinement(db, storage, principal, conversation, body)
     return refinement_record(row)
 

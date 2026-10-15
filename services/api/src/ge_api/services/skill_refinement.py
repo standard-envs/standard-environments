@@ -61,6 +61,29 @@ MAX_EVIDENCE_FILES = 499
 EVIDENCE_LIMIT_ERROR = "Refinement has more than 499 evidence files; select fewer runs"
 
 
+async def live_refinement_benchmark(
+    db: AsyncSession, benchmark_id: UUID | None, *, lock: bool = False
+) -> CustomBenchmark | None:
+    """Fence new refinement work against admitted source deletion."""
+    if benchmark_id is None:
+        return None
+    query = sa.select(CustomBenchmark).where(
+        CustomBenchmark.benchmark_id == benchmark_id
+    )
+    if lock:
+        query = query.with_for_update(read=True)
+    benchmark = await db.scalar(query.execution_options(populate_existing=True))
+    if benchmark is None:
+        raise HTTPException(404, "Skill refinement not found")
+    if benchmark.deletion_started_at is not None:
+        raise HTTPException(
+            409,
+            "Source benchmark deletion has started; "
+            "finish deletion and choose another source",
+        )
+    return benchmark
+
+
 async def owned_refinement(
     db: AsyncSession,
     principal: Principal,
@@ -81,23 +104,7 @@ async def owned_refinement(
     if conversation is None or conversation.owner_id != principal.user_id:
         raise HTTPException(404, "Skill refinement not found")
     if lock:
-        from ge_api.db.tables import CustomBenchmark
-
-        if conversation.benchmark_id:
-            benchmark = await db.scalar(
-                sa.select(CustomBenchmark)
-                .where(CustomBenchmark.benchmark_id == conversation.benchmark_id)
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-            if benchmark is None:
-                raise HTTPException(404, "Skill refinement not found")
-            if benchmark.deletion_started_at is not None:
-                raise HTTPException(
-                    409,
-                    "Source benchmark deletion has started; "
-                    "finish deletion and choose another source",
-                )
+        await live_refinement_benchmark(db, conversation.benchmark_id, lock=True)
         if activation_lock:
             await db.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
@@ -117,9 +124,12 @@ async def authorized_refinement(
     refinement_id: UUID | None,
     *,
     lock: bool = False,
+    activation_lock: bool = False,
 ) -> SkillRefinement:
     """Reauthorize the frozen sources only when refinement evidence is read."""
-    row = await owned_refinement(db, principal, refinement_id, lock=lock)
+    row = await owned_refinement(
+        db, principal, refinement_id, lock=lock, activation_lock=activation_lock
+    )
     conversation = await db.get(TaskQaSession, row.session_id)
     assert conversation
     await authorize_context(db, principal, conversation.benchmark_id, row.context)
@@ -265,6 +275,16 @@ async def create_refinement(
 ) -> SkillRefinement:
     """Freeze one authorized baseline and source scope in an idempotent transaction.
     Shared schema, overlay storage and execution remain in their own services."""
+    await live_refinement_benchmark(db, conversation.benchmark_id, lock=True)
+    locked_conversation = await db.get(
+        TaskQaSession,
+        conversation.session_id,
+        with_for_update=True,
+        populate_existing=True,
+    )
+    if locked_conversation is None or locked_conversation.owner_id != principal.user_id:
+        raise HTTPException(404, "Task QA conversation not found")
+    conversation = locked_conversation
     prior = await db.scalar(
         sa.select(SkillRefinement).where(
             SkillRefinement.session_id == conversation.session_id,
