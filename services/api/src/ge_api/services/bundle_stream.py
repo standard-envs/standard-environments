@@ -230,6 +230,17 @@ def _consume(
             stored = result(future)
             collected.entries[path] = LayerEntry(path, stored.digest, size, mode=mode)
 
+    def failed_write() -> BaseException | None:
+        """Wait for every write still running; the first store failure among them,
+        which a refusal found later must not hide."""
+        failure = None
+        while writing:
+            try:
+                writing.popleft()[1].result()
+            except BaseException as exc:
+                failure = failure or exc
+        return failure
+
     def unpack(size: int, *, header: bool = False) -> None:
         """Count *size* member bytes, or *header* bytes the reported size leaves out,
         refusing the upload once both together pass *max_unpacked*."""
@@ -303,13 +314,16 @@ def _consume(
             settle(0)
     except _StoreFailed as failed:
         raise failed.__cause__ from None  # type: ignore[misc]
+    except UploadRefused:
+        if (failure := failed_write()) is not None:
+            raise failure from None
+        raise
     except (tarfile.TarError, EOFError, OSError) as exc:
+        if (failure := failed_write()) is not None:
+            raise failure from None
         raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
     finally:
-        # A refusal mid-stream still lets started writes finish before this returns.
-        for _, future, _, _ in writing:
-            with suppress(BaseException):
-                future.result()
+        failed_write()
     return collected
 
 
