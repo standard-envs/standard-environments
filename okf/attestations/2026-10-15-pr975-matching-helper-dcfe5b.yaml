@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T19:47:39Z"
+  kind: reread
+  status: pass
+  method: "Read exact/family matching paragraph against extracted _matching_trials and aggregation call. Other sections not reverified."
+  details: "Matching and evidence normalization moved intact into a helper; task-to-trial assertions now use distinct grades and exact round/evidence identities."

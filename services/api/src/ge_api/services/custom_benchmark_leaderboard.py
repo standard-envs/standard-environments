@@ -339,40 +339,15 @@ def aggregate_configuration(
     )
 
 
-async def benchmark_leaderboard(
+async def _matching_trials(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
-    *,
-    revision: str | None,
-    limit: int,
-    offset: int,
-) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within one revision for the benchmark owner."""
-    budget = ReadBudget()
-    (
-        current,
-        snapshots,
-        pools,
-        unresolved,
-        source_unavailable,
-    ) = await leaderboard_snapshots(session, benchmark, budget, revision, principal)
-    counts = {key: len(value) for key, value in snapshots.items()}
-    for snapshot_record in await budget.read(
-        session,
-        sa.select(
-            BenchmarkMembershipSnapshot.digest,
-            sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members),
-        ).where(
-            BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
-            _snapshot_visible(principal),
-        ),
-    ):
-        counts[snapshot_record[0]] = snapshot_record[1]
-    chosen = current if revision is None else revision
-    if chosen not in snapshots:
-        raise BenchmarkRevisionNotFound("unknown benchmark revision")
-    members = snapshots[chosen]
+    members: dict[str, str],
+    pools: dict[str, str],
+    budget: ReadBudget,
+) -> dict[str, list[dict[str, Any]]]:
+    """Match selected task rules to eligible trials and group normalized evidence."""
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
@@ -451,6 +426,46 @@ async def benchmark_leaderboard(
                 record["executed_task_id"] = record["task_id"]
                 record["task_id"] = UUID(record["leaderboard_task_id"])
                 grouped[record["config_digest"]].append(record)
+    return grouped
+
+
+async def benchmark_leaderboard(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    revision: str | None,
+    limit: int,
+    offset: int,
+) -> BenchmarkLeaderboardPage:
+    """Rank complete rounds within one revision for the benchmark owner."""
+    budget = ReadBudget()
+    (
+        current,
+        snapshots,
+        pools,
+        unresolved,
+        source_unavailable,
+    ) = await leaderboard_snapshots(session, benchmark, budget, revision, principal)
+    counts = {key: len(value) for key, value in snapshots.items()}
+    for snapshot_record in await budget.read(
+        session,
+        sa.select(
+            BenchmarkMembershipSnapshot.digest,
+            sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members),
+        ).where(
+            BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id,
+            _snapshot_visible(principal),
+        ),
+    ):
+        counts[snapshot_record[0]] = snapshot_record[1]
+    chosen = current if revision is None else revision
+    if chosen not in snapshots:
+        raise BenchmarkRevisionNotFound("unknown benchmark revision")
+    members = snapshots[chosen]
+    grouped = await _matching_trials(
+        session, benchmark, principal, members, pools, budget
+    )
     if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]

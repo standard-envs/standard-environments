@@ -837,8 +837,10 @@ async def test_membership_matching_uses_keyed_joins(
 
     benchmark, tasks = await _benchmark(session, 2)
     group = await _launch(session, benchmark, tasks, tasks)
-    for task in tasks:
-        await _trial(session, group, task, reward=0.4)
+    expected = set()
+    for task, score in zip(tasks, [0.2, 0.8], strict=True):
+        _, trial = await _trial(session, group, task, reward=score)
+        expected.add((str(task.task_id), str(trial.trial_id), score, 1, True))
     await _save_source(client, benchmark, group, ignore_versions=ignore_versions)
     original = ReadBudget.read
     matching = []
@@ -852,7 +854,15 @@ async def test_membership_matching_uses_keyed_joins(
     monkeypatch.setattr(ReadBudget, "read", inspect_matching)
     page = await _read(client, benchmark)
     assert page.status_code == 200
-    assert page.json()["items"][0]["mean_score"] == 0.4
+    row = page.json()["items"][0]
+    assert row["mean_score"] == 0.5
+    assert row["completed_rounds"] == 1
+    assert row["covered_tasks"] == row["task_count"] == 2
+    assert len(row["evidence"]) == 2
+    assert {
+        (e["task_id"], e["trial_id"], e["score"], e["round_number"], e["included"])
+        for e in row["evidence"]
+    } == expected
     assert matching
     assert all(" ON true" not in sql for sql in matching)
     assert all(" OR " not in sql.rsplit("JOIN jsonb_each", 1)[-1] for sql in matching)
