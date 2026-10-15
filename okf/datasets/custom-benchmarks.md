@@ -694,7 +694,9 @@ adding members expands only all-current mode. An empty intersection stays empty.
 The owner or an admin can edit live benchmarks; archived settings are read-only.
 The save token covers current membership, saved-source task versions, source,
 matching mode and saved selection. A separate source token protects the chosen
-group between preview and save. Unrelated new launches do not invalidate edits;
+group between preview and save. Saves lock both previous and selected visible
+source groups before validation until commit, matching deletion lock order.
+Unrelated new launches do not invalidate edits;
 changed source versions or saved settings return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
@@ -712,6 +714,8 @@ only for run evidence or the requested revision. Snapshots referenced exclusivel
 by hidden owner-only groups are omitted from history and direct historical reads.
 Comparison snapshots also retain their source group IDs, so saving a subset or
 Any version selection cannot expose a hidden group through revision metadata.
+An explicit `independent_comparison` flag records current-membership saves, even
+when they reuse a full-launch snapshot; new launches default it to false.
 An identical comparison independently saved from current membership remains
 readable when reused by a private group, in either save order; its content digest
 identifies task rules, not a run. Group IDs and private evidence remain filtered.
@@ -741,7 +745,9 @@ and a ten-second deadline including the queue and ownership read. A timeout retu
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
 read statement. An empty size probe returns immediately at that read snapshot.
-Exact task/version filtering joins one JSON membership parameter, avoiding per-task SQL binds for large historical sets.
+Exact task/version and namespace/name matching use separate keyed joins over JSON
+membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
+Legacy wildcard family resolution also uses one bounded JSON parameter.
 Snapshot reconstruction and scoring each allow at most 250,000
 actual reconstructed membership cells, independent of later benchmark growth. Serialization stays inside admission and responses cap at 8 MiB.
 Exceeding capacity returns 503 without Retry-After, never partial rankings; individual

@@ -793,3 +793,66 @@ async def test_public_selection_reuse_does_not_disclose_private_evidence(
         ]
         == 1
     )
+
+
+@pytest.mark.parametrize("launch_first", [False, True])
+async def test_source_less_comparison_reuses_private_launch_history(
+    client, session, users, launch_first
+):
+    """Independent current selections stay readable regardless of launch reuse order."""
+    from test_custom_benchmark_rounds_api import ADMIN
+
+    benchmark, tasks = await _benchmark(session, 2)
+    if not launch_first:
+        await _save(client, benchmark, None)
+    private = await _launch(session, benchmark, tasks, tasks)
+    private.owner_only = True
+    await session.flush()
+    await _save(client, benchmark, None)
+    revision = (await _read(client, benchmark)).json()["revision"]
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+    page = await _read(client, benchmark, user=ADMIN, revision=revision)
+    assert page.status_code == 200
+    assert page.json()["items"] == []
+    assert str(private.group_id) not in page.text
+    assert (
+        next(r for r in page.json()["revisions"] if r["digest"] == revision)[
+            "task_count"
+        ]
+        == 2
+    )
+
+
+@pytest.mark.parametrize("ignore_versions", [False, True])
+async def test_membership_matching_uses_keyed_joins(
+    client, session, users, monkeypatch, ignore_versions
+):
+    """Trial matching never pairs every selected task with every eligible trial."""
+    from ge_api.leaderboard_budget import ReadBudget
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, group, task, reward=0.4)
+    await _save_source(client, benchmark, group, ignore_versions=ignore_versions)
+    original = ReadBudget.read
+    matching = []
+
+    async def inspect_matching(self, db, statement):
+        """Inspect only the aggregation query before its budget wrapper adds a join."""
+        if "leaderboard_task_id" in statement.selected_columns:
+            matching.append(str(statement))
+        return await original(self, db, statement)
+
+    monkeypatch.setattr(ReadBudget, "read", inspect_matching)
+    page = await _read(client, benchmark)
+    assert page.status_code == 200
+    assert page.json()["items"][0]["mean_score"] == 0.4
+    assert matching
+    assert all(" ON true" not in sql for sql in matching)
+    assert all(" OR " not in sql.rsplit("JOIN jsonb_each", 1)[-1] for sql in matching)

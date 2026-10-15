@@ -6,7 +6,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, RunGroup, Task
 from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import (
     BenchmarkLeaderboardSettings,
@@ -23,6 +23,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
     retain_benchmark_snapshot,
 )
+from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
 
@@ -127,6 +128,20 @@ async def write_settings(
     principal: Principal,
 ) -> BenchmarkLeaderboardSettings:
     """Save under the caller's benchmark lock, preserving prior exact selections."""
+    source_ids = {benchmark.leaderboard_source_group_id, body.source_group_id} - {None}
+    if source_ids:
+        # Task deletion takes benchmark locks before group locks; keep that order.
+        await session.execute(
+            sa.select(RunGroup.group_id)
+            .where(
+                RunGroup.group_id.in_(source_ids),
+                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+                RunGroup.submitted_by == benchmark.owner_id,
+                run_group_evidence_allowed(principal),
+            )
+            .order_by(RunGroup.group_id)
+            .with_for_update()
+        )
     budget = ReadBudget()
     current = await read_settings(
         session, benchmark, principal, budget, body.source_group_id
@@ -181,6 +196,7 @@ async def write_settings(
                 benchmark.benchmark_id,
                 await comparison_members(session, selection, ignore, budget),
                 source_group_id=source_group_id,
+                independent_comparison=source_group_id is None,
             )
     benchmark.leaderboard_task_ids = body.task_ids
     benchmark.leaderboard_source_group_id = body.source_group_id

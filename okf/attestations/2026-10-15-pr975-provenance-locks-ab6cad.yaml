@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T19:39:38Z"
+  kind: reread
+  status: pass
+  method: "Read Overall leaderboard against snapshot provenance writer/visibility, exact and family SQL joins, source group lock acquisition, and migration default. Other sections not reverified."
+  details: "Explicit independent-comparison provenance survives launch reuse; keyed joins avoid Cartesian matching; prior and selected source locks serialize deletion."

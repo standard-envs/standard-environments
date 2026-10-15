@@ -17,6 +17,15 @@ def upgrade() -> None:
         sa.Column("comparison_source_group_ids", ARRAY(sa.Uuid()), nullable=True),
     )
     op.add_column(
+        "benchmark_membership_snapshots",
+        sa.Column(
+            "independent_comparison",
+            sa.Boolean(),
+            nullable=False,
+            server_default=sa.false(),
+        ),
+    )
+    op.add_column(
         "custom_benchmarks",
         sa.Column("leaderboard_source_group_id", sa.Uuid(), nullable=True),
     )
@@ -33,6 +42,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Remove comparison settings without changing any execution evidence."""
+    op.drop_column("benchmark_membership_snapshots", "independent_comparison")
     op.drop_column("benchmark_membership_snapshots", "comparison_source_group_ids")
     op.drop_column("custom_benchmarks", "leaderboard_ignore_task_versions")
     op.drop_column("custom_benchmarks", "leaderboard_source_group_id")

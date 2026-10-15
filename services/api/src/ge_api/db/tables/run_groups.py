@@ -32,6 +32,9 @@ class BenchmarkMembershipSnapshot(Base):
     comparison_source_group_ids: Mapped[list[UUID] | None] = mapped_column(
         ARRAY(sa.Uuid)
     )
+    independent_comparison: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     size_bytes: Mapped[int] = mapped_column(
         sa.Integer, sa.Computed("octet_length(members::text)", persisted=True)
     )

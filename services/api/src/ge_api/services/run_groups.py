@@ -697,6 +697,7 @@ async def retain_benchmark_snapshot(
     members: Mapping[str, str],
     *,
     source_group_id: UUID | None = None,
+    independent_comparison: bool = False,
 ) -> str:
     """Retain task matching rules and any run-group visibility dependencies."""
     digest = snapshot_digest(members)
@@ -717,13 +718,12 @@ async def retain_benchmark_snapshot(
         # A source-less selection independently exposes these same task rules.
         # Reusing its digest for a private group cannot make known rules secret;
         # group IDs and private trials remain filtered by their own visibility.
-        if existing.comparison_source_group_ids is not None:
-            existing.comparison_source_group_ids = (
-                sorted(set(existing.comparison_source_group_ids) | {source_group_id})
-                if source_group_id
-                else None
+        if source_group_id:
+            existing.comparison_source_group_ids = sorted(
+                set(existing.comparison_source_group_ids or []) | {source_group_id}
             )
-            await session.flush()
+        existing.independent_comparison |= independent_comparison
+        await session.flush()
         return digest
     document = [
         {"task_id": task, "task_digest": content}
@@ -762,6 +762,7 @@ async def retain_benchmark_snapshot(
             digest=digest,
             members=document,
             comparison_source_group_ids=[source_group_id] if source_group_id else None,
+            independent_comparison=independent_comparison,
         )
         .on_conflict_do_nothing()
     )

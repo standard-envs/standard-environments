@@ -102,6 +102,7 @@ def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
     )
     return sa.or_(
         owner_comparison,
+        BenchmarkMembershipSnapshot.independent_comparison.is_(True),
         sa.and_(~referenced, source_ids.is_(None)),
         visible,
         comparison_visible,
@@ -379,58 +380,77 @@ async def benchmark_leaderboard(
     selected_pools = list(pools)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
-        matching = {}
-        for task_id, digest in members.items():
-            family = json.loads(digest[1:]) if digest.startswith("*[") else None
-            matching[task_id] = {"digest": digest, "family": family}
-        selected_membership = sa.func.jsonb_each(
-            sa.literal(matching, type_=JSONB)
-        ).table_valued("key", sa.column("value", JSONB))
-        rule = selected_membership.c.value
-        digest_rule = rule["digest"].astext
-        # Published versions have distinct UUIDs; Harbor uses org/name for the family.
-        # Exact matching still requires the selected UUID and content digest.
-        executed_task = aliased(Task)
-        selected_task = aliased(Task)
-        statement = (
-            sa.select(
-                eligible,
-                Trial.task_digest,
-                Trial.job_id,
-                Trial.task_name,
-                selected_membership.c.key.label("leaderboard_task_id"),
-            )
+        exact = {
+            key: value
+            for key, value in members.items()
+            if not value.startswith(ANY_TASK_VERSION)
+        }
+        families = {
+            key: json.loads(value[1:])
+            for key, value in members.items()
+            if value.startswith("*[")
+        }
+        legacy = [
+            UUID(key) for key, value in members.items() if value == ANY_TASK_VERSION
+        ]
+        if legacy:
+            for family_record in await budget.read(
+                session,
+                sa.select(Task.task_id, Task.org, Task.name).where(
+                    Task.task_id.in_(
+                        sa.select(
+                            sa.cast(
+                                sa.func.jsonb_array_elements_text(
+                                    sa.literal(list(map(str, legacy)), type_=JSONB)
+                                ),
+                                sa.Uuid,
+                            )
+                        )
+                    )
+                ),
+            ):
+                families[str(family_record[0])] = [family_record[1], family_record[2]]
+        base = (
+            sa.select(eligible, Trial.task_digest, Trial.job_id, Trial.task_name)
             .join(Trial, Trial.trial_id == eligible.c.trial_id)
-            .join(executed_task, executed_task.task_id == Trial.task_id)
-            .join(selected_membership, sa.true())
-            .outerjoin(
-                selected_task,
-                selected_task.task_id == sa.cast(selected_membership.c.key, sa.Uuid),
-            )
-            .where(
-                sa.or_(
+            .where(eligible.c.round_pool.in_(selected_pools))
+        )
+        statements = []
+        if exact:
+            selected = sa.func.jsonb_each_text(
+                sa.literal(exact, type_=JSONB)
+            ).table_valued("key", "value")
+            statements.append(
+                base.add_columns(selected.c.key.label("leaderboard_task_id")).join(
+                    selected,
                     sa.and_(
-                        rule["family"][0].astext == executed_task.org,
-                        rule["family"][1].astext == executed_task.name,
-                    ),
-                    sa.and_(
-                        digest_rule == ANY_TASK_VERSION,
-                        selected_task.org == executed_task.org,
-                        selected_task.name == executed_task.name,
-                    ),
-                    sa.and_(
-                        Trial.task_id == sa.cast(selected_membership.c.key, sa.Uuid),
-                        Trial.task_digest == digest_rule,
+                        Trial.task_id == sa.cast(selected.c.key, sa.Uuid),
+                        Trial.task_digest == selected.c.value,
                     ),
                 )
             )
-            .where(eligible.c.round_pool.in_(selected_pools))
-        )
-        for result in await budget.read(session, statement):
-            record = dict(result._mapping)
-            record["executed_task_id"] = record["task_id"]
-            record["task_id"] = UUID(record["leaderboard_task_id"])
-            grouped[record["config_digest"]].append(record)
+        if families:
+            selected = sa.func.jsonb_each(
+                sa.literal(families, type_=JSONB)
+            ).table_valued("key", sa.column("value", JSONB))
+            executed_task = aliased(Task)
+            statements.append(
+                base.add_columns(selected.c.key.label("leaderboard_task_id"))
+                .join(executed_task, executed_task.task_id == Trial.task_id)
+                .join(
+                    selected,
+                    sa.and_(
+                        executed_task.org == selected.c.value[0].astext,
+                        executed_task.name == selected.c.value[1].astext,
+                    ),
+                )
+            )
+        for statement in statements:
+            for result in await budget.read(session, statement):
+                record = dict(result._mapping)
+                record["executed_task_id"] = record["task_id"]
+                record["task_id"] = UUID(record["leaderboard_task_id"])
+                grouped[record["config_digest"]].append(record)
     if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
