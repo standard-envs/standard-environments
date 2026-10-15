@@ -261,6 +261,8 @@ def _consume(
                     continue
                 _count_folders(collected, path)
                 if member.isdir():
+                    if any(written == path for written, *_ in writing):
+                        settle(0)
                     collected.entries[path] = LayerEntry(path, directory=True)
                     continue
                 if not member.isreg():

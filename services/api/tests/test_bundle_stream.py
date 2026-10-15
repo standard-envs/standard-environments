@@ -502,3 +502,24 @@ async def test_a_repeated_path_keeps_its_last_member_when_writes_overlap(
 
     notes = next(e for e in stored.entries if e.path == "notes.md")
     assert await storage.get_bytes(notes.digest) == b"last copy"
+
+
+async def test_a_folder_after_a_file_of_its_name_still_wins_when_writes_overlap(
+    tmp_path,
+) -> None:
+    """A file and then a folder at one path leave the folder, as before writes
+    overlapped, though the file's write is still running when the folder arrives."""
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, a file `extra`, then a folder `extra`."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        _add_bytes(tar, "extra", b"first copy")
+        folder = tarfile.TarInfo("extra")
+        folder.type = tarfile.DIRTYPE
+        tar.addfile(folder)
+
+    stored = await store_streamed_bundle(
+        _SlowStore(tmp_path / "cas"), _chunks(_archive(build))
+    )
+
+    assert next(e for e in stored.entries if e.path == "extra").directory
