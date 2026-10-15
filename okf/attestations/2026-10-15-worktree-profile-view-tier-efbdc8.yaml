@@ -1,0 +1,49 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T14:50:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/architectures/security-threat-model.md changed (its Profile completion section). Searched this note for profile, LinkedIn and profile_complete: it names none. The rest was not re-read."
+  details: "Profile gate relaxed; nothing this note describes changed"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T14:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against deps.require_complete_profile (reads in _READS pass; writes refused 403 unless both names; /settings/profile and /identity/current exempt), profile_schemas.ProfileWrite (linkedin_url optional, validated when given) and profile_complete, and web profile-gate.tsx (always renders children, banner when the loaded profile is incomplete, link to settingsSectionHref('profile')). Tests: test_profile_api.py (reads everything, cannot contribute per method, can save itself, LinkedIn optional and complete, optional-user reads), test_workos_identity.py (WorkOS names complete the profile), profile-gate.test.tsx and settings/profile.test.tsx; each failed on the previous code and passes now. The rest of each note was not re-read."
+  details: "Reads need no profile; writes need first and last name only; LinkedIn optional; the app shows a banner instead of the form"
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T14:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against deps.require_complete_profile (reads in _READS pass; writes refused 403 unless both names; /settings/profile and /identity/current exempt), profile_schemas.ProfileWrite (linkedin_url optional, validated when given) and profile_complete, and web profile-gate.tsx (always renders children, banner when the loaded profile is incomplete, link to settingsSectionHref('profile')). Tests: test_profile_api.py (reads everything, cannot contribute per method, can save itself, LinkedIn optional and complete, optional-user reads), test_workos_identity.py (WorkOS names complete the profile), profile-gate.test.tsx and settings/profile.test.tsx; each failed on the previous code and passes now. The rest of each note was not re-read."
+  details: "Reads need no profile; writes need first and last name only; LinkedIn optional; the app shows a banner instead of the form"
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T14:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against deps.require_complete_profile (reads in _READS pass; writes refused 403 unless both names; /settings/profile and /identity/current exempt), profile_schemas.ProfileWrite (linkedin_url optional, validated when given) and profile_complete, and web profile-gate.tsx (always renders children, banner when the loaded profile is incomplete, link to settingsSectionHref('profile')). Tests: test_profile_api.py (reads everything, cannot contribute per method, can save itself, LinkedIn optional and complete, optional-user reads), test_workos_identity.py (WorkOS names complete the profile), profile-gate.test.tsx and settings/profile.test.tsx; each failed on the previous code and passes now. The rest of each note was not re-read."
+  details: "Reads need no profile; writes need first and last name only; LinkedIn optional; the app shows a banner instead of the form"
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T14:50:31Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against deps.require_complete_profile (reads in _READS pass; writes refused 403 unless both names; /settings/profile and /identity/current exempt), profile_schemas.ProfileWrite (linkedin_url optional, validated when given) and profile_complete, and web profile-gate.tsx (always renders children, banner when the loaded profile is incomplete, link to settingsSectionHref('profile')). Tests: test_profile_api.py (reads everything, cannot contribute per method, can save itself, LinkedIn optional and complete, optional-user reads), test_workos_identity.py (WorkOS names complete the profile), profile-gate.test.tsx and settings/profile.test.tsx; each failed on the previous code and passes now. The rest of each note was not re-read."
+  details: "Reads need no profile; writes need first and last name only; LinkedIn optional; the app shows a banner instead of the form"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T15:06:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against deps._READ_POSTS and require_complete_profile; test_an_incomplete_profile_reads_a_batch_sent_as_post failed before the set was added and passes now."
+  details: "Batch reads sent as POST count as reads"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/profile-view-tier"
+  at: "2026-10-15T15:15:46Z"
+  kind: reread
+  status: pass
+  method: "Read the read-POST sentence against deps._READ_POSTS. All 95 POST routes in openapi.json were listed and the read-shaped ones checked: only /runs/by-tasks and /custom-benchmarks/match create nothing; the delete and draft previews lead into contributions. test_an_incomplete_profile_reads_a_lookup_sent_as_post[/custom-benchmarks/match] failed before and passes now."
+  details: "custom-benchmarks/match counts as a read"

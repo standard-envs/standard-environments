@@ -509,7 +509,8 @@ reads as unavailable (`_CorruptStoredFile`, an `OSError` every reader already tr
 a miss), so the rest of the listing still answers; a store fault while reading one is
 `LaneOutputUnavailable`, which the app answers 503. A tail preview is one ranged read of
 the last `MAX_ARTIFACT_BYTES` (`ObjectStorage.read_range`, unverified like the sniffing
-`head`); a download still reads the whole object through the verifying reader.
+`head`), so no JSON read holds a whole file; a download streams the whole object through
+the verifying reader, and the web reads a cut agent trace whole from it.
 `run_outputs.py` gained a sibling selector, `trial_subtree`
 (457): the same job/trial prefix match with no size cap, for the worker to rebuild
 one trial's *full* evidence into a local-lane regrade wrapper
@@ -880,10 +881,17 @@ For a batch trial the API holds that trial's slice of the bucket tree, so the ar
 job's files plus this one trial. A multi-trial job is downloaded one trial at a time.
 
 A finished trial's projected transcript (the 181 re-fold) is a `trial_transcript_projections`
-row (SN-U7b, migration `3b8d5f2a6c1e`): ingest writes it from the tree it holds, a trial
-ingested before the row existed is projected once on its first view under
-`PROJECTION_SLOTS` (two per process) and stored, and a row with no document records that
-the trial is not eligible. A stored document stands; a later document replaces a
+row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as the run
+goes, and its close stores the row; a trial nobody watched is projected once on its first
+view under `PROJECTION_SLOTS` (two per process) and stored. Ingest never folds a
+transcript. Every fold is masked with the run's exact credential scrubber
+(`transcript_projection.run_scrubber`) before it is returned or stored, and a stored row is
+masked again on every read, since rows an earlier first view kept had only the shape-based
+scrub (`test_a_row_stored_unmasked_is_masked_when_read`); when that scrubber
+cannot be built, the projected-transcript route answers 503, a local-lane stream close
+shows the sealed document without a fold, and a batch close withholds the document too,
+since it scrubs that with the same scrubber. A row with no document
+records that the trial is not eligible. A stored document stands; a later document replaces a
 not-eligible row (`test_a_later_projection_replaces_a_not_eligible_row`), and a bucket
 outage while projecting stores nothing, so the next view projects again
 (`test_a_bucket_outage_while_projecting_leaves_no_row`). The projected-transcript route and

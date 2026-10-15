@@ -13644,7 +13644,7 @@
             "title": "Linkedin Url"
           },
           "profile_complete": {
-            "description": "Whether the account can enter the authenticated application.",
+            "description": "Whether the account may contribute: it has a first and last name.",
             "readOnly": true,
             "title": "Profile Complete",
             "type": "boolean"
@@ -13679,7 +13679,7 @@
         "type": "object"
       },
       "ProfileWrite": {
-        "description": "Required identity fields and optional links an account saves in its profile.",
+        "description": "Required names and optional links an account saves in its profile.",
         "properties": {
           "first_name": {
             "title": "First Name",
@@ -13701,8 +13701,15 @@
             "type": "string"
           },
           "linkedin_url": {
-            "title": "Linkedin Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
           },
           "website_url": {
             "anyOf": [
@@ -13718,8 +13725,7 @@
         },
         "required": [
           "first_name",
-          "last_name",
-          "linkedin_url"
+          "last_name"
         ],
         "title": "ProfileWrite",
         "type": "object"
@@ -21958,7 +21964,7 @@
         "type": "object"
       },
       "TrialArtifactContent": {
-        "description": "Scrubbed text: trace tail or retained-output head when truncated.",
+        "description": "Scrubbed text: a trace whole, a retained output's head when truncated.",
         "properties": {
           "kind": {
             "title": "Kind",
@@ -39666,7 +39672,7 @@
     },
     "/trials/{trial_id}/artifacts/{name}": {
       "get": {
-        "description": "One named trace as scrubbed text.\n\n`name` is matched against the closed catalog the listing route returns, so\na name we did not compute never reaches the filesystem. Oversized files\nserve their **tail** with `truncated` set: the end of an agent transcript\nis what a reader opened it for, and refusing would hide exactly the longest\nruns.",
+        "description": "One named trace as scrubbed text, or its tail when it is larger than one read.\n\n`name` is matched against the closed catalog the listing route returns, so\na name we did not compute never reaches the filesystem. A larger trace\nserves its tail with `truncated` set; readers fetch it whole from `/download`,\nwhich streams, so no request holds a whole file in memory.",
         "operationId": "getTrialArtifact",
         "parameters": [
           {
@@ -39711,7 +39717,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "One trace, bounded and scrubbed",
+        "summary": "One trace, scrubbed: whole, or its tail with `truncated` set",
         "tags": [
           "trials"
         ]

@@ -1353,7 +1353,7 @@ async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
 
 def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
     """Settings shaped as `Settings` carries them: the batch estate and a GCS CAS."""
-    from ge_core.config import StorageBackend
+    from ge_core.config import StorageBackend, StorageSettings
 
     return SimpleNamespace(
         gcpbatch=SimpleNamespace(
@@ -1362,8 +1362,11 @@ def _u9_settings(*, migrated: bool = False) -> SimpleNamespace:
             worker_service_account="ge-batch-worker@project.iam.gserviceaccount.com",
             legacy_trees_migrated=migrated,
         ),
-        storage=SimpleNamespace(
-            backend=StorageBackend.GCS, bucket="project-cas", project="project"
+        storage=StorageSettings(
+            backend=StorageBackend.GCS,
+            bucket="project-cas",
+            project="project",
+            signing_service_account="signer@project.iam.gserviceaccount.com",
         ),
     )
 
@@ -1415,12 +1418,15 @@ async def test_phase_trees_open_where_the_handle_says(
     client = Mock()
     monkeypatch.setattr("google.cloud.storage.Client", Mock(return_value=client))
 
-    storage = await phase_storage(
-        _u9_settings(migrated=migrated), _u9_job(trees_bucket), "agent"
-    )
+    settings = _u9_settings(migrated=migrated)
+    settings.storage.http_pool_size = 1000
+    storage = await phase_storage(settings, _u9_job(trees_bucket), "agent")
     await storage.close()
 
     client.bucket.assert_called_with(opened)
+    prefix, adapter = client._http.mount.call_args.args
+    assert prefix == "https://"
+    assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
 
 
 async def test_phase_trees_outside_this_estate_are_refused(

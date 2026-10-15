@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import re
 from collections import deque
 from dataclasses import dataclass
 from itertools import batched
@@ -12,7 +11,6 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,13 +19,13 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisSource,
     DeletedAnalysisRun,
-    DeletedAnalysisTree,
 )
 from ge_api.plugin_result_files import read_plugin_result
 from ge_api.services.analyses import may_cancel, may_delete
+from ge_api.services.analysis_usage import retain_final_usage
+from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.plugin_runs import PluginRunRefused
-from ge_core.models.common import DIGEST_PATTERN
-from ge_core.plugin_exec import run_files
+from ge_core.plugin_exec import PluginResult, run_files
 from ge_core.ports.identity import Principal
 
 if TYPE_CHECKING:
@@ -179,11 +177,11 @@ async def preview_analysis_deletion(
     )
 
 
-async def _observed_report_roots(
+async def _observed_results(
     store: ResultFiles, analysis_ids: list[UUID]
-) -> set[str]:
-    """Collect known report roots before any destructive file cleanup."""
-    observed: set[str] = set()
+) -> dict[UUID, PluginResult]:
+    """Collect final result documents before any destructive file cleanup."""
+    observed: dict[UUID, PluginResult] = {}
     for batch in batched(analysis_ids, 8):
         tasks = [asyncio.create_task(read_plugin_result(store, key)) for key in batch]
         try:
@@ -192,7 +190,9 @@ async def _observed_report_roots(
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-        observed.update(result.report for result in results if result and result.report)
+        observed.update(
+            (key, result) for key, result in zip(batch, results, strict=True) if result
+        )
     return observed
 
 
@@ -210,12 +210,17 @@ async def delete_analysis(
     if plan.token != preview_token:
         raise PluginRunRefused(_STALE_MESSAGE, code="stale")
     if run_files_store is not None:
-        observed = await _observed_report_roots(
+        observed = await _observed_results(
             run_files_store, [row.analysis_id for row in plan.ordered]
         )
         if observed:
             # Commit known roots before locks/files, releasing the one checkout.
-            await remember_deleted_analysis_trees(session, observed)
+            await remember_deleted_analysis_trees(
+                session,
+                {result.report for result in observed.values() if result.report},
+            )
+            for key, result in observed.items():
+                await retain_final_usage(session, key, result.usage)
             await session.commit()
             refreshed = await session.get(Analysis, root_id, populate_existing=True)
             if refreshed is None:
@@ -283,19 +288,3 @@ async def delete_analysis(
             await run_files_store.delete_prefix(run_files(analysis_id))
     await session.commit()
     return deleted
-
-
-async def remember_deleted_analysis_trees(
-    session: AsyncSession, digests: set[str]
-) -> None:
-    """Keep discarded report trees discoverable, renewing concurrent cleanup markers."""
-    digests = {digest for digest in digests if re.fullmatch(DIGEST_PATTERN, digest)}
-    if digests:
-        await session.execute(
-            pg_insert(DeletedAnalysisTree)
-            .values([{"manifest_digest": digest} for digest in sorted(digests)])
-            .on_conflict_do_update(
-                index_elements=[DeletedAnalysisTree.manifest_digest],
-                set_={"deleted_at": sa.func.clock_timestamp()},
-            )
-        )

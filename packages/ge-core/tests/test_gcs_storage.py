@@ -131,6 +131,7 @@ def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> N
             {
                 "project": PROJECT,
                 "signing_service_account": SIGNING_ACCOUNT,
+                "http_pool_size": 100,
                 "upload_concurrency": 32,
                 "upload_chunk_bytes": 8 * 1024 * 1024,
             },
@@ -800,6 +801,7 @@ def test_native_client_uses_configured_project_for_adc_quota_and_client(
     module = native_gcs_module()
     credentials = AdcLikeCredentials(valid=True)
     client = FakeStorageClient()
+    monkeypatch.setattr(client, "_http", requests.Session(), raising=False)
     default_calls: list[dict[str, object]] = []
     client_calls: list[dict[str, object]] = []
 

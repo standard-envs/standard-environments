@@ -40,6 +40,7 @@ from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -284,6 +285,7 @@ class GcsStorage:
         client: storage.Client | None = None,
         credentials: Credentials | None = None,
         signing_service_account: str | None = None,
+        http_pool_size: int = DEFAULT_HTTP_POOL_SIZE,
         max_concurrency: int = 16,
         upload_concurrency: int = 32,
         upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES,
@@ -304,7 +306,9 @@ class GcsStorage:
                 scopes=("https://www.googleapis.com/auth/cloud-platform",),
                 quota_project_id=project,
             )
-            client = storage.Client(credentials=credentials, project=project)
+            client = gcs_client(
+                credentials=credentials, project=project, http_pool_size=http_pool_size
+            )
         assert client is not None
         self._client = client
         self._credentials = credentials

@@ -1,0 +1,105 @@
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for pool, GCS and storage and compared the transport-only diff. Did not reread the full notes or revalidate their broader contracts."
+  details: "Shared GCS transports retain 100 connections by default, configurable for control-plane clients. Admission, object locations, authorization and provider retries are unchanged."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-14T15:35:10Z"
+  kind: reread
+  status: pass
+  method: "Read the new transport paragraph against gcs_http.py, both storage constructors and control-plane wiring. Verified a 32-connection regression fails before and passes after, the 1000 override, and 32 concurrent live bucket reads with zero pool-full warnings. Other architecture sections were not revalidated."
+  details: "Document the default and positive GE_STORAGE__HTTP_POOL_SIZE override, standalone defaults and separation from admission."

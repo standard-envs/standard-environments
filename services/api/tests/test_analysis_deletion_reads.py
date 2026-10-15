@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from ge_api.services.analysis_deletion import _observed_report_roots
+from ge_api.services.analysis_deletion import _observed_results
 from ge_core.plugin_exec import PluginResult
 
 
@@ -38,8 +38,10 @@ class ResultStore:
 async def test_result_reads_are_bounded_and_complete():
     """All batches contribute roots with at most eight simultaneous downloads."""
     store = ResultStore()
-    roots = await _observed_report_roots(store, [UUID(int=i) for i in range(1, 20)])
-    assert roots == {f"sha256:{i:064x}" for i in range(1, 20)}
+    roots = await _observed_results(store, [UUID(int=i) for i in range(1, 20)])
+    assert {result.report for result in roots.values()} == {
+        f"sha256:{i:064x}" for i in range(1, 20)
+    }
     assert store.peak == 8
     assert store.completed == 19
     assert store.active == 0
@@ -73,7 +75,7 @@ async def test_result_read_failure_drains_every_task(failure):
                 active -= 1
 
     task = asyncio.create_task(
-        _observed_report_roots(BlockingStore(), [UUID(int=i) for i in range(20)])
+        _observed_results(BlockingStore(), [UUID(int=i) for i in range(20)])
     )
     try:
         await asyncio.wait_for(started.wait(), timeout=1)

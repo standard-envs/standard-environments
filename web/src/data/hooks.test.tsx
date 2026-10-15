@@ -20,15 +20,12 @@ import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
 import { MODULE_REGISTRY } from "@/modules/registry";
 import {
-  MAX_STEP_CHARS,
-  boundedStepText,
   queryKeys,
+  summarizeArguments,
   transcriptFromAtif,
   useAgentRoster,
   useDatasetLeaderboard,
   useForkComparison,
-  MAX_CALL_ROWS,
-  MAX_TRANSCRIPT_ROWS,
   useLiveTranscript,
   usePickerRoster,
   usePlatformRun,
@@ -2143,6 +2140,35 @@ describe("useWorkspace with a live trial", () => {
     );
   });
 
+  it("drops a closed trial's whole transcript from the cache once nothing shows it", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(() => new Promise(() => {}));
+    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
+      kind: "trajectory",
+      trajectory: { schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", message: "x".repeat(1_000) }] },
+    });
+    const { client, Wrapper } = wrapper({ gcTime: 5 * 60_000 });
+    const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.resources.transcript?.steps.length).toBeGreaterThan(0));
+    const key = queryKeys.transcript(trialId, "dev-contributor");
+    expect(client.getQueryData(key)).toBeDefined();
+
+    mounted.unmount();
+
+    await waitFor(() => expect(client.getQueryCache().find({ queryKey: key })).toBeUndefined());
+  });
+
+  it("passes the query's cancel signal to the recorded-trajectory read", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, steps: [] });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(() => new Promise(() => {}));
+    const fetchRecorded = vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue(null);
+    const { Wrapper } = wrapper();
+    renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(fetchRecorded).toHaveBeenCalledWith(trialId, expect.any(AbortSignal)));
+  });
+
   it("shows the recorded version once a live reference's trial is ingested (code review 64bb60d71)", async () => {
     const reference = "0f5d7f5e-2d2b-4a8e-9d7c-6c1f4b3a2e10:or_clarify_032__Ab3dE";
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -2303,6 +2329,41 @@ describe("useWorkspace with a live trial", () => {
     ).not.toContain("stale-private-content");
   });
 
+  it("merges a burst of live steps once, not once per frame", async () => {
+    const frames = 2_000;
+    const original = Array.prototype.sort;
+    const originalEvery = Array.prototype.every;
+    let sorts = 0;
+    let merges = 0;
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      // A counting wrapper: vi.spyOn on sort recurses through the spy's own arrays.
+      Array.prototype.sort = function (this: unknown[], compare?: (a: unknown, b: unknown) => number) {
+        sorts += 1;
+        return original.call(this, compare);
+      };
+      // Each merge checks its run with one `every`, so this counts merges.
+      Array.prototype.every = function (this: unknown[], ...args: Parameters<unknown[]["every"]>) {
+        merges += 1;
+        return originalEvery.apply(this, args);
+      } as typeof originalEvery;
+      try {
+        for (let id = 1; id <= frames; id += 1) {
+          await onEvent({ type: "step", id, data: { step_id: id, source: "agent", message: `m${id}` } });
+        }
+      } finally {
+        Array.prototype.sort = original;
+        Array.prototype.every = originalEvery;
+      }
+      await new Promise(() => undefined);
+    });
+    const { Wrapper } = wrapper();
+    const live = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
+
+    await waitFor(() => expect(live.result.current.transcript?.steps.length).toBe(frames));
+    expect(sorts).toBeLessThan(10);
+    expect(merges).toBeLessThan(10);
+  });
+
   it("stops after a non-retryable hidden stream without fixture fallback", async () => {
     const stream = vi.spyOn(streamApi, "streamTrial").mockRejectedValue(
       new streamApi.TrialStreamError("hidden", 404, false),
@@ -2329,6 +2390,31 @@ describe("useWorkspace with a live trial", () => {
     expect(stream).toHaveBeenCalledTimes(2);
     expect(fetchTranscript).not.toHaveBeenCalled();
     expect(fetchGrade).not.toHaveBeenCalled();
+  });
+
+  it("keeps a fatal disconnect over buffered steps instead of a later running preview", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({
+        type: "step",
+        id: 1,
+        data: { step_id: 1, source: "agent", message: "buffered answer" },
+      });
+      throw new streamApi.TrialStreamError("stream refused", 403, false);
+    });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await act(async () => Promise.resolve());
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+
+    const steps = mounted.result.current.transcript?.steps ?? [];
+    expect(steps.some((step) => step.detail?.includes("buffered answer"))).toBe(true);
+    expect(steps.at(-1)?.name).toBe("Live stream disconnected");
+
+    mounted.unmount();
+    vi.useRealTimers();
   });
 
   it("backs off repeated state-only reconnects instead of retrying at 10 Hz", async () => {
@@ -2438,6 +2524,49 @@ describe("useWorkspace with a live trial", () => {
     vi.useRealTimers();
   });
 
+  it("pairs calls sharing one id with their results in order, without shifting queues", () => {
+    const pairs = 1_000;
+    // A counting wrapper: a vi.spyOn on shift recurses through the spy's own arrays.
+    const original = Array.prototype.shift;
+    let shifts = 0;
+    Array.prototype.shift = function (this: unknown[]) {
+      shifts += 1;
+      return original.call(this);
+    };
+    try {
+      const transcript = transcriptFromAtif(
+        liveRef,
+        {
+          schema_version: "ATIF-v1.7",
+          agent: { name: "codex" },
+          steps: [
+            {
+              step_id: 1,
+              source: "agent",
+              tool_calls: Array.from({ length: pairs }, () => ({
+                tool_call_id: "same", function_name: "calc", arguments: {},
+              })),
+              observation: {
+                results: Array.from({ length: pairs }, (_, i) => ({
+                  source_call_id: "same", content: `result-${i}`,
+                })),
+              },
+            },
+          ],
+        },
+        "running",
+      );
+      Array.prototype.shift = original;
+      expect(shifts).toBeLessThan(10);
+      const tools = transcript.steps.filter((step) => step.kind === "tool");
+      expect(tools).toHaveLength(pairs);
+      expect(JSON.stringify(tools[0])).toContain("result-0");
+      expect(JSON.stringify(tools[pairs - 1])).toContain(`result-${pairs - 1}`);
+    } finally {
+      Array.prototype.shift = original;
+    }
+  });
+
   it("preserves keyed, encoded, and unkeyed tool observations", () => {
     const transcript = transcriptFromAtif(
       liveRef,
@@ -2510,10 +2639,13 @@ describe("useWorkspace with a live trial", () => {
     );
     const rendered = JSON.stringify(transcript);
 
-    expect(rendered).not.toContain(secret);
+    // Arguments are masked as data here; message and result text is masked
+    // when a viewer row mounts (module.test.tsx), so the raw text arrives whole.
+    expect(transcript.steps[1]?.input).not.toContain(secret);
     expect(rendered).not.toContain("short-opaque-value");
     expect(rendered).toContain("redacted:anthropic-api-key");
     expect(rendered).toContain("redacted:keyed-secret");
+    expect(transcript.steps[0]?.detail).toBe(`exporting ${secret}`);
   });
 
   /**
@@ -3008,64 +3140,35 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
-  it("keeps at most MAX_TRANSCRIPT_ROWS rows of a trajectory, newest last, and says how many earlier rows it dropped (Codex, PR 420 r6)", () => {
-    const n = MAX_TRANSCRIPT_ROWS + 500;
-    const transcript = transcriptFromAtif(
-      liveRef,
-      {
-        schema_version: "ATIF-v1.7",
-        agent: { name: "claude-code" },
-        steps: Array.from({ length: n }, (_, i) => ({
-          step_id: i + 1,
-          source: "agent",
-          tool_calls: [{ tool_call_id: `c${i}`, function_name: "read", arguments: { path: `/${i}` } }],
-          observation: { results: [{ source_call_id: `c${i}`, content: `r${i}` }] },
-        })),
-      },
-      "complete",
-    );
-
-    expect(transcript.steps).toHaveLength(MAX_TRANSCRIPT_ROWS + 1);
-    expect(transcript.steps[0]?.kind).toBe("think");
-    expect(transcript.steps[0]?.detail).toContain("500 earlier rows");
-    expect(transcript.steps[1]?.stepId).toBe(501);
-    expect(transcript.steps.at(-1)?.result).toContain(`r${n - 1}`);
-  });
-
-  it("expands at most MAX_CALL_ROWS calls of one step and says how many it left out (Codex, PR 420 r3)", () => {
-    const n = MAX_CALL_ROWS + 40;
+  it("keeps every row of a 3,000-row trajectory, the first request included", () => {
+    const n = 3_000;
     const transcript = transcriptFromAtif(
       liveRef,
       {
         schema_version: "ATIF-v1.7",
         agent: { name: "claude-code" },
         steps: [
-          {
-            step_id: 1,
-            source: "agent",
-            tool_calls: Array.from({ length: n }, (_, i) => ({
-              tool_call_id: `c${i}`,
-              function_name: "read",
-              arguments: { path: `/${i}` },
-            })),
-            observation: {
-              results: Array.from({ length: n }, (_, i) => ({ source_call_id: `c${i}`, content: `r${i}` })),
-            },
-          },
+          { step_id: 1, source: "user", message: "the request" },
+          ...Array.from({ length: n }, (_, i) => ({
+            step_id: i + 2,
+            source: "agent" as const,
+            tool_calls: [{ tool_call_id: `c${i}`, function_name: "read", arguments: { path: `/${i}` } }],
+            observation: { results: [{ source_call_id: `c${i}`, content: `r${i}` }] },
+          })),
         ],
       },
       "complete",
     );
 
-    const tools = transcript.steps.filter((s) => s.kind === "tool");
-    expect(tools).toHaveLength(MAX_CALL_ROWS);
-    expect(tools[MAX_CALL_ROWS - 1]?.result).toContain(`r${MAX_CALL_ROWS - 1}`);
-    expect(transcript.steps.at(-1)?.detail).toContain("40 more tool calls");
+    expect(transcript.steps).toHaveLength(n + 1);
+    expect(transcript.steps[0]?.name).toBe("User request");
+    expect(transcript.steps.at(-1)?.result).toContain(`r${n - 1}`);
+    expect(JSON.stringify(transcript.steps)).not.toContain("not shown");
   });
 
-  it("expands unmatched results against the same row budget as calls (Codex, PR 420 r4)", () => {
-    const calls = 300;
-    const loose = MAX_CALL_ROWS;
+  it("expands every call and every unmatched result of one step", () => {
+    const calls = 700;
+    const loose = 600;
     const transcript = transcriptFromAtif(
       liveRef,
       {
@@ -3093,9 +3196,10 @@ describe("useWorkspace with a live trial", () => {
     );
 
     const tools = transcript.steps.filter((s) => s.kind === "tool");
-    expect(tools).toHaveLength(MAX_CALL_ROWS);
-    expect(tools[calls]?.result).toContain("loose0");
-    expect(transcript.steps.at(-1)?.detail).toContain(`${loose - (MAX_CALL_ROWS - calls)} more tool results`);
+    expect(tools).toHaveLength(calls + loose);
+    expect(tools[calls - 1]?.result).toContain(`r${calls - 1}`);
+    expect(tools.at(-1)?.result).toContain(`loose${loose - 1}`);
+    expect(JSON.stringify(transcript.steps)).not.toContain("not shown");
   });
 
   it("streams verifier stdout inline as output, its phase announcement as context (Codex, PR 420 r3)", () => {
@@ -3255,7 +3359,7 @@ describe("useWorkspace with a live trial", () => {
       expect.objectContaining({ kind: "tool", name: "run_terminal_command", detail: "pwd" }),
     ]);
     expect(transcript.steps[1]?.result).toContain("x".repeat(40_000));
-    expect(transcript.steps[1]?.payload).not.toContain("omitted from preview");
+    expect(JSON.stringify(transcript.steps)).not.toContain("omitted from preview");
   });
 
   it("retains every redacted caller-visible field in an authoritative trajectory", () => {
@@ -3358,7 +3462,7 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps[0]?.kind).toBe("output");
   });
 
-  it("redacts the promoted final answer like every other text path", () => {
+  it("hands the promoted final answer to the viewer whole, to be masked when it mounts", () => {
     const secret = `sk-ant-api03-${"W".repeat(40)}`;
     const transcript = transcriptFromAtif(
       liveRef,
@@ -3377,8 +3481,7 @@ describe("useWorkspace with a live trial", () => {
       "complete",
     );
 
-    expect(transcript.finalAnswer).not.toContain(secret);
-    expect(transcript.finalAnswer).toContain("redacted:anthropic-api-key");
+    expect(transcript.finalAnswer).toBe(`done, used ${secret}`);
   });
 
   it("keeps step rows once a trajectory shows any structure", () => {
@@ -3404,7 +3507,7 @@ describe("useWorkspace with a live trial", () => {
     expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
   });
 
-  it("redacts raw output as thoroughly as structured steps", () => {
+  it("hands raw output to the viewer whole, which masks it when it mounts", () => {
     const secret = `sk-ant-api03-${"Q".repeat(40)}`;
     const transcript = transcriptFromAtif(
       liveRef,
@@ -3416,7 +3519,7 @@ describe("useWorkspace with a live trial", () => {
       "running",
     );
 
-    expect(JSON.stringify(transcript)).not.toContain(secret);
+    expect(transcript.steps[0]?.detail).toBe(`export KEY=${secret}`);
     expect(transcript.steps[0]?.kind).toBe("output");
   });
 
@@ -3559,7 +3662,7 @@ describe("useWorkspace with a live trial", () => {
       expect(mounted.result.current.transcript?.status).toBe("complete"),
     );
     // The recorded transcript lives under the ingested UUID, not the live ref.
-    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL);
+    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL, expect.any(AbortSignal));
     await waitFor(() =>
       expect(mounted.result.current.transcript?.steps).toEqual(
         expect.arrayContaining([
@@ -3616,7 +3719,7 @@ describe("useWorkspace with a live trial", () => {
     await waitFor(() =>
       expect(mounted.result.current.transcript?.status).toBe("complete"),
     );
-    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL);
+    expect(fetchRecorded).toHaveBeenCalledWith(INGESTED_TRIAL, expect.any(AbortSignal));
     const recorded = () =>
       mounted.result.current.transcript?.steps.some(
         (step) => step.detail === "recorded transcript text",
@@ -3644,23 +3747,15 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
-  it("shows the retained trajectory tail when the recorded document is truncated (Codex P2, PR 415 r5)", async () => {
-    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
-      kind: "truncated",
-      text: "retained tail text",
-      sizeBytes: 70 * 1024 * 1024,
-    });
+  it("cancels the recorded-trajectory read when the view unmounts", async () => {
+    const fetchRecorded = vi
+      .spyOn(streamApi, "fetchRecordedTrajectory")
+      .mockReturnValue(new Promise(() => {}));
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
       async (_reference, onEvent) => {
         await onEvent({
           type: "state",
-          data: {
-            stream_ref: liveRef,
-            trial_name: "goose-0",
-            agent_name: "goose",
-            state: "running",
-            last_step_id: 0,
-          },
+          data: { stream_ref: liveRef, trial_name: "pi-0", agent_name: "pi", state: "running", last_step_id: 0 },
         });
         await onEvent({
           type: "complete",
@@ -3669,21 +3764,12 @@ describe("useWorkspace with a live trial", () => {
       },
     );
     const { Wrapper } = wrapper();
-    const mounted = renderHook(
-      () => useLiveTranscript(liveRef, "dev-contributor"),
-      { wrapper: Wrapper },
-    );
-
-    await waitFor(() =>
-      expect(mounted.result.current.transcript?.steps).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ name: "agent/trajectory.json", detail: expect.stringContaining("retained tail text") }),
-          expect.objectContaining({ kind: "setup", name: "Trajectory truncated" }),
-        ]),
-      ),
-    );
-    expect(mounted.result.current.transcript?.status).toBe("complete");
+    const mounted = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(fetchRecorded).toHaveBeenCalled());
+    const signal = fetchRecorded.mock.calls[0][1];
+    expect(signal?.aborted).toBe(false);
     mounted.unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   it("shows the live preview, not a failed /trials lookup, when complete has no trial id yet (Codex P2, PR 415)", async () => {
@@ -3884,37 +3970,49 @@ describe("invalidation", () => {
   });
 });
 
-describe("boundedStepText", () => {
-  it("passes ordinary step text through untouched", () => {
-    expect(boundedStepText("hello")).toBe("hello");
-  });
+describe("a huge single step", () => {
+  const liveRef = "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0";
 
-  it("clamps a runaway step before redaction and render", () => {
-    const huge = "x".repeat(MAX_STEP_CHARS + 5_000);
-    const out = boundedStepText(huge);
-    expect(out.length).toBeLessThan(MAX_STEP_CHARS + 200);
-    expect(out).toContain("5,000 more characters not shown");
-  });
-
-  it("never hands a 5 MB single-step trajectory to the renderer whole (181)", () => {
-    /* Regression for the exact shape Harbor's goose ATIF produces: one
-       oversize agent step. A 21.7 MB version of this froze the tab
-       (2026-09-03) before this cap existed. */
-    const fiveMegabytes = "x".repeat(5 * 1024 * 1024);
+  it("reaches the renderer whole: a 25 MB goose-shaped step is not cut (181)", () => {
+    const text = "x".repeat(25 * 1024 * 1024);
     const transcript = transcriptFromAtif(
       "36af7554-ad7d-4141-b9bb-d31b12933aa0",
       {
         schema_version: "ATIF-v1.2",
         agent: { name: "goose" },
-        steps: [{ step_id: 1, source: "agent", message: fiveMegabytes }],
+        steps: [{ step_id: 1, source: "agent", message: text }],
       },
       "complete",
     );
 
     expect(transcript.steps).toHaveLength(1);
-    const rendered = transcript.steps[0]?.detail ?? "";
-    expect(rendered.length).toBeLessThan(MAX_STEP_CHARS + 200);
-    expect(rendered).toContain("more characters not shown");
+    expect(transcript.steps[0]?.detail).toBe(text);
+  });
+
+  it("carries the 121,527-byte user request and 95,521-byte tool result of the live example whole", () => {
+    const request = "r".repeat(121_527);
+    const result = "o".repeat(95_521);
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "goose" },
+        steps: [
+          { step_id: 1, source: "user", message: request },
+          {
+            step_id: 2,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "c1", function_name: "shell", arguments: { command: "ls" } }],
+            observation: { results: [{ source_call_id: "c1", content: result }] },
+          },
+        ],
+      },
+      "running",
+    );
+
+    expect(transcript.steps[0]?.payload).toBe(request);
+    expect(transcript.steps[1]?.result).toBe(`[c1] ${result}`);
+    expect(JSON.stringify(transcript.steps)).not.toContain("omitted from");
   });
 });
 
@@ -4275,4 +4373,16 @@ it("preserves recorded partial usage when terminal playback replaces the transcr
   const { Wrapper } = wrapper();
   const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
   await waitFor(() => expect(mounted.result.current.resources.transcript?.retainedMetrics).toEqual(retainedMetrics));
+});
+
+it("summarizes a huge argument without splitting the whole value into lines", () => {
+  const command = "\n" + "echo line\n".repeat(200_000);
+  const split = vi.spyOn(String.prototype, "split");
+  try {
+    expect(summarizeArguments({ command, path: "/tmp/x" })).toBe("echo line  path=/tmp/x");
+    const largest = Math.max(0, ...split.mock.contexts.map((text) => String(text).length));
+    expect(largest).toBeLessThan(10_000);
+  } finally {
+    split.mockRestore();
+  }
 });

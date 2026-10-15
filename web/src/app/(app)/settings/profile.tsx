@@ -82,8 +82,8 @@ function ProfileForm({ userId }: { userId: string }) {
       }}
     >
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        Runs and contributions are credited to the name you enter here. First name,
-        last name, and LinkedIn are required. GitHub and website are optional.
+        Runs and contributions are credited to the name you enter here. First and last
+        name are required to contribute; GitHub, LinkedIn and website are optional.
       </p>
 
       <section className="surface-card space-y-3 p-4">

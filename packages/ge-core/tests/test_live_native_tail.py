@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import ANY
 
 import pytest
@@ -397,16 +398,12 @@ def test_world_writable_native_directory_uses_descriptor_and_file_authority(
     assert [step["message"] for step in result.projection.steps] == ["inside"]
 
 
-def test_native_tailer_enforces_line_and_active_tail_bounds(
+def test_native_tailer_enforces_the_active_tail_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The tailer follows at most MAX_ACTIVE_TAILS trials at once."""
     first_trial, first_native = _native_trial(tmp_path, "first__trial")
     first_native.write_text(_message("user", "long") + "\n")
-    monkeypatch.setattr(native_tail_module, "MAX_LINE_BYTES", 5)
-    with pytest.raises(TailLimitError, match="line length"):
-        CodexNativeTailer().tail(first_trial, last_step_id=0)
-
-    monkeypatch.setattr(native_tail_module, "MAX_LINE_BYTES", 256 * 1024)
     monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
     tailer = CodexNativeTailer()
     tailer.tail(first_trial, last_step_id=0)
@@ -840,13 +837,14 @@ def test_native_hardlink_added_during_read_is_refused(
     assert linked
 
 
-def test_native_source_and_traversal_counts_are_bounded(
+def test_native_source_over_the_stream_budget_pauses_and_traversal_is_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A source past the stream budget pauses its live view; traversal stays bounded."""
     trial, native = _native_trial(tmp_path)
     native.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
-    with pytest.raises(TailLimitError, match="source size limit"):
+    with pytest.raises(TailLimitError, match="live view paused"):
         CodexNativeTailer().tail(trial, last_step_id=0)
 
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 1024)
@@ -1157,10 +1155,12 @@ def test_raw_transcript_advances_in_byte_bounded_polls(
 def test_raw_transcript_enforces_source_size_and_active_tail_bounds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A raw log past the source budget pauses the view, and active tails stay
+    bounded."""
     first_trial, first_transcript = _raw_trial(tmp_path, "first__trial")
     first_transcript.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
-    with pytest.raises(TailLimitError, match="source size limit"):
+    with pytest.raises(TailLimitError, match="live view paused"):
         RawTextNativeTailer().tail(first_trial, last_step_id=0, agent_name=RAW_AGENT)
 
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 64 * 1024 * 1024)
@@ -1179,19 +1179,29 @@ def test_raw_transcript_enforces_source_size_and_active_tail_bounds(
     ).projection.steps
 
 
-def test_raw_transcript_refuses_a_step_beyond_the_preview_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_huge_native_line_and_raw_message_are_carried_whole_across_polls(
+    tmp_path: Path,
 ) -> None:
-    trial, transcript = _raw_trial(tmp_path)
-    transcript.write_text("one")
-    monkeypatch.setattr(native_tail_module, "MAX_PREVIEW_STEPS", 1)
-    tailer = RawTextNativeTailer()
-    assert tailer.tail(trial, last_step_id=0, agent_name=RAW_AGENT).projection.steps
+    """A 3 MiB codex message spans several 1 MiB polls and arrives as one step."""
+    big = "x" * (3 * 1024 * 1024)
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", big) + "\n")
+    tailer = CodexNativeTailer()
+    steps: list[dict] = []
+    for _ in range(6):
+        steps += tailer.tail(trial, last_step_id=len(steps)).projection.steps
+    assert [step["message"] for step in steps] == [big]
 
-    with transcript.open("a") as stream:
-        stream.write("two")
-    with pytest.raises(TailLimitError, match="preview step limit"):
-        tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+    raw_trial, transcript = _raw_trial(tmp_path, "raw__trial")
+    transcript.write_text("y" * (3 * 1024 * 1024))
+    raw = RawTextNativeTailer()
+    text = ""
+    for _ in range(16):
+        steps = raw.tail(
+            raw_trial, last_step_id=text.count("\x00"), agent_name=RAW_AGENT
+        ).projection.steps
+        text += "".join(step["message"] for step in steps) + "\x00" * len(steps)
+    assert text.replace("\x00", "") == "y" * (3 * 1024 * 1024)
 
 
 @pytest.mark.parametrize(
@@ -1345,3 +1355,66 @@ def test_structured_tail_stamps_arrival_time_on_steps_without_one(
     assert len(stamps) == 2 and all(isinstance(t, str) for t in stamps)
     parsed = [datetime.fromisoformat(t) for t in stamps]
     assert all(before <= t <= datetime.now(UTC) for t in parsed)
+
+
+def test_a_long_line_grows_its_carry_in_place_and_splits_once() -> None:
+    """A poll with no newline extends the carried line without copying it."""
+    carry = bytearray(b'{"type":"response_item","payload":"')
+    for _ in range(100):
+        lines, after = native_tail_module._complete_lines(carry, b"x" * 1024)
+        assert lines == [] and after is carry
+    lines, after = native_tail_module._complete_lines(carry, b'"}\n{"next"')
+    assert [bytes(line)[-3:] for line in lines] == [b'x"}']
+    assert after == b'{"next"'
+
+
+def test_an_unterminated_record_is_not_parsed_until_it_can_be_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A JSON record still arriving has no closing brace yet, so it is not reparsed
+    from byte zero each poll; one ending in `}` is checked once."""
+    parses: list[int] = []
+    real_loads = native_tail_module.json.loads
+
+    def counting_loads(text: Any, **kwargs: Any) -> Any:
+        """Record each parse, then parse."""
+        parses.append(len(text))
+        return real_loads(text, **kwargs)
+
+    monkeypatch.setattr(native_tail_module.json, "loads", counting_loads)
+    growing = bytearray(b'  {"type":"response_item","payload":"' + b"x" * 4096)
+    assert native_tail_module._final_record_complete(growing) is False
+    assert parses == []
+    assert native_tail_module._final_record_complete(bytearray(b'{"a": 1}\n')) is True
+    assert native_tail_module._final_record_complete(bytearray(b"banner text")) is True
+    assert len(parses) == 1
+
+
+def test_the_event_budget_scans_only_the_new_chunk() -> None:
+    """The carried line holds no newline, so the budget scan never reads it."""
+
+    class LengthOnly:
+        """A carry that answers its length and refuses to be read."""
+
+        def __len__(self) -> int:
+            """The carried line's length."""
+            return 50 * 1024 * 1024
+
+    chunk = b"rest of the line\n" + b"{}\n" * 3
+    assert native_tail_module._bounded_event_chunk(LengthOnly(), chunk) == chunk
+
+
+def test_tail_follows_a_log_past_the_old_100000_event_limit(tmp_path: Path) -> None:
+    """Polls of at most 10,000 events carry a 100,050-event log through to its end."""
+    trial, native = _native_trial(tmp_path)
+    count = 100_050
+    native.write_text("".join(_message("user", f"m{i}") + "\n" for i in range(count)))
+    tailer = CodexNativeTailer()
+    messages: list[str] = []
+    for _ in range(100):
+        result = tailer.tail(trial, last_step_id=len(messages))
+        messages.extend(step["message"] for step in result.projection.steps)
+        if result.cursor is not None and result.cursor.event_count == count:
+            break
+    assert len(messages) == count
+    assert messages[-1] == f"m{count - 1}"

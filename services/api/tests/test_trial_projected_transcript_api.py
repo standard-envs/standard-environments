@@ -7,6 +7,7 @@ import asyncio
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -85,6 +86,13 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
         """No stored projection row."""
         return False, None
 
+    class NoJobSession:
+        """A session whose trial ran under no job."""
+
+        async def scalar(self, *_args):
+            """No job id."""
+            return None
+
     monkeypatch.setattr(router, "_stored_trial_projection", no_row)
     monkeypatch.setattr(router, "_resolve_trial_artifacts", resolve)
     monkeypatch.setattr(
@@ -92,7 +100,13 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
     )
     request = asyncio.create_task(
         router.get_trial_projected_transcript(
-            None, None, None, None, None, resolved.trial_id
+            None,
+            NoJobSession(),
+            SimpleNamespace(secrets=None),
+            None,
+            None,
+            None,
+            resolved.trial_id,
         )
     )
     await resolved_ready.wait()
@@ -291,6 +305,47 @@ async def test_oversize_single_step_goose_trial_projects_structured(
     assert all("{" not in (step["message"] or "") for step in body["steps"])
 
 
+async def test_a_40_mib_raw_transcript_is_folded_with_every_step(
+    client, session, users, tmp_path
+) -> None:
+    """The fold streams the transcript line by line, so no size refuses it: 220
+    assistant messages of 200 KB each (over 40 MiB) all come back, in order."""
+    task = await _task(session, name="goose-forty-mib")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    lines = [
+        json.dumps(
+            {
+                "type": "message",
+                "message": {
+                    "id": f"g{i}",
+                    "role": "assistant",
+                    "created": i,
+                    "content": [{"type": "text", "text": f"TURN-{i} " + "t" * 200_000}],
+                },
+            }
+        )
+        for i in range(1, 221)
+    ]
+    _goose_txt(trial).write_text("\n".join(lines) + "\n")
+    assert _goose_txt(trial).stat().st_size > 40 * 1024 * 1024
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    messages = [step["message"] or "" for step in response.json()["steps"]]
+    turns = [m for m in messages if m.startswith("TURN-")]
+    assert turns == [f"TURN-{i} " + "t" * 200_000 for i in range(1, 221)]
+
+
 async def test_a_single_step_goose_trajectory_under_the_cap_still_projects(
     client, session, users, tmp_path
 ) -> None:
@@ -460,13 +515,10 @@ def _goose_txt(trial: Trial) -> Path:
     return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "goose.txt"
 
 
-async def test_a_projection_limit_failure_falls_back_to_not_eligible(
+async def test_a_message_line_of_any_size_projects_whole(
     client, session, users, tmp_path
 ) -> None:
-    """One line above the supported oversize limit raises inside the projector;
-    the route answers 404 so the client keeps its tail view (PR 243, Codex P1)."""
-    from ge_core.codex_projection import MAX_SUPPORTED_OVERSIZED_LINE_BYTES
-
+    """A 3 MiB goose message line projects whole: there is no oversize refusal."""
     task = await _task(session, name="goose-unprojectable")
     trial = await _run(
         session,
@@ -487,7 +539,7 @@ async def test_a_projection_limit_failure_falls_back_to_not_eligible(
                 "content": [
                     {
                         "type": "text",
-                        "text": "x" * (MAX_SUPPORTED_OVERSIZED_LINE_BYTES + 1),
+                        "text": "x" * (3 * 1024 * 1024),
                     }
                 ],
             },
@@ -500,7 +552,9 @@ async def test_a_projection_limit_failure_falls_back_to_not_eligible(
         headers=as_user(RUNNER),
     )
 
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text[:300]
+    messages = [step["message"] or "" for step in response.json()["steps"]]
+    assert "x" * (3 * 1024 * 1024) in messages
 
 
 async def test_codex_is_never_projected_from_its_raw_floor_file(
@@ -600,22 +654,158 @@ async def test_projected_output_is_scrubbed(client, session, users, tmp_path) ->
     assert "the key is" in response.text
 
 
+async def test_projection_masks_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A registered credential with no recognisable shape is masked exactly before the
+    projection is returned or stored."""
+    import json
+
+    from ge_api.db.tables import TrialTranscriptProjection
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    task = await _task(session, name="goose-opaque")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    secret = "opaqueVendorCredential-" + "Zq7Lm2Pw9Tx4Rb8Kc3Nd"
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [secret]
+    )
+    await session.commit()
+    event = {
+        "type": "message",
+        "message": {
+            "id": "gen-1",
+            "role": "assistant",
+            "created": 1,
+            "content": [{"type": "text", "text": f"the key is {secret} ok"}],
+        },
+    }
+    _goose_txt(trial).write_text(json.dumps(event) + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert secret not in response.text and "the key is" in response.text
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None and secret not in json.dumps(row.document)
+
+
+async def test_a_fresh_fold_folds_and_masks_under_one_slot(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    """Folding and masking hold one slot throughout, so finished projections never
+    wait in memory for a second slot while new folds start."""
+    import asyncio
+
+    from ge_api.services import transcript_projection
+
+    acquisitions = 0
+
+    class CountingSlots(asyncio.Semaphore):
+        """The projection slots, counting each acquisition."""
+
+        async def acquire(self) -> bool:
+            """Count, then acquire."""
+            nonlocal acquisitions
+            acquisitions += 1
+            return await super().acquire()
+
+    monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", CountingSlots(2))
+    task = await _task(session, name="goose-one-slot")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    event = {
+        "type": "message",
+        "message": {
+            "id": "gen-1",
+            "role": "assistant",
+            "created": 1,
+            "content": [{"type": "text", "text": "folded"}],
+        },
+    }
+    _goose_txt(trial).write_text(json.dumps(event) + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert acquisitions == 1
+
+
+async def test_a_row_stored_unmasked_is_masked_when_read(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A row an earlier first view stored without the exact scrub is masked on read."""
+    import json
+
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_api.services.transcript_projection import record_projection
+    from ge_api.services.trial_artifacts import (
+        ProjectedTranscriptAgent,
+        ProjectedTranscriptRead,
+    )
+
+    task = await _task(session, name="goose-stored-opaque")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    secret = "opaqueVendorCredential-" + "Hv5Ks1Qe8Wu3Ja6Mf0Ty"
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [secret]
+    )
+    stored = ProjectedTranscriptRead(
+        schema_version="ATIF-v1.7-preview",
+        agent=ProjectedTranscriptAgent(
+            name="goose", version=None, model_name=None, extra={}
+        ),
+        steps=[{"step_id": 1, "source": "agent", "message": f"key {secret}"}],
+    )
+    await record_projection(session, trial.trial_id, stored)
+    await session.commit()
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert (
+        secret not in response.text
+        and "key " in json.loads(response.text)["steps"][0]["message"]
+    )
+
+
 def _trajectory_json(trial: Trial) -> Path:
     return Path(trial.trial_uri.removeprefix("file://")) / "agent" / "trajectory.json"
 
 
-async def test_a_multi_step_trajectory_above_the_parse_cap_is_not_eligible(
-    client, session, users, tmp_path, monkeypatch
+async def test_a_multi_step_trajectory_of_any_size_is_not_eligible(
+    client, session, users, tmp_path
 ) -> None:
-    """Above the projectable cap the shape cannot be established cheaply, so the
-    trial is not eligible at all (PR 243, Codex: fail closed, no marker heuristic)."""
+    """The shape is read from the document itself, at any size: three steps are
+    not goose's one oversized step, so there is nothing to re-fold."""
     import json
 
-    import ge_api.services.trial_artifacts as module
-
-    monkeypatch.setattr(
-        module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
-    )
     task = await _task(session, name="goose-multistep-huge")
     trial = await _run(
         session,
@@ -667,16 +857,10 @@ async def test_a_deeply_nested_trajectory_is_not_eligible_rather_than_a_500(
     assert response.status_code == 404, response.text
 
 
-async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
-    client, session, users, tmp_path, monkeypatch
+async def test_a_single_step_trajectory_above_four_mebibytes_is_re_folded(
+    client, session, users, tmp_path
 ) -> None:
-    """Even a genuine one-step trajectory above the cap fails closed: the old
-    marker count let a crafted document pass without parsing (PR 243, Codex)."""
-    import ge_api.services.trial_artifacts as module
-
-    monkeypatch.setattr(
-        module, "MAX_PROJECTABLE_TRANSCRIPT_BYTES", MAX_ARTIFACT_BYTES + 50
-    )
+    """A genuine one-step trajectory is re-folded whatever its size."""
     task = await _task(session, name="goose-single-huge")
     trial = await _run(
         session,
@@ -691,7 +875,8 @@ async def test_a_single_step_trajectory_above_the_parse_cap_is_not_eligible(
         headers=as_user(RUNNER),
     )
 
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["steps"]
 
 
 async def test_the_first_view_stores_the_projection_and_later_views_read_it(

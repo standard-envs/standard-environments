@@ -325,27 +325,18 @@ def test_single_step_append_preserves_prior_records_at_total_limit(
     assert read_steps(trial) == [first]
 
 
-def test_single_step_size_and_steps_field_round_trip_consistently(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_step_and_batch_of_any_size_round_trip_whole(tmp_path: Path) -> None:
+    """S5: a 3 MiB step is appended, read back and batched without being dropped."""
     trial = _trial(tmp_path)
-    step = {"step_id": 1, "steps": [], "message": "visible"}
-    compact_size = len(
-        (json.dumps(step, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
-    )
-    assert len(json.dumps(step, ensure_ascii=False).encode()) > compact_size
-    monkeypatch.setattr(live_module, "_MAX_STEP_BYTES", compact_size)
-
-    append_step(trial, step)
-
-    assert read_steps(trial) == [step]
-    append_step_batch(trial, _batch(2))
-    assert read_steps(trial) == [step, _batch(2).steps[0]]
+    big = {"step_id": 1, "steps": [], "message": "m" * (3 * 1024 * 1024)}
+    append_step(trial, big)
+    assert read_steps(trial) == [big]
 
     batch_trial = _trial(tmp_path, "batch__trial")
-    batch = _batch(1).model_copy(update={"steps": [step]})
+    batch = _batch(1).model_copy(update={"steps": [big]})
     append_step_batch(batch_trial, batch)
     assert read_latest_step_batch(batch_trial) == batch
+    assert read_steps(batch_trial) == [big]
 
 
 def test_latest_batch_skips_complete_unrecognized_records(tmp_path: Path) -> None:

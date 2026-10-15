@@ -10,21 +10,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ge_core.codex_projection import (
-    MAX_NATIVE_LINE_BYTES,
-    MAX_PENDING_MESSAGE_BYTES,
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
     CostEstimator,
     Projection,
     ProjectionState,
-    TailLimitError,
-    omitted_note,
+    join_loose_parts,
 )
 
-MAX_PARAGRAPH_CHARS = 4_096
-MAX_RESULT_CHARS = 16 * 1024
-MAX_PENDING_CALLS = 256
-MAX_USAGE_KEYS = 64
 _FALLBACK_RESULT = "[no result recorded in live preview]"
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _DECORATION = re.compile(r"^[\s│┃|─━┌┐└┘├┤┬┴┼╭╮╰╯═╔╗╚╝╠╣╦╩╬+\-=*#~_.·…]*$")
@@ -94,7 +85,7 @@ def as_text(value: Any, depth: int = 0) -> str:
                 text = as_text(value[key], depth + 1)
                 if text:
                     return text
-        return json.dumps(value, ensure_ascii=False)[:MAX_RESULT_CHARS]
+        return json.dumps(value, ensure_ascii=False)
     return ""
 
 
@@ -345,8 +336,6 @@ def _call(call_id: Any, name: str, args: Any) -> dict[str, Any]:
 
 def _result_text(value: Any, error: bool) -> str:
     text = as_text(value)
-    if len(text) > MAX_RESULT_CHARS:
-        text = text[:MAX_RESULT_CHARS] + omitted_note("Tool result tail", len(text))
     if error:
         return f"[error] {text}" if text else "[error]"
     return text
@@ -412,7 +401,7 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
 
 
 class UniversalProjector:
-    """The bounded pending-turn machine every harness log folds through."""
+    """The pending-turn machine every harness log folds through."""
 
     def __init__(
         self,
@@ -421,17 +410,15 @@ class UniversalProjector:
         agent_name: str | None = None,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> None:
+        """Start an empty turn for *shape* (or the heuristic lift); the first step takes
+        *next_step_id*."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.shape = shape
         self.agent_name = agent_name
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
-        self._native_line_limit = (
-            MAX_NATIVE_LINE_BYTES if native_line_limit is None else native_line_limit
-        )
         self.model_name: str | None = None
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
@@ -439,14 +426,18 @@ class UniversalProjector:
         self.total_tokens: int | None = None
         self.pending_text: list[str] = []
         self.pending_thinking: list[str] = []
+        # A short or whitespace-ended text piece: the text pieces join with no breaks.
+        self.text_fragments = False
+        self.loose_parts: dict[int, int] = {}  # pieces per list since its last join
+        self.has_text: dict[int, bool] = {}  # a list holds non-blank text
         self.pending_calls: list[dict[str, Any]] = []
+        self.pending_call_keys: set[tuple[Any, Any]] = set()  # (id, name) of each
         self.pending_results: dict[str | None, str] = {}
-        self.pending_bytes = 0
         self.pending_usage: dict[str, Any] | None = None
         self.pending_delta = False  # text is still arriving piecewise
         self.last_agent_message = ""
         self.prose: list[str] = []
-        self.prose_chars = 0
+        self.loose_prose = 0  # prose lines since `prose` was last joined
         self.saw_content = False
 
     @property
@@ -463,27 +454,21 @@ class UniversalProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
+        """Project one log line into the steps it completes; JSON events and prose both
+        count."""
         steps: list[dict[str, Any]] = []
         if not line:
             self._flush_prose(steps)
             return steps
-        line_bytes = len(line.encode())
-        if (
-            line_bytes > self._native_line_limit
-            and line_bytes > MAX_SUPPORTED_OVERSIZED_LINE_BYTES
-        ):
-            raise TailLimitError("native log line limit exceeded")
         line = _ANSI.sub("", line)
         if "\r" in line:
-            line = line.split("\r")[-1]  # a progress line: keep its final state
+            line = line.rpartition("\r")[2]  # a progress line: keep its final state
         event = self._parse(line)
         if event is None:
             self._consume_prose(line, steps)
             return steps
         self._flush_prose(steps)
         self._apply(event, steps)
-        if self.next_step_id - 1 > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         return steps
 
     def flush_idle(self) -> list[dict[str, Any]]:
@@ -538,36 +523,31 @@ class UniversalProjector:
         return heuristic_lift(obj)
 
     def _consume_prose(self, line: str, steps: list[dict[str, Any]]) -> None:
+        """Collect a prose line for the next agent step; a blank or decoration line
+        ends it."""
         if self.shape is not None and self.shape.prose == "drop":
             return
         text = line.strip()
         if not text or _DECORATION.match(text):
             self._flush_prose(steps)
             return
-        separator = 1 if self.prose else 0
-        room = MAX_PARAGRAPH_CHARS - self.prose_chars - separator
-        if room <= 0:
-            self._flush_prose(steps)  # the paragraph is full; this line opens the next
-            separator, room = 0, MAX_PARAGRAPH_CHARS
-        if len(text) > room:
-            self.prose.append(text[:room] + omitted_note("Output", len(text)))
-            self.prose_chars = MAX_PARAGRAPH_CHARS
-            self._flush_prose(steps)
-            return
         self.prose.append(text)
-        self.prose_chars += len(text) + separator
+        self.loose_prose = join_loose_parts(self.prose, self.loose_prose + 1, "\n")
 
     def _flush_prose(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the collected prose lines as one agent step, after the pending turn."""
         if not self.prose:
             return
         self._flush(steps)
         self._emit(steps, source="agent", message="\n".join(self.prose))
         self.prose = []
-        self.prose_chars = 0
+        self.loose_prose = 0
 
     # -- events -----------------------------------------------------------------
 
     def _apply(self, event: _Event, steps: list[dict[str, Any]]) -> None:
+        """Fold one parsed event into the turn: model, version, usage, text, calls and
+        results."""
         if event.model:
             self.model_name = event.model
         if event.version:
@@ -584,18 +564,12 @@ class UniversalProjector:
         if event.opens:
             self._flush(steps)
         for call in event.calls:
-            if not any(
-                c["tool_call_id"] == call["tool_call_id"]
-                and c["function_name"] == call["function_name"]
-                for c in self.pending_calls
-            ):
-                if len(self.pending_calls) >= MAX_PENDING_CALLS:
-                    raise TailLimitError("native pending tool call limit exceeded")
-                self._charge(len(json.dumps(call).encode()))
+            key = (call["tool_call_id"], call["function_name"])
+            if key not in self.pending_call_keys:
+                self.pending_call_keys.add(key)
                 self.pending_calls.append(call)
                 self.saw_content = True
         for call_id, content in event.results:
-            self._charge(len(content.encode()))
             self.pending_results[call_id] = content
             self.saw_content = True
         if event.thinking:
@@ -612,37 +586,53 @@ class UniversalProjector:
             self._flush(steps)
 
     def _append(self, parts: list[str], text: str, delta: bool) -> None:
+        """Add a delta or whole block to *parts*; a whole block replaces pieces that
+        held only blank text."""
         if not delta and parts and parts[-1] == text:
             return  # the same block reported twice (message_end after message_start)
-        self._charge(len(text.encode()))
         if delta:
             self.pending_delta = True
             parts.append(text)
+        elif self.has_text.get(id(parts), False):
+            parts.append(text)
         else:
-            parts[:] = [*parts, text] if parts and "".join(parts).strip() else [text]
+            parts[:] = [text]
+            self.loose_parts[id(parts)] = 0
+            self.has_text[id(parts)] = False
+            self.text_fragments = self.text_fragments and parts is not self.pending_text
+        if text.strip():
+            self.has_text[id(parts)] = True
+        if parts is self.pending_text and (text.endswith((" ", "\n")) or len(text) < 4):
+            self.text_fragments = True
+        # Paragraph pieces stay apart until a fragment shows they join without breaks:
+        # joining earlier would fix the separator before the turn knows it, and a whole
+        # block's ~49-byte string overhead is small beside its text (8-character deltas,
+        # the measured case, are joined above).
+        if parts is self.pending_thinking or self.text_fragments:
+            self.loose_parts[id(parts)] = join_loose_parts(
+                parts, self.loose_parts.get(id(parts), 0) + 1
+            )
         self.saw_content = True
 
-    def _charge(self, count: int) -> None:
-        self.pending_bytes += count
-        if self.pending_bytes > MAX_PENDING_MESSAGE_BYTES:
-            raise TailLimitError("native pending message limit exceeded")
-
     def _add_usage(self, usage: dict[str, Any]) -> None:
-        self._charge(len(json.dumps(usage, default=str).encode()))
+        """Keep an event's usage for its step and add its numeric fields to the run's
+        totals."""
         self.pending_usage = usage
         total = self.total_usage or {}
+        # Every numeric field is summed as the agent CLI reported it, for the cost
+        # estimator; a usage object is the CLI's own output, so no key budget is kept.
         for key, value in usage.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             total[key] = total.get(key, 0) + value
-        if len(total) > MAX_USAGE_KEYS:
-            raise TailLimitError("native usage key limit exceeded")
         self.total_usage = total
         counted = _usage_total(usage)
         if counted is not None:
             self.total_tokens = (self.total_tokens or 0) + counted
 
     def _flush(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn as one agent step with its calls, results and usage,
+        then reset."""
         if self.saw_content:
             observations = None
             if self.pending_calls:
@@ -666,7 +656,7 @@ class UniversalProjector:
                 steps,
                 source="agent",
                 message="".join(self.pending_text).strip()
-                if any(p.endswith((" ", "\n")) or len(p) < 4 for p in self.pending_text)
+                if self.text_fragments
                 else "\n\n".join(p.strip() for p in self.pending_text if p.strip()),
                 reasoning="".join(self.pending_thinking).strip() or None,
                 tool_calls=list(self.pending_calls) or None,
@@ -675,9 +665,12 @@ class UniversalProjector:
             )
         self.pending_text = []
         self.pending_thinking = []
+        self.text_fragments = False
+        self.loose_parts = {}
+        self.has_text = {}
         self.pending_calls = []
+        self.pending_call_keys = set()
         self.pending_results = {}
-        self.pending_bytes = 0
         self.pending_usage = None
         self.pending_delta = False
         self.saw_content = False
@@ -693,8 +686,6 @@ class UniversalProjector:
         observation: dict[str, Any] | None = None,
         metrics: dict[str, Any] | None = None,
     ) -> None:
-        if self.next_step_id > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": None,
@@ -768,14 +759,12 @@ def shaped(shape: EventShape | None, agent_name: str | None = None):
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> UniversalProjector:
         return UniversalProjector(
             shape,
             agent_name=agent_name,
             next_step_id=next_step_id,
             estimate_cost=estimate_cost,
-            native_line_limit=native_line_limit,
         )
 
     return factory

@@ -80,6 +80,10 @@ supersedes: []
 
 # Two-VM GCP Batch Execution Architecture
 
+## Compute API connection reuse
+
+The shared capacity and reservation clients retain up to 100 idle HTTPS connections per host in each Compute REST transport. Connections open on demand; this cache size does not limit workers or trials. Placement probes can issue several requests per run. Excess returned connections are closed, and worker shutdown or client-bundle replacement closes the transports and releases their pools.
+
 ## Architecture Overview
 
 The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, anti-cheating guarantees, and credential segmentation for untrusted agent evaluations. By physically decoupling the **Agent Interaction Phase** from the **Rubric Verification Phase** across distinct Google Cloud Platform (GCP) Batch virtual machines, the platform guarantees that agent processes can never inspect evaluation code, observe gold reference solutions, or tamper with scoring logic.

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.codex_projection import LIVE_PAUSED
 from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
@@ -26,7 +27,9 @@ from ge_core.live.native_tail import (
     verifier_stdout_matches_cursor,
 )
 from ge_core.live_trajectory import (
+    MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
+    LiveStreamFull,
     LiveStreamMeta,
     LiveStreamState,
     LiveTier,
@@ -54,7 +57,6 @@ _MAX_LABEL_BYTES = 1024
 #: The largest sealed `agent/trajectory.json` any reader parses.
 MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
 _MAX_VERIFIER_DETAILS_BYTES = 2 * 1024 * 1024
-_MAX_INSTRUCTION_BYTES = 256 * 1024
 _MAX_FINAL_DRAIN_POLLS = 2 * math.ceil(MAX_SOURCE_BYTES / MAX_RAW_BYTES_PER_POLL) + 3
 _VERIFIER_EVIDENCE_PREFIX = "verifier/reward-details.json#sha256:"
 _TERMINAL_STATES = frozenset(
@@ -72,10 +74,13 @@ class LiveTrialPublisher:
         raw_tailer: RawTextNativeTailer | None = None,
         verifier_tailer: RawTextNativeTailer | None = None,
     ) -> None:
+        """Use the given tailers, or default ones for native, raw and verifier logs."""
         self._tailer = tailer or CodexNativeTailer(estimate_cost=estimate_live_cost)
         self._raw_tailer = raw_tailer or RawTextNativeTailer()
         self._verifier_tailer = verifier_tailer or RawTextNativeTailer()
         self._retry_trials: set[Path] = set()
+        # Trials whose stream file cannot take the waiting message: held paused.
+        self._full_trials: dict[Path, str] = {}  # each to the stream it filled
 
     @property
     def active_tail_count(self) -> int:
@@ -91,6 +96,11 @@ class LiveTrialPublisher:
         self._raw_tailer.evict(trial)
         self._verifier_tailer.evict(trial)
         self._retry_trials.discard(trial)
+
+    def release(self, trial: Path) -> None:
+        """Forget a trial that ended: its tails and its full-stream latch."""
+        self.evict(trial)
+        self._full_trials.pop(trial, None)
 
     def publish_degraded(
         self,
@@ -205,14 +215,19 @@ class LiveTrialPublisher:
             trial, job_id
         )
         if previous is not None and previous.state in _TERMINAL_STATES:
-            self.evict(trial)
+            self.release(trial)
             return previous
+        if self._full_trials.get(trial) == stream_ref and previous is not None:
+            return previous  # the stream file only grows, so a retry cannot fit
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
         self._retry_trials.discard(trial)
 
         try:
             result = self._tail(trial, agent_name=agent_name, last_step_id=last_step_id)
+            if not result.source_exhausted:
+                # A record still being read publishes nothing yet; drain keeps polling.
+                self._retry_trials.add(trial)
             projected = result.projection.steps
             if task_dir is not None and last_step_id == 0 and result.cursor is not None:
                 projected = _open_on_the_request(task_dir, projected)
@@ -274,21 +289,25 @@ class LiveTrialPublisher:
                 or published.cursor != result.cursor
                 or published.evidence_digests != evidence_digests
             ):
-                append_step_batch(
-                    trial,
-                    LiveStepBatch(
-                        stream_ref=stream_ref,
-                        cursor=result.cursor,
-                        steps=steps,
-                        last_step_id=next_last_step_id,
-                        model_name=safe_model_name,
-                        agent_version=safe_agent_version,
-                        agent_extra=safe_agent_extra,
-                        estimated_cost_usd=estimated_cost,
-                        total_tokens=total_tokens,
-                        evidence_digests=evidence_digests,
-                    ),
-                )
+                try:
+                    append_step_batch(
+                        trial,
+                        LiveStepBatch(
+                            stream_ref=stream_ref,
+                            cursor=result.cursor,
+                            steps=steps,
+                            last_step_id=next_last_step_id,
+                            model_name=safe_model_name,
+                            agent_version=safe_agent_version,
+                            agent_extra=safe_agent_extra,
+                            estimated_cost_usd=estimated_cost,
+                            total_tokens=total_tokens,
+                            evidence_digests=evidence_digests,
+                        ),
+                    )
+                except LiveStreamFull as exc:
+                    self._full_trials[trial] = stream_ref
+                    raise TailLimitError(LIVE_PAUSED) from exc
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,
                 trial_name=trial.name,
@@ -529,7 +548,7 @@ class LiveTrialPublisher:
             durable = write_meta(trial, meta)
             return durable
         finally:
-            self.evict(trial)
+            self.release(trial)
             remove_tail_cursor(trial)
 
     def _durable_state(
@@ -854,9 +873,21 @@ def _read_verifier_details(trial: Path) -> tuple[bytes, Any] | None:
             os.close(descriptor)
 
 
-def _read_unfollowed(path: Path, limit: int) -> bytes | None:
-    """At most *limit* + 1 bytes of a regular file; the final component is never
-    a link (its directory is the caller's to vouch for)."""
+#: Bytes the stream's JSON writes as-is, and the escapes that take two bytes.
+_PLAIN = bytes(b for b in range(256) if b >= 0x20 and b not in b'"\\')
+_SHORT_ESCAPES = b'\b\f\n\r\t"\\'
+
+
+def _json_string_bytes(chunk: bytes) -> int:
+    """*chunk*'s size inside a JSON string: control bytes become `\\uXXXX` (six
+    bytes) or a two-byte escape, as do `"` and `\\`; UTF-8 is written as-is."""
+    escaped = chunk.translate(None, _PLAIN)
+    return len(chunk) + len(escaped) + 4 * len(escaped.translate(None, _SHORT_ESCAPES))
+
+
+def _read_unfollowed(path: Path) -> bytes | None:
+    """A regular file read whole; the final component is never a link (its
+    directory is the caller's to vouch for). Pauses the view past the stream file."""
     if not hasattr(os, "O_NOFOLLOW"):
         return None
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
@@ -865,14 +896,20 @@ def _read_unfollowed(path: Path, limit: int) -> bytes | None:
     except OSError:
         return None
     try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
             return None
+        # A step larger than the stream file can never be appended: pause before
+        # reading it, as appending would, rather than hold it in memory first.
+        if info.st_size > MAX_LIVE_STREAM_BYTES:
+            raise TailLimitError(LIVE_PAUSED)
         payload = bytearray()
-        while len(payload) <= limit:
-            chunk = os.read(descriptor, limit + 1 - len(payload))
-            if not chunk:
-                break
+        encoded = 0
+        while chunk := os.read(descriptor, 1024 * 1024):
             payload.extend(chunk)
+            encoded += _json_string_bytes(chunk)
+            if encoded > MAX_LIVE_STREAM_BYTES:
+                raise TailLimitError(LIVE_PAUSED)
         return bytes(payload)
     except OSError:
         return None
@@ -888,14 +925,11 @@ def _task_instruction(task_dir: Path) -> str | None:
     path = resolve_instruction_path(task_dir)
     if path is None:
         return None
-    text = _read_unfollowed(path, _MAX_INSTRUCTION_BYTES)
+    text = _read_unfollowed(path)
     if not text:
         return None
     if path.parent != task_dir:
         text += b"\n\n[multi-step task: the first step's instruction]"
-    if len(text) > _MAX_INSTRUCTION_BYTES:
-        cut = text[:_MAX_INSTRUCTION_BYTES].decode("utf-8", errors="ignore")
-        return cut + "\n[instruction truncated for the live preview]"
     try:
         return text.decode("utf-8")
     except UnicodeDecodeError:

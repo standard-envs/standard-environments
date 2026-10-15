@@ -43,6 +43,7 @@ from ge_core.gcp_batch.placement import (
     machine_memory_mb,
     machine_vcpus,
 )
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
 
@@ -133,6 +134,8 @@ class StorageSettings(BaseModel):
     bucket: str | None = None  # GCS only
     project: str | None = None
     signing_service_account: str | None = None
+    #: Reusable HTTPS connections per GCS host; independent of job admission.
+    http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)
     #: How many objects a layered upload may have in flight at once.
     #:
     #: Measured on the 480-member APEX publication: the uploader put one object

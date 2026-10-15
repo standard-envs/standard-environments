@@ -77,9 +77,9 @@ flowchart TD
 
 **Intent:** “I want to run this benchmark.”
 
-1. A signed-out person sees only the sign-in page (since 2026-09-30); once signed in and their required profile is complete they browse tasks and benchmarks.
+1. A signed-out person sees only the sign-in page (since 2026-09-30); once signed in they browse tasks and benchmarks whatever their profile (since 2026-10-15).
 2. Starting a run prompts sign-in when required. The pending task selection is retained.
-3. After sign-in, collect missing first name, last name and LinkedIn profile before returning to the launcher with that selection. Do not launch or create
+3. Launching is a write, so an account without a first and last name is refused and sent to Settings → Profile by the banner and the API's message; LinkedIn is optional. Do not launch or create
    a paid operation simply because login succeeded.
 4. If no usable credential is available, show “Add a credential to run this model”
    with **Add credential** and **Back** actions.

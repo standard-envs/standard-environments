@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read the schema readiness paragraph against the migration chain and canonical runtime head."
   details: "Clarify that b79d42e8a016 is a preceding revision, not the current head."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T15:31:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read schema readiness paragraph against the newly merged analysis-usage and harness migration graph and runtime head."
+  details: "The leaderboard selection migration now follows b955d610a015 and remains the only head."

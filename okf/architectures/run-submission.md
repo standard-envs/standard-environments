@@ -2595,6 +2595,17 @@ only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds
 when the analysis was cancelled, then publishes credential rotations and files the
 result before deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.
+If execution starts but recording its handle fails or is cancelled, the launch activity
+returns the handle and existing secret references through a typed Temporal failure.
+The workflow waits for launch cancellation to complete, recovers those references,
+and preserves cancellation while finish verifies shutdown before deleting files.
+
+Before deletion removes an observed result, its report roots and known final token
+counts commit in an earlier transaction. `analysis_usage_finalizations` keeps the first
+nonempty observation of input, cached-input and output counts; missing counts remain
+null and later observations do not overwrite it. Worker cleanup records the same
+counts for discarded results. `deleted_analysis_trees` owns the shared root-persistence
+helper used by API deletion, result filing and worker cleanup.
 
 Before launch, workers refresh only the provider/kind pairs registered in
 `credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and
@@ -2726,4 +2737,4 @@ Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
 Runtime schema readiness uses leaderboard selection head `a73d6b904e12`, following
-harness quota revision `b79d42e8a016` and its merged analysis/evaluation history.
+analysis-usage/harness merge revision `b955d610a015`.

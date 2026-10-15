@@ -266,7 +266,8 @@ async def test_workos_recovers_missing_claim_and_names_without_replacing_edits(
     repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
     first = await repository.resolve("workos-test", "user_alice")
     assert first.display_name == "Alice Smith"
-    assert first.profile_complete is False
+    # The names WorkOS supplies complete the profile; LinkedIn is optional.
+    assert first.profile_complete is True
     async with sessions() as session, session.begin():
         row = await session.get(User, first.user_id)
         assert row.email == "alice@example.com"

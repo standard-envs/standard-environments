@@ -48,7 +48,7 @@ import threading
 import zlib
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath
 from typing import IO, Any
@@ -67,7 +67,7 @@ from ge_api.services.run_outputs import (
     job_output_reference,
     load_stored_tree,
 )
-from ge_core.codex_projection import TailLimitError
+from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
@@ -85,12 +85,18 @@ from ge_core.live_trajectory import (
 )
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
+    IncrementalProjector,
     agent_log_name,
     incremental_projector_for,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import is_sensitive_key, scrub, scrub_structure
+from ge_core.scrubber import (
+    credential_key_name,
+    is_sensitive_key,
+    scrub,
+    scrub_structure,
+)
 from ge_core.storage_stream import CorruptObject, read_exactly
 
 logger = logging.getLogger(__name__)
@@ -98,11 +104,8 @@ logger = logging.getLogger(__name__)
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
-#: What one fetch may return. A long run's transcript is larger than this
-#: (210 KiB after four minutes of antigravity, so hours are plausible), which
-#: is why an oversized file serves its **tail**: the end of a transcript is the
-#: part a reader opened it for, and refusing outright would make exactly the
-#: longest runs the ones with no visible trace.
+#: The preview window one JSON read returns, so no request holds a whole file.
+#: A trace past it is read whole through the streaming `/download` route.
 MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 
 #: A file larger than this is not a trace we are willing to stat, open, and
@@ -112,10 +115,6 @@ MAX_SOURCE_BYTES = 512 * 1024 * 1024
 #: A CLI import's snapshot budget (`store_cli_trial_artifacts`).
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES = 2 * 1024**3
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
-
-#: Largest raw transcript this API will fully read and re-fold (181). Above
-#: this, a retained trial keeps its existing tail-and-download-link view.
-MAX_PROJECTABLE_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
 MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
@@ -189,7 +188,7 @@ class TrialArtifactRead(BaseModel):
 
 
 class TrialArtifactContent(TrialArtifactRead):
-    """Scrubbed text: trace tail or retained-output head when truncated."""
+    """Scrubbed text: a trace whole, a retained output's head when truncated."""
 
     text: str
 
@@ -250,6 +249,8 @@ class ArtifactDownload:
     media_type: str
     filename: str
     chunks: Iterator[str | bytes]
+    #: True only for the combined multi-step trace, whose parse holds a process slot.
+    deadline: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1184,6 +1185,8 @@ def read_artifact(
         document = read_sealed_trajectory(resolved)
         if document is None:
             return None
+        # A preview window: only the last MAX_ARTIFACT_BYTES stay resident. The web
+        # reads a cut trace whole through the streaming `/download` route.
         tail = b""
         size = 0
         for chunk in _scrubbed_json_chunks(document):
@@ -1254,7 +1257,7 @@ def projection_eligible(agent_name: str | None) -> bool:
     )
 
 
-def project_oversized_transcript(
+def project_single_step_transcript(
     trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
 ) -> ProjectedTranscriptRead | None:
     """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
@@ -1277,41 +1280,73 @@ def project_oversized_transcript(
     if opened is None:
         return None
     with opened:
-        if opened.size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return None
         sealed = _single_agent_step_trajectory(trial_dir, tree)
         if sealed is None:
             return None
         try:
-            payload = opened.read_exact()
-        except OSError:
-            return None
-    if payload is None:
+            folded = _fold_stream(projector, opened)
+        except (OSError, TailLimitError, ValueError, RecursionError):
+            return None  # an unprojectable log keeps the tail-and-download view
+    if folded is None:
         return None
-    try:
-        text = payload.decode("utf-8")  # strict: altered evidence is no evidence
-    except UnicodeDecodeError:
-        return None
-    # JSONL delimits on "\n" only; U+2028/2029 inside a JSON string is data.
-    lines = [line for line in text.split("\n") if line]
-    try:
-        projection = projector.feed(lines, finalize=True)
-    except (TailLimitError, ValueError, RecursionError):
-        return None  # an unprojectable log keeps the tail-and-download view
-    if not projection.steps:
-        return None  # nothing recognized: the bounded tail beats an empty fold
+    projection, steps = folded
+    if not steps:
+        return None  # nothing recognized: the raw transcript beats an empty fold
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
     session_id = sealed.get("session_id")
     final_metrics = sealed.get("final_metrics")
     return ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
-        steps=[_scrub_step(step) for step in projection.steps],
+        steps=[_scrub_step(step) for step in steps],
         session_id=scrub(session_id) if isinstance(session_id, str) else None,
         final_metrics=(
             _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
         ),
     )
+
+
+#: Lines fed to a projector per call; only the batch is resident, not the file.
+_FOLD_BATCH_LINES = 256
+
+
+def _fold_stream(
+    projector: IncrementalProjector, opened: _Opened
+) -> tuple[Projection, list[dict[str, Any]]] | None:
+    """Fold a raw transcript line by line (181); None when the file changed.
+    Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
+    # The steps are the response and its one stored row, so they stay whole: a 42 MB
+    # fold measured +94 MB RSS, the source stops at MAX_SOURCE_BYTES, and page views
+    # fold under PROJECTION_SLOTS. Bounding it would cut messages again.
+    steps: list[dict[str, Any]] = []
+    batch: list[str] = []
+    with opened.reader() as source:
+        for raw in _snapshot_lines(source, opened.size):
+            line = raw.decode("utf-8").rstrip("\n")
+            if not line:
+                continue
+            batch.append(line)
+            if len(batch) >= _FOLD_BATCH_LINES:
+                steps.extend(projector.feed(batch).steps)
+                batch = []
+    if not opened.unchanged():
+        return None
+    projection = projector.feed(batch, finalize=True)
+    steps.extend(projection.steps)
+    return projection, steps
+
+
+def _snapshot_lines(source: IO[bytes], size: int) -> Iterator[bytes]:
+    """The lines of *source* within its first *size* bytes, then one read past them so a
+    stored object verifies its digest; growth after the open is never read."""
+    left = size
+    while left > 0:
+        line = source.readline(left)
+        if not line:
+            return
+        left -= len(line)
+        yield line
+    source.read(1)
 
 
 def _trajectory_entry(trial_dir: PurePath, tree: StoredTree | None) -> _Entry:
@@ -1606,91 +1641,103 @@ def _single_agent_step_trajectory(
     if opened is None:
         return None
     with opened:
-        if opened.size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return None  # fail closed: the shape cannot be established cheaply
         try:
-            payload = opened.read_exact()
-        except OSError:
+            return _sealed_metadata(_json_events(_JsonTokens(_decoded_chunks(opened))))
+        except (OSError, ValueError, RecursionError):
             return None
-    if payload is None:
+
+
+#: One `_json_events` event: (role, raw token, decoded key or scalar).
+_JsonEvent = tuple[str, str, Any]
+
+
+def _sealed_metadata(events: Iterator[_JsonEvent]) -> dict[str, Any] | None:
+    """`session_id` and `final_metrics` of a document whose steps are one agent step,
+    read as a stream so the step itself is never held; None for any other shape."""
+    # A discarded string is still built whole, for json.loads-level validation; this
+    # check returns before the transcript fold begins, so its strings are freed first
+    # and peak memory is the larger of the two, never their sum.
+    first = next(events, None)
+    if first is None or first[1] != "{":
         return None
-    try:
-        document = json.loads(payload)
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-        return None
-    steps = document.get("steps") if isinstance(document, dict) else None
-    single = (
-        isinstance(steps, list)
-        and len(steps) == 1
-        and isinstance(steps[0], dict)
-        and steps[0].get("source") == "agent"
-    )
-    if not single or not isinstance(document, dict):
-        return None
-    # Only the two small fields the fold ships; the multi-megabyte step is dropped
-    # here so it is not resident while the raw transcript is read and projected.
-    return {key: document.get(key) for key in ("session_id", "final_metrics")}
+    kept: dict[str, Any] = {"session_id": None, "final_metrics": None}
+    single_agent_step = False
+    for role, _token, key in events:
+        if role == "close":
+            break
+        if role != "key":
+            continue
+        next(events)  # the member's ":"
+        if key in kept:
+            # Kept whole like every field: the file stops at MAX_SOURCE_BYTES, which
+            # the former whole-document `json.loads` also read; no size was measured.
+            value = _value_events(events, next(events))
+            kept[key] = json.loads("".join(token for _role, token, _ in value))
+        elif key == "steps":
+            single_agent_step = _is_one_agent_step(events)
+        else:
+            _skip(_value_events(events, next(events)))
+    _skip(events)  # `_json_events` checks the rest of the document is empty
+    return kept if single_agent_step else None
 
 
-#: A terminal SSE fallback never ships one string past this (PR 243).
-MAX_FALLBACK_STEP_CHARS = 64_000
-#: Nor the whole serialized document past this; steps are elided to fit.
-MAX_FALLBACK_TOTAL_CHARS = 1_000_000
+def _value_events(
+    events: Iterator[_JsonEvent], first: _JsonEvent
+) -> Iterator[_JsonEvent]:
+    """The events of the value *first* starts, through its matching close."""
+    yield first
+    depth = int(first[0] == "open")
+    while depth:
+        event = next(events)
+        yield event
+        depth += event[0] == "open"
+        depth -= event[0] == "close"
 
 
-def bound_trajectory(trajectory: dict[str, Any]) -> dict[str, Any]:
-    """Bound every string, then the whole document, of a sealed trajectory so the
-    SSE terminal event stays small when no projection is available (PR 243)."""
-    bounded = _bound_value(trajectory)
-    steps = bounded.get("steps")
-    if not isinstance(steps, list):
-        steps = []
-    keep = len(steps)
-    while (
-        _serialized_length({**bounded, "steps": _elide(steps, keep)})
-        > MAX_FALLBACK_TOTAL_CHARS
-    ):
-        if keep == 0:
-            return {**bounded, "steps": _elide(steps, 0)[:1]}
-        keep = keep // 2
-    return {**bounded, "steps": _elide(steps, keep)}
+def _skip(events: Iterator[_JsonEvent]) -> None:
+    """Consume *events*, so `_json_events` validates them without keeping any."""
+    for _ in events:
+        pass
 
 
-def _elide(steps: list[Any], keep: int) -> list[Any]:
-    if keep >= len(steps):
-        return steps
-    head = steps[: max(keep - 1, 0)]
-    hidden = len(steps) - len(head)
-    marker = {
-        "step_id": (head[-1].get("step_id", 0) + 1)
-        if head and isinstance(head[-1], dict)
-        else 1,
-        "source": "system",
-        "message": f"… {hidden:,} more steps not shown; download the trace for them",
-    }
-    return [*head, marker]
+def _is_one_agent_step(events: Iterator[_JsonEvent]) -> bool:
+    """Consume a `steps` value; True when it is exactly one `source: agent` object."""
+    first = next(events)
+    if first[1] != "[":
+        _skip(_value_events(events, first))
+        return False
+    agent = False
+    count = 0
+    for event in events:
+        if event[0] == "close":
+            break
+        if event[0] == ",":
+            continue
+        count += 1
+        if count == 1 and event[1] == "{":
+            agent = _object_source_is_agent(events)
+        else:
+            _skip(_value_events(events, event))
+    return agent and count == 1
 
 
-def _serialized_length(document: dict[str, Any]) -> int:
-    return len(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
-
-
-def _bound_value(value: Any) -> Any:
-    if isinstance(value, str):
-        return _cut_text(value) if len(value) > MAX_FALLBACK_STEP_CHARS else value
-    if isinstance(value, dict):
-        return {key: _bound_value(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_bound_value(item) for item in value]
-    return value
-
-
-def _cut_text(text: str) -> str:
-    hidden = len(text) - MAX_FALLBACK_STEP_CHARS
-    return (
-        f"{text[:MAX_FALLBACK_STEP_CHARS]}\n… {hidden:,} more characters not shown; "
-        "download the trace for the rest."
-    )
+def _object_source_is_agent(events: Iterator[_JsonEvent]) -> bool:
+    """Read an object's events (after its `{`); True when its last top-level `source`
+    is "agent", as `json.loads` keeps a repeated key's last value."""
+    key = None
+    agent = False
+    for event in events:
+        role, token, value = event
+        if role == "close":
+            return agent
+        if role == "key":
+            key = value
+        elif role in ("value", "open"):
+            if key == "source":
+                agent = role == "value" and token[:1] == '"' and value == "agent"
+            if role == "open":
+                _skip(_value_events(events, event))
+    raise ValueError("unterminated JSON object")
 
 
 def download_filename(trial_id: UUID, name: str) -> str:
@@ -1716,11 +1763,19 @@ def open_artifact_download(
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None
-    if entry.kind == "agent-trajectory":
-        return _open_trajectory_download(resolved, name, entry)
     opened = _open_entry(entry)
     if opened is None:
         return None
+    if entry.kind == "agent-trajectory":
+        # No slot or deadline by design: it holds one JSON value at a time, the file
+        # stops at MAX_SOURCE_BYTES, and a limit here would cut messages again.
+        return ArtifactDownload(
+            name=entry.name,
+            kind=entry.kind,
+            media_type="application/json",
+            filename=download_filename(resolved.trial_id, entry.name),
+            chunks=_FileChunks(opened, _scrubbed_json_file_chunks(opened)),
+        )
     if entry.kind == "output-file":
         with opened:
             if opened.size > MAX_OUTPUT_MEMBER_BYTES:
@@ -1745,7 +1800,7 @@ def open_artifact_download(
         kind=entry.kind,
         media_type=_media_type(entry.name, entry.kind),
         filename=download_filename(resolved.trial_id, entry.name),
-        chunks=_scrubbed_chunks(opened),
+        chunks=_FileChunks(opened, _scrubbed_chunks(opened)),
     )
 
 
@@ -1787,18 +1842,14 @@ class _TrajectoryDownloadChunks(Iterator[str]):
 
 
 def _open_trajectory_download(
-    resolved: ResolvedTrialArtifacts, name: str, entry: _Entry | None = None
+    resolved: ResolvedTrialArtifacts, name: str
 ) -> ArtifactDownload | None:
-    """Reserve response memory before reading either a combined or direct trace."""
+    """Reserve response memory before combining a multi-step trial's step traces."""
     if not _TRAJECTORY_DOWNLOAD_SLOTS.acquire(blocking=False):
         return None
     transferred = False
     try:
-        if entry is None:
-            document = read_sealed_trajectory(resolved)
-        else:
-            opened = _open_entry(entry)
-            document = _read_download_trajectory(opened) if opened is not None else None
+        document = read_sealed_trajectory(resolved)
         if document is None:
             return None
         chunks = _TrajectoryDownloadChunks(document)
@@ -1809,34 +1860,11 @@ def _open_trajectory_download(
             media_type="application/json",
             filename=download_filename(resolved.trial_id, name),
             chunks=chunks,
+            deadline=True,
         )
     finally:
         if not transferred:
             _TRAJECTORY_DOWNLOAD_SLOTS.release()
-
-
-def _read_download_trajectory(
-    opened: _Opened,
-) -> dict[str, Any] | None:
-    """Parse direct trajectory downloads within the shared byte and structure bounds."""
-    with opened:
-        if opened.size > MAX_AUTHORITATIVE_BYTES:
-            return None
-        if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
-            return None
-        try:
-            payload = opened.read_exact()
-            if (
-                payload is None
-                or _trajectory_structure_budget(payload, _MAX_TRAJECTORY_STRUCTURE) < 0
-            ):
-                return None
-            document = json.loads(payload)
-            return document if isinstance(document, dict) else None
-        except (OSError, ValueError, RecursionError):
-            return None
-        finally:
-            _TRAJECTORY_READ_SLOTS.release()
 
 
 # -- the run folder (451) -----------------------------------------------------
@@ -2345,7 +2373,7 @@ def _scrubbed_run_file(
         opened.close()
         return None
     if row.previewable:
-        return _scrubbed_chunks(opened)
+        return _FileChunks(opened, _scrubbed_chunks(opened))
     with opened:
         try:
             payload = opened.read_exact()
@@ -2515,23 +2543,251 @@ def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownloa
     )
 
 
-def _scrubbed_chunks(opened: _Opened) -> Iterator[str]:
+class _FileChunks(Iterator[str]):
+    """Chunks that own their open file: closing them closes it, even before the first
+    chunk, when a generator's own ``finally`` never runs."""
+
+    def __init__(self, opened: _Opened, chunks: Generator[str, None, None]) -> None:
+        """Hold the file and the generator reading it."""
+        self._opened = opened
+        self._chunks = chunks
+
+    def __next__(self) -> str:
+        """The next chunk."""
+        return next(self._chunks)
+
+    def close(self) -> None:
+        """Close the generator, then the file; both are safe to close twice."""
+        try:
+            self._chunks.close()
+        finally:
+            self._opened.close()
+
+
+def _scrubbed_chunks(opened: _Opened) -> Generator[str, None, None]:
     """Read the file forwards, scrubbing each buffered window before it leaves.
 
     Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
     """
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
-
-    def decoded() -> Iterator[str]:
-        """Decode file chunks without splitting a UTF-8 sequence."""
-        for chunk in opened.chunks():
-            yield decoder.decode(chunk)
-        yield decoder.decode(b"", final=True)
-
     try:
-        yield from _scrubbed_text_chunks(decoded())
+        yield from _scrubbed_text_chunks(_decoded_chunks(opened, document=False))
     finally:
         opened.close()
+
+
+def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
+    """The file's chunks as text, never splitting a UTF-8 sequence. A JSON document
+    decodes strictly and raises ``OSError`` when a local file changed while read."""
+    decoder = codecs.getincrementaldecoder("utf-8")("strict" if document else "replace")
+    for chunk in opened.chunks():
+        yield decoder.decode(chunk)
+    if document and not opened.unchanged():
+        raise OSError("the file changed while it was read")
+    yield decoder.decode(b"", final=True)
+
+
+def _scrubbed_json_file_chunks(opened: _Opened) -> Generator[str, None, None]:
+    """Stream one JSON file through the structured scrub, holding one value at a time.
+
+    Blocking; a malformed document ends the stream with ``ValueError``."""
+    try:
+        pending: list[str] = []
+        size = 0
+        for piece in _scrubbed_json_tokens(_JsonTokens(_decoded_chunks(opened))):
+            pending.append(piece)
+            size += len(piece)
+            if size >= _FLUSH_CHARS:
+                yield "".join(pending)
+                pending, size = [], 0
+        if pending:
+            yield "".join(pending)
+    finally:
+        opened.close()
+
+
+class _JsonTokens:
+    """JSON tokens read from text chunks: punctuation, raw strings and raw literals."""
+
+    _PLAIN = re.compile(r'[^"\\]*')
+    # JSON's whitespace is exactly space, tab, CR and LF; any other space is malformed.
+    _LITERAL = re.compile(r'[^ \t\r\n,:\[\]{}"]+')
+    _SPACE = re.compile(r"[ \t\r\n]*")
+
+    def __init__(self, chunks: Iterable[str]) -> None:
+        """Read *chunks* lazily; only the current token stays buffered."""
+        self._chunks = iter(chunks)
+        self._buffer = ""
+        self._pos = 0
+
+    def _end(self, pattern: re.Pattern[str], start: int) -> int:
+        """Where *pattern*'s run from *start* ends; *start* when nothing matches."""
+        match = pattern.match(self._buffer, start)
+        return match.end() if match else start
+
+    def _refill(self, keep_from: int) -> bool:
+        """Keep the buffer from *keep_from* and append a chunk; False at the end."""
+        for chunk in self._chunks:
+            if chunk:
+                self._buffer = self._buffer[keep_from:] + chunk
+                self._pos -= keep_from
+                return True
+        return False
+
+    def __iter__(self) -> Iterator[str]:
+        """Yield each token's raw text in document order."""
+        while True:
+            self._pos = self._end(self._SPACE, self._pos)
+            if self._pos == len(self._buffer):
+                if not self._refill(self._pos):
+                    return
+                continue
+            first = self._buffer[self._pos]
+            if first in "{}[],:":
+                self._pos += 1
+                yield first
+            elif first == '"':
+                yield self._string()
+            else:
+                yield self._literal()
+
+    def _string(self) -> str:
+        """One quoted string, joined from parts so a long message is copied once."""
+        # Held whole because the scrubber matches secrets across a string; everything
+        # between strings streams, and a direct download has no size refusal or slot.
+        parts: list[str] = []
+        start = self._pos
+        index = start + 1
+        while True:
+            index = self._end(self._PLAIN, index)
+            if index < len(self._buffer) and self._buffer[index] == '"':
+                parts.append(self._buffer[start : index + 1])
+                self._pos = index + 1
+                return "".join(parts)
+            if index + 1 < len(self._buffer):  # an escape and the character it names
+                index += 2
+                continue
+            parts.append(self._buffer[start:index])
+            self._pos = index
+            if not self._refill(index):
+                raise ValueError("unterminated JSON string")
+            start, index = 0, 0
+
+    def _literal(self) -> str:
+        """One number, ``true``, ``false`` or ``null``, joined across chunks."""
+        parts: list[str] = []
+        while True:
+            end = self._end(self._LITERAL, self._pos)
+            if end < len(self._buffer):
+                parts.append(self._buffer[self._pos : end])
+                self._pos = end
+                return "".join(parts)
+            parts.append(self._buffer[self._pos :])
+            self._pos = len(self._buffer)
+            if not self._refill(self._pos):
+                return "".join(parts)
+
+
+_PUNCTUATION = frozenset("{}[],:")
+#: Under the nesting `json.loads` read (about 10,000), which these downloads used before
+#: streaming; a 200 KB file nested 100,000 deep measured 30 MB of parser frames.
+MAX_JSON_DEPTH = 9_000
+
+
+def _json_events(tokens: Iterable[str]) -> Iterator[tuple[str, str, Any]]:
+    """Each token as (role, raw text, decoded key or scalar), checked against JSON
+    grammar to the end of the document; anything else raises ``ValueError``."""
+    objects: list[bool] = []  # per open container: is it an object
+    expect = "value"
+    for token in tokens:
+        value: Any = None
+        if token in ("{", "[") and expect in ("value", "value-or-close"):
+            if len(objects) >= MAX_JSON_DEPTH:
+                raise ValueError("JSON nested deeper than json.loads reads")
+            objects.append(token == "{")
+            role = "open"
+            expect = "key-or-close" if token == "{" else "value-or-close"
+        elif (
+            token in ("}", "]")
+            and objects
+            and objects[-1] == (token == "}")
+            and expect
+            in ("separator", "key-or-close" if token == "}" else "value-or-close")
+        ):
+            objects.pop()
+            role, expect = "close", "separator" if objects else "end"
+        elif token == "," and expect == "separator":
+            role, expect = ",", "key" if objects[-1] else "value"
+        elif token == ":" and expect == "colon":
+            role, expect = ":", "value"
+        elif token[:1] == '"' and expect in ("key", "key-or-close"):
+            role, expect, value = "key", "colon", json.loads(token)
+        elif token not in _PUNCTUATION and expect in ("value", "value-or-close"):
+            role, value = "value", json.loads(token)
+            expect = "separator" if objects else "end"
+        else:
+            raise ValueError(f"unexpected JSON token where a {expect} belongs")
+        yield role, token, value
+    if expect != "end":
+        raise ValueError("unterminated JSON document")
+
+
+@dataclass(slots=True)
+class _ScrubFrame:
+    """One open container of a streamed scrub."""
+
+    is_object: bool
+    containing: str | None  # the key this container is the value of
+    key: str | None = None  # an object's current member key
+    safe_keys: set[str] = field(default_factory=set)  # an object's emitted keys
+    next_rank: int = 1  # the first collision name not yet tried in this object
+
+
+def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
+    """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
+
+    A token out of JSON grammar raises ``ValueError``; no value is read as a key."""
+    stack: list[_ScrubFrame] = []
+
+    def context() -> str | None:
+        """The key a value at this position is scrubbed under."""
+        if not stack:
+            return None
+        frame = stack[-1]
+        if not frame.is_object or (
+            frame.containing and is_sensitive_key(frame.containing)
+        ):
+            return frame.containing
+        return frame.key
+
+    for role, token, value in _json_events(tokens):
+        if role == "open":
+            stack.append(_ScrubFrame(token == "{", context()))
+            yield token
+        elif role == "close":
+            stack.pop()
+            yield token
+        elif role in (",", ":"):
+            yield f"{role} "
+        elif role == "key":
+            frame = stack[-1]
+            safe_key = scrub(value)
+            # Named in arrival order: the first collider keeps its marker (the parsed
+            # path renames all; matching needs a second read), as both mask every key.
+            # Only marker-holding keys can collide, so only they are kept, literal
+            # markers in the source included, never outgrowing the object read.
+            if "[redacted:" in safe_key:
+                while safe_key in frame.safe_keys:
+                    safe_key = credential_key_name(frame.next_rank)
+                    frame.next_rank += 1
+                frame.safe_keys.add(safe_key)
+            frame.key = value
+            yield json.dumps(safe_key, ensure_ascii=False)
+        else:
+            # Downloads scrub with the shape-only `scrub`, which registers no credential
+            # objects (no `scrub_composite`), so no enclosing container has a composite
+            # to match; the parsed path before streaming used the same scrubber.
+            safe = scrub_structure(value, scrub, containing_key=context())
+            yield from json.JSONEncoder(ensure_ascii=False).iterencode(safe)
 
 
 def _scrubbed_json_chunks(document: dict[str, Any]) -> Generator[str, None, None]:

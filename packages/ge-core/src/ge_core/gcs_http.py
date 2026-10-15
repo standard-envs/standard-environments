@@ -1,0 +1,28 @@
+"""Shared HTTP connection retention for Google Cloud Storage clients."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import google.cloud.storage as storage
+    from google.auth.credentials import Credentials
+
+DEFAULT_HTTP_POOL_SIZE = 100
+
+
+def gcs_client(
+    *,
+    project: str,
+    credentials: Credentials,
+    http_pool_size: int = DEFAULT_HTTP_POOL_SIZE,
+) -> storage.Client:
+    """Keep burst connections reusable without changing SDK retries or admission."""
+    import google.cloud.storage as storage
+    from requests.adapters import HTTPAdapter
+
+    if http_pool_size < 1:
+        raise ValueError("http_pool_size must be positive")
+    client = storage.Client(project=project, credentials=credentials)
+    client._http.mount("https://", HTTPAdapter(pool_maxsize=http_pool_size))
+    return client
