@@ -678,6 +678,9 @@ groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filte
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id` and `partition_id`.
 The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
 null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.
+The group schemas validate this configuration document, which is replaced whole
+under the benchmark lock; SQL never queries its fields. This is an explicit
+category-B JSONB exception alongside the existing validated configuration documents.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

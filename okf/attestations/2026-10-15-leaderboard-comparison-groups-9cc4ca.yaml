@@ -40,3 +40,10 @@
   status: pass
   method: "Searched the body for schema readiness/head and saved-comparison identifiers; read only the final runtime-head paragraph against schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Updated that paragraph from d842e1c79a30 to the new nullable leaderboard_groups column head. Remaining run-submission behavior was not reread or reverified."
   details: "Corrected explicit runtime schema-head reference; no execution or evidence-table behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:21:45Z"
+  kind: reread
+  status: pass
+  method: "Read the category-B JSONB contract against custom_benchmarks.leaderboard_groups, LeaderboardComparisonGroup/GroupsWrite and write_groups. Added the exact validated whole-document configuration exception to test_category_b_tables_have_no_jsonb and documented why SQL does not query its fields; remaining note sections not reread."
+  details: "Add the new saved-group configuration column to the explicit category-B schema exception list without changing the guard assertion."
