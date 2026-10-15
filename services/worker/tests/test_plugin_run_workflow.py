@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import timedelta
 from uuid import uuid4
 
+import pytest
 from temporalio import activity
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from ge_core.adapters.cloud_run_jobs import ExecutionState
-from ge_worker.plugin_runs import Launched, Seen
+from ge_worker.plugin_runs import STARTED_CANCELLED, STARTED_FAILURE, Launched, Seen
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 
 LAUNCHED = Launched(
@@ -33,6 +37,9 @@ class FakeRun:
         launched: Launched = LAUNCHED,
         states: tuple[ExecutionState, ...] = (ExecutionState.SUCCEEDED,),
         launch_error: str | None = None,
+        started_before_failure: bool = False,
+        cancel_started_launch: bool = False,
+        hold_launch: asyncio.Event | None = None,
         poll_failures: int = 0,
         hold_stage: asyncio.Event | None = None,
         waiting_sources: int = 0,
@@ -41,6 +48,9 @@ class FakeRun:
         fail as a Cloud Run API outage would."""
         self.skill, self.launched, self.states = skill, launched, list(states)
         self.launch_error = launch_error
+        self.started_before_failure = started_before_failure
+        self.cancel_started_launch = cancel_started_launch
+        self.hold_launch = hold_launch
         self.poll_failures = poll_failures
         self.hold_stage = hold_stage
         self.waiting_sources = waiting_sources
@@ -61,7 +71,28 @@ class FakeRun:
     async def launch(self, analysis_id: str, skill: str) -> Launched:
         """The started execution, or the refusal that stops it starting."""
         self.calls.append(("launch", skill))
+        if self.hold_launch is not None:
+            await self.hold_launch.wait()
+        if self.cancel_started_launch:
+            try:
+                while True:
+                    activity.heartbeat()
+                    await asyncio.sleep(0.01)
+            except asyncio.CancelledError as exc:
+                raise ApplicationError(
+                    "cancelled after start",
+                    self.launched.model_dump(),
+                    type=STARTED_CANCELLED,
+                    non_retryable=True,
+                ) from exc
         if self.launch_error:
+            if self.started_before_failure:
+                raise ApplicationError(
+                    self.launch_error,
+                    self.launched.model_dump(),
+                    type=STARTED_FAILURE,
+                    non_retryable=True,
+                )
             raise RuntimeError(self.launch_error)
         return self.launched
 
@@ -261,3 +292,78 @@ async def test_waiting_sources_expire_without_starting_paid_execution(
     calls = await _run(FakeRun(waiting_sources=10), unsandboxed=True)
     assert not any(name == "launch" for name, _ in calls)
     assert calls[-1] == ("finish", (ExecutionState.FAILED, None))
+
+
+async def test_failed_launch_carries_started_execution_through_temporal():
+    """Serialized failure details retain the handle for terminal cleanup."""
+    calls = await _run(
+        FakeRun(
+            launch_error="recording failed; cancellation failed",
+            started_before_failure=True,
+        )
+    )
+    assert calls[-1] == ("finish", (ExecutionState.FAILED, LAUNCHED))
+
+
+async def test_workflow_cancel_during_launch_retains_started_handle():
+    """Cancellation waits for activity metadata before terminal cleanup."""
+    fake = FakeRun(cancel_started_launch=True)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            max_heartbeat_throttle_interval=timedelta(milliseconds=20),
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            async with asyncio.timeout(10):
+                while not any(name == "launch" for name, _ in fake.calls):
+                    await asyncio.sleep(0.01)
+                await handle.cancel()
+                with pytest.raises(WorkflowFailureError) as failure:
+                    await handle.result()
+            assert isinstance(failure.value.cause, CancelledError)
+    assert not any(name == "poll" for name, _ in fake.calls)
+    assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, LAUNCHED))
+
+
+async def test_nonheartbeating_launch_keeps_cancellation_after_returning_handle():
+    """Production-shaped launch completion cannot consume workflow cancellation."""
+    release = asyncio.Event()
+    fake = FakeRun(hold_launch=release)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            async with asyncio.timeout(10):
+                while not any(name == "launch" for name, _ in fake.calls):
+                    await asyncio.sleep(0.01)
+                await handle.cancel()
+                while not any(
+                    event.HasField("activity_task_cancel_requested_event_attributes")
+                    for event in (await handle.fetch_history()).events
+                ):
+                    await asyncio.sleep(0.01)
+                release.set()
+                with pytest.raises(WorkflowFailureError) as failure:
+                    await handle.result()
+            assert isinstance(failure.value.cause, CancelledError)
+    assert not any(name == "poll" for name, _ in fake.calls)
+    assert fake.calls[-1] == ("finish", (ExecutionState.CANCELLED, LAUNCHED))

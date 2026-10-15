@@ -1,0 +1,77 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:36Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and plugin lifecycle sections against analysis_usage, deleted_analysis_trees, API deletion, plugin result filing and launch/workflow handling. Checked first observed counts, null unknowns, durable-before-files commits, typed recovery and cancellation semantics; unrelated sections were not reread."
+  details: "Retain observed final usage separately from the immutable deletion snapshot and preserve post-start handles through recording failure or cancellation."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:36Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and plugin lifecycle sections against analysis_usage, deleted_analysis_trees, API deletion, plugin result filing and launch/workflow handling. Checked first observed counts, null unknowns, durable-before-files commits, typed recovery and cancellation semantics; unrelated sections were not reread."
+  details: "Retain observed final usage separately from the immutable deletion snapshot and preserve post-start handles through recording failure or cancellation."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:36Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and plugin lifecycle sections against analysis_usage, deleted_analysis_trees, API deletion, plugin result filing and launch/workflow handling. Checked first observed counts, null unknowns, durable-before-files commits, typed recovery and cancellation semantics; unrelated sections were not reread."
+  details: "Retain observed final usage separately from the immutable deletion snapshot and preserve post-start handles through recording failure or cancellation."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:36Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and plugin lifecycle sections against analysis_usage, deleted_analysis_trees, API deletion, plugin result filing and launch/workflow handling. Checked first observed counts, null unknowns, durable-before-files commits, typed recovery and cancellation semantics; unrelated sections were not reread."
+  details: "Retain observed final usage separately from the immutable deletion snapshot and preserve post-start handles through recording failure or cancellation."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis_usage, deleted_analysis, PluginRunWorkflow, schema, migration and cancellation. Matches concern other workflows or historical schema changes, not this analysis-only finalization table or launch recovery. Other passages were not reread."
+  details: "No claims changed; shared schema exports and workflow dependencies caused impact."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis_usage, deleted_analysis, PluginRunWorkflow, schema, migration and cancellation. Matches concern other workflows or historical schema changes, not this analysis-only finalization table or launch recovery. Other passages were not reread."
+  details: "No claims changed; shared schema exports and workflow dependencies caused impact."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis_usage, deleted_analysis, PluginRunWorkflow, schema, migration and cancellation. Matches concern other workflows or historical schema changes, not this analysis-only finalization table or launch recovery. Other passages were not reread."
+  details: "No claims changed; shared schema exports and workflow dependencies caused impact."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:32:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis_usage, deleted_analysis, PluginRunWorkflow, schema, migration and cancellation. Matches concern other workflows or historical schema changes, not this analysis-only finalization table or launch recovery. Other passages were not reread."
+  details: "No claims changed; shared schema exports and workflow dependencies caused impact."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:50:58Z"
+  kind: reread
+  status: pass
+  method: "Read the shielded launch wait and patch marker against both heartbeat and non-heartbeat cancellation tests. Replayed completed and launch-cancelled histories generated from base3621e1858 against the new workflow; both passed. Other workflow sections were not reread."
+  details: "Cancellation survives successful non-heartbeating launch completion; earlier histories retain TRY_CANCEL."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T14:57:13Z"
+  kind: reread
+  status: pass
+  method: "Read launch recovery against the cancellation callback regression: actual asyncio task cancellation during cleanup still serializes the execution and secret references with the cancelled failure type. Other worker sections were not reread."
+  details: "Recovery metadata survives interruption of the cleanup cancel call."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete-followup"
+  at: "2026-10-15T15:07:28Z"
+  kind: reread
+  status: pass
+  method: "Read the launch cancellation paragraph against the workflow and its regression. The test now waits for Temporal ActivityTaskCancelRequested history before releasing the non-heartbeating launch; all13workflowtests passed. Other sections were not reread."
+  details: "Test synchronization uses recorded cancellation processing instead of an elapsed delay; production behavior is unchanged."
