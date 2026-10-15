@@ -2595,6 +2595,228 @@
         "title": "BenchmarkDeletionRead",
         "type": "object"
       },
+      "BenchmarkLeaderboardEvidence": {
+        "description": "One original fractional grade and its pooled round membership.",
+        "properties": {
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "included": {
+            "title": "Included",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "round_number": {
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_name",
+          "trial_id",
+          "job_id",
+          "group_id",
+          "round_number",
+          "score",
+          "included"
+        ],
+        "title": "BenchmarkLeaderboardEvidence",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardPage": {
+        "description": "Ranked configurations with revision selection and unranked coverage.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "incomplete": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRow"
+            },
+            "title": "Incomplete",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unresolved_group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Unresolved Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "benchmark_id",
+          "revision",
+          "revisions",
+          "incomplete",
+          "unresolved_group_ids"
+        ],
+        "title": "BenchmarkLeaderboardPage",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardRevision": {
+        "description": "An immutable exact task set available for comparison.",
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "digest",
+          "task_count",
+          "current"
+        ],
+        "title": "BenchmarkLeaderboardRevision",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardRow": {
+        "description": "One distinct configuration's balanced complete rounds and supporting grades.",
+        "properties": {
+          "completed_rounds": {
+            "title": "Completed Rounds",
+            "type": "integer"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "configuration_id": {
+            "title": "Configuration Id",
+            "type": "string"
+          },
+          "covered_tasks": {
+            "title": "Covered Tasks",
+            "type": "integer"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "mean_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Score"
+          },
+          "next_round_covered_tasks": {
+            "title": "Next Round Covered Tasks",
+            "type": "integer"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configuration_id",
+          "configuration",
+          "mean_score",
+          "completed_rounds",
+          "task_count",
+          "covered_tasks",
+          "next_round_covered_tasks",
+          "pass_at_k",
+          "evidence"
+        ],
+        "title": "BenchmarkLeaderboardRow",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -25698,6 +25920,90 @@
           }
         },
         "summary": "Preview deleting a custom benchmark and its runs",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard": {
+      "get": {
+        "description": "Compare complete rounds within one exact private benchmark revision.",
+        "operationId": "readBenchmarkLeaderboard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Leaderboard query deadline or capacity exceeded"
+          }
+        },
+        "summary": "Read Benchmark Leaderboard",
         "tags": [
           "custom-benchmarks"
         ]

@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -24,6 +24,8 @@ export const customBenchmarkKeys = {
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
   rounds: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
+  leaderboard: (devUserId: string, benchmarkId: string) =>
+    ["custom-benchmarks", devUserId, benchmarkId, "leaderboard"] as const,
   taxonomy: () => ["custom-benchmarks", "taxonomy"] as const,
 };
 
@@ -82,9 +84,8 @@ function groupActive(group: { readonly progress: { readonly queuedCount: number;
   return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
 }
 
-/** Rereads a benchmark's members and run scores once a run group over it settles: seen going
- * inactive, first seen already inactive, or settling after newer groups pushed it off the watched
- * page. Returns whether any watched group is still working. */
+/** Refresh members and scores for newly observed settled groups, including the first read.
+ * Follow active groups that leave the page; return whether any are still working. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
   const queryClient = useQueryClient();
   const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
@@ -100,11 +101,14 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     })),
   });
   const refresh = useCallback(() => {
-    for (const queryKey of [
-      customBenchmarkKeys.members(devUserId, benchmarkId),
-      customBenchmarkKeys.rounds(devUserId, benchmarkId),
-    ]) {
-      void queryClient.invalidateQueries({ queryKey, exact: true });
+    const filters: QueryFilters[] = [
+      { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },
+      { queryKey: customBenchmarkKeys.members(devUserId, benchmarkId), exact: true },
+      { queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId), exact: true },
+    ];
+    for (const filter of filters) {
+      // Cancel an initial read too: it may have started before grades were committed.
+      void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter));
     }
   }, [benchmarkId, devUserId, queryClient]);
 
@@ -115,8 +119,8 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     const inactive = new Set(items.filter((group) => !groupActive(group)).map((group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
+    if ([...inactive].some((id) => !previous?.inactive.has(id))) refresh();
     if (!previous) return;
-    if ([...inactive].some((id) => !previous.inactive.has(id))) refresh();
     const left = [...previous.active].filter((id) => !active.has(id) && !inactive.has(id));
     if (left.length > 0) setOffPage((current) => [...new Set([...current, ...left])]);
   }, [groups.data, refresh]);
