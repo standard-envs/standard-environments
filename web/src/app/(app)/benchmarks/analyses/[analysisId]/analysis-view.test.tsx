@@ -106,6 +106,50 @@ describe("AnalysisView", () => {
     expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(ANALYSIS_ID, "results.csv", expect.any(AbortSignal));
   });
 
+  it("does not rescan a large manifest for each citation", async () => {
+    let pathReads = 0;
+    const files = [file("SUMMARY.md")];
+    const citations: string[] = [];
+    for (let index = 0; index < 200; index++) {
+      const path = `sections/tools/tasks/task-${index}.md`;
+      const entry = file(path);
+      Object.defineProperty(entry, "path", {
+        /** Count manifest reads to detect repeated scans while rendering citations. */
+        get: () => { pathReads++; return path; },
+      });
+      files.push(entry);
+      citations.push(`[Citation ${index}](${path})`);
+    }
+    renderView({ ...DETAIL, files });
+    vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
+      path: "SUMMARY.md", content: citations.join("\n\n"),
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    });
+    expect(await screen.findByRole("button", { name: "Citation 199" })).toBeInTheDocument();
+    expect(pathReads).toBeLessThan(10000);
+  });
+
+  it.each(["100%", "a?b", "a#b"])("opens citations from literal manifest directory %s", async (directory) => {
+    const entryFile = `sections/${directory}/summary.md`;
+    const destination = `sections/${directory}/analysis.md`;
+    renderView({ ...DETAIL, entryFile, files: [file(entryFile), file(destination)] });
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path, content: "[Details](analysis.md)",
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Details" }));
+    expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(ANALYSIS_ID, destination, expect.any(AbortSignal));
+  });
+
+  it.each(["extra.csv", "RESULTS.CSV", "nested/results.csv"])("keeps unsupported CSV %s as an ordinary link", async (path) => {
+    renderView({ ...DETAIL, files: [...DETAIL.files, file(path)] });
+    vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
+      path: "SUMMARY.md", content: `[Supplement](${path})`,
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    });
+    expect(await screen.findByRole("link", { name: "Supplement" })).toHaveAttribute("href", path);
+  });
+
   it.each([
     ["sections/tool_api_use/%73ummary.md#evidence", true],
     ["sections/missing.md", false],

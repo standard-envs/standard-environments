@@ -430,11 +430,13 @@ findings are labeled with analysis provenance. Individual launches do not implic
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
 
-The shared analysis detail viewer opens Markdown citations to retained `.md` and
-`.csv` files inside the report. It resolves paths relative to the current file,
-including parent directories and URL-encoded names, and checks manifest membership
-before selecting a file. External links and destinations absent from the manifest
-keep ordinary link behavior. This applies to public and private reports, including
+The shared analysis detail viewer opens Markdown citations to retained `.md` files
+and the root `results.csv` inside the report. Other CSVs keep ordinary link behavior
+because the results table only supports the results/comparison schema. It encodes
+the current manifest path before resolving relative citations, including parent
+directories and URL-encoded names. A memoized set checks readable manifest membership
+before selecting a file, without rescanning the manifest for each citation.
+External links and destinations absent from that set keep ordinary link behavior. This applies to public and private reports, including
 comparison and refinement reports; remote Markdown images remain disabled.
 
 ## Private Task QA

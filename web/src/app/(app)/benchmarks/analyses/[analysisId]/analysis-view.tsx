@@ -68,13 +68,23 @@ function withoutComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->\s*/g, "");
 }
 
-/** Resolve file-relative citations only to readable files retained by this report. */
-function reportFile(href: string, current: string, files: readonly ManifestEntry[]): string | null {
+/** Index retained Markdown and the one CSV schema supported by the results table. */
+function readablePaths(files: readonly ManifestEntry[]): ReadonlySet<string> {
+  const paths = new Set<string>();
+  for (const entry of files) {
+    const path = entry.path;
+    if (!entry.directory && (/\.md$/i.test(path) || path === "results.csv")) paths.add(path);
+  }
+  return paths;
+}
+
+/** Resolve file-relative citations against an encoded manifest path and retained index. */
+function reportFile(href: string, current: string, paths: ReadonlySet<string>): string | null {
   if (/^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(href)) return null;
   try {
-    const resolved = decodeURIComponent(new URL(href, `https://report.invalid/${current}`).pathname.slice(1));
-    return files.some((entry) => !entry.directory && entry.path === resolved && /\.(?:md|csv)$/i.test(entry.path))
-      ? resolved : null;
+    const base = current.split("/").map(encodeURIComponent).join("/");
+    const resolved = decodeURIComponent(new URL(href, `https://report.invalid/${base}`).pathname.slice(1));
+    return paths.has(resolved) ? resolved : null;
   } catch {
     return null;
   }
@@ -239,6 +249,11 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     enabled: path !== null && ready,
   });
   const detail = analysis.data;
+  const citationPaths = useMemo(
+    /** Build one membership index per report manifest, rather than scanning per link. */
+    () => readablePaths(detail?.files ?? []),
+    [detail?.files],
+  );
   const groups = detail && ready ? navGroups(detail.files, detail.entryFile) : [];
   const target = detail ? targetOf(detail) : null;
   const others = useQuery({
@@ -393,7 +408,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
                 <Markdown images={false} components={{
                   /** Open retained citations here and preserve ordinary links elsewhere. */
                   a: ({ children, href }) => {
-                    const destination = href ? reportFile(href, file.data.path, detail.files) : null;
+                    const destination = href ? reportFile(href, file.data.path, citationPaths) : null;
                     if (!destination) return <MarkdownLink href={href}>{children}</MarkdownLink>;
                     /** Select the decoded manifest path rather than the citation URL. */
                     const openReport = () => setSelected(destination);

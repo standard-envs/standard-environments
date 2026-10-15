@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Analyze subviews paragraph and added citation paragraph against AnalysisView reportFile, its Markdown override, the shared renderer, and the 33 passing report-view tests. The rest of this architecture note was not reread."
   details: "Report-relative citations to retained Markdown and CSV files select the file in the shared public/private analysis viewer; external and unretained destinations keep ordinary link behavior."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-report-links"
+  at: "2026-10-15T23:14:00Z"
+  kind: reread
+  status: pass
+  method: "Read the citation paragraph against encoded reportFile bases, the memoized readablePaths set, root results.csv restriction and 40 passing report-view tests. Special-directory and unsupported-CSV regressions fail on the earlier code; restoring linear manifest scans fails the large-report regression. The rest of this note was not reread."
+  details: "Report-relative Markdown and root results.csv citations use a memoized manifest index; other CSVs retain ordinary link behavior."
