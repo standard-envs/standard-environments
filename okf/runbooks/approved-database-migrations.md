@@ -138,6 +138,26 @@ migration authority.
    the environment. It remains read-only and is used only to install the locked
    API dependency graph.
 
+## Tracing a merge's release
+
+Start from the merge commit (`gh pr view <n> --json mergeCommit,mergedAt`) and list each
+workflow's runs (`gh run list --workflow <file> --limit 20 --json
+databaseId,displayTitle,headSha,status,conclusion,url`). `Build images` and `Migrate
+database` name the commit in their run titles. A Deploy run's `headSha` can be a newer
+`main` tip, so read the commit it released from its log (`gh run view <id> --log`, the
+`"commit":"<sha>"` fields). A badge is not evidence: Migrate is proven by the log's
+repository head and `0 pending`, or by the pending job deciding nothing changed, and
+Deploy by the released commit plus the page or API it changed. Report build, migrate,
+deploy and browser checks separately, and keep following a run that is still going.
+
+Localhost reads the shared Cloud SQL database unless it runs the isolated stack
+([isolated worktree dev stack](isolated-worktree-dev-stack.md)), and a fast-forwarded
+local `main` can reload before its merge's migration finishes. A missing column on
+localhost is then that gap, so follow the merge's run and retry once the schema
+verifies. A local `mise run migrate:status` failing with
+`iam.serviceAccounts.getAccessToken` says only that this machine cannot impersonate the
+migrator; Actions migrates with its own workload identity.
+
 ## Approval and verification
 
 When a merge carries a migration, the run appears under **Actions → Migrate

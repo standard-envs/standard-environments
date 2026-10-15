@@ -1,0 +1,14 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T16:58:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new section against deploy.yml run 38770024366's log (\"commit\":\"2575234d0...\" fields), migrate-database.yml, mise.toml migrate:status and isolated-worktree-dev-stack.md; the rest of the note was not re-read."
+  details: "Added 'Tracing a merge's release': correlating each stage to the merge commit and reading proof from logs; localhost schema lag and the local IAM error."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T16:58:42Z"
+  kind: reread
+  status: pass
+  method: "Read only the Implementation Protocol list against CLAUDE.md on this branch; the rest of the note was not re-read."
+  details: "Implementation Protocol items 13 and 14 added for CLAUDE.md Code rule 9 (no band-aids, #965) and the After merge section; no other text changed."

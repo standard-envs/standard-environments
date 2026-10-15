@@ -77,6 +77,11 @@ The rules are in `CLAUDE.md`:
 12. Keep parity: what a change does for one lane, route, harness, model kind or page it does
     for every one of that kind in the same PR, and a case left out is named in the PR body
     with its reason (`CLAUDE.md` Code rule 8).
+13. No band-aids: a rule is fixed where it lives, so every task, lane, harness and provider
+    gets it, never by reshaping one task, caller or dataset around it (`CLAUDE.md` Code rule 9).
+14. A merge releases itself through CI, Build images, Migrate database and Deploy; each stage
+    is reported from its run's logs tied to the merge commit, as the
+    [migrations runbook](approved-database-migrations.md) describes (`CLAUDE.md` After merge).
 
 ## Verifier Invocation Protocol
 
