@@ -706,9 +706,17 @@ it("drops a picked older analysis once GE Analyze is launched again, so the new 
   mount();
   await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
   await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
+  const listed = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  const launchedAt = "2026-10-15T19:00:00Z";
+  vi.mocked(fetchAnalyses).mockImplementation(async (...args) => [
+    ...(vi.mocked(launchAnalysis).mock.calls.length ? [{ analysisId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", targetKind: "run_group", status: "ready", agent: "codex", producer: "run-analysis@0.4.2", model: "gpt-6.1-sol", createdAt: launchedAt, canDelete: true, tokens: null } as unknown as Analysis] : []),
+    ...await listed(...args),
+  ]);
+  await user.click(await screen.findByText(/All analyses of this run/));
   await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
   await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
+  expect(await screen.findByRole("radio", { name: `Show the analysis from ${new Date(launchedAt).toLocaleString()}` })).toBeChecked();
 });
 
 it("keeps a picked analysis when its relaunch fails, since nothing newer exists", async () => {

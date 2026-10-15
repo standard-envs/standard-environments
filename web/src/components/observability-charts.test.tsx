@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -85,4 +85,14 @@ it("pins a label's full-text tooltip to the viewport, so a scrolling panel canno
   const tooltip = screen.getByRole("tooltip");
   expect(tooltip).toHaveClass("fixed");
   expect(tooltip).toHaveStyle({ left: "0px", top: "-8px" });
+});
+
+it("moves a shown tooltip with its label when a panel scrolls", async () => {
+  render(<Bars rows={[{ label, value: 1 }]} />);
+  const user = userEvent.setup();
+  const name = screen.getByText("Model");
+  await user.hover(name);
+  vi.spyOn(name.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 12, top: 140 } as DOMRect);
+  fireEvent.scroll(window);
+  expect(screen.getByRole("tooltip")).toHaveStyle({ left: "12px", top: "132px" });
 });

@@ -39,7 +39,6 @@ function patternTone(field: string): string {
   return "bg-err";
 }
 
-/** One task's row: its outcome and cause at a glance, its full task report on demand. */
 /** One task's own report: loading, unreadable, or its Markdown with relative links sent to the full report. */
 function TaskReport({ report, reportHref }: { report: UseQueryResult<string>; reportHref: string }) {
   if (report.isPending) return <p role="status" className="text-faint">Loading the task report…</p>;
@@ -48,6 +47,7 @@ function TaskReport({ report, reportHref }: { report: UseQueryResult<string>; re
   return <div className="max-h-[min(28rem,55vh)] max-w-[80ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{markdown}</Markdown></div>;
 }
 
+/** One task's row: its outcome and cause at a glance, its full task report on demand. */
 function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row: Record<string, string>; reportHref: string }) {
   const { identity } = useIdentity();
   const [open, setOpen] = useState(false);
