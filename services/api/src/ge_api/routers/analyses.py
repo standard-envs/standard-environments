@@ -14,6 +14,7 @@ from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.comparison_limits import comparison_admission_slots
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -496,6 +497,21 @@ async def read_analysis(
         entry_file=ENTRY_FILE,
         files=[TaskTreeEntryRead.model_validate(entry) for entry in entries],
     )
+
+
+@router.post("/{analysis_id}/operator-cancel", status_code=202)
+async def operator_cancel_analysis(
+    principal: Admin, session: DbSession, analysis_id: UUID
+) -> dict[str, bool]:
+    """Let operators stop spending without disclosing private analysis metadata."""
+    row = await session.get(Analysis, analysis_id)
+    if row is None:
+        raise HTTPException(404, "no analysis")
+    try:
+        await cancel_plugin_run(session, row, principal)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    return {"accepted": True}
 
 
 @router.post(

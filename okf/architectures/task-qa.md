@@ -391,7 +391,9 @@ Ordinary uploaded overlays and executions retain existing admin access. Downgrad
 refuses while private execution evidence remains rather than dropping its access marker.
 Native Harbor trial analysis inherits source privacy in a job-level `owner_only` config
 marker at admission and staging; derived trials retain it after source and job deletion.
-Operators can cancel private jobs or groups through admin-only `operator-cancel` routes
+Recommendation follow-ups inherit predecessor privacy even after an override reset;
+admission and staging still authorize the predecessor before copying recommendations.
+Operators can cancel private jobs, groups or plugin analyses through admin-only `operator-cancel` routes
 that return only an acceptance acknowledgment; private read projections stay denied.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
@@ -405,8 +407,11 @@ refuses while it would remove an active revision or a rollback predecessor; the
 owner can reset that activation in Settings first. Reset marks the revision rolled
 back as it clears the pointer. Rollback and deletion pins use the same reachable
 predecessor chain, stopping at a reset or shipped default while retaining the full
-audit history. Mutations lock the source benchmark, then the target activation
-advisory lock, then revision rows, serializing reset/adoption and benchmark deletion.
+audit history. Mutations lock the source benchmark, target activation and revision
+rows in that order. Deletion holds the benchmark lock through validated purge admission
+and commits `deletion_started_at` with the purge audit before deleting any artifacts.
+Activation refuses marked sources even after cancellation, storage failure or disconnect.
+Retrying deletion completes recovery; invalid confirmations roll back without a fence.
 Removed or invalid plugin packages return the same activation conflict as a changed
 version, rather than an internal error. Refinement reports open with their own heading and no empty jobs-history lookup.
 The QA broker reauthorizes each listed revision's frozen evidence before returning

@@ -435,6 +435,13 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 
 ## Deleting a benchmark
 
+Validated deletion admission persists `deletion_started_at` before artifact purging.
+Task QA activation checks this fence under the source benchmark lock, so a partial
+purge, cancellation or database disconnect cannot activate a revision from ambiguous
+evidence. A fresh deletion preview and confirmation retry cleanup; failed attempts
+retain the fence. Invalid confirmations roll back without fencing the benchmark.
+Downgrade refuses a retained fence rather than silently reopening activation.
+
 `POST /custom-benchmarks/{id}/delete/preview` then `POST /custom-benchmarks/{id}/delete` (`services/benchmark_deletion.py`) delete a benchmark and every run launched from it, graded runs included; task versions, drafts, forks and the connected repository stay. The principal set these rules on 2026-10-12 (plan `2026-10-12-delete-custom-benchmark-plan.md`):
 
 - Who may delete (`can_delete`): the owner deletes a private benchmark; an admin deletes someone else's private one only after 30 days with no edit and no run group (`ABANDONED_AFTER`, `last_activity`); a public benchmark only an admin deletes. Anyone else gets 404, as on archive.

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:38:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read final deletion contract against durable deletion_started_at admission marker, updated migration and disconnect/retry regressions; dedicated advisory connection was replaced."
+  details: "A validated purge commits its fence before external I/O, preserving denial through failures and permitting deletion retry."

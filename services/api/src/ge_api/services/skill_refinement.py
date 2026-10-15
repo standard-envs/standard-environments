@@ -79,12 +79,19 @@ async def owned_refinement(
 
         if conversation.benchmark_id:
             benchmark = await db.scalar(
-                sa.select(CustomBenchmark.benchmark_id)
+                sa.select(CustomBenchmark)
                 .where(CustomBenchmark.benchmark_id == conversation.benchmark_id)
                 .with_for_update(read=True)
+                .execution_options(populate_existing=True)
             )
             if benchmark is None:
                 raise HTTPException(404, "Skill refinement not found")
+            if benchmark.deletion_started_at is not None:
+                raise HTTPException(
+                    409,
+                    "Source benchmark deletion has started; "
+                    "finish deletion and choose another source",
+                )
         if activation_lock:
             await db.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),

@@ -348,6 +348,15 @@ async def test_a_refused_confirm_cancels_nothing(client, session, users) -> None
     job_cancel = JobSubmission.cancel_requested_at
     assert await _column(session, job_cancel, JobSubmission.job_id == unstarted) is None
 
+    assert (
+        await _column(
+            session,
+            CustomBenchmark.deletion_started_at,
+            CustomBenchmark.benchmark_id == benchmark.benchmark_id,
+        )
+        is None
+    )
+
 
 async def test_the_owner_deletes_runs_an_admin_launched_on_the_benchmark(
     client, session, users
@@ -835,3 +844,143 @@ async def test_whole_benchmark_deletion_allows_internal_followup_chain(
     assert await session.get(CustomBenchmark, benchmark_id) is None
     assert await session.get(Analysis, source_id) is None
     assert await session.get(Analysis, followup_id) is None
+
+
+@pytest.mark.parametrize("finish", ["deleted", "failed", "cancelled", "disconnected"])
+async def test_purge_fence_survives_commits_and_releases(
+    isolated_engine, monkeypatch, tmp_path, finish
+):
+    """Run purging excludes activation until completion, failure or cancellation."""
+    import asyncio
+
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import SkillOverlay, User
+    from ge_api.db.tables.skill_refinements import SkillRefinement
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_api.services.skill_refinement import owned_refinement
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = Principal(user_id=OWNER, role=Role.ADMIN)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.ADMIN))
+        await seed.flush()
+        benchmark, _, _ = await _seeded(seed)
+        overlay = SkillOverlay(
+            owner_id=OWNER,
+            manifest_digest="sha256:" + "a" * 64,
+            folders=["skill"],
+            file_count=1,
+            unpacked_bytes=1,
+        )
+        conversation = TaskQaSession(
+            owner_id=OWNER,
+            benchmark_id=benchmark.benchmark_id,
+            plugin_version="1",
+            model="fixture",
+        )
+        seed.add_all([overlay, conversation])
+        await seed.flush()
+        revision = SkillRefinement(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            target={"key": "plugin:run-analysis", "kind": "plugin"},
+            context={},
+            objective="retained evidence",
+            base_overlay_id=overlay.overlay_id,
+            status="proposed",
+        )
+        seed.add(revision)
+        await seed.commit()
+        benchmark_id, revision_id = benchmark.benchmark_id, revision.refinement_id
+        preview = await benchmark_deletion.preview_benchmark_deletion(
+            seed, principal, benchmark_id
+        )
+    entered, release = asyncio.Event(), asyncio.Event()
+    pid = None
+
+    async def purge(*args):
+        """Pause inside actual deletion after durable purge admission commits."""
+        nonlocal pid
+        pid = await deleting.scalar(sa.text("SELECT pg_backend_pid()"))
+        entered.set()
+        await release.wait()
+        if finish == "failed":
+            raise OSError("storage unavailable")
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", purge)
+    async with factory() as deleting, factory() as adopting:
+        cached = await adopting.get(CustomBenchmark, benchmark_id)
+        assert cached.deletion_started_at is None
+        await adopting.commit()
+        deletion = asyncio.create_task(
+            benchmark_deletion.delete_benchmark(
+                deleting,
+                principal,
+                benchmark_id,
+                preview.preview_token,
+                live_relay_store=None,
+                data_root=tmp_path,
+            )
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            with pytest.raises(
+                HTTPException, match="Source benchmark deletion has started"
+            ):
+                await asyncio.wait_for(
+                    owned_refinement(adopting, principal, revision_id, lock=True), 3
+                )
+            await adopting.rollback()
+            if finish in {"cancelled", "disconnected"}:
+                if finish == "disconnected":
+                    async with factory() as disconnect:
+                        assert await disconnect.scalar(
+                            sa.text("SELECT pg_terminate_backend(:pid)"), {"pid": pid}
+                        )
+                deletion.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await deletion
+                if finish == "disconnected":
+                    await deleting.invalidate()
+                else:
+                    await deleting.close()
+            else:
+                release.set()
+                result = await asyncio.wait_for(deletion, 5)
+                assert result.outcome == (
+                    "deleted" if finish == "deleted" else "archived"
+                )
+            if finish == "deleted":
+                assert await adopting.get(CustomBenchmark, benchmark_id) is None
+            else:
+                with pytest.raises(
+                    HTTPException, match="Source benchmark deletion has started"
+                ):
+                    await owned_refinement(adopting, principal, revision_id, lock=True)
+                await adopting.rollback()
+
+                async def recovered(*args):
+                    """The retry has a working object store."""
+                    return 0
+
+                monkeypatch.setattr(owned_run_deletion, "_purge_bucket", recovered)
+                retry = await benchmark_deletion.preview_benchmark_deletion(
+                    adopting, principal, benchmark_id
+                )
+                result = await benchmark_deletion.delete_benchmark(
+                    adopting,
+                    principal,
+                    benchmark_id,
+                    retry.preview_token,
+                    live_relay_store=None,
+                    data_root=tmp_path,
+                )
+                assert result.outcome == "deleted"
+        finally:
+            release.set()
+            deletion.cancel()
+            await asyncio.gather(deletion, return_exceptions=True)

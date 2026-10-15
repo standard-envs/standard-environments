@@ -1426,7 +1426,9 @@ The transcript read model retains the API's task name for trial-page orientation
 
 ## Analyses on a run (2026-10-11)
 
-Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher or an admin who can still read those sources. A private previous report keeps a follow-up report private. Scored means and execution failures remain separate; missing telemetry is not zero.
+Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher or an admin who can still read those sources. A private previous report keeps a follow-up report private. Owner-only predecessors
+set the same durable marker on recommendation follow-ups, independent of the current
+active override and retained even when predecessor lineage is removed. Scored means and execution failures remain separate; missing telemetry is not zero.
 
 The in-app plugin's button reads "GE analyze" everywhere (2026-10-12); Harbor's trial analysis
 keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id` on
@@ -1438,6 +1440,9 @@ analysis shows that task's suggestions beside its outputs: the file the report's
 the plugin's folder layout stays its own. The runs list's
 opened run group offers GE analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).
+
+Admin-only `POST /analyses/{id}/operator-cancel` stops private plugin executions
+with an acknowledgment and no report metadata; ordinary reads remain owner-scoped.
 
 Native Harbor analysis of an owner-only trial freezes a job-level `owner_only` marker
 without claiming it executes the source skill overlay. Admission and wrapper staging

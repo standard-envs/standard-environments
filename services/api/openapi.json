@@ -24319,6 +24319,54 @@
         ]
       }
     },
+    "/analyses/{analysis_id}/operator-cancel": {
+      "post": {
+        "description": "Let operators stop spending without disclosing private analysis metadata.",
+        "operationId": "operatorCancelAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Operatorcancelanalysis",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Operator Cancel Analysis",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/app-catalog/base-images": {
       "get": {
         "operationId": "listAppSelectionBaseImages",

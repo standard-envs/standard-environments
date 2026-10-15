@@ -144,3 +144,69 @@ def test_private_evidence_blocks_downgrade_after_lineage_deletion(database_url, 
             command.check(config)
         finally:
             engine.dispose()
+
+
+def test_benchmark_purge_fence_survives_upgrade_and_blocks_downgrade(database_url):
+    """An interrupted purge cannot lose its durable admission fence on downgrade."""
+    from ge_api.db.tables import CustomBenchmark
+
+    with temporary_migrated_database(database_url, purpose="purge-fence") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with Session(engine) as session:
+                user = User(user_id=str(uuid4()), role=Role.ADMIN)
+                session.add(user)
+                session.flush()
+                benchmark = CustomBenchmark(
+                    owner_id=user.user_id,
+                    name="preexisting",
+                    domain_keys=[],
+                    capability_keys=[],
+                    taxonomy_version="1",
+                )
+                session.add(benchmark)
+                session.commit()
+                benchmark_id = benchmark.benchmark_id
+            command.downgrade(config, "5e7a1c2d9b40")
+            command.upgrade(config, "head")
+            with engine.begin() as conn:
+                assert (
+                    conn.scalar(
+                        sa.text(
+                            "SELECT deletion_started_at FROM custom_benchmarks "
+                            "WHERE benchmark_id=:id"
+                        ),
+                        {"id": benchmark_id},
+                    )
+                    is None
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE custom_benchmarks SET deletion_started_at=now() "
+                        "WHERE benchmark_id=:id"
+                    ),
+                    {"id": benchmark_id},
+                )
+            with pytest.raises(RuntimeError, match="require the refinement schema"):
+                command.downgrade(config, "5e7a1c2d9b40")
+            with engine.begin() as conn:
+                assert (
+                    conn.scalar(
+                        sa.text(
+                            "SELECT deletion_started_at FROM custom_benchmarks "
+                            "WHERE benchmark_id=:id"
+                        ),
+                        {"id": benchmark_id},
+                    )
+                    is not None
+                )
+                conn.execute(
+                    sa.text("DELETE FROM custom_benchmarks WHERE benchmark_id=:id"),
+                    {"id": benchmark_id},
+                )
+            command.downgrade(config, "5e7a1c2d9b40")
+            command.upgrade(config, "head")
+            command.check(config)
+        finally:
+            engine.dispose()

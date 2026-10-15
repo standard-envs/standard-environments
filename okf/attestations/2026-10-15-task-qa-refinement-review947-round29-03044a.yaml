@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:27Z"
+  kind: reread
+  status: pass
+  method: "Read provenance, operator cancellation and activation/deletion sections against follow-up admission/staging, analysis routes and dedicated transaction fence; inspected real two-session purge tests."
+  details: "Document predecessor inheritance, plugin operator cancellation and fence lifetime across purge commits."

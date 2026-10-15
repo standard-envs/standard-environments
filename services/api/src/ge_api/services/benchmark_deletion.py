@@ -231,8 +231,9 @@ async def delete_benchmark(
     owner_id = benchmark.owner_id
     submitters = await _submitters(session, benchmark)
     own_runs = set(await session.scalars(_job_ids(benchmark_id)))
-    await session.commit()
-    # The token is spent and checked first, so a refused confirm cancels nothing.
+    benchmark.deletion_started_at = benchmark.deletion_started_at or datetime.now(UTC)
+    # Keep the row lock until validated purge admission commits this durable fence.
+    # Interrupted or partial purges retain it; retrying deletion completes recovery.
     outcome = await delete_owned_runs(
         session,
         owner_id,

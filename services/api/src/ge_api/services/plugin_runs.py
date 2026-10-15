@@ -498,6 +498,7 @@ async def launch_plugin_run(
     analysis = Analysis(
         owner_only=target_owner_only(target)
         or overlay_id is not None
+        or (previous is not None and previous.owner_only)
         or spec.kind == AnalysisTarget.REFINEMENT,
         skill_overlay_id=overlay_id,
         analysis_id=uuid4(),

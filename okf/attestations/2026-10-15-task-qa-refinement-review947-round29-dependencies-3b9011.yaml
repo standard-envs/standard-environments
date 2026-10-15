@@ -1,0 +1,28 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/schema/plugin/analysis references in impact-named notes; did not reread whole notes. Generated OpenAPI triggers these dependencies."
+  details: "No change to Skill2Env, taxonomy, identity or harness catalog behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/schema/plugin/analysis references in impact-named notes; did not reread whole notes. Generated OpenAPI triggers these dependencies."
+  details: "No change to Skill2Env, taxonomy, identity or harness catalog behavior."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/schema/plugin/analysis references in impact-named notes; did not reread whole notes. Generated OpenAPI triggers these dependencies."
+  details: "No change to Skill2Env, taxonomy, identity or harness catalog behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:33:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/schema/plugin/analysis references in impact-named notes; did not reread whole notes. Generated OpenAPI triggers these dependencies."
+  details: "No change to Skill2Env, taxonomy, identity or harness catalog behavior."

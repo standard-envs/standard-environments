@@ -361,6 +361,29 @@ async def test_a_saved_pick_reads_back_as_saved(client, session, users) -> None:
     assert not {"gateway", "exact", "harness_version", "compaction"} & set(read)
 
 
+async def test_operator_cancels_private_analysis_without_read_access(
+    client, session, users
+) -> None:
+    """An admin can stop private plugin spending without receiving its metadata."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    analysis_id = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    row = await session.get(Analysis, UUID(analysis_id))
+    row.owner_only = True
+    await session.commit()
+    path = f"/analyses/{analysis_id}"
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+    denied = await client.post(path + "/operator-cancel", headers=as_user(OWNER))
+    assert denied.status_code == 403
+    response = await client.post(path + "/operator-cancel", headers=as_user(ADMIN))
+    assert response.status_code == 202, response.text
+    assert response.json() == {"accepted": True}
+    await session.refresh(row)
+    assert row.status == "cancelled"
+    assert row.ended_at is not None
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+
+
 async def test_the_launcher_cancels_the_run_and_a_stranger_cannot(
     client, session, users
 ) -> None:
