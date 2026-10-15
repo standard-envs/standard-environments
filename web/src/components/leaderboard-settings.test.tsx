@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LeaderboardSettingsPanel } from "./leaderboard-settings";
@@ -119,4 +119,23 @@ it("renders archived settings read-only", async () => {
   expect(save).toBeDisabled();
   fireEvent.click(save);
   expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+});
+
+/** Preserve the edit snapshot when a background settings read fails. */
+it("keeps edits and the original token after a failed settings refetch", async () => {
+  const { fetch, saved, client } = mount();
+  fireEvent.click(await screen.findByLabelText("Selected tasks"));
+  fireEvent.click(screen.getByLabelText(/Beta/));
+  fireEvent.change(screen.getByLabelText("Find leaderboard tasks"), { target: { value: "Alpha" } });
+  const input = screen.getByLabelText("Find leaderboard tasks");
+  fetch.mockRejectedValueOnce(new Error("settings offline"));
+  await act(/** Flush the failed read and TanStack notification batch. */ async () => {
+    await client.invalidateQueries();
+    await new Promise(/** Wait for scheduled query notifications. */ (resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.getByLabelText("Find leaderboard tasks")).toBe(input);
+  expect(input).toHaveValue("Alpha");
+  fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
 });

@@ -162,6 +162,7 @@ it("refreshes even when no active group is visible on the first group page", asy
   }
 });
 
+/** Close committed edits even when the subsequent score read fails. */
 it("closes a successful settings save when the score refresh fails", async () => {
   let offline = false;
   const fetch = mount((url, init) => {

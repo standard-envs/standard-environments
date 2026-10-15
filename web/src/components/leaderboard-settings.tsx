@@ -75,7 +75,18 @@ export function LeaderboardSettingsPanel({ benchmarkId, devUserId, onSaved, onCl
     staleTime: 0,
   });
   const [reload, setReload] = useState(0);
-  if (query.isPending || !query.isFetchedAfterMount) return <p>Loading leaderboard settings…</p>;
-  if (query.isError) return <div role="alert">{query.error.message} <button onClick={/** Retry loading settings. */ () => void query.refetch()}>Try settings again</button><button onClick={onClose}>Cancel</button></div>;
-  return <SelectionForm key={reload} benchmarkId={benchmarkId} settings={query.data} onCancel={onClose} onSaved={onSaved} onReload={/** Replace the edit snapshot only after an explicit reload. */ () => { void query.refetch().then(/** Remount after the requested refresh. */ () => setReload(/** Advance the form generation. */ (value) => value + 1)); }} />;
+  const [opened, setOpened] = useState<LeaderboardSettings>();
+  const settings = opened ?? (query.isSuccess && query.isFetchedAfterMount ? query.data : undefined);
+  if (!opened && settings) setOpened(settings);
+  if (!settings) {
+    if (query.isError && query.isFetchedAfterMount) return <div role="alert">{query.error.message} <button onClick={/** Retry loading settings. */ () => void query.refetch()}>Try settings again</button><button onClick={onClose}>Cancel</button></div>;
+    return <p>Loading leaderboard settings…</p>;
+  }
+  return <SelectionForm key={reload} benchmarkId={benchmarkId} settings={settings} onCancel={onClose} onSaved={onSaved} onReload={/** Replace edits only when an explicit reload succeeds. */ async () => {
+    const result = await query.refetch();
+    if (result.isSuccess) {
+      setOpened(result.data);
+      setReload(/** Advance the form generation. */ (value) => value + 1);
+    }
+  }} />;
 }

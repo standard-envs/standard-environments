@@ -103,3 +103,10 @@
   status: pass
   method: "Read historical settings paragraphs against snapshot visibility predicates and main owner-only evidence tests; other sections not reread."
   details: "Retained history respects owner-only group visibility after main integration."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T16:21:15Z"
+  kind: reread
+  status: pass
+  method: "Read settings editor lifecycle sentences against opened snapshot state and background-read regression in leaderboard-settings; other sections not reread."
+  details: "Background settings errors preserve edits; explicit reload replaces them only on success."
