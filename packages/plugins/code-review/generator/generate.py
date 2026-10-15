@@ -753,13 +753,16 @@ a LiteLLM model id, `REWARDKIT_MODEL` its model. Pick one from another family th
 
 
 def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, out: Path,
-                    work: Path, archives: Path | None = None, source: Path = REPO_ROOT) -> Path:  # fmt: skip
-    """Write one team task folder under out; returns it."""
+                    work: Path, archives: Path | None = None, source: Path = REPO_ROOT,
+                    built: bool = False) -> Path:  # fmt: skip
+    """Write one team task folder under out; returns it. `built` says case_rows already built
+    the case repository under work, so it is not built again."""
     if not rows:
         raise GenerationError(f"{case['slug']}: no golden issue to grade against")
     slug = case["slug"]
     repo = work / slug / REPO_DIR
-    build_repo(case, repo, archives, source)
+    if not built:
+        build_repo(case, repo, archives, source)
     base, head = (_git(repo, "rev-parse", ref).strip() for ref in ("HEAD~1", "HEAD"))
     diff = _git(repo, "diff", "--no-ext-diff", "--no-textconv", base, head).encode()
     reviewer_msg, validator_msg = orchestrator_messages(
@@ -906,7 +909,7 @@ def generate(args) -> list[Path]:
             raise GenerationError(f"intent of {case['slug']} fails its lint: {problems}")
         rows = case_rows(case, b, golden, work=args.work, archives=args.archives)
         task = write_team_task(case=case, bundle=b, rows=rows, intent=intent, out=args.out,
-                               work=args.work, archives=args.archives)  # fmt: skip
+                               work=args.work, archives=args.archives, built=True)  # fmt: skip
         tasks.append(task)
         if case["slug"] in b.get("llm_judge", {}).get("cases", []):
             tasks.append(write_llm_judge_task(task, case=case, bundle=b, rows=rows))

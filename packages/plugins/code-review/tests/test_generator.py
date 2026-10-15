@@ -547,3 +547,35 @@ def test_what_is_graded_comes_from_the_frozen_archive_not_todays_excludes(tmp_pa
     monkeypatch.setattr(snapshot, "EXCLUDE", empty)
 
     assert sorted(_rows("ge-d02", tmp_path)) == ["g01", "g03", "g05"]
+
+
+def test_a_more_severe_duplicate_raises_the_kept_criterions_weight():
+    """Review: no shipped pair folds a higher severity into a lower one, so this builds one."""
+    case, golden, _ = GEN.load_case(GENERATOR / "cases" / "ge-d07")
+    first, second = golden["comments"][1], golden["comments"][2]
+    first["severity"], second["severity"], second["same_as"] = "Medium", "High", first["id"]
+    golden["comments"] = [first, second]
+
+    (row,) = GEN.rubric_rows(case, BUNDLE, golden)
+
+    high = float(BUNDLE["weights"]["severity"]["High"])
+    assert row["id"] == first["id"] and row["weight"] == high
+
+
+def test_generation_builds_each_case_repository_once(tmp_path, monkeypatch):
+    """Review: grading and task writing used to build the same repository twice per case."""
+    built = []
+    real = GEN.build_repo
+    def counted(*args, **kwargs):
+        """Record the case, then build as before."""
+        built.append(args[0]["slug"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(GEN, "build_repo", counted)
+
+    out = tmp_path / "out"
+    work = tmp_path / "work"
+    argv = ["--out", str(out), "--work", str(work), "--archives", str(GEN.OUT), "--only", "ge-d02"]
+    assert GEN.main(argv) == 0
+
+    assert built == ["ge-d02"]
