@@ -1414,6 +1414,8 @@ export async function fetchApiTrial(trialId: string, devUserId?: string) {
       `Trial ${trialId} is an API trial but no viewer identity is available.`,
     );
   }
+  // TrialDetail requires these fields even for queued/redacted rows; retry-only fixtures
+  // are not endpoint responses (PR 988 review). Keep the server contract validated.
   return trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
 }
 

@@ -1271,6 +1271,7 @@ export interface GradingRetryRequest {
   readonly taskId?: string;
 }
 
+/** Parse retry controls from supplied trial detail, or fetch the detail when omitted. */
 export async function fetchTrialRetryState(
   trialId: string,
   detail?: unknown,

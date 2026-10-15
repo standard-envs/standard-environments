@@ -1,6 +1,8 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { fetchApiTrial } from "./client";
 
+// PR 988 QA follows the principal's real-app-only instruction: four detail GETs became
+// one on the retained ge-x543 run; no automated regression coverage is claimed.
 /** Share authorized detail reads while keeping unfinished trials immediately stale. */
 export function trialDetailQuery(trialId: string, devUserId: string) {
   return queryOptions({
