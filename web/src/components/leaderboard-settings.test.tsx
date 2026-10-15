@@ -185,3 +185,16 @@ it("retains edits when loading another source fails", async () => {
   expect(screen.getByLabelText(/Alpha/)).toBeChecked();
   expect(screen.getByLabelText(/Beta/)).not.toBeChecked();
 });
+
+/** Allow restoring automatic membership after every current task has been removed. */
+it("saves all-current mode with no current tasks but rejects an explicit empty selection", async () => {
+  const { fetch, saved } = mount({ ...settings, tasks: [], task_ids: [ID] });
+  expect(await screen.findByLabelText("Selected tasks")).toBeChecked();
+  expect(screen.getByRole("button", { name: "Save and recalculate" })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText("All current tasks"));
+  expect(screen.getByRole("button", { name: "Save and recalculate" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+  await waitFor(/** Wait for the reset to save. */ () => expect(saved).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(fetch.mock.calls.find(/** Find the reset request. */ ([, init]) => init?.method === "PUT")?.[1]?.body));
+  expect(body).toEqual({ version: "original", task_ids: null, source_group_id: null, ignore_task_versions: false, source_version: null });
+});

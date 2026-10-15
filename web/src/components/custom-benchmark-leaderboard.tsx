@@ -124,7 +124,9 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
           ))}
         </details>
       ) : null}
-      {data.total === 0 ? (
+      {data.source_unavailable ? (
+        <p role="alert">The saved task source is unavailable. Choose a historical revision to view retained results, or select another source in Leaderboard settings if this benchmark is not archived.</p>
+      ) : data.total === 0 ? (
         <p>No configuration has completed every task for this revision yet.</p>
       ) : (
         <div className="overflow-x-auto">

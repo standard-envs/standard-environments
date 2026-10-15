@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from math import fsum
@@ -90,8 +91,20 @@ def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
         )
         .correlate(BenchmarkMembershipSnapshot)
     )
+    owner_comparison = sa.and_(
+        source_ids.is_not(None),
+        sa.exists()
+        .where(
+            CustomBenchmark.benchmark_id == BenchmarkMembershipSnapshot.benchmark_id,
+            CustomBenchmark.owner_id == principal.user_id,
+        )
+        .correlate(BenchmarkMembershipSnapshot),
+    )
     return sa.or_(
-        sa.and_(~referenced, source_ids.is_(None)), visible, comparison_visible
+        owner_comparison,
+        sa.and_(~referenced, source_ids.is_(None)),
+        visible,
+        comparison_visible,
     )
 
 
@@ -162,7 +175,7 @@ async def leaderboard_snapshots(
     budget: ReadBudget,
     revision: str | None,
     principal: Principal,
-) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID]]:
+) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID], bool]:
     """Resolve full membership using snapshots or matching historical digests."""
     members: list[CustomBenchmarkTask] = [
         record[0]
@@ -174,16 +187,13 @@ async def leaderboard_snapshots(
         )
     ]
     full_current = {str(m.task_id): m.task_digest for m in members}
+    source_unavailable = False
     selected_source = full_current
     if benchmark.leaderboard_source_group_id:
         sources = await task_sources(
             session, benchmark, principal, budget, benchmark.leaderboard_source_group_id
         )
-        if not sources and revision is None:
-            raise BenchmarkRevisionNotFound(
-                "saved task source is unavailable; "
-                "choose another in Leaderboard settings"
-            )
+        source_unavailable = not sources
         selected_source = {
             str(t.task_id): t.task_digest for g in sources for t in g.tasks
         }
@@ -252,7 +262,7 @@ async def leaderboard_snapshots(
         identity = snapshot_digest(full)
         snapshots[identity] = full
         pools[str(group.group_id)] = identity
-    return current_id, snapshots, pools, unresolved
+    return current_id, snapshots, pools, unresolved, source_unavailable
 
 
 def binary_pass_at_k(samples: list[list[bool]]) -> dict[str, float]:
@@ -339,9 +349,13 @@ async def benchmark_leaderboard(
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within one revision for the benchmark owner."""
     budget = ReadBudget()
-    current, snapshots, pools, unresolved = await leaderboard_snapshots(
-        session, benchmark, budget, revision, principal
-    )
+    (
+        current,
+        snapshots,
+        pools,
+        unresolved,
+        source_unavailable,
+    ) = await leaderboard_snapshots(session, benchmark, budget, revision, principal)
     counts = {key: len(value) for key, value in snapshots.items()}
     for snapshot_record in await budget.read(
         session,
@@ -365,9 +379,15 @@ async def benchmark_leaderboard(
     selected_pools = list(pools)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
-        selected_membership = sa.func.jsonb_each_text(
-            sa.literal(members, type_=JSONB)
-        ).table_valued("key", "value")
+        matching = {}
+        for task_id, digest in members.items():
+            family = json.loads(digest[1:]) if digest.startswith("*[") else None
+            matching[task_id] = {"digest": digest, "family": family}
+        selected_membership = sa.func.jsonb_each(
+            sa.literal(matching, type_=JSONB)
+        ).table_valued("key", sa.column("value", JSONB))
+        rule = selected_membership.c.value
+        digest_rule = rule["digest"].astext
         # Published versions have distinct UUIDs; Harbor uses org/name for the family.
         # Exact matching still requires the selected UUID and content digest.
         executed_task = aliased(Task)
@@ -382,26 +402,27 @@ async def benchmark_leaderboard(
             )
             .join(Trial, Trial.trial_id == eligible.c.trial_id)
             .join(executed_task, executed_task.task_id == Trial.task_id)
-            .join(
+            .join(selected_membership, sa.true())
+            .outerjoin(
                 selected_task,
-                sa.and_(
-                    selected_task.org == executed_task.org,
-                    selected_task.name == executed_task.name,
-                ),
+                selected_task.task_id == sa.cast(selected_membership.c.key, sa.Uuid),
             )
-            .join(
-                selected_membership,
-                sa.and_(
-                    selected_task.task_id
-                    == sa.cast(selected_membership.c.key, sa.Uuid),
-                    sa.or_(
-                        selected_membership.c.value == ANY_TASK_VERSION,
-                        sa.and_(
-                            Trial.task_id == selected_task.task_id,
-                            Trial.task_digest == selected_membership.c.value,
-                        ),
+            .where(
+                sa.or_(
+                    sa.and_(
+                        rule["family"][0].astext == executed_task.org,
+                        rule["family"][1].astext == executed_task.name,
                     ),
-                ),
+                    sa.and_(
+                        digest_rule == ANY_TASK_VERSION,
+                        selected_task.org == executed_task.org,
+                        selected_task.name == executed_task.name,
+                    ),
+                    sa.and_(
+                        Trial.task_id == sa.cast(selected_membership.c.key, sa.Uuid),
+                        Trial.task_digest == digest_rule,
+                    ),
+                )
             )
             .where(eligible.c.round_pool.in_(selected_pools))
         )
@@ -448,5 +469,6 @@ async def benchmark_leaderboard(
         incomplete=progress,
         unresolved_group_ids=unresolved,
         ignore_task_versions=bool(members)
-        and all(value == ANY_TASK_VERSION for value in members.values()),
+        and all(value.startswith(ANY_TASK_VERSION) for value in members.values()),
+        source_unavailable=source_unavailable and revision is None,
     )

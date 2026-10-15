@@ -2761,6 +2761,11 @@
             "title": "Revisions",
             "type": "array"
           },
+          "source_unavailable": {
+            "default": false,
+            "title": "Source Unavailable",
+            "type": "boolean"
+          },
           "total": {
             "title": "Total",
             "type": "integer"

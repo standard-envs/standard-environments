@@ -520,7 +520,7 @@ async def test_group_sources_enforce_benchmark_and_private_evidence_access(
     other = await _launch(session, outside, other_tasks, other_tasks)
     assert (await _save_source(client, benchmark, other)).status_code == 422
     assert (await _save_source(client, benchmark, private)).status_code == 200
-    assert (await _read(client, benchmark, user=ADMIN)).status_code == 404
+    assert (await _read(client, benchmark, user=ADMIN)).json()["source_unavailable"]
 
 
 async def test_private_group_selection_does_not_publish_snapshot_metadata(
@@ -544,7 +544,7 @@ async def test_private_group_selection_does_not_publish_snapshot_metadata(
     revision = owner_page["revision"]
     admin_settings = (await _settings(client, benchmark, ADMIN)).json()
     assert admin_settings["source_group_id"] is None
-    assert (await _read(client, benchmark, user=ADMIN)).status_code == 404
+    assert (await _read(client, benchmark, user=ADMIN)).json()["source_unavailable"]
     await _save(client, benchmark, None)
     peer = (await _read(client, benchmark, user=ADMIN)).json()
     assert revision not in {r["digest"] for r in peer["revisions"]}
@@ -587,8 +587,9 @@ async def test_deleted_source_requires_replacement_instead_of_empty_scores(
         sa.delete(RunGroup).where(RunGroup.group_id == group.group_id)
     )
     response = await _read(client, benchmark)
-    assert response.status_code == 404
-    assert "saved task source is unavailable" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["source_unavailable"]
+    assert response.json()["items"] == []
     assert (await _settings(client, benchmark)).json()["source_unavailable"]
     assert (await _save(client, benchmark, None)).status_code == 200
     assert (await _read(client, benchmark)).status_code == 200
@@ -660,3 +661,95 @@ async def test_new_source_versions_cannot_change_between_preview_and_save(
         },
     )
     assert response.status_code == 409
+
+
+async def test_any_version_history_survives_representative_deletion(
+    client, session, users
+):
+    """Retained families find surviving trials after the selected version is deleted."""
+    from test_custom_benchmark_rounds_api import _digest
+
+    from ge_api.db.tables import Task
+    from ge_api.services.task_deletion import remove_version
+
+    benchmark, tasks = await _benchmark(session, 1)
+    old = tasks[0]
+    new = Task(
+        org=old.org,
+        name=old.name,
+        version=2,
+        digest=_digest("survivor"),
+        archive_digest=_digest("survivor-archive"),
+        contributor_id=OWNER,
+        title=old.title,
+    )
+    session.add(new)
+    await session.flush()
+    old.superseded_by_task_id = new.task_id
+    await session.flush()
+    source = await _launch(session, benchmark, [old], [old])
+    survivor = await _launch(session, benchmark, [new], [new])
+    await _trial(session, survivor, new, reward=0.7)
+    await _save_source(client, benchmark, source, ignore_versions=True)
+    revision = (await _read(client, benchmark)).json()["revision"]
+    await _save(client, benchmark, None)
+    await remove_version(session, old)
+    await session.flush()
+    page = await _read(client, benchmark, revision=revision)
+    assert page.status_code == 200
+    assert page.json()["items"][0]["mean_score"] == 0.7
+    assert page.json()["ignore_task_versions"]
+
+
+@pytest.mark.parametrize("archived", [False, True])
+async def test_deleted_private_source_preserves_owner_history(
+    client, session, users, archived
+):
+    """Owners retain deleted-source history without exposing it to peer admins."""
+    from datetime import UTC, datetime
+
+    from test_custom_benchmark_rounds_api import ADMIN
+
+    from ge_api.db.tables import RunGroup, RunGroupTask
+
+    benchmark, tasks = await _benchmark(session, 2)
+    source = await _launch(session, benchmark, tasks[:1], tasks)
+    source.owner_only = True
+    await session.flush()
+    await _save_source(client, benchmark, source, ignore_versions=True)
+    revision = (await _read(client, benchmark)).json()["revision"]
+    if archived:
+        benchmark.archived_at = datetime.now(UTC)
+    await session.execute(
+        sa.delete(RunGroupTask).where(RunGroupTask.group_id == source.group_id)
+    )
+    await session.execute(
+        sa.delete(RunGroup).where(RunGroup.group_id == source.group_id)
+    )
+    page = await _read(client, benchmark)
+    assert page.status_code == 200
+    assert page.json()["source_unavailable"]
+    assert revision in {r["digest"] for r in page.json()["revisions"]}
+    assert (await _read(client, benchmark, revision=revision)).status_code == 200
+    assert (
+        await _read(client, benchmark, user=ADMIN, revision=revision)
+    ).status_code == 404
+
+
+async def test_legacy_wildcard_snapshot_remains_readable(client, session, users):
+    """Earlier wildcard documents still resolve through their retained task row."""
+    from ge_api.services.run_groups import retain_benchmark_snapshot
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, group, tasks[0], reward=0.6)
+    revision = await retain_benchmark_snapshot(
+        session,
+        benchmark.benchmark_id,
+        {str(tasks[0].task_id): "*"},
+        source_group_id=group.group_id,
+    )
+    page = await _read(client, benchmark, revision=revision)
+    assert page.status_code == 200
+    assert page.json()["ignore_task_versions"]
+    assert page.json()["items"][0]["mean_score"] == 0.6

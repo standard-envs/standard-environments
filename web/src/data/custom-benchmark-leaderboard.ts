@@ -21,6 +21,7 @@ const rowSchema = z.object({
 const pageSchema = z.object({
   items: z.array(rowSchema), total: z.number(), limit: z.number(), offset: z.number(),
   revision: z.string(),
+  source_unavailable: z.boolean().default(false),
   ignore_task_versions: z.boolean().default(false),
   revisions: z.array(z.object({ digest: z.string(), task_count: z.number(), current: z.boolean() })),
   incomplete: z.array(rowSchema), unresolved_group_ids: z.array(z.string().uuid()),
@@ -53,7 +54,14 @@ export async function fetchLeaderboardSettings(benchmarkId: string, signal?: Abo
 }
 
 /** Save all-current or an explicit task subset without starting another run. */
-export async function saveLeaderboardSettings(benchmarkId: string, version: string, taskIds: string[] | null, sourceGroupId: string | null = null, ignoreTaskVersions = false, sourceVersion: string | null = null) {
+export async function saveLeaderboardSettings(benchmarkId: string, settings: {
+  version: string;
+  taskIds: string[] | null;
+  sourceGroupId: string | null;
+  ignoreTaskVersions: boolean;
+  sourceVersion: string | null;
+}) {
+  const { version, taskIds, sourceGroupId, ignoreTaskVersions, sourceVersion } = settings;
   return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, {
     method: "PUT", body: JSON.stringify({ version, task_ids: taskIds, source_group_id: sourceGroupId, ignore_task_versions: ignoreTaskVersions, source_version: sourceVersion }),
   }));

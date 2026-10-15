@@ -42,7 +42,13 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
   async function save() {
     setBusy(true); setError(undefined);
     try {
-      await saveLeaderboardSettings(benchmarkId, settings.version, all ? null : chosen.map(/** Read a task identity. */ (task) => task.task_id), sourceGroup, ignoreVersions, sourceVersion);
+      await saveLeaderboardSettings(benchmarkId, {
+        version: settings.version,
+        taskIds: all ? null : chosen.map(/** Read a task identity. */ (task) => task.task_id),
+        sourceGroupId: sourceGroup,
+        ignoreTaskVersions: ignoreVersions,
+        sourceVersion,
+      });
       // The parent closes before refreshing; TanStack cancellation and default invalidation absorb query errors.
       await onSaved();
     } catch (cause) {
@@ -88,7 +94,7 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
     {settings.archived && <p>This benchmark is archived; settings are read-only.</p>}
     {error && <div role="alert">{error} <button disabled={busy} onClick={onReload}>Reload settings</button></div>}
     <div className="flex gap-4">
-      <button disabled={busy || settings.archived || chosen.length === 0} onClick={/** Submit the current edit snapshot. */ () => void save()}>{busy ? "Saving…" : "Save and recalculate"}</button>
+      <button disabled={busy || settings.archived || (chosen.length === 0 && (!all || sourceGroup !== null))} onClick={/** Submit the current edit snapshot. */ () => void save()}>{busy ? "Saving…" : "Save and recalculate"}</button>
       <button disabled={busy} onClick={onCancel}>Cancel</button>
     </div>
   </div>;

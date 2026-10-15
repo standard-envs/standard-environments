@@ -700,8 +700,9 @@ changed source versions or saved settings return
 previous and new nonempty task sets under existing snapshot quotas, without creating
 runs or changing benchmark membership. Saving updates the benchmark modification
 timestamp. All task reads share one cumulative budget. Historical selections retain
-the matching mode: an explicit `*` digest in a comparison snapshot denotes Any
-version; execution snapshots continue to carry exact digests. Duplicate published
+the matching mode: Any version stores `*` followed by a canonical JSON array of
+namespace and name, so deleting a selected version does not erase its family.
+Legacy `*` entries resolve through their task row; execution snapshots retain exact digests. Duplicate published
 versions of one namespace/name count as one task in Any version mode. A selected
 group, explicit subset or retained comparison can use proven task-slot attempts
 even when a legacy group has no full benchmark snapshot. It does not infer a full
@@ -711,13 +712,16 @@ only for run evidence or the requested revision. Snapshots referenced exclusivel
 by hidden owner-only groups are omitted from history and direct historical reads.
 Comparison snapshots also retain their source group IDs, so saving a subset or
 Any version selection cannot expose a hidden group through revision metadata.
-Settings hide an unreadable saved source ID and require choosing a replacement.
+The benchmark owner retains access to comparison snapshots after source deletion;
+peer admins still need a visible source reference. Settings hide an unreadable saved
+source ID and require choosing a replacement. All-current mode may save an empty task set.
 Settings reads/writes share leaderboard admission, deadline and response limits;
 task choices use the same bounded SQL reads. Settings list group headers and counts,
 loading tasks only for the saved source and the group requested with
 `source_group_id`. PUT rechecks that group against `source_version`. A deleted or
-unreadable saved source refuses the current leaderboard with 404 and directs the
-user to choose a replacement; historical selections remain readable when authorized. Capacity or deadline refusal is documented
+unreadable saved source returns an explicit unavailable-source flag, empty current
+scores and readable historical revision choices. Archived benchmarks can navigate
+history without editing their settings. Capacity or deadline refusal is documented
 as 503; deadline responses include Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.

@@ -3619,6 +3619,7 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     incomplete: list[BenchmarkLeaderboardRow]
     unresolved_group_ids: list[UUID]
     ignore_task_versions: bool = False
+    source_unavailable: bool = False
 
 
 class CompletedRoundMemberRead(BaseModel):

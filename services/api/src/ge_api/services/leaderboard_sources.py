@@ -1,5 +1,6 @@
 """Read visible run-group task sets without depending on current membership."""
 
+import json
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -125,4 +126,7 @@ async def comparison_members(
     families: dict[tuple[str, str], str] = {}
     for row in rows:
         families.setdefault((row[1], row[2]), str(row[0]))
-    return {task: ANY_TASK_VERSION for task in families.values()}
+    return {
+        task: ANY_TASK_VERSION + json.dumps(family, separators=(",", ":"))
+        for family, task in families.items()
+    }
