@@ -2833,6 +2833,6 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses leaderboard task-source head `d842e1c79a30`, following
-selection head `a73d6b904e12` and
-Task QA merge revision `e947b955d610`.
+Runtime schema readiness uses saved comparison-group head `f15c0a8b9e21`, which adds
+nullable `custom_benchmarks.leaderboard_groups` JSONB after task-source revision
+`d842e1c79a30`; it changes no run execution or evidence tables.

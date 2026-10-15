@@ -12,3 +12,31 @@
   status: pass
   method: "Read the saved-group endpoint, storage and migration documentation against the router, table and migration. Shared ranking and availability helpers now serve legacy/saved-group paths. Existing eligibility/privacy tests and new allow-list tests cover these rules."
   details: "Named the group API parameters and JSONB storage, removed unmeasured group/name/list size caps, shared ranking/availability rules and documented unique-name/legacy/evidence safety rationale."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Searched these note bodies for ALEMBIC_HEAD, schema_revision, schema readiness/head, d842e1c79a30, f15c0a8b9e21, leaderboard_groups and comparison groups. No body passage names the current leaderboard head or group column; WorkOS head references describe dated migrations. Bodies otherwise not reread."
+  details: "Dependency-only schema-head advance adds nullable custom_benchmarks.leaderboard_groups; no Skill2Env, Task QA or identity schema/behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Searched these note bodies for ALEMBIC_HEAD, schema_revision, schema readiness/head, d842e1c79a30, f15c0a8b9e21, leaderboard_groups and comparison groups. No body passage names the current leaderboard head or group column; WorkOS head references describe dated migrations. Bodies otherwise not reread."
+  details: "Dependency-only schema-head advance adds nullable custom_benchmarks.leaderboard_groups; no Skill2Env, Task QA or identity schema/behavior changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Searched these note bodies for ALEMBIC_HEAD, schema_revision, schema readiness/head, d842e1c79a30, f15c0a8b9e21, leaderboard_groups and comparison groups. No body passage names the current leaderboard head or group column; WorkOS head references describe dated migrations. Bodies otherwise not reread."
+  details: "Dependency-only schema-head advance adds nullable custom_benchmarks.leaderboard_groups; no Skill2Env, Task QA or identity schema/behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:34:30Z"
+  kind: reread
+  status: pass
+  method: "Searched the body for schema readiness/head and saved-comparison identifiers; read only the final runtime-head paragraph against schema_revision.ALEMBIC_HEAD and migration f15c0a8b9e21. Updated that paragraph from d842e1c79a30 to the new nullable leaderboard_groups column head. Remaining run-submission behavior was not reread or reverified."
+  details: "Corrected explicit runtime schema-head reference; no execution or evidence-table behavior changed."
