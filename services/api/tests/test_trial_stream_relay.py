@@ -745,3 +745,36 @@ async def test_a_stream_held_by_an_unreadable_batch_says_so(
     assert "event: degraded" in text and "waiting on 00000002.jsonl" in text
     # The finished document still arrives: a stalled preview never blocks the result.
     assert text.index("event: degraded") < text.index("event: complete")
+
+
+@pytest.mark.parametrize("by", ["trial id", "live name"])
+@pytest.mark.parametrize("viewer", ["dev-contributor", "dev-admin"])
+async def test_private_two_vm_trial_alias_preserves_stream_ownership(
+    client, session, api_app, users, stream_task, tmp_path, by, viewer, monkeypatch
+) -> None:
+    """Persisted privacy protects a grader trial reached through its agent alias."""
+    from ge_api.services import trial_stream
+
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "private preview")
+    trial_id = await _two_vm_finish(session, job, vm, stream_task, linked=True)
+    trial = await session.get(Trial, trial_id)
+    trial.owner_only = True
+    await session.flush()
+    reference = (
+        str(trial_id) if by == "trial id" else make_stream_ref(job.job_id, TRIAL_NAME)
+    )
+    if viewer != job.submitted_by:
+
+        async def no_output(*args, **kwargs):
+            """Private alias resolution cannot touch the relay bucket."""
+            pytest.fail("opened private relay for another admin")
+
+        monkeypatch.setattr(trial_stream, "_open_relay", no_output)
+    response = await client.get(f"/trials/{reference}/stream", headers=as_user(viewer))
+    assert response.status_code == (200 if viewer == job.submitted_by else 404), (
+        response.text
+    )
+    if viewer == job.submitted_by:
+        assert "private preview" in response.text
+        assert "graded final" in response.text

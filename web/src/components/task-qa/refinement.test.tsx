@@ -1,0 +1,340 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { qaRequest, type QaSession } from "@/data/task-qa-client";
+import { Refinement } from "./refinement";
+import { forkedCopy } from "@/data/test-support";
+import { fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+
+vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
+vi.mock("@/data/plugin-settings-client", () => ({
+  fetchPluginSettings: vi
+    .fn()
+    .mockResolvedValue([
+      { plugin: "trace-to-skill", agent: "claude-code", model: "sonnet" },
+    ]),
+}));
+vi.mock("@/data/custom-benchmarks-client", () => ({
+  fetchCustomBenchmarks: vi.fn().mockResolvedValue([]),
+  fetchCustomBenchmarkMembers: vi
+    .fn()
+    .mockResolvedValue({ items: [], total: 0 }),
+}));
+vi.mock("./experiment", () => ({
+  Experiment: () => <p>Comparison launcher</p>,
+}));
+const row = { session_id: "session", context_revision: 4 } as QaSession;
+
+/** Keep query ownership scoped to one rendered conversation. */
+function mount() {
+  return render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <Refinement row={row} benchmarkId="benchmark" />
+    </QueryClientProvider>,
+  );
+}
+
+it("prepares selected files without implicitly launching a paid job", async () => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+    if (path.endsWith("refinement-targets"))
+      return [
+        {
+          key: "plugin:run-analysis",
+          plugin: "run-analysis",
+          label: "Analysis",
+          paths: [
+            "analyze-runs/SKILL.md",
+            "analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl",
+          ],
+        },
+      ];
+    if (path.split("?")[0].endsWith("/refresh")) return [];
+    if (method === "POST") return { refinement_id: "revision" };
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByRole("option", { name: "Analysis" });
+  expect(screen.getByRole("link", { name: "Settings → Plugins → Skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
+  expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements/refresh?offset=0&limit=20&active_only=false", "POST", undefined, expect.any(AbortSignal),
+  );
+  await user.selectOptions(
+    screen.getByLabelText("Skill"),
+    "plugin:run-analysis",
+  );
+  await user.click(
+    screen.getByLabelText("analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl"),
+  );
+  await user.type(
+    screen.getByLabelText("What should improve?"),
+    "Inspect evidence first",
+  );
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() =>
+    expect(qaRequest).toHaveBeenCalledWith(
+      "/sessions/session/refinements",
+      "POST",
+      expect.objectContaining({
+        objective: "Inspect evidence first",
+        plugin: "run-analysis",
+        editable_paths: ["analyze-runs/SKILL.md"],
+        expected_context_revision: 4,
+      }),
+    ),
+  );
+  expect(
+    vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch")),
+  ).toBe(false);
+});
+
+it("blocks activation before evaluation and displays the retained diff", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [
+      {
+        refinement_id: "candidate",
+        objective: "Improve causal claims",
+        target: { key: "plugin:run-analysis", paths: [], request: {} },
+        status: "proposed",
+        execution_status: "ready",
+        candidate: { rationale: "Check the cited source" },
+        diffs: [
+          { path: "analyze-runs/SKILL.md", diff: "+Verify the evidence" },
+        ],
+        feedback: [],
+        proposal_id: null,
+        experiment: null,
+        evaluation: {},
+        active_refinement_id: null,
+      },
+    ];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  expect(await screen.findByText("Improve causal claims")).toBeInTheDocument();
+  expect(screen.getByText("+Verify the evidence")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Activate privately after review" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Reject with feedback" }),
+  ).toBeDisabled();
+});
+
+it("reuses the prepare request after response loss", async () => {
+  const user = userEvent.setup();
+  const requests: { request_id: string }[] = [];
+  vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
+    if (path.endsWith("refinement-targets"))
+      return [
+        {
+          key: "plugin:run-analysis",
+          plugin: "run-analysis",
+          label: "Analysis",
+          paths: ["analyze-runs/SKILL.md"],
+        },
+      ];
+    if (path.split("?")[0].endsWith("/refresh")) return [];
+    if (method === "POST") {
+      requests.push(body as { request_id: string });
+      if (requests.length === 1) throw new Error("Response lost");
+      return { refinement_id: "revision" };
+    }
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByRole("option", { name: "Analysis" });
+  await user.selectOptions(
+    screen.getByLabelText("Skill"),
+    "plugin:run-analysis",
+  );
+  await user.type(
+    screen.getByLabelText("What should improve?"),
+    "Check evidence",
+  );
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await screen.findByText("Error: Response lost");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[0].request_id).toBe(requests[1].request_id);
+});
+
+it.each(["failed", "cancelled"])("offers revision after a %s execution", async (status) => {
+  vi.mocked(qaRequest).mockImplementation(async (path) =>
+    path.endsWith("refinement-targets")
+      ? []
+      : [
+          {
+            refinement_id: "cancelled",
+            objective: "Cancelled refinement",
+            target: { key: "plugin:run-analysis", paths: [], request: {} },
+            status: "queued",
+            execution_status: status,
+            candidate: {},
+            feedback: [],
+            evaluation: {},
+            experiment: null,
+          },
+        ],
+  );
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Cancelled refinement");
+  expect(screen.getByRole("button", { name: /Revise/ })).toBeInTheDocument();
+});
+
+it("keeps rollback available for a metadata-only revoked revision", async () => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "revoked", objective: "Evidence unavailable", status: "active",
+      active_refinement_id: "revoked", evidence_unavailable: true, candidate: {},
+      feedback: [], experiment: null, evaluation: {}, target: {} }];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Evidence unavailable");
+  await user.type(screen.getByPlaceholderText("Explain your decision, including quality and regressions."), "Recover default");
+  await user.click(screen.getByRole("button", { name: "Roll back" }));
+  expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/revoked/decision", "POST", {
+    decision: "rollback", reason: "Recover default", expected_active_id: "revoked",
+  });
+});
+
+it("withholds adoption while retained review artifacts are unavailable", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "broken", objective: "Retry retained artifacts", status: "proposed",
+      execution_status: "ready", artifact_unavailable: true, candidate: {},
+      feedback: [], experiment: null, evaluation: {}, target: {},
+      error: "Retained refinement artifacts are unavailable; retry refresh." }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Retry retained artifacts");
+  expect(screen.queryByPlaceholderText("Explain your decision, including quality and regressions.")).not.toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("retry refresh");
+});
+
+
+it("activates an evaluated candidate with review feedback and the expected active revision", async () => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) return { saved: true };
+    return [{
+      refinement_id: "reviewed", objective: "Improve checked claims", status: "proposed",
+      execution_status: "ready", candidate: { rationale: "Require checked sources" },
+      diffs: [], feedback: [], experiment: null, target: {},
+      evaluation: { group_ids: ["baseline", "candidate"] },
+      active_refinement_id: "previous",
+    }];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  const activate = await screen.findByRole("button", { name: "Activate privately after review" });
+  expect(activate).toBeDisabled();
+  await user.type(
+    screen.getByPlaceholderText("Explain your decision, including quality and regressions."),
+    "Reviewed both arms; no regressions",
+  );
+  expect(activate).toBeEnabled();
+  await user.click(activate);
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements/reviewed/decision", "POST", {
+      decision: "activate", reason: "Reviewed both arms; no regressions",
+      expected_active_id: "previous",
+    },
+  ));
+});
+
+
+it.each([undefined, "benchmark"])("offers eligible evaluation benchmarks for target %s", async (targetBenchmark) => {
+  vi.mocked(fetchCustomBenchmarks).mockResolvedValue([
+    { benchmarkId: "public", name: "Public cases", visibility: "public" },
+    { benchmarkId: "benchmark", name: "Target cases", visibility: "private" },
+    { benchmarkId: "other", name: "Other cases", visibility: "private" },
+  ] as CustomBenchmark[]);
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "eval", objective: "Choose compatible cases", status: "proposed",
+      candidate: {}, diffs: [], feedback: [], experiment: null, evaluation: {},
+      target: { key: targetBenchmark ? "benchmark:benchmark" : "plugin:run-analysis", benchmark_id: targetBenchmark },
+    }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByRole("option", { name: "Target cases" });
+  expect(screen.queryByRole("option", { name: "Public cases" })).not.toBeInTheDocument();
+  if (targetBenchmark) expect(screen.queryByRole("option", { name: "Other cases" })).not.toBeInTheDocument();
+  else expect(screen.getByRole("option", { name: "Other cases" })).toBeInTheDocument();
+});
+
+
+it("pages evaluation tasks and retains at most 200 selections across pages", async () => {
+  vi.mocked(fetchCustomBenchmarks).mockResolvedValue([
+    { benchmarkId: "benchmark", name: "Target cases", visibility: "private" },
+  ] as CustomBenchmark[]);
+  vi.mocked(fetchCustomBenchmarkMembers).mockClear();
+  vi.mocked(fetchCustomBenchmarkMembers).mockImplementation(async (_id, options) => ({
+    items: Array.from({ length: Math.min(options?.limit ?? 100, 201 - (options?.offset ?? 0)) }, (_, index) => ({
+      ordinal: index + (options?.offset ?? 0), runCount: 0,
+      task: { ...forkedCopy(`task-${index + (options?.offset ?? 0)}`),
+        name: `Case ${index + (options?.offset ?? 0)}` },
+    })), total: 201, limit: options?.limit ?? 100, offset: options?.offset ?? 0,
+  }));
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "eval", objective: "Choose bounded cases", status: "proposed",
+      candidate: {}, diffs: [], feedback: [], experiment: null, evaluation: {}, target: {} }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByLabelText("Case 0");
+  expect(fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole("checkbox", { name: /^Case / })).toHaveLength(100);
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) fireEvent.click(checkbox);
+  await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
+  await screen.findByLabelText("Case 100");
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) fireEvent.click(checkbox);
+  await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
+  expect(await screen.findByLabelText("Case 200")).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Previous tasks" }));
+  expect(await screen.findByLabelText("Case 100")).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: "Configure baseline / candidate comparison" }));
+  expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/eval/experiment", "POST", {
+    benchmark_id: "benchmark", task_ids: Array.from({ length: 200 }, (_, i) => `task-${i}`),
+  });
+});
+
+
+it("pages saved revisions and explicitly opens active history", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    const active = path.includes("active_only=true");
+    const older = path.includes("offset=20");
+    return Array.from({ length: active || older ? 1 : 20 }, (_, i) => ({
+      refinement_id: active ? "active" : older ? "old" : `recent-${i}`,
+      objective: active ? "Active historical revision" : older ? "Older revision" : `Recent ${i}`,
+      status: "prepared", candidate: {}, feedback: [], experiment: null, evaluation: {}, target: {},
+    }));
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Recent 0");
+  await userEvent.click(screen.getByRole("button", { name: "Older revisions" }));
+  await screen.findByText("Older revision");
+  expect(screen.queryByText("Recent 0")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Older revisions" })).toBeDisabled();
+  await userEvent.click(screen.getByLabelText("Activated revisions only"));
+  await screen.findByText("Active historical revision");
+  expect(screen.getByRole("button", { name: "Newer revisions" })).toBeDisabled();
+});

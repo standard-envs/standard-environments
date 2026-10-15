@@ -1,0 +1,49 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T23:54:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched API/run/job/schema references in impact-named notes; did not reread whole notes. Generated OpenAPI and shared source/test paths trigger these dependencies."
+  details: "No changes to Skill2Env, taxonomy, identity, credential retry or harness registry contracts."

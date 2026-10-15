@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T14:47:51Z"
+  kind: reread
+  status: pass
+  method: "Read induction launch, evaluation admission and reset locking against the saved-baseline contract; inspected queued replay and two-session decision tests."
+  details: "Induction and evaluation share the active-baseline guard; existing queued induction retains its frozen execution."

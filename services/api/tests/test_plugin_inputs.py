@@ -706,9 +706,10 @@ async def test_comparison_staging_slots_bound_parallel_materialization(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+@pytest.mark.parametrize("private_previous", [False, True])
 @pytest.mark.parametrize("target_kind", ["run_group", "jobs", "round", "comparison"])
 async def test_previous_recommendations_reach_published_skill_input(
-    session, users, api_app, tmp_path, monkeypatch, target_kind
+    session, users, api_app, tmp_path, monkeypatch, target_kind, private_previous
 ) -> None:
     """The staged skill contains prior suggestions and their exact report identity."""
     from unittest.mock import AsyncMock
@@ -743,6 +744,7 @@ async def test_previous_recommendations_reach_published_skill_input(
         )
     )
     prior = Analysis(
+        owner_only=private_previous,
         analysis_id=uuid4(),
         target_kind="run_group",
         group_id=(await _custom_run_group(session, OWNER)).group_id,
@@ -779,6 +781,19 @@ async def test_previous_recommendations_reach_published_skill_input(
     reference, _ = await plugin_inputs.stage_plugin_run(
         target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
     )
+    if private_previous:
+        from dataclasses import replace
+
+        foreign = replace(
+            target, principal=Principal(user_id="dev-admin", role=Role.ADMIN)
+        )
+        with pytest.raises(ValueError, match="previous analysis is no longer readable"):
+            await plugin_inputs.stage_plugin_run(
+                foreign,
+                RUN_ANALYSIS,
+                sessionmaker=sessions,
+                reads=_reads(api_app, None),
+            )
     parts = skill_reference_parts(reference)
     assert parts is not None
     folder = await materialise_bundle(storage, parts[0], tmp_path / "staged")

@@ -57,6 +57,20 @@ async def rerun_run_group(
         if isinstance(submit, RerunReplay):
             return await read_run_group(session, submit.group_id, principal)
         if isinstance(submit, ComparisonRerun):
+            from ge_api.services.task_qa_proposals import (
+                record_experiment_result,
+                validate_experiment,
+            )
+
+            proposal = None
+            if submit.request.qa_proposal_id:
+                proposal = await validate_experiment(
+                    session,
+                    principal,
+                    submit.request.qa_proposal_id,
+                    submit.request,
+                    rerun=True,
+                )
             compared = await submit_comparison(
                 principal,
                 session,
@@ -73,6 +87,8 @@ async def rerun_run_group(
             await require_rerun_of(
                 session, [group.group_id for group in compared.groups], submit.rerun_of
             )
+            if proposal is not None:
+                await record_experiment_result(session, proposal, compared)
             return compared.groups[submit.position]
         landed = await submit_group(
             principal,

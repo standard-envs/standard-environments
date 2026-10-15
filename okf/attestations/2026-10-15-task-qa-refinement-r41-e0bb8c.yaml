@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T15:05:39Z"
+  kind: reread
+  status: pass
+  method: "Read merge-head and open-question/evidence-save paragraphs against the merge migration, runtime revision and conversation guard; four migration tests verify the full roundtrip and ORM parity. Other note sections were not re-verified."
+  details: "Join refinement and harness quota histories at e947b79d42e8; preserve open questions and evidence-save exclusion."

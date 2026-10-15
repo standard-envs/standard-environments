@@ -366,6 +366,7 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
     assert sorted(path.name for path in plugins.iterdir()) == [
         "run-analysis",
         "task-qa",
+        "trace-to-skill",
     ]
     for packaged in plugins.iterdir():
         assert sorted(path.name for path in packaged.iterdir()) == [

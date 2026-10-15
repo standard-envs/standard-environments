@@ -1,0 +1,112 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:13:41Z"
+  kind: reread
+  status: pass
+  method: "Read task-qa.md and the plugin-run and storage sections of run-submission.md against the refinement service, schemas, launcher and UI. Other run-submission sections were not re-read."
+  details: "Added private skill refinement, immutable inputs and candidate overlays, independent evaluation scope, explicit activation and rollback, and shared plugin execution/storage."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:13:41Z"
+  kind: reread
+  status: pass
+  method: "Read task-qa.md and the plugin-run and storage sections of run-submission.md against the refinement service, schemas, launcher and UI. Other run-submission sections were not re-read."
+  details: "Added private skill refinement, immutable inputs and candidate overlays, independent evaluation scope, explicit activation and rollback, and shared plugin execution/storage."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:14:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement, target_kind, analysis_facts, plugin_runs and category-B/JSONB references. The migration test adds retained refinement documents; Skill2Env behavior is unchanged. The body was not re-read."
+  details: "Dependency-only coverage for the shared migration contract test."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:14:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin runs section of worker-loop and the analysis-read permissions passage of run-outcome-classification against _target_ids and analysis_facts. Other sections were not re-read."
+  details: "Documented shared refinement execution and owner-only report access with source reauthorization."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T17:14:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin runs section of worker-loop and the analysis-read permissions passage of run-outcome-classification against _target_ids and analysis_facts. Other sections were not re-read."
+  details: "Documented shared refinement execution and owner-only report access with source reauthorization."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T12:57:46Z"
+  kind: reread
+  status: pass
+  method: "Read refinement evidence collection, trace copier, generated overlay persistence and evaluation picker against Task QA refinement sections and Where run files live; unrelated sections not reread."
+  details: "Private benchmark admission, collision-free execution receipts, shared native trace budget, generated overlay limits and paged capped evaluation selection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T12:57:46Z"
+  kind: reread
+  status: pass
+  method: "Read refinement evidence collection, trace copier, generated overlay persistence and evaluation picker against Task QA refinement sections and Where run files live; unrelated sections not reread."
+  details: "Private benchmark admission, collision-free execution receipts, shared native trace budget, generated overlay limits and paged capped evaluation selection."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:05:27Z"
+  kind: reread
+  status: pass
+  method: "Read My Tasks task-runs SQL, shared job_evidence_allowed predicate and both-marker pagination regressions against refinement privacy section; unrelated sections not reread."
+  details: "Private job visibility filters run-picker SQL before pagination, preserving owned private and ordinary admin-visible runs."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: reread
+  status: pass
+  method: "Read receipt staging and shipped instructions, comparison validation and rejection locking, and refinement history/refresh queries plus UI against the corresponding Task QA sections; unrelated sections not reread."
+  details: "Reserved receipt contract, serialized evaluation admission and bounded history pages with explicit older and activated access."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:48:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA coordinator and evidence-collection boundaries against its architecture section in round34; this round adds only a review rationale comment and AST equality confirms no behavior change. Did not reread the full note."
+  details: "LOC-only decomposition request declined against CLAUDE.md PR-size and surgical-change rules; no architecture contract changed."

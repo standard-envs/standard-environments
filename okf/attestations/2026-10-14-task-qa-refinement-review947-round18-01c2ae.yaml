@@ -1,0 +1,35 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA privacy, Skill overlays, Stage 6 ingest, custom benchmark Runs and Plugin runs sections against durable owner-only markers and shared admission/read/staging gates. Other sections were not revalidated."
+  details: "Refinement bundles and their run/group/trial/report evidence remain owner-only after history or source-job deletion; ordinary admin overlay access remains. Migration refuses to discard retained private evidence. Focused schema roundtrip/privacy/purge checks passed; no deployment."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA privacy, Skill overlays, Stage 6 ingest, custom benchmark Runs and Plugin runs sections against durable owner-only markers and shared admission/read/staging gates. Other sections were not revalidated."
+  details: "Refinement bundles and their run/group/trial/report evidence remain owner-only after history or source-job deletion; ordinary admin overlay access remains. Migration refuses to discard retained private evidence. Focused schema roundtrip/privacy/purge checks passed; no deployment."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA privacy, Skill overlays, Stage 6 ingest, custom benchmark Runs and Plugin runs sections against durable owner-only markers and shared admission/read/staging gates. Other sections were not revalidated."
+  details: "Refinement bundles and their run/group/trial/report evidence remain owner-only after history or source-job deletion; ordinary admin overlay access remains. Migration refuses to discard retained private evidence. Focused schema roundtrip/privacy/purge checks passed; no deployment."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA privacy, Skill overlays, Stage 6 ingest, custom benchmark Runs and Plugin runs sections against durable owner-only markers and shared admission/read/staging gates. Other sections were not revalidated."
+  details: "Refinement bundles and their run/group/trial/report evidence remain owner-only after history or source-job deletion; ordinary admin overlay access remains. Migration refuses to discard retained private evidence. Focused schema roundtrip/privacy/purge checks passed; no deployment."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T22:50:32Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA privacy, Skill overlays, Stage 6 ingest, custom benchmark Runs and Plugin runs sections against durable owner-only markers and shared admission/read/staging gates. Other sections were not revalidated."
+  details: "Refinement bundles and their run/group/trial/report evidence remain owner-only after history or source-job deletion; ordinary admin overlay access remains. Migration refuses to discard retained private evidence. Focused schema roundtrip/privacy/purge checks passed; no deployment."

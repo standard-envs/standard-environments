@@ -1063,7 +1063,12 @@ target: a round analysis is open to every signed-in member while every run it re
 launcher's own (`analyses.public_inputs`, set at staging by `plugin_inputs.public_inputs`, since
 a job's row and files go only to its owner and admins). An admin's launch reads every member,
 and a report that read another member's run is read and listed only by admins and its launcher
-(`analysis_facts`, and `list_analyses` before its limit). A run-group or jobs
+(`analysis_facts`, and `list_analyses` before its limit). A refinement report is
+private to its originating Task QA conversation owner. Report reads reauthorize
+its frozen source scope; other admins do not gain access. A report produced using
+a private skill override has the same owner-only source checks even on a public
+target, and launch marks its inputs private.
+A run-group or jobs
 analysis is readable, listable and publishable only by the run group's or every job's
 submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
 for one job of a selection that is not theirs, and nothing is recorded. `GET
@@ -1211,7 +1216,10 @@ link carrying the exact task and job identity.
 The exact-run panel's status chip shows the job's sandbox stage (`placing`,
 `acquiring_capacity`, `booting`, `running`, `grading`, or a pre-flight hold) with
 the runs list's `stage-tone` colours, and falls back to the status and its
-`STATUS_TONE` colour when there is no stage. Once a trial replaces the pending panel, the
+`STATUS_TONE` colour when there is no stage. A finished trial whose page replays its
+stream shows its recorded `complete` or `error` status and no phase while the steps
+arrive, on every lane (`withRecordedVersion` in `web/src/data/hooks.ts`); a trial whose
+row is still running keeps the live status. Once a trial replaces the pending panel, the
 workbench header carries the same stage chip, so `running` and `grading` stay visible. It reads `stage` from `GET /jobs/{job_id}`, which the page polls every second
 until the job is terminal.
 
@@ -1432,7 +1440,9 @@ The transcript read model retains the API's task name for trial-page orientation
 
 ## Analyses on a run (2026-10-11)
 
-Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher or an admin who can still read those sources. A private previous report keeps a follow-up report private. Scored means and execution failures remain separate; missing telemetry is not zero.
+Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher or an admin who can still read those sources. A private previous report keeps a follow-up report private. Owner-only predecessors
+set the same durable marker on recommendation follow-ups, independent of the current
+active override and retained even when predecessor lineage is removed. Scored means and execution failures remain separate; missing telemetry is not zero.
 
 The in-app plugin's button reads "GE analyze" everywhere (2026-10-12); Harbor's trial analysis
 keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id` on
@@ -1444,6 +1454,14 @@ analysis shows that task's suggestions beside its outputs: the file the report's
 the plugin's folder layout stays its own. The runs list's
 opened run group offers GE analyze while some of its runs still go: an analysis reads what the
 group has (`okf/architectures/run-submission.md`, In-app plugin runs).
+
+Admin-only `POST /analyses/{id}/operator-cancel` stops private plugin executions
+with an acknowledgment and no report metadata; ordinary reads remain owner-scoped.
+
+Native Harbor analysis of an owner-only trial freezes a job-level `owner_only` marker
+without claiming it executes the source skill overlay. Admission and wrapper staging
+inherit either the trial marker or private source-job metadata. Shared job visibility
+and ingestion honor both forms, and derived trials remain private after lineage deletion.
 
 Cancelled Harbor analyses retain their terminal error and timestamp in analysis history. Markdown publication failures preserve the completed JSON result; opening the report retries publication.
 

@@ -17,6 +17,9 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
 vi.mock("@/app/(app)/tasks/selection-run", () => ({
   SelectionRun: () => null,
 }));
+vi.mock("@/data/plugin-settings-client", () => ({
+  fetchPluginSettings: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("@/data/task-qa-client", () => ({
   qaRequest: vi.fn(),
   qaStream: vi.fn(),
@@ -354,6 +357,21 @@ it.each([
     .toHaveAttribute("href", expect.stringContaining("/artifacts/0"));
 });
 
+it("sends an open question without selected evidence", async () => {
+  row = { ...row, context: { ...context, task_ids: [] }, turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), "How can I improve an analysis skill?");
+  const send = screen.getByRole("button", { name: "Send" });
+  expect(send).toBeEnabled();
+  await user.click(send);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/messages", "POST", expect.objectContaining({
+      message: "How can I improve an analysis skill?", context_revision: 1,
+    }),
+  ));
+});
 it("blocks duplicate evidence saves and sending until the saved revision is loaded", async () => {
   /** A delayed save excludes duplicate Apply and Send until history catches up. */
   row = { ...row, turns: [] };

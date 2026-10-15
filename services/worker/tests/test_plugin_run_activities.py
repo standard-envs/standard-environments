@@ -40,6 +40,7 @@ from ge_core.plugin_exec import (
     result_name,
 )
 from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import plugin
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
@@ -247,6 +248,43 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
         EXECUTION,
     )
     assert row.started_at is not None
+
+
+async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):
+    """The refinement manifest receives the execution ID through the launch order."""
+    found = plugin("trace-to-skill", Path(__file__).parents[3] / "packages/plugins")
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        analysis.target_kind = AnalysisTarget.REFINEMENT
+        analysis.producer = f"{found.name}@{found.version}"
+        analysis.submitted_by = ADMIN
+        session.add(
+            PluginSettings(
+                plugin=found.name,
+                launch=PluginLaunch.ADMINS,
+                agent="codex",
+                model=analysis.model,
+                picked_model=analysis.picked_model,
+                credential_id=analysis.credential_id,
+            )
+        )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/trace-to-skill"
+    )
+    ((env, _),) = jobs.runs
+    order = PluginOrder.model_validate_json(env[ORDER_ENV])
+    assert order.target_ids == (str(analysis_id),)
+    instruction = found.instruction(
+        order.target,
+        list(order.target_ids),
+        model=order.model,
+        skill_dir="/skill",
+        out="/out",
+    )
+    assert f"This is execution {analysis_id};" in instruction
 
 
 async def test_a_launch_after_a_deploy_changed_the_plugin_starts_nothing(
@@ -1345,3 +1383,61 @@ async def test_claude_subscription_launch_skips_unsupported_refresh(
     assert secrets.versions[f"ge-plugin-{analysis_id}"][0].decode() == token
     order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
     assert order.cli == "claude-code" and order.credential.value == "signin"
+
+
+async def test_private_override_owner_is_checked_before_secret_materialization(
+    sessions, store, tmp_path
+):
+    """Queued private instructions cannot use another user's sponsor secrets."""
+    from ge_api.db.tables import SkillOverlay
+    from ge_worker.plugin_runs import PluginRunUnavailable
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        overlay = SkillOverlay(
+            owner_id=LAUNCHER,
+            manifest_digest="sha256:" + "a" * 64,
+            folders=["skill"],
+            file_count=1,
+            unpacked_bytes=1,
+        )
+        session.add(overlay)
+        await session.flush()
+        analysis = await session.get(Analysis, analysis_id)
+        analysis.skill_overlay_id = overlay.overlay_id
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+    with pytest.raises(PluginRunUnavailable, match="credential owner"):
+        await activities.launch(str(analysis_id), "cas:sha256:" + "b" * 64 + "/skill")
+    assert jobs.runs == []
+    assert secrets.versions == {}
+
+
+async def test_staging_retains_private_source_provenance(
+    sessions, store, tmp_path, monkeypatch
+):
+    """A staged report retains private source provenance."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        job = JobSubmission(
+            submitted_by=LAUNCHER,
+            harbor_job_config={"skill_overlay": {"owner_only": True}},
+        )
+        session.add(job)
+        await session.flush()
+        job_id = job.job_id
+
+    async def stage(*args, **kwargs):
+        """Return the recorder's private source while bypassing artifact I/O."""
+        return "cas:sha256:" + "b" * 64 + "/analyze-runs", {f"/jobs/{job_id}": {}}
+
+    monkeypatch.setattr(plugin_runs, "stage_plugin_run", stage)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    assert await activities.stage(str(analysis_id))
+    async with sessions() as session:
+        analysis = await session.get(Analysis, analysis_id)
+        assert analysis.owner_only

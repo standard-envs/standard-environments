@@ -112,10 +112,14 @@ async def store_skill_overlay(
 async def load_skill_overlay(
     session: AsyncSession, principal: Principal, overlay_id: UUID
 ) -> SkillOverlay:
-    """The overlay if the caller owns it or is an admin; anyone else gets not found."""
+    """Admin overlay access excludes private refinement bundles."""
     query = sa.select(SkillOverlay).where(SkillOverlay.overlay_id == overlay_id)
-    if not principal.is_admin:
-        query = query.where(SkillOverlay.owner_id == principal.user_id)
+    query = query.where(
+        sa.or_(
+            SkillOverlay.owner_id == principal.user_id,
+            sa.and_(sa.literal(principal.is_admin), SkillOverlay.owner_only.is_(False)),
+        )
+    )
     row = await session.scalar(query)
     if row is None:
         raise SkillOverlayNotFound(f"no skill overlay {overlay_id}")
@@ -127,9 +131,8 @@ async def own_overlay_like(
 ) -> UUID | None:
     """The caller's overlay with *record*'s content: the recorded one when they may
     load it, else their newest upload of the same digest; None when they have none."""
-    # Review note (PR 792): an admin may load any overlay, so the recorded row wins for
-    # them. A launch injects by manifest digest, so their own same-digest copy would run
-    # byte-identical prompts; only the recorded row id would differ.
+    # Ordinary uploads retain admin access; refinement bundles require ownership.
+    # An owned same-digest copy already grants the caller the exact same bytes.
     try:
         recorded = UUID(str(record.get("overlay_id")))
         return (await load_skill_overlay(session, principal, recorded)).overlay_id
@@ -162,6 +165,7 @@ async def list_skill_overlays(
 def overlay_record(row: SkillOverlay) -> dict[str, Any]:
     """What a job config records under `SKILL_OVERLAY_CONFIG_KEY`, frozen at launch."""
     return {
+        **({"owner_only": True} if row.owner_only else {}),
         "overlay_id": str(row.overlay_id),
         "manifest_digest": row.manifest_digest,
         "folders": list(row.folders),

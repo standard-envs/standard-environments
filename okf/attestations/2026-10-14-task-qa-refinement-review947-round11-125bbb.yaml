@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T21:23:29Z"
+  kind: reread
+  status: pass
+  method: "Read activation metadata listing, registry failure semantics and ownership-only reset against the Task QA note. Four real malformed-package recovery cases failed before the fix; all 51 refinement API tests passed serially after, including admin role loss and stranger denial. Other architecture/deployment claims were not revalidated."
+  details: "Registry validation failures now prevent compatibility claims without preventing owners from listing or resetting active revisions."

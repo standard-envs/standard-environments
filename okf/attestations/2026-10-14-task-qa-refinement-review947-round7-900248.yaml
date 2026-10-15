@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T20:43:46Z"
+  kind: reread
+  status: pass
+  method: "Read refinement staging, adoption/reset lock order, reachable predecessor calculation and benchmark deletion guards against the Task QA architecture. Ran 64 serial API/core/plugin tests, including real two-session reset/adoption and adoption/deletion races; other deployment claims not revalidated."
+  details: "Retain owned executed overlay evidence separately from editable baseline; consistent benchmark/advisory/revision lock order; share reachable rollback chain with deletion pins; map missing/invalid plugin activation to 409."

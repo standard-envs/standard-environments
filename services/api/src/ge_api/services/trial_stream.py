@@ -47,6 +47,7 @@ from ge_api.services.trial_artifacts import (
     read_sealed_trajectory,
     resolve_job_trial,
 )
+from ge_api.services.visibility import private_job, trial_evidence_allowed
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_relay import LiveRelayReader
@@ -212,7 +213,22 @@ async def _may_read_job_stream(
     principal: Principal,
     job: JobSubmission,
     trial: Trial | None,
+    trial_name: str,
 ) -> tuple[bool, UUID | None, UUID | None]:
+    """Apply immutable execution privacy before ordinary or draft stream access."""
+    if private_job(job) and job.submitted_by != principal.user_id:
+        return False, None, None
+    unreadable = await session.scalar(
+        sa.select(Trial.trial_id)
+        .where(
+            Trial.job_id == job.job_id,
+            _live_name_clause(trial_name),
+            ~trial_evidence_allowed(principal),
+        )
+        .limit(1)
+    )
+    if unreadable is not None:
+        return False, None, None
     gate_revision_id = await session.scalar(
         sa.select(ValidityGateRun.draft_revision_id).where(
             ValidityGateRun.job_id == job.job_id
@@ -406,7 +422,7 @@ async def resolve_trial_stream(
     if job is None or job.output_dir is None:
         return None
     authorized, draft_id, task_id = await _may_read_job_stream(
-        session, principal, job, trial
+        session, principal, job, trial, trial_name
     )
     if not authorized:
         return None

@@ -119,6 +119,7 @@ async def _deletable(session: AsyncSession, principal: Principal, benchmark_id: 
     idle_since = await last_activity(session, benchmark)
     if not can_delete(principal, benchmark, idle_since):
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    await _refuse_pinned_skills(session, benchmark_id)
     await _refuse_pinned_reports(session, benchmark_id)
     return benchmark, idle_since
 
@@ -234,8 +235,9 @@ async def delete_benchmark(
     owner_id = benchmark.owner_id
     submitters = await _submitters(session, benchmark)
     own_runs = set(await session.scalars(_job_ids(benchmark_id)))
-    await session.commit()
-    # The token is spent and checked first, so a refused confirm cancels nothing.
+    benchmark.deletion_started_at = benchmark.deletion_started_at or datetime.now(UTC)
+    # Keep the row lock until validated purge admission commits this durable fence.
+    # Interrupted or partial purges retain it; retrying deletion completes recovery.
     outcome = await delete_owned_runs(
         session,
         owner_id,
@@ -283,3 +285,48 @@ async def delete_benchmark(
     return BenchmarkDeletionResult(
         deleted, failed, remaining, "archived" if remaining else "deleted"
     )
+
+
+async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Active skill revisions and their rollback predecessors must survive deletion."""
+    from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
+    from ge_api.db.tables.task_qa import TaskQaSession
+    from ge_core.skill_refinement import activation_chain
+
+    ids = set(
+        map(
+            str,
+            await session.scalars(
+                sa.select(SkillRefinement.refinement_id)
+                .join(TaskQaSession)
+                .where(TaskQaSession.benchmark_id == benchmark_id)
+            ),
+        )
+    )
+    if not ids:
+        return
+    pending = await session.scalar(
+        sa.select(Analysis.analysis_id)
+        .join(SkillRefinement, SkillRefinement.analysis_id == Analysis.analysis_id)
+        .where(
+            SkillRefinement.refinement_id.in_([UUID(value) for value in ids]),
+            Analysis.status == "queued",
+        )
+        .limit(1)
+    )
+    if pending is not None:
+        raise CustomBenchmarkConflict(
+            "Cancel the running refinement or wait for it to finish "
+            "before deleting its source benchmark"
+        )
+    for activation in await session.scalars(
+        sa.select(SkillActivation).where(SkillActivation.refinement_id.is_not(None))
+    ):
+        referenced = set(
+            activation_chain(str(activation.refinement_id), activation.history)
+        )
+        if ids & referenced:
+            raise CustomBenchmarkConflict(
+                "Reset the active skill in Settings "
+                "before deleting its source benchmark"
+            )

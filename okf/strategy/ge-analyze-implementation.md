@@ -510,6 +510,8 @@ Recommendation admission requires a suggestions list, matching the plugin reader
 Benchmark and task deletion refuse when their cascade would remove any analysis,
 including internal follow-up chains, before purging runs and again before final deletion.
 Task deletion preserves analyses on groups that survive removal of the task.
+Generic analysis deletion refuses executions retained by Task QA refinements before
+issuing a preview token or deleting files; analysis reads omit their delete control.
 
 Saved and indexed configuration identity now also retains the job API's frozen
 execution lane, agent/judge quantization and sampling, model load settings, and

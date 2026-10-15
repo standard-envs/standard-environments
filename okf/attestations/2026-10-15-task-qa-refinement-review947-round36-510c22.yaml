@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T14:02:30Z"
+  kind: reread
+  status: pass
+  method: "Read refinement discovery, preparation, evaluation and deletion sections against target visibility, benchmark-first preparation locking and activation-baseline comparison admission."
+  details: "Private-only overlay discovery; deletion-fenced preparation; evaluation rejects changed activation baseline under target serialization."

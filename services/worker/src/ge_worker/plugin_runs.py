@@ -25,6 +25,7 @@ from ge_api.db.tables import Analysis, DeletedAnalysisRun, UserCredential
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
+    owner_only_inputs,
     public_inputs,
     stage_plugin_run,
     staging_target,
@@ -309,6 +310,9 @@ class PluginRunActivities:
             if not self._owns(analysis):
                 return ""
             bind_recorded_round(analysis, recorded)
+            analysis.owner_only = analysis.owner_only or await owner_only_inputs(
+                session, recorded
+            )
             if analysis.target_kind == AnalysisTarget.ROUND:
                 analysis.public_inputs = analysis.public_inputs and await public_inputs(
                     session, recorded, analysis.submitted_by
@@ -651,7 +655,7 @@ async def _job_ids(session: AsyncSession, analysis: Analysis) -> list[UUID]:
 
 def _target_ids(analysis: Analysis, job_ids: list[UUID]) -> tuple[str, ...]:
     """The ids the plugin's instruction names for *analysis*'s target."""
-    if analysis.target_kind == AnalysisTarget.COMPARISON:
+    if analysis.target_kind in (AnalysisTarget.COMPARISON, AnalysisTarget.REFINEMENT):
         return (str(analysis.analysis_id),)
     if analysis.round_id is not None:
         return (str(analysis.round_id),)

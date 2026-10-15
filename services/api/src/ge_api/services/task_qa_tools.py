@@ -118,6 +118,79 @@ class QaTools:
             ),
         }
 
+    async def refinements(self, args: dict[str, Any]) -> Any:
+        """List this conversation's private skill refinement attempts."""
+        from ge_api.db.tables.skill_refinements import SkillRefinement
+        from ge_api.services.skill_refinement import (
+            authorized_refinement,
+            owned_refinement,
+        )
+
+        ids = list(
+            await self.db.scalars(
+                sa.select(SkillRefinement.refinement_id)
+                .where(SkillRefinement.session_id == self.conversation.session_id)
+                .order_by(SkillRefinement.created_at)
+                .offset(max(0, int(args.get("offset", 0))))
+                .limit(PAGE_SIZE)
+            )
+        )
+        records = []
+        for refinement_id in ids:
+            try:
+                row = await authorized_refinement(
+                    self.db, self.principal, refinement_id
+                )
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                row = await owned_refinement(self.db, self.principal, refinement_id)
+                records.append(
+                    {
+                        "refinement_id": str(row.refinement_id),
+                        "status": row.status,
+                        "evidence_unavailable": True,
+                    }
+                )
+                continue
+            records.append(
+                {
+                    "refinement_id": str(row.refinement_id),
+                    "objective": row.objective,
+                    "status": row.status,
+                }
+            )
+        return records
+
+    async def refinement(self, args: dict[str, Any]) -> Any:
+        """Read a retained revision; tools cannot launch, accept or activate it."""
+        from ge_api.services.skill_refinement import (
+            authorized_refinement,
+            detailed_record,
+            source_excerpt,
+        )
+
+        row = await authorized_refinement(
+            self.db, self.principal, UUID(args["refinement_id"])
+        )
+        if row.session_id != self.conversation.session_id:
+            raise HTTPException(404, "Refinement is outside this conversation")
+        result = (
+            await source_excerpt(self.reads.services.storage, row, args["source_id"])
+            if args.get("source_id")
+            else await detailed_record(
+                self.db, self.reads.services.storage, self.principal, row
+            )
+        )
+        await self.cite(
+            {
+                "kind": "skill_refinement",
+                "refinement_id": str(row.refinement_id),
+                "digest": digest(json.dumps(result, sort_keys=True).encode()),
+            }
+        )
+        return result
+
     async def run(self, args: dict[str, Any]) -> Any:
         """Return the existing run projection, including recorded configuration."""
         group = str(UUID(args["group_id"]))

@@ -523,25 +523,61 @@ async def prepare_experiment(
 
 
 async def validate_experiment(
-    db: AsyncSession, principal: Principal, proposal_id: UUID, body: Any
+    db: AsyncSession,
+    principal: Principal,
+    proposal_id: UUID,
+    body: Any,
+    *,
+    rerun: bool = False,
 ) -> TaskQaProposal:
     """A QA comparison changes only frozen prompt arms, with all other settings
     equal."""
     from ge_api.services.task_qa import session_for
 
-    proposal = await db.get(TaskQaProposal, proposal_id, with_for_update=True)
+    proposal = await db.get(TaskQaProposal, proposal_id)
+    if proposal is None:
+        raise HTTPException(404, "Proposal not found")
+    refinement = None
+    if proposal.status == "evaluation_ready":
+        from ge_api.services.skill_refinement import authorized_refinement
+
+        refinement = await authorized_refinement(
+            db,
+            principal,
+            UUID(proposal.result["refinement_id"]),
+            lock=True,
+            activation_lock=True,
+        )
+    proposal = await db.get(
+        TaskQaProposal, proposal_id, with_for_update=True, populate_existing=True
+    )
     if proposal is None:
         raise HTTPException(404, "Proposal not found")
     row = await session_for(db, principal, proposal.session_id)
     if (
         not principal.is_admin
-        or proposal.status != "approved"
+        or proposal.status not in {"approved", "evaluation_ready"}
         or not proposal.experiment
     ):
         raise HTTPException(409, "Prepare the approved proposal's experiment first")
     spec = proposal.experiment
+    benchmark_id = row.benchmark_id
+    if proposal.status == "evaluation_ready":
+        if (
+            refinement is None
+            or str(refinement.refinement_id) != proposal.result["refinement_id"]
+            or refinement.proposal_id != proposal_id
+            or refinement.status != "proposed"
+        ):
+            raise HTTPException(
+                409, "This candidate is no longer available for evaluation"
+            )
+        from ge_api.services.skill_refinement import require_refinement_baseline
+
+        await require_refinement_baseline(db, principal, refinement)
+        benchmark_id = UUID(spec["benchmark_id"])
     if (
-        (row.benchmark_id is not None and body.custom_benchmark_id != row.benchmark_id)
+        (benchmark_id is not None and body.custom_benchmark_id != benchmark_id)
         or body.custom_benchmark_id is None
         or len(body.runs) != 2
     ):
@@ -566,7 +602,11 @@ async def validate_experiment(
         (before, spec["committed_overlay_id"], {}),
         (after, spec["edited_overlay_id"], expected_drafts),
     ):
-        if arm.pop("skill_overlay_id") != overlay or arm.pop("task_drafts") != drafts:
+        if (
+            arm.pop("use_active_skill", False)
+            or arm.pop("skill_overlay_id") != overlay
+            or arm.pop("task_drafts") != drafts
+        ):
             raise HTTPException(
                 409, "The comparison no longer matches the frozen prompt revisions"
             )
@@ -577,9 +617,45 @@ async def validate_experiment(
         )
     approved = spec.get("approved_request")
     request = body.model_dump(mode="json")
+    if rerun and approved:
+        request["idempotency_key"] = approved["idempotency_key"]
     if approved and approved != request:
         raise HTTPException(
             409, "This proposal already has a different approved experiment"
         )
     proposal.experiment = {**spec, "approved_request": request}
     return proposal
+
+
+async def record_experiment_result(
+    db: AsyncSession, proposal: TaskQaProposal, result: Any
+) -> None:
+    """Retain evaluation history and bind new groups to their frozen proposal."""
+    from ge_api.db.tables import RunGroup
+
+    current = {
+        "comparison_id": str(result.comparison_id),
+        "benchmark_id": str(result.groups[0].custom_benchmark_id),
+        "group_ids": [str(group.group_id) for group in result.groups],
+    }
+    previous = {key: proposal.result[key] for key in current if key in proposal.result}
+    history = list(proposal.result.get("evaluation_history", []))
+    if any(item.get("comparison_id") == current["comparison_id"] for item in history):
+        return
+    if (
+        previous.get("comparison_id")
+        and previous != current
+        and previous not in history
+    ):
+        history.append(previous)
+    proposal.result = {**proposal.result, **current, "evaluation_history": history}
+    groups = await db.scalars(
+        sa.select(RunGroup).where(
+            RunGroup.group_id.in_([group.group_id for group in result.groups])
+        )
+    )
+    for group in groups:
+        group.launch_request = {
+            **(group.launch_request or {}),
+            "qa_proposal_id": str(proposal.proposal_id),
+        }

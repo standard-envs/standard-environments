@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T19:53:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA skill-refinement lifecycle and in-app plugin-run admission paragraph against review fixes; other sections not re-read."
+  details: "Metadata-only revoked recovery, lock order, reset state, explicit baseline selection, membership validation, replayed overlays and report routing."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-14T19:53:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA skill-refinement lifecycle and in-app plugin-run admission paragraph against review fixes; other sections not re-read."
+  details: "Metadata-only revoked recovery, lock order, reset state, explicit baseline selection, membership validation, replayed overlays and report routing."

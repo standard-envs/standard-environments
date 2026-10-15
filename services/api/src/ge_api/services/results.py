@@ -2322,7 +2322,14 @@ async def ingest_trial_result(
             provider=model_info.get("provider"),
         )
 
+    from ge_api.services.visibility import job_evidence_allowed
+
+    private_execution = sa.exists().where(
+        JobSubmission.job_id.in_([job_id, source_agent_job_id]),
+        ~job_evidence_allowed(None),
+    )
     values: dict[str, Any] = {
+        "owner_only": private_execution,
         "trial_id": trial_id,
         "job_id": job_id,
         "trial_name": scrubbed_trial.get("trial_name") or str(trial_id),
@@ -2365,9 +2372,12 @@ async def ingest_trial_result(
         .on_conflict_do_update(
             index_elements=[Trial.trial_id],
             set_={
-                key: value
-                for key, value in values.items()
-                if key != "credential_source"
+                **{
+                    key: value
+                    for key, value in values.items()
+                    if key not in {"credential_source", "owner_only"}
+                },
+                "owner_only": sa.or_(Trial.owner_only, private_execution),
             },
         )
         .returning(Trial.credential_source)

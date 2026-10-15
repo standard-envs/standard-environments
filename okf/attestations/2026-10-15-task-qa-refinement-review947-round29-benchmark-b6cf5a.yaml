@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T00:38:56Z"
+  kind: reread
+  status: pass
+  method: "Read benchmark deletion section against durable purge admission marker, retry/error paths, locking and migration downgrade guard."
+  details: "Document activation fencing across interrupted artifact purges and retry-only recovery."

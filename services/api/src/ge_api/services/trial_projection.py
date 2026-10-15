@@ -84,13 +84,10 @@ REDACTED_FIELDS = ("trial_uri", "submitted_by")
 
 
 def viewer_owns(trial: Trial, principal: Principal) -> bool:
-    """Whether *principal* is reading their own trial (or is an admin).
-
-    Admins get the unredacted view: an admin who cannot see the path a trial
-    ran at cannot debug the run, and they already bypass every other read rule
-    in `services.visibility`.
-    """
-    return principal.is_admin or trial.submitted_by == principal.user_id
+    """An owner reads their trial; admin access excludes private skill evidence."""
+    return trial.submitted_by == principal.user_id or (
+        principal.is_admin and not trial.owner_only
+    )
 
 
 def trial_read(trial: Trial, principal: Principal) -> TrialRead:

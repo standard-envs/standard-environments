@@ -19,6 +19,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
+import { Refinement } from "./refinement";
 import { Experiment } from "./experiment";
 import { AssistantMessage, UserMessage, messages } from "./transcript";
 import type { TaskOption } from "./types";
@@ -209,10 +210,7 @@ export function Conversation({
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
-    isSendDisabled:
-      savingContext ||
-      !row ||
-      (!row.context.task_ids.length && !row.context.group_ids.length),
+    isSendDisabled: savingContext || !row,
     onNew: async (message) => {
       await send(
         message.content
@@ -246,10 +244,11 @@ export function Conversation({
             onSave={saveContext}
           />
         ) : null}
+        {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
         <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
-              <p>Select evidence above to begin.</p>
+              <p>Ask a question, or select evidence for a grounded review.</p>
               {[
                 "Which failures are caused by the prompt, and which by the environment?",
                 "Where are we spending tokens without improving quality?",

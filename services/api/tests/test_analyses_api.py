@@ -851,3 +851,54 @@ async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
     else:
         await analyses.read_recommendations(None, analysis)
     assert decoder_threads and all(thread != loop_thread for thread in decoder_threads)
+
+
+@pytest.mark.parametrize("target", ["jobs", "run_group"])
+async def test_analysis_page_fills_after_private_source_authorization(
+    client, session, users, tmp_path, target
+):
+    """Unreadable private overlays cannot consume the authorized report page."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.db.tables import SkillOverlay
+
+    job = await _job(session, OWNER)
+    group = await _custom_run_group(session, OWNER) if target == "run_group" else None
+    query = f"group_id={group.group_id}" if group else f"job_id={job.job_id}"
+    uploaded = await client.post(
+        f"/analyses?{query}&producer=p",
+        content=_report(tmp_path / "readable"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    overlay = SkillOverlay(
+        owner_id=OWNER,
+        manifest_digest=DIGEST,
+        folders=["private"],
+        file_count=1,
+        unpacked_bytes=1,
+    )
+    session.add(overlay)
+    await session.flush()
+    timestamp = datetime.now(UTC) + timedelta(minutes=1)
+    for _ in range(51):
+        row = Analysis(
+            target_kind=target,
+            group_id=group.group_id if group else None,
+            submitted_by=OWNER,
+            producer="run-analysis@0.1.0",
+            status="queued",
+            public_inputs=False,
+            skill_overlay_id=overlay.overlay_id,
+            created_at=timestamp,
+        )
+        session.add(row)
+        await session.flush()
+        if not group:
+            session.add(AnalysisJob(analysis_id=row.analysis_id, job_id=job.job_id))
+    await session.commit()
+    page = await client.get(f"/analyses?{query}&limit=1", headers=as_user("dev-admin"))
+    assert page.status_code == 200, page.text
+    assert [row["analysis_id"] for row in page.json()] == [
+        uploaded.json()["analysis_id"]
+    ]

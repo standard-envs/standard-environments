@@ -103,7 +103,7 @@ class TaskQaProposal(Base):
     session_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("task_qa_sessions.session_id", ondelete="CASCADE"), index=True
     )
-    turn_id: Mapped[UUID] = mapped_column(sa.ForeignKey("task_qa_turns.turn_id"))
+    turn_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("task_qa_turns.turn_id"))
     request_id: Mapped[UUID] = mapped_column(sa.Uuid)
     rationale: Mapped[str] = mapped_column(sa.Text)
     changes: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)

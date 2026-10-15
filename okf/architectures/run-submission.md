@@ -960,6 +960,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   none, and `lineage` reports no pending automatic retry and no operator reason. Result recovery re-terminalizes the same job and is not
   a replacement, so a finished result can still be read back. The runs table shows
   "cancelling — … finishing and grading" while a job is live, then "cancelled".
+- **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
+  and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
+  for another owner's private execution. The group route marks current running children
+  as well as unstarted work and prevents retries. Workers own shutdown and cleanup;
+  neither route returns job/group metadata or grants evidence access. Ordinary owner
+  cancellation retains its existing drain behavior and response.
 - **Exhausted result processing names itself.** `_finalize_terminalization_failure`
   stamps `terminal_result_processing_failed` (stage from `_retry_failure_stage`,
   `failure_retryable` false) when nothing classified the job, so a failed run never
@@ -1996,6 +2002,16 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Skill refinement retains complete baseline/candidate overlays and its immutable
+input packet in shared CAS, rooted by `skill_overlays.manifest_digest` and
+`skill_refinements.packet_digest`/`inputs_digest`. Selected analyst native/ATIF
+objects are copied into that authorized input manifest without deleting their
+original `plugin-runs/<analysis_id>/traces/` objects. Synthetic execution receipts use
+`execution-receipts/<analysis_id>.json` in the input bundle, outside uploaded report paths.
+Refinement reports and the
+refiner's own traces follow the existing plugin-run storage path. Evaluations
+follow the existing run-group lane paths.
+
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
 Its layered checkpoint includes both and is rooted by the digest-constrained
 `task_qa_sessions.checkpoint_digest`; only native files are restored into a new
@@ -2356,6 +2372,11 @@ Single-job and run-group launch preflight share the registered lane readiness he
 
 ## Skill overlays (2026-10-08)
 
+Task QA refinement bundles are an owner-only exception to ordinary overlay admin
+access. Their launch metadata preserves that marker; generated groups, trials and
+derived reports retain it after revision or source-job deletion. Other admins cannot
+read those bundles, launch them or retrieve their private execution evidence.
+
 A run may replace a task image's own skills with uploaded ones, so edited prompts run
 before they are committed. `POST /skill-overlays` takes a `.tar.gz` whose top level is
 skill folders, each holding a `SKILL.md` (Harbor injects only such a folder); a file at
@@ -2521,6 +2542,22 @@ The list and detail keep the same response fields, ordering, retry authority,
 missing-value handling and score semantics.
 
 ## In-app plugin runs (2026-10-11)
+
+Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
+by its conversation. Generated revisions stay inactive until a fixed-arm evaluation
+and human decision. `analyses.skill_overlay_id` freezes a user's adopted private
+plugin bundle at admission; staging adds recorded inputs to that exact bundle.
+The final checker still comes from the installed plugin package. New benchmark
+runs resolve adopted private overlays after idempotency replay checks and only
+when the request opts into `use_active_skill` and did not supply an overlay.
+Comparison launch records retain each resolved overlay with the original concurrency
+totals, so ordinary Run again reuses those bytes after an activation changes or is reset.
+A controlled Task QA comparison also retains its proposal identity: reruns revalidate
+frozen tasks, arms and activation state, then retain the previous evaluation IDs and
+record the replacement pair. Replayed older launches never rewind that pair.
+Null/omitted overlay without that opt-in still means image skills. A plugin version
+change uses the shipped bundle; Settings exposes and resets private revisions.
+See [Task QA](task-qa.md).
 
 A plugin is a folder under `packages/plugins/<name>/` with a `plugin.toml` the app
 loads as data (`ge_core.run_plugins`): its target kinds, skill folder, inputs folder,

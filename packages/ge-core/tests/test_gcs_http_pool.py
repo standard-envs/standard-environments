@@ -32,10 +32,12 @@ def test_native_storage_retains_a_32_connection_burst(store_type, monkeypatch, c
         store._client.close()
 
 
-def test_configured_pool_size_reaches_the_application_client(monkeypatch, tmp_path):
+@pytest.mark.parametrize("backend", ["application", "vault"])
+def test_configured_pool_size_reaches_storage_factories(monkeypatch, tmp_path, backend):
     """An environment override changes the real SDK pool without opening sockets."""
-    from ge_core.adapters.factory import build_object_storage
-    from ge_core.config import Settings
+    from ge_core.adapters.factory import build_object_storage, build_secret_store
+    from ge_core.adapters.kms_secrets import KmsSecretStore
+    from ge_core.config import SecretsBackend, SecretsSettings, Settings
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GE_STORAGE__HTTP_POOL_SIZE", "1000")
@@ -44,14 +46,28 @@ def test_configured_pool_size_reaches_the_application_client(monkeypatch, tmp_pa
     )
     monkeypatch.setattr(GcsStorage, "_validate_bucket", lambda self: None)
     settings = Settings(
+        secrets=SecretsSettings(
+            backend=SecretsBackend.KMS,
+            kms_key="projects/p/locations/us-east1/keyRings/test/cryptoKeys/vault",
+            vault_bucket="test-vault",
+        ),
         storage={
             "backend": "gcs",
             "bucket": "test-bucket",
             "project": "test-project",
             "signing_service_account": "signer@example.test",
-        }
+        },
     )
-    store = build_object_storage(settings)
+    store: GcsStorage | GcsNamedObjectStore
+    if backend == "vault":
+        vault = build_secret_store(settings)
+        assert isinstance(vault, KmsSecretStore)
+        assert isinstance(vault._objects, GcsNamedObjectStore)
+        store = vault._objects
+    else:
+        application = build_object_storage(settings)
+        assert isinstance(application, GcsStorage)
+        store = application
     try:
         adapter = store._client._http.get_adapter("https://storage.googleapis.com/")
         assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
@@ -59,6 +75,9 @@ def test_configured_pool_size_reaches_the_application_client(monkeypatch, tmp_pa
         assert adapter.max_retries.total == 0
     finally:
         store._client.close()
+        if backend == "vault":
+            assert isinstance(vault, KmsSecretStore)
+            vault._session.close()
 
 
 @pytest.mark.parametrize("size", [0, -1])
