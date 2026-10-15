@@ -685,16 +685,21 @@ async def _select_custom_tasks(
 
 
 def snapshot_digest(members: Mapping[str, str]) -> str:
-    """Identity of exact membership, independent of presentation order."""
+    """Identify task matching rules independently of presentation order."""
     return canonical_run_group_digest(
         ["ge.private-leaderboard/v1", sorted(members.items())]
     )
 
 
 async def retain_benchmark_snapshot(
-    session: AsyncSession, benchmark_id: UUID, members: Mapping[str, str]
+    session: AsyncSession,
+    benchmark_id: UUID,
+    members: Mapping[str, str],
+    *,
+    source_group_id: UUID | None = None,
+    independent_comparison: bool = False,
 ) -> str:
-    """Retain exact membership once, independent of launch keys and display order."""
+    """Retain task matching rules and any run-group visibility dependencies."""
     digest = snapshot_digest(members)
     owner = await session.scalar(
         sa.select(CustomBenchmark.owner_id).where(
@@ -708,7 +713,17 @@ async def retain_benchmark_snapshot(
             )
         )
     )
-    if await session.get(BenchmarkMembershipSnapshot, (benchmark_id, digest)):
+    existing = await session.get(BenchmarkMembershipSnapshot, (benchmark_id, digest))
+    if existing:
+        # A source-less selection independently exposes these same task rules.
+        # Reusing its digest for a private group cannot make known rules secret;
+        # group IDs and private trials remain filtered by their own visibility.
+        if source_group_id:
+            existing.comparison_source_group_ids = sorted(
+                set(existing.comparison_source_group_ids or []) | {source_group_id}
+            )
+        existing.independent_comparison |= independent_comparison
+        await session.flush()
         return digest
     document = [
         {"task_id": task, "task_digest": content}
@@ -742,7 +757,13 @@ async def retain_benchmark_snapshot(
         )
     await session.execute(
         insert(BenchmarkMembershipSnapshot)
-        .values(benchmark_id=benchmark_id, digest=digest, members=document)
+        .values(
+            benchmark_id=benchmark_id,
+            digest=digest,
+            members=document,
+            comparison_source_group_ids=[source_group_id] if source_group_id else None,
+            independent_comparison=independent_comparison,
+        )
         .on_conflict_do_nothing()
     )
     return digest

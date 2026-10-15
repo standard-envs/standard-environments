@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check, pg_enum
@@ -29,6 +29,12 @@ class BenchmarkMembershipSnapshot(Base):
     )
     digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     members: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False)
+    comparison_source_group_ids: Mapped[list[UUID] | None] = mapped_column(
+        ARRAY(sa.Uuid)
+    )
+    independent_comparison: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     size_bytes: Mapped[int] = mapped_column(
         sa.Integer, sa.Computed("octet_length(members::text)", persisted=True)
     )

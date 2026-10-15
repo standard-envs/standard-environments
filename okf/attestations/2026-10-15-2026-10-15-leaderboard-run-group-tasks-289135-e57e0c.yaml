@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T17:40:06Z"
+  kind: reread
+  status: pass
+  method: "Read Overall leaderboard against settings, lazy group task reads, source version tokens, missing-source errors and family matching; did not reread unrelated sections."
+  details: "Review fixes load only chosen group tasks, reject stale source versions and explicitly reject unavailable saved sources. 81 backend and 109 UI checks pass."

@@ -2682,6 +2682,10 @@
             "title": "Score",
             "type": "number"
           },
+          "task_digest": {
+            "title": "Task Digest",
+            "type": "string"
+          },
           "task_id": {
             "format": "uuid",
             "title": "Task Id",
@@ -2704,6 +2708,7 @@
           "job_id",
           "group_id",
           "round_number",
+          "task_digest",
           "score",
           "included"
         ],
@@ -2717,6 +2722,11 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
           },
           "incomplete": {
             "items": {
@@ -2750,6 +2760,11 @@
             },
             "title": "Revisions",
             "type": "array"
+          },
+          "source_unavailable": {
+            "default": false,
+            "title": "Source Unavailable",
+            "type": "boolean"
           },
           "total": {
             "title": "Total",
@@ -2880,10 +2895,39 @@
         "type": "object"
       },
       "BenchmarkLeaderboardSettings": {
-        "description": "Saved selection and bounded current task choices with a concurrency token.",
+        "description": "Saved selection and bounded task sources with a concurrency token.",
         "properties": {
           "archived": {
             "title": "Archived",
+            "type": "boolean"
+          },
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
+          },
+          "run_groups": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardTaskSource"
+            },
+            "title": "Run Groups",
+            "type": "array"
+          },
+          "source_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Group Id"
+          },
+          "source_unavailable": {
+            "default": false,
+            "title": "Source Unavailable",
             "type": "boolean"
           },
           "task_ids": {
@@ -2923,8 +2967,36 @@
         "type": "object"
       },
       "BenchmarkLeaderboardSettingsWrite": {
-        "description": "A current membership token and all-current or explicit task selection.",
+        "description": "A concurrency token, task source, subset and version matching mode.",
         "properties": {
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
+          },
+          "source_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Group Id"
+          },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
           "task_ids": {
             "anyOf": [
               {
@@ -2954,7 +3026,7 @@
         "type": "object"
       },
       "BenchmarkLeaderboardTask": {
-        "description": "One selectable exact task version in the current benchmark.",
+        "description": "One selectable task version from current membership or a run group.",
         "properties": {
           "task_digest": {
             "title": "Task Digest",
@@ -2976,6 +3048,51 @@
           "task_name"
         ],
         "title": "BenchmarkLeaderboardTask",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardTaskSource": {
+        "description": "A visible run group and the exact task versions it launched.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "task_count": {
+            "default": 0,
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardTask"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "group_id",
+          "created_at",
+          "tasks"
+        ],
+        "title": "BenchmarkLeaderboardTaskSource",
         "type": "object"
       },
       "Body_ingest": {
@@ -26809,6 +26926,23 @@
               "format": "uuid",
               "title": "Benchmark Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Group Id"
             }
           }
         ],

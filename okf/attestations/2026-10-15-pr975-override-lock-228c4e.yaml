@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T19:52:12Z"
+  kind: reread
+  status: pass
+  method: "Read source-lock paragraph against write_settings, draft_deletion._remove, task_deletion.lock_versions, and finalize_run_group override creation. Verified save-first and delete-first concurrency tests. Other sections not reverified."
+  details: "Lock existing override rows as well as visible source groups through validation/commit; stale tokens reject after deletion wins."

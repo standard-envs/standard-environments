@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T19:27:30Z"
+  kind: reread
+  status: pass
+  method: "Read retain_benchmark_snapshot reuse handling, _snapshot_visible and private_group_scope against the Overall leaderboard provenance paragraph. Other sections not reverified."
+  details: "Clarifies that identical task rules independently saved from current membership remain visible without private group identity or evidence."

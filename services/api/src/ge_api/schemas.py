@@ -3533,27 +3533,44 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
 
 
 class BenchmarkLeaderboardSettingsWrite(BaseModel):
-    """A current membership token and all-current or explicit task selection."""
+    """A concurrency token, task source, subset and version matching mode."""
 
     version: str
     task_ids: list[UUID] | None = Field(max_length=100_000)
+    source_group_id: UUID | None = None
+    source_version: str | None = None
+    ignore_task_versions: bool = False
 
 
 class BenchmarkLeaderboardTask(BaseModel):
-    """One selectable exact task version in the current benchmark."""
+    """One selectable task version from current membership or a run group."""
 
     task_id: UUID
     task_digest: str
     task_name: str
 
 
+class BenchmarkLeaderboardTaskSource(BaseModel):
+    """A visible run group and the exact task versions it launched."""
+
+    group_id: UUID
+    created_at: datetime
+    task_count: int = 0
+    version: str | None = None
+    tasks: list[BenchmarkLeaderboardTask]
+
+
 class BenchmarkLeaderboardSettings(BaseModel):
-    """Saved selection and bounded current task choices with a concurrency token."""
+    """Saved selection and bounded task sources with a concurrency token."""
 
     version: str
     task_ids: list[UUID] | None
     tasks: list[BenchmarkLeaderboardTask]
     archived: bool
+    source_group_id: UUID | None = None
+    ignore_task_versions: bool = False
+    run_groups: list[BenchmarkLeaderboardTaskSource] = Field(default_factory=list)
+    source_unavailable: bool = False
 
 
 class BenchmarkLeaderboardEvidence(BaseModel):
@@ -3565,6 +3582,7 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     job_id: UUID
     group_id: UUID
     round_number: int
+    task_digest: str
     score: float
     included: bool
 
@@ -3600,6 +3618,8 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     revisions: list[BenchmarkLeaderboardRevision]
     incomplete: list[BenchmarkLeaderboardRow]
     unresolved_group_ids: list[UUID]
+    ignore_task_versions: bool = False
+    source_unavailable: bool = False
 
 
 class CompletedRoundMemberRead(BaseModel):

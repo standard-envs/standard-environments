@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T17:44:45Z"
+  kind: reread
+  status: pass
+  method: "Read the reviewer-step collect-hook sentence against _reviewer_collect; the only generator change wraps its return expression for Ruff. Other sections were not reverified."
+  details: "Formatting only; emitted collect shell is unchanged."

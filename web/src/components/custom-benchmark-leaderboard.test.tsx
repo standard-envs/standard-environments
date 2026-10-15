@@ -207,3 +207,14 @@ it("preserves settings edits when background scores fail and recover", async () 
   await waitFor(/** Wait for the save request. */ () => expect(fetch.mock.calls.some(/** Detect the submitted save. */ ([, init]) => init?.method === "PUT")).toBe(true));
   expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted token. */ ([, init]) => init?.method === "PUT")?.[1]?.body)).version).toBe(CURRENT);
 });
+
+
+it("keeps history selectable when the current source is unavailable", async () => {
+  const fetch = mount((url) => url.includes("revision=") ? page({ revision: OLD }) : page({ source_unavailable: true, items: [], total: 0 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("saved task source is unavailable");
+  expect(screen.queryByText(/No configuration has completed/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await screen.findAllByText("0.1400");
+  expect(fetch.mock.calls.some(([url]) => url.includes(encodeURIComponent(OLD)))).toBe(true);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});

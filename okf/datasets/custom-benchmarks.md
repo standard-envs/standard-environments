@@ -14,6 +14,8 @@ sources:
   - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/src/ge_api/services/leaderboard_sources.py"
+  - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
@@ -182,6 +184,8 @@ related:
   - "okf/architectures/ui-lab-consoles.md"
 covers:
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/src/ge_api/services/leaderboard_sources.py"
+  - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "web/src/data/custom-benchmark-leaderboard.ts"
@@ -663,8 +667,10 @@ judge settings. Public benchmark pages are unchanged. See
 
 The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
-for the selected task IDs and exact content digests under an identical evaluation
-configuration. Changing unrelated membership does not discard reusable attempts.
+for the selected tasks under an identical evaluation configuration. Exact-version
+matching is the default; Any version combines published versions with the same
+namespace and task name, including their executed draft revisions. Each evidence
+row retains the actual task ID and digest. Changing unrelated membership does not discard reusable attempts.
 The snapshot ignores task display order but includes each task id and exact content
 digest. New launches store full membership once per benchmark and digest in
 `benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
@@ -685,21 +691,54 @@ are not disclosed to peer admins. Scoring applies the same trial/job privacy pre
 as Run scores before cross-launch ranking or evidence serialization.
 
 Leaderboard settings use `GET`/`PUT /custom-benchmarks/{id}/leaderboard/settings`.
-Null `custom_benchmarks.leaderboard_task_ids` follows all current tasks; an explicit
-selection includes only its current members; settings reads omit removed IDs while
-the version token covers the stored selection. Removing members recalculates scores;
+The task source is current benchmark membership or one visible run group. Group
+choices use its launched slots and executed draft revision overrides, including
+tasks no longer in current benchmark membership. Choosing a group sets the required
+tasks, not the contributing runs: matching attempts across launches remain eligible.
+Null `custom_benchmarks.leaderboard_task_ids` includes all tasks in that source; an
+explicit selection includes only its remaining members. Current-membership settings
+omit removed IDs while the version token covers the stored selection. Removing members recalculates scores;
 adding members expands only all-current mode. An empty intersection stays empty.
 The owner or an admin can edit live benchmarks; archived settings are read-only.
-The save token covers current membership and saved selection, so stale writes return
+The save token covers current membership, saved-source task versions, source,
+matching mode and saved selection. A separate source token protects the chosen
+group between preview and save. Saves lock both previous and selected visible
+source groups and their existing draft-override rows before validation until commit.
+This serializes task removal and unpublished-draft deletion without locking draft
+rows; a deletion that wins first causes the old settings or source token to fail.
+Unrelated new launches do not invalidate edits;
+changed source versions or saved settings return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
 runs or changing benchmark membership. Saving updates the benchmark modification
-timestamp and reuses its single bounded membership read. Historical selections remain available.
+timestamp. All task reads share one cumulative budget. Historical selections retain
+the matching mode: Any version stores `*` followed by a canonical JSON array of
+namespace and name, so deleting a selected version does not erase its family.
+Legacy `*` entries resolve through their task row; execution snapshots retain exact digests. Duplicate published
+versions of one namespace/name count as one task in Any version mode. A selected
+group, explicit subset or retained comparison can use proven task-slot attempts
+even when a legacy group has no full benchmark snapshot. It does not infer a full
+historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
 only for run evidence or the requested revision. Snapshots referenced exclusively
 by hidden owner-only groups are omitted from history and direct historical reads.
+Comparison snapshots also retain their source group IDs, so saving a subset or
+Any version selection cannot expose a hidden group through revision metadata.
+An explicit `independent_comparison` flag records current-membership saves, even
+when they reuse a full-launch snapshot; new launches default it to false.
+An identical comparison independently saved from current membership remains
+readable when reused by a private group, in either save order; its content digest
+identifies task rules, not a run. Group IDs and private evidence remain filtered.
+The benchmark owner retains access to comparison snapshots after source deletion;
+peer admins still need a visible source reference. Settings hide an unreadable saved
+source ID and require choosing a replacement. All-current mode may save an empty task set.
 Settings reads/writes share leaderboard admission, deadline and response limits;
-task choices use the same bounded SQL reads. Capacity or deadline refusal is documented
+task choices use the same bounded SQL reads. Settings list group headers and counts,
+loading tasks only for the saved source and the group requested with
+`source_group_id`. PUT rechecks that group against `source_version`. A deleted or
+unreadable saved source returns an explicit unavailable-source flag, empty current
+scores and readable historical revision choices. Archived benchmarks can navigate
+history without editing their settings. Capacity or deadline refusal is documented
 as 503; deadline responses include Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
@@ -707,7 +746,7 @@ Background score or settings errors retain the open editor, its edits and its ve
 An explicit settings reload replaces edits only after a successful read.
 
 The current selected revision opens by default; historical revisions remain selectable.
-Choosing Current resumes tracking live membership, and an out-of-range page keeps
+Choosing Current uses the saved source and version mode, and an out-of-range page keeps
 its Previous action. A first observation of settled runs cancels stale in-flight
 member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
@@ -716,7 +755,9 @@ and a ten-second deadline including the queue and ownership read. A timeout retu
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
 read statement. An empty size probe returns immediately at that read snapshot.
-Exact task/version filtering joins one JSON membership parameter, avoiding per-task SQL binds for large historical sets.
+Exact task/version and namespace/name matching use separate keyed joins over JSON
+membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
+Legacy wildcard family resolution also uses one bounded JSON parameter.
 Snapshot reconstruction and scoring each allow at most 250,000
 actual reconstructed membership cells, independent of later benchmark growth. Serialization stays inside admission and responses cap at 8 MiB.
 Exceeding capacity returns 503 without Retry-After, never partial rankings; individual

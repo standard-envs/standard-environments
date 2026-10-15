@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-run-group-tasks"
+  at: "2026-10-15T19:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read Overall leaderboard against comparison_members, snapshot visibility and query matching, source-unavailable response, and settings/leaderboard UI. Other sections not reverified. Backend targeted suites:80 passed; deletion regressions failed before fixes."
+  details: "Retain Any-version family identity through version deletion; preserve owner comparison history and show missing-source history choices; permit empty all-current save."

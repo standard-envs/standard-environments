@@ -30,7 +30,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
         <tbody>
           {row.evidence.map((item) => (
             <tr key={item.trial_id}>
-              <td><Link href={`/tasks/${item.task_id}/inspect`}>{item.task_name}</Link></td>
+              <td><Link href={`/tasks/${item.task_id}/inspect`}>{item.task_name}</Link>{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
               <td>{item.score.toFixed(4)}</td>
               <td>
@@ -111,6 +111,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
           ))}
         </select>
       </label>
+      <p className="text-sm">Task versions: {data.ignore_task_versions ? "Any version" : "Exact versions"}</p>
       <p className="text-sm text-muted">
         Ranked by mean score across complete rounds. Each round includes every selected task under identical model and harness settings.
         {" "}Pass@k estimates the chance of a full-mark score (≥ 1) in k attempts; fractional grades remain unchanged in the mean.
@@ -123,7 +124,9 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
           ))}
         </details>
       ) : null}
-      {data.total === 0 ? (
+      {data.source_unavailable ? (
+        <p role="alert">The saved task source is unavailable. Choose a historical revision to view retained results, or select another source in Leaderboard settings if this benchmark is not archived.</p>
+      ) : data.total === 0 ? (
         <p>No configuration has completed every task for this revision yet.</p>
       ) : (
         <div className="overflow-x-auto">
