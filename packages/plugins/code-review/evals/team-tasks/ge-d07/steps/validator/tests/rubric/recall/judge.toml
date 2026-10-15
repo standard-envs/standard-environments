@@ -5,12 +5,6 @@ timeout = 600
 prompt_template = "prompt.md"
 
 [[criterion]]
-name = "pr-709-g01"
-description = "Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`."
-type = "binary"
-weight = 1.0
-
-[[criterion]]
 name = "pr-709-g02"
 description = "Help card vanishes on hover\n\nWhen someone moves the pointer from the `?` to its help card, the gap created by `mt-1` ends the wrapper's hover state. The card disappears before they can move onto it. Keep the gap inside the hover area."
 type = "binary"
@@ -18,13 +12,13 @@ weight = 1.0
 
 [[criterion]]
 name = "pr-709-g03"
-description = "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too."
+description = "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too.\n\nAlso reported as: Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`."
 type = "binary"
 weight = 1.0
 
 [[criterion]]
 name = "pr-709-g04"
-description = "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state."
+description = "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state.\n\nAlso reported as: Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`."
 type = "binary"
 weight = 1.0
 

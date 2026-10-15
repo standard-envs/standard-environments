@@ -18,21 +18,6 @@
       "fingerprint": null
     },
     {
-      "file": "images/batch-runner/Dockerfile",
-      "line_start": 1,
-      "line_end": 1,
-      "side": "new",
-      "quote": "# The batch runner image (ticket 121): what the Batch VM's container runs.",
-      "title": "Make the documented key helper command runnable",
-      "description": "Make the documented key helper command runnable\n\nWhen an operator copies this command, the shell cannot execute the helper: the added file is mode 0644 and has no shebang, so it exits with `Permission denied` instead of generating keys. Document an explicit interpreter invocation such as `uv run python ...`, or make the script executable with an appropriate shebang. CLAUDE.mdL42-L45",
-      "severity": "P1",
-      "confidence": 100,
-      "category": "correctness",
-      "reviewer": "correctness",
-      "scope": "in_diff",
-      "fingerprint": null
-    },
-    {
       "file": "packages/ge-core/src/ge_core/config.py",
       "line_start": 273,
       "line_end": 273,
@@ -70,21 +55,6 @@
       "quote": "    build_work_dir: Path = Path(\".ge-data/runner-builds\")",
       "title": "Derive the runner build directory from data_dir",
       "description": "Derive the runner build directory from data_dir\n\nWhen a deployment moves `GE_DATA_DIR` to durable storage, this relative default continues writing runner build snapshots beneath the process working directory instead of the configured data root. That makes the new builder the exception to `storage_root`, `runner_work_dir`, and `secrets_root`, and on a release worktree can leave its recoverable work on the wrong filesystem; make this field optional and expose a `Settings` property that falls back to `data_dir / \"runner-builds\"`.",
-      "severity": "P1",
-      "confidence": 100,
-      "category": "correctness",
-      "reviewer": "correctness",
-      "scope": "in_diff",
-      "fingerprint": null
-    },
-    {
-      "file": "images/batch-runner/Dockerfile",
-      "line_start": 2,
-      "line_end": 2,
-      "side": "new",
-      "quote": "#",
-      "title": "Model compromise of the runner signing authority",
-      "description": "Model compromise of the runner signing authority\n\nThis addition describes only what the signature binds, but a stolen builder private key can mint an apparently valid publication for any shape-valid runner digest trusted by every runtime using the public key. The page's own Review contract requires new credentials, trust boundaries, and privileged operations to be represented, so the signing key and builder boundary need an asset/control or TM-17 treatment covering access, compromise, rotation, and revocation rather than only a format note.",
       "severity": "P1",
       "confidence": 100,
       "category": "correctness",

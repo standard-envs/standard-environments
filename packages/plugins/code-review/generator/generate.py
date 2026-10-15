@@ -33,7 +33,7 @@ for _path in (str(SRC), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from snapshot import build_case_repo, git_env  # noqa: E402
+from snapshot import build_case_repo, git_env, load_exclude  # noqa: E402
 
 from review_core.contracts.models import REVIEWERS  # noqa: E402
 
@@ -68,15 +68,37 @@ def _weight(table: dict, value, what: str) -> float:
     return float(table[str(value)])
 
 
+def _same_as(comment: dict) -> list[str]:
+    """The ids a golden comment repeats: `same_as` holds one id or a list of them."""
+    found = comment.get("same_as") or []
+    return [found] if isinstance(found, str) else list(found)
+
+
 def rubric_rows(case: dict, bundle: dict, golden: dict) -> list[dict]:
-    """The case's golden issues as rubric rows: id, title, detail, place and weight."""
+    """The case's golden issues as rubric rows: id, title, detail, place and weight.
+
+    A comment on a path exclude.txt strips is left out, since no reviewer can see it. A comment
+    marked `same_as` folds into each issue it repeats (its text added, the higher weight kept), so
+    one defect two bots reported is graded once."""
     severity = bundle["weights"]["severity"]
-    return [
-        {"id": c["id"], "title": c["title"], "detail": c["comment"], "file": c["file"],
-         "line_start": c["line_start"], "line_end": c["line_end"],
-         "weight": _weight(severity, c["severity"], "severity")}
-        for c in golden["comments"]
-    ]  # fmt: skip
+    hidden = load_exclude()
+    seen = [c for c in golden["comments"] if not any(p.match(c["file"]) for p in hidden)]
+    rows = {
+        c["id"]: {"id": c["id"], "title": c["title"], "detail": c["comment"], "file": c["file"],
+                  "line_start": c["line_start"], "line_end": c["line_end"],
+                  "weight": _weight(severity, c["severity"], "severity")}
+        for c in seen if not _same_as(c)
+    }  # fmt: skip
+    for c in seen:
+        for target in _same_as(c):
+            if target not in rows:
+                raise GenerationError(
+                    f"{c['id']}: same_as names {target}, which is not a graded issue"
+                )
+            row = rows[target]
+            row["detail"] += f"\n\nAlso reported as: {c['comment']}"
+            row["weight"] = max(row["weight"], _weight(severity, c["severity"], "severity"))
+    return list(rows.values())
 
 
 def check_sealing(case: dict, bundle: dict) -> None:

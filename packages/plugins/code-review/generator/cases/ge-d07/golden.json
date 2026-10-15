@@ -6,6 +6,7 @@
   "comments": [
     {
       "id": "pr-709-g01",
+      "same_as": ["pr-709-g03", "pr-709-g04"],
       "comment": "Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`.",
       "title": "Help cards remain open after dismissal",
       "severity": "Medium",

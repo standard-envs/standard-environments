@@ -475,3 +475,51 @@ def test_the_llm_judge_table_needs_weights_summing_to_one_and_known_cases():
         GEN.check_llm_judge(halved, cases)
     with pytest.raises(GEN.GenerationError, match="nope"):
         GEN.check_llm_judge({**BUNDLE, "llm_judge": {**lj, "cases": ["nope"]}}, cases)
+
+
+# --- golden rows: what is graded -----------------------------------------------------------
+
+
+def _rows(slug: str) -> dict[str, dict]:
+    """A shipped case's rubric rows by short id (g01, g02...)."""
+    case, golden, _ = GEN.load_case(GENERATOR / "cases" / slug)
+    return {r["id"].rsplit("-", 1)[1]: r for r in GEN.rubric_rows(case, BUNDLE, golden)}
+
+
+def _comment(slug: str, short: str) -> dict:
+    """One golden comment of a shipped case by short id."""
+    golden = json.loads((GENERATOR / "cases" / slug / "golden.json").read_text())
+    return next(c for c in golden["comments"] if c["id"].endswith(f"-{short}"))
+
+
+def test_a_golden_comment_on_a_path_the_snapshot_strips_is_not_graded():
+    """Analyze, 2026-10-15: ge-d02's g04 and g06 cite okf/runbooks/, which exclude.txt removes from
+    the reviewed tree; no reviewer can find them, so they capped d02's recall at three of five."""
+    assert sorted(_rows("ge-d02")) == ["g01", "g03", "g05"]
+    assert "g07" not in _rows("ge-x766") and "g06" not in _rows("ge-x632")
+
+
+def test_a_comment_marked_same_as_folds_into_the_issue_it_repeats():
+    """Two bots on one defect are one criterion: the kept row has both texts, the higher weight."""
+    rows = _rows("ge-x766")
+    assert "g06" not in rows and "g08" not in rows
+    assert _comment("ge-x766", "g06")["comment"] in rows["g02"]["detail"]
+    assert rows["g02"]["weight"] == float(BUNDLE["weights"]["severity"]["High"])
+    assert sorted(_rows("ge-d04")) == ["g01", "g02", "g03", "g04", "g05", "g06"]
+
+
+def test_a_comment_that_bundles_two_defects_folds_into_each():
+    """ge-d07 g01 bundles the defects g03 (Escape on hover) and g04 (second click) each state."""
+    rows = _rows("ge-d07")
+    assert "g01" not in rows
+    text = _comment("ge-d07", "g01")["comment"]
+    assert text in rows["g03"]["detail"] and text in rows["g04"]["detail"]
+
+
+def test_same_as_naming_no_graded_issue_is_refused():
+    """A typo or a fold into a stripped comment would silently drop a defect, so it is refused."""
+    case, golden, _ = GEN.load_case(GENERATOR / "cases" / "ge-d02")
+    golden["comments"][0]["same_as"] = "pr-720-g04"  # g04 is on a stripped path
+    refused = "same_as names pr-720-g04, which is not a graded issue"
+    with pytest.raises(GEN.GenerationError, match=refused):
+        GEN.rubric_rows(case, BUNDLE, golden)
