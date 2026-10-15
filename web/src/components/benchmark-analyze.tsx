@@ -8,17 +8,20 @@ import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability, withIndexedSteps } from "@/data/run-observability";
+import { fetchRunObservability, ObservabilitySizeError } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { Button } from "@/components/ui/button";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data/run-groups-client";
-import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics } from "@/data/observability";
+import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
+import { configurationLabels } from "@/data/observability-labels";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
+
+const MAX_METRICS_RUNS = 8;
 
 interface Candidate {
   id: string;
@@ -47,37 +50,34 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
     const page = await fetchAllDatasetLeaderboard(source.id, signal);
     rows.push(...(page?.items ?? []).flatMap((r) => r.roundId ? [{
       id: r.roundId, target: { kind: "round" as const, roundId: r.roundId },
-      label: `Round ${r.roundNumber} · ${JSON.stringify(r.configuration)}`,
+      label: `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: r.configuration.reasoningEffort })} · Round ${r.roundNumber}`,
       date: r.completedAt, configuration: r.configuration,
     }] : []));
   }
   return rows.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** Select hosted run-analysis reports; uploads remain in the existing report history. */
-async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null) {
+/** Load live metrics or saved analysis; explicit size refusals never use stale fallback. */
+async function report(target: AnalysisTarget, signal: AbortSignal, client: QueryClient, userId: string | null, mode: "metrics" | "analysis" | "saved" = "analysis") {
+  if (mode === "metrics" && (target.kind === "run_group" || target.kind === "round")) {
+    const query = indexedObservability(userId, target);
+    let metrics: MetricsReport;
+    try { metrics = await client.fetchQuery(query); }
+    catch (error) { if (signal.aborted || error instanceof ObservabilitySizeError) throw error; return report(target, signal, client, userId, "saved"); }
+    return { newest: undefined, ready: undefined, metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
+  }
   const analyses = (await fetchAnalyses(target, signal)).filter((a) => a.agent != null && a.producer.startsWith("run-analysis@"));
   const ready = analyses.find((a) => a.status === "ready");
-  const saved = ready ? await client.fetchQuery({
+  const detail = ready ? await fetchAnalysis(ready.analysisId, signal) : null;
+  const hasMetrics = detail?.files.some((file) => file.path === "metrics.json") ?? false;
+  if (mode === "analysis") return { newest: analyses[0], ready, metrics: null, metricsRevision: ready?.analysisId, comparable: hasMetrics && analyses[0]?.status !== "queued" };
+  const saved = ready && hasMetrics ? await client.fetchQuery({
     queryKey: ["analysis-metric-file", userId, ready.analysisId], staleTime: Infinity,
     queryFn: async ({ signal }) => {
-      const detail = await fetchAnalysis(ready.analysisId, signal);
-      return detail.files.some((f) => f.path === "metrics.json")
-        ? metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content)) : null;
+      return metricsReportSchema.parse(JSON.parse((await fetchAnalysisFile(ready.analysisId, "metrics.json", signal)).content));
     },
   }) : null;
-  /** The run group's live projection (the cached query the export reads too); null for a dataset target. */
-  const live = () => (target.kind === "run_group" ? client.fetchQuery(indexedObservability(userId, target.groupId)) : Promise.resolve(null));
-  // A saved row records no steps; the live projection supplies them so multi-step traces load.
-  // That is best-effort: a failed live read leaves the saved report as it was.
-  const needsSteps = saved?.executions.some((e) => e.trial_id && !e.steps);
-  const indexed = !saved ? await live()
-    : needsSteps ? await live().catch((error: unknown) => { if (signal.aborted) throw error; return null; }) : null;
-  const metrics = saved ? (indexed ? withIndexedSteps(saved, indexed) : saved) : indexed;
-  // The trace cache keys on the revision: the live read's time joins a saved report's id whenever
-  // the live projection supplied its steps, so newer step records reload the traces.
-  const liveAt = client.getQueryState(["indexed-observability", userId, target.kind === "run_group" ? target.groupId : null])?.dataUpdatedAt;
-  return { newest: analyses[0], ready, metrics, metricsRevision: saved ? (indexed ? `${ready!.analysisId}:${liveAt}` : ready!.analysisId) : liveAt, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
+  return { newest: analyses[0], ready, metrics: saved, metricsRevision: ready?.analysisId, comparable: Boolean(saved) && analyses[0]?.status !== "queued" };
 }
 
 /** Format a measurement without conflating missing and zero. */
@@ -93,16 +93,11 @@ function total(executions: readonly ExecutionMetrics[], key: string): string {
   return `${shown} (${m.covered}/${m.eligible} complete)`;
 }
 
-/** Name the recorded configuration while retaining its full fields in the disclosure. */
-function configurationLabel(key: string): string {
-  const c = JSON.parse(key) as Record<string, unknown>;
-  return `${configurationName(c)} · ${c.execution_lane ?? c.environment ?? "unknown environment"}`;
-}
-
 /** Deterministic task comparisons and usage, split by harness and model. */
 function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]; baseline?: ExecutionMetrics[] }) {
   const models = [...new Set(executions.map((e) => configurationKey(e)))];
   const baseModels = [...new Set(baseline?.map((e) => configurationKey(e)))];
+  const labels = configurationLabels({ executions: [...executions, ...(baseline ?? [])] });
   const params = useSearchParams();
   const baselineConfiguration = params.get("baseline_configuration") ?? "";
   return <>{baseModels.length > 1 ? <label className="block text-sm">Baseline configuration<select className="block w-full rounded border border-border-soft bg-panel p-2" value={baselineConfiguration} onChange={(e) => {
@@ -110,12 +105,12 @@ function Measurements({ executions, baseline }: { executions: ExecutionMetrics[]
     if (e.target.value) url.searchParams.set("baseline_configuration", e.target.value);
     else url.searchParams.delete("baseline_configuration");
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-  }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{configurationLabel(model)}</option>)}</select></label> : null}{models.map((model) => {
+  }}><option value="">Choose the baseline model and configuration</option>{baseModels.map((model) => <option key={model} value={model}>{labels.get(model)}</option>)}</select></label> : null}{models.map((model) => {
     const own = executions.filter((e) => configurationKey(e) === model);
     const base = baseline?.filter((e) => baseModels.length === 1 || configurationKey(e) === baselineConfiguration) ?? [];
     const pairs = matchedTasks(base, own);
     return <div key={model} className="space-y-3 border-t border-border-soft pt-3">
-      <h4 className="break-words text-sm">{configurationLabel(model)}</h4><details className="text-xs"><summary>Measured configuration · {own.length} executions</summary><pre className="overflow-auto">{JSON.stringify(JSON.parse(model), null, 2)}</pre></details>
+      <h4 className="break-words text-sm">{labels.get(model)}</h4><details className="text-xs"><summary>Measured configuration · {own.length} executions</summary><pre className="overflow-auto">{JSON.stringify(JSON.parse(model), null, 2)}</pre></details>
       <div className="grid gap-3 text-sm md:grid-cols-3">
         <div>Mean scored reward: {value(scoredMean(own))}</div>
         <div>Full marks: {own.filter((e) => e.outcome === "scored" && e.reward != null && e.reward >= 1).length}/{own.filter((e) => e.outcome === "scored" && e.reward != null).length} scored attempts</div>
@@ -158,10 +153,11 @@ interface WorkspaceProps {
 }
 
 /** Render run selection and baseline controls without owning their URL state. */
-function RunSelector({ items, selected, selectedCount, baseline, filter, select }: {
+function RunSelector({ items, selected, selectedCount, baseline, filter, select, limit }: {
   items: Candidate[];
   selected: string[];
   selectedCount: number;
+  limit?: number;
   baseline: string | undefined;
   filter: string;
   select: (ids: string[], baseline?: string) => void;
@@ -169,7 +165,7 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select 
   return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr><th>Select</th><th>Baseline</th><th>Run / configuration</th><th>Date</th><th>Analysis</th></tr></thead>
       <tbody>{items.filter((c) => `${c.label} ${c.date}`.toLowerCase().includes(filter.toLowerCase())).map((c) => <tr key={c.id} className="border-t border-border-soft">
-        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
+        <td><input type="checkbox" aria-label={`Select ${c.id}`} checked={selected.includes(c.id)} disabled={!selected.includes(c.id) && limit !== undefined && selectedCount >= limit} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.id}`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
         <td className="max-w-xl py-3"><div className="break-words">{c.label}</div><details className="text-xs text-muted"><summary>{c.target.kind === "round" ? "Round" : "Run group"} {c.id.slice(0, 8)} · configuration</summary><pre className="overflow-auto">{JSON.stringify(c.configuration, null, 2)}</pre></details></td>
         <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
@@ -178,17 +174,16 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select 
 }
 
 /** Render measured dashboards and source reports for the selected runs. */
-function MetricsWorkspace({ chosen, reports, baseline, showDashboard }: WorkspaceProps & {
+function MetricsWorkspace({ chosen, reports, baseline }: WorkspaceProps & {
   baseline: string | undefined;
-  showDashboard: boolean;
 }) {
   const baseReport = reports[chosen.findIndex((c) => c.id === baseline)]?.data?.metrics;
   return <>
-    {showDashboard ? <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.flatMap((c, i) => reports[i].data?.metrics ? [{ id: c.id, label: c.label, date: c.date, revision: reports[i].data!.metricsRevision, report: reports[i].data!.metrics! }] : [])} /> : null}
+    <RunObservabilityDashboard baselineId={baseline ?? ""} runs={chosen.map((c, i) => ({ id: c.id, label: c.label, date: c.date, loading: reports[i].isPending, error: reports[i].error?.message, revision: reports[i].data?.metricsRevision, report: reports[i].data?.metrics ?? { schema: 1 as const, extractor_version: 1 as const, scope: "Loading indexed metrics", executions: [] } }))} />
     <details><summary className="cursor-pointer text-sm text-muted">Detailed measurements and report sources</summary><div className="mt-4 space-y-4">{chosen.map((c, i) => {
       const result = reports[i], data = result.data;
       return <article key={c.id} className="space-y-3 rounded border border-border-soft p-4">
-        <h3 className="font-medium">{c.id === baseline ? "Baseline" : "Candidate"} · {c.id.slice(0, 8)}</h3>
+        <h3 className="font-medium">{c.id === baseline ? "Baseline" : "Candidate"} · {c.label}</h3>
         {data?.ready ? <Link className="text-accent underline" href={`/benchmarks/analyses/${data.ready.analysisId}`}>Master analysis · {new Date(data.ready.createdAt).toLocaleString()}</Link> : null}
         {data?.newest && data.newest.status !== "ready" ? <p>Latest analysis: {data.newest.status} {data.newest.error}</p> : null}
         {data?.ready?.stale ? <p className="text-warn">This report predates the current round revision.</p> : null}
@@ -210,7 +205,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
     return <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5">
-      <h3 className="font-medium">{c.id.slice(0, 8)} · {c.label}</h3>
+      <h3 className="font-medium">{c.label}</h3>
       {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
       {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
       {data?.ready ? <>
@@ -221,10 +216,11 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations }:
   })}</div>;
 }
 
-/** The dashboard's query for a run group's live indexed metrics; the export reads the same cache entry. */
-function indexedObservability(userId: string | null, groupId: string) {
-  return { queryKey: ["indexed-observability", userId, groupId], staleTime: 300_000,
-    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal) };
+/** Key authorized run-group or round snapshots by user and target for shared chart/export reads. */
+function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>) {
+  const kind = target.kind, groupId = kind === "run_group" ? target.groupId : target.roundId;
+  return { queryKey: ["indexed-observability", userId, groupId, kind], staleTime: 300_000,
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
 
 /** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
@@ -235,9 +231,9 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
     mutationFn: async () => {
       const ids = chosen.flatMap((c) => c.target.kind === "run_group" ? [c.target.groupId] : []);
       const reports = await Promise.all(ids.map(async (id) => {
-        const report = await client.fetchQuery(indexedObservability(userId, id));
+        const report = await client.fetchQuery(indexedObservability(userId, { kind: "run_group", groupId: id }));
         // The revision the dashboard keys this live report by, so both read one trace load.
-        const revision = client.getQueryState(indexedObservability(userId, id).queryKey)?.dataUpdatedAt;
+        const revision = client.getQueryState(indexedObservability(userId, { kind: "run_group", groupId: id }).queryKey)?.dataUpdatedAt;
         return client.fetchQuery(runTracesQuery(userId, id, revision, report));
       }));
       const now = new Date();
@@ -273,7 +269,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const requestedBaseline = params.get("baseline") ?? selected[0];
   const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id ?? requestedBaseline;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
-  const chosen = available.sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
+  const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
+  const chosen = (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
   useEffect(() => {
     // Write a fallback baseline back as select() would, dropping the replaced run's configuration.
     if (!list.data || !params.has("baseline") || params.get("baseline") === baseline) return;
@@ -283,8 +280,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
   }, [list.data, params, baseline]);
   const reports = useQueries({ queries: chosen.map((c) => ({
-    queryKey: ["analyze-metrics", identity.userId, c.target],
-    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId),
+    queryKey: ["analyze-metrics", identity.userId, c.target, workspace],
+    queryFn: ({ signal }: { signal: AbortSignal }) => report(c.target, signal, client, identity.userId, workspace === "metrics" ? "metrics" : "analysis"),
     refetchInterval: (query: { state: { data: Awaited<ReturnType<typeof report>> | undefined } }) => query.state.data?.newest?.status === "queued" ? 5000 : false as const,
   })) });
   const histories = useQueries({ queries: chosen.map((c) => ({
@@ -352,7 +349,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   });
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
-    <p className="text-sm text-muted">{workspace === "metrics" ? source.kind === "custom" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Indexed trial measurements and saved report metrics load automatically. Compare selected runs below; trace enrichment is available in custom benchmark dashboards." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
+    <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     <div className="flex flex-wrap items-center gap-3">
       <input aria-label="Filter runs by model, harness or date" placeholder="Filter model, harness or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
       {workspace === "analysis" ? <><Button disabled={!chosen.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${chosen.length})`}</Button>
@@ -371,8 +368,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {list.isPending ? <p>Loading runs…</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>No runs available to analyze yet.</p> : null}
-    <RunSelector items={list.data ?? []} selected={selected} selectedCount={chosen.length} baseline={baseline} filter={filter} select={select} />
-    {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} showDashboard={source.kind === "custom"} /> : null}
+    {workspace === "metrics" ? <p className="text-sm text-muted">Compare up to {MAX_METRICS_RUNS} runs at a time.</p> : null}
+    {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer runs to load Metrics. Your {available.length} selected runs are kept below; remove runs to continue.</p> : null}
+    <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
+    {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
     {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} /> : null}
   </section>;
 }

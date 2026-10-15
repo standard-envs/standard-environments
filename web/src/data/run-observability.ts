@@ -1,15 +1,24 @@
 import { z } from "zod";
 import { answerKeyCriteria, judgeMetrics } from "./judge-metrics";
-import { toolUsage } from "./tool-activity";
 import { trialWireSchema } from "./client";
-import { fetchRunGroup, fetchRunGroupLineage, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
+import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
-import type { ExecutionMetrics, MetricsReport } from "./observability";
+import { metricsReportSchema, type ExecutionMetrics, type MetricsReport } from "./observability";
 import { frozenJobSchema, TARGET_FIELDS } from "./requested-target";
+
+/** An explicit chart admission refusal that must not fall back to stale reports. */
+export class ObservabilitySizeError extends Error {
+  /** Preserve the size refusal separately from transient read failures. */
+  constructor() {
+    super("This run is too large for interactive charts. Raw trial evidence remains available.");
+    this.name = "ObservabilitySizeError";
+  }
+}
 
 /** Read existing authorized APIs; observability never launches or changes an analysis. */
 async function read(path: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, { signal });
+  if (response.status === 413) throw new ObservabilitySizeError();
   if (!response.ok) throw new Error(`Observability read failed (${response.status}): ${path}`);
   return response.json();
 }
@@ -44,15 +53,15 @@ const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(),
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
-/** Name executions no trial named from their task read, once per task; a refused or deleted task stays unnamed. */
-async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal): Promise<void> {
+/** Resolve missing execution names through the injected task lookup; unavailable tasks stay unnamed. */
+async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal, read: (id: string) => Promise<unknown>): Promise<void> {
   // A failed slot has no trial, so its task digest comes from the same read as its name.
   const unnamed = [...new Set(executions.flatMap((e) => (!e.task_name || (!e.trial_id && !e.configuration?.task_digest)) && e.task_id ? [e.task_id] : []))];
   // A failed task read only costs a label: the row keeps its task UUID, which shows the name is
   // missing, while scores, costs and timings stay intact. Failing the whole Analyze load over
   // one label would hide every measurement, so any non-abort error falls back here.
   const names = new Map((await boundedMap(unnamed, async (id) => {
-    try { const task = taskSchema.parse(await read(`/tasks/${id}`, signal)); return [id, task] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
+    try { const task = taskSchema.parse(await read(id)); return [id, task] as const; } catch (error) { if (signal.aborted) throw error; return [id, null] as const; }
   })));
   for (const e of executions) {
     const task = e.task_id ? names.get(e.task_id) : null;
@@ -138,17 +147,67 @@ const NO_DETAIL: Detail = { credential_source: null, reported_agent: null, repor
   estimate_coverage: null, pricing_basis: null, setup_seconds: null, agent_setup_seconds: null, verifier_seconds: null,
   gateway_requests: null, gateway_failed_requests: null, failure_reason: null, reward_dimension: null };
 
-/** Project recorded trials and failed launch slots, matching saved analysis execution counts. */
-export async function fetchRunObservability(groupId: string, signal: AbortSignal): Promise<MetricsReport> {
-  const group = await fetchRunGroup(groupId, signal);
-  const rows = [];
-  let cursor: string | null = null;
-  do {
-    const page = await fetchRunGroupLineage(groupId, { limit: 200, cursor }, signal);
-    rows.push(...page.items);
-    cursor = page.nextCursor;
-  } while (cursor);
-  const jobs = new Map<string, typeof rows>();
+/** Load an authorized run-group or round snapshot and enrich its indexed executions with warm traces. */
+export async function fetchRunObservability(groupId: string, signal: AbortSignal, kind: "run_group" | "round" = "run_group"): Promise<MetricsReport> {
+  const snapshot = z.object({ group: z.unknown().nullable(), lineage: z.array(lineageWireSchema),
+    projections: z.record(z.string(), z.unknown()).default({}),
+    jobs: z.record(z.string(), z.unknown()), trials: z.record(z.string(), z.unknown()), tasks: z.record(z.string(), z.unknown()),
+  }).parse(await read(`/observability/${kind}/${groupId}`, signal));
+  const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
+  const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
+    taskOrdinal: row.task_ordinal, sampleOrdinal: row.sample_ordinal, attemptNumber: row.attempt_number, failureReason: row.failure_reason, reasonCode: row.reason_code }));
+  const joblessTrials = new Set<string>();
+  // Completed-round members without jobs need grouping slots for the shared projector.
+  // These slots supply no job configuration, timing or measurements and are never persisted.
+  if (kind === "round") {
+    const linked = new Set(Object.values(snapshot.jobs).flatMap((job) => jobSchema.parse(job).trial_ids));
+    for (const id of Object.keys(snapshot.trials)) {
+      if (!linked.has(id)) {
+        joblessTrials.add(id);
+        snapshot.jobs[id] = { status: "completed", trial_ids: [id] };
+      }
+    }
+  }
+  if (kind === "round") for (const [jobId, value] of Object.entries(snapshot.jobs)) {
+    const job = jobSchema.parse(value);
+    const trial = trialSchema.parse(snapshot.trials[job.trial_ids[0]]);
+    rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null });
+  }
+  const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
+  const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
+  return { ...report, executions: report.executions.map((entry) => {
+    if (entry.trial_id && joblessTrials.has(entry.trial_id)) return { ...entry, trace_readable: false };
+    return entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry;
+  }) };
+}
+
+/** Merge only trace measurements into the indexed execution, retaining source provenance. */
+function enrichTrace(entry: ExecutionMetrics, raw: unknown): ExecutionMetrics {
+  const parsed = metricsReportSchema.shape.executions.element.pick({ trace_status: true, trace_steps: true, trace_metadata: true, metrics: true, tools: true, inner_tools: true, commands: true }).partial().extend({
+    step_metrics: z.record(z.string(), z.object({ turns: z.number(), tool_calls: z.number() })).optional(),
+  }).safeParse(raw);
+  if (!parsed.success) return { ...entry, trace_status: "unavailable", trace_error: "Trace metrics were invalid; retry metrics" };
+  const { step_metrics: stepMetrics, ...projection } = parsed.data;
+  const steps = entry.steps?.map((step) => ({ ...step, ...(stepMetrics?.[step.step_name] ?? (entry.steps?.length === 1 ? stepMetrics?.root : undefined)) }));
+  return { ...entry, ...projection, trace_error: undefined, ...(steps ? { steps } : {}), metrics: { ...entry.metrics, ...projection.metrics } };
+}
+
+/** Authorized snapshot inputs shared by the production loader and fixture adapter. */
+export interface RunObservabilitySnapshot {
+  groupId: string;
+  group: Pick<RunGroup, "targets">;
+  rows: readonly Pick<RunGroupAttemptExecution, "jobId" | "taskId" | "targetOrdinal" | "taskOrdinal" | "sampleOrdinal" | "attemptNumber" | "failureReason" | "reasonCode">[];
+  records: {
+    job: (id: string) => Promise<unknown>;
+    trial: (id: string) => Promise<unknown>;
+    task: (id: string) => Promise<unknown>;
+  };
+  kind?: "run_group" | "round";
+}
+
+/** Project a batched snapshot using the established execution and configuration semantics. */
+export async function projectRunObservability({ groupId, group, rows, records, kind = "run_group" }: RunObservabilitySnapshot, signal: AbortSignal): Promise<MetricsReport> {
+  const jobs = new Map<string, Array<typeof rows[number]>>();
   for (const row of rows) {
     const slots = jobs.get(row.jobId);
     if (slots) slots.push(row);
@@ -156,7 +215,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
   }
   const executions = (await boundedMap([...jobs.values()], async (slots): Promise<ExecutionMetrics[]> => {
     const row = slots[0];
-    const job = jobSchema.parse(await read(`/jobs/${row.jobId}`, signal));
+    const job = jobSchema.parse(await records.job(row.jobId));
     // A job whose slots span several targets cannot say which trial ran which target, so it reads the trial's own fields.
     const single = new Set(slots.map((slot) => slot.targetOrdinal)).size === 1;
     /** A slot field every slot of this job shares; null when they differ, since no trial says which slot it ran. */
@@ -171,7 +230,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       model: target?.modelName ?? null, outcome: job.status, reward: null, trace_status: "unavailable",
       configuration: Object.fromEntries(Object.entries({ ...promoted, ...jobConfiguration }).filter(([, value]) => value != null)),
       requested: single ? requestedTarget(group, row, frozenConfiguration) : undefined,
-      lineage: { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
+      lineage: kind === "round" ? undefined : { run_group_id: groupId, job_id: row.jobId, task_ordinal: agreed((s) => s.taskOrdinal), target_ordinal: agreed((s) => s.targetOrdinal),
         sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber) },
       // The launch target's credential route, when one target is unambiguous; a trial row reads its own.
       detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null) },
@@ -185,7 +244,7 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
         metrics: { wall_seconds: measured(seconds != null && Number.isFinite(seconds) && seconds >= 0 ? seconds : null, "job timestamps") } }];
     }
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
-      const trial = trialSchema.parse(await read(`/trials/${id}`, signal));
+      const trial = trialSchema.parse(await records.trial(id));
       const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
       const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || Boolean(trial.exception_type) || trial.rewards.some((r) => r.status === "errored") || (!scored && job.status === "failed");
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
@@ -232,95 +291,53 @@ export async function fetchRunObservability(groupId: string, signal: AbortSignal
       };
     });
   })).flat();
-  await nameFromTasks(executions, signal);
+  await nameFromTasks(executions, signal, records.task);
   return { schema: 1, extractor_version: 1, scope: "Current indexed trial observations", executions };
 }
 
-const traceWaiters: (() => void)[] = [];
-let traceReaders = 0;
-
-/** Bound trace downloads across selected runs; cancellation stops queued work. */
-async function withTraceSlot<T>(signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
-  if (traceReaders >= 4) await new Promise<void>((resolve) => traceWaiters.push(resolve));
-  else traceReaders++;
-  try { signal?.throwIfAborted(); return await read(); }
-  finally { const next = traceWaiters.shift(); if (next) next(); else traceReaders--; }
-}
-
-/** A trial's trajectory artifacts: the root file, or one per recorded step (Harbor writes any declared step's under steps/). */
-// Step names are path-safe: dataset admission refuses a declared step failing `is_step_name`,
-// and Harbor's step results carry those declared names.
-function trajectoryArtifactPaths(entry: Pick<ExecutionMetrics, "steps">): { step: string | null; path: string }[] {
-  return entry.steps?.length
-    ? entry.steps.map((s) => ({ step: s.step_name, path: `steps/${s.step_name}/agent/trajectory.json` }))
-    : [{ step: null, path: "agent/trajectory.json" }];
-}
-
-/** Add `extra`'s counts into `into`. */
-function addCounts(into: Record<string, number>, extra: Record<string, number>) {
-  for (const [name, count] of Object.entries(extra)) into[name] = (into[name] ?? 0) + count;
-}
-
-/** A saved report with each row's missing `steps` taken from the live projection's row for that
- *  trial, so multi-step trace paths resolve; ra_metrics's metrics.json records no steps. */
-export function withIndexedSteps(saved: MetricsReport, indexed: MetricsReport): MetricsReport {
-  const steps = new Map(indexed.executions.flatMap((e) => (e.trial_id && e.steps?.length ? [[e.trial_id, e.steps] as const] : [])));
-  return { ...saved, executions: saved.executions.map((e) => (e.steps || !e.trial_id || !steps.has(e.trial_id) ? e : { ...e, steps: steps.get(e.trial_id) })) };
-}
-
-/** Enrich primary traces automatically; retain indexed usage and expose trace totals separately. */
-export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal): Promise<MetricsReport> {
-  const { fetchRecordedTrajectory } = await import("./trial-stream");
-  const { deriveRun } = await import("@/lib/atif");
-  let unreadable = 0;
-  const executions = await boundedMap(report.executions, async (entry) => {
+/** Batch cold trace reads, coalesce progress, and publish the complete report without replacing indexed usage. */
+export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal, progress?: (report: MetricsReport) => void): Promise<MetricsReport> {
+  const current = new Map<string, ExecutionMetrics>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  /** Retire pending progress on abort or settlement, including late in-flight completions. */
+  const stopProgress = () => { stopped = true; if (timer !== undefined) clearTimeout(timer); timer = undefined; };
+  /** Coalesce completed trials before allocating a full progress report. */
+  const queueProgress = () => {
+    if (!progress || stopped || timer !== undefined) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!stopped) progress({ ...report, executions: report.executions.map((e) => current.get(e.execution_id) ?? e) });
+    }, 100);
+  };
+  signal?.addEventListener("abort", stopProgress, { once: true });
+  try {
+    const executions = await boundedMap(report.executions, async (entry) => {
+      signal?.throwIfAborted();
+      if (!entry.trial_id || entry.trace_readable === false || entry.trace_status === "available") return entry;
+      let enriched = entry;
+      try {
+        const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });
+        if (!response.ok) throw new Error(`Trace metrics failed (${response.status})`);
+        const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional(), reason: z.string().optional() }).parse(await response.json());
+        if (wire.state === "available") {
+          enriched = enrichTrace(entry, wire.projection);
+          if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
+        } else {
+          enriched = { ...entry, trace_error: wire.reason === "projection_limit" ? "Some traces are malformed or exceed chart limits. Raw evidence remains available." : wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
+        }
+      } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
+      signal?.throwIfAborted();
+      current.set(entry.execution_id, enriched);
+      queueProgress();
+      return enriched;
+    });
     signal?.throwIfAborted();
-    if (!entry.trial_id) return entry;
-    try {
-      const paths = trajectoryArtifactPaths(entry);
-      // Each step read settles alone: one failed step leaves the others' traces and frees its slot.
-      const parts = (await Promise.all(paths.map(async ({ step, path }) => {
-        const recorded = await withTraceSlot(signal, () => fetchRecordedTrajectory(entry.trial_id!, signal, path))
-          .catch((error: unknown) => { if (signal?.aborted) throw error; return null; });
-        signal?.throwIfAborted();
-        if (recorded?.kind !== "trajectory") return [];
-        const trajectory = { ...recorded.trajectory, steps: recorded.trajectory.steps.filter((s) => !("is_copied_context" in s && s.is_copied_context)) };
-        return [{ step, trajectory, derived: deriveRun(trajectory), usage: toolUsage(trajectory.steps.flatMap((s) => s.tool_calls ?? [])), modelSteps: trajectory.steps.filter((s) => s.source === "agent") }];
-      }))).flat();
-      if (parts.length < paths.length) unreadable++;
-      if (!parts.length) return entry;
-      // A one-step trial reads the root trajectory (step null), which is that step's.
-      const steps = entry.steps?.map((s) => {
-        const part = parts.find((p) => p.step === s.step_name || (p.step === null && entry.steps!.length === 1));
-        return part ? { ...s, turns: part.modelSteps.length, tool_calls: part.derived.summary.toolCallCount } : s;
-      });
-      if (parts.length < paths.length) {
-        // Some steps unread: their own rows fill, but trial totals and the trace stay unknown.
-        const missing = { value: null, source: "primary ATIF trace", covered: parts.length, eligible: paths.length };
-        return { ...entry, steps, metrics: { ...entry.metrics, tool_calls: missing, steps: missing } };
-      }
-      const calls = parts.flatMap((p) => p.modelSteps.flatMap((s) => s.llm_call_count != null ? [s.llm_call_count] : []));
-      const costs = parts.flatMap((p) => p.trajectory.final_metrics?.total_cost_usd != null ? [p.trajectory.final_metrics.total_cost_usd] : []);
-      // No prototype, so a tool named `__proto__` or `toString` is counted like any other.
-      const tools: Record<string, number> = Object.create(null), inner: Record<string, number> = Object.create(null), commands: Record<string, number> = Object.create(null);
-      for (const p of parts) { addCounts(tools, Object.fromEntries(p.derived.tools.map((t) => [t.name, t.calls]))); addCounts(inner, p.usage.tools); addCounts(commands, p.usage.commands); }
-      /** The total of `values`. */
-      const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
-      const metrics = { ...entry.metrics,
-        trace_cost_usd: { value: costs.length ? sum(costs) : null, source: "primary ATIF final_metrics.total_cost_usd", covered: costs.length, eligible: paths.length },
-        tool_calls: { value: sum(parts.map((p) => p.derived.summary.toolCallCount)), source: "primary ATIF trace", covered: parts.length, eligible: paths.length },
-        steps: { value: sum(parts.map((p) => p.derived.summary.stepCount)), source: "primary ATIF trace", covered: parts.length, eligible: paths.length },
-        llm_calls: { value: calls.length ? sum(calls) : null, source: "ATIF steps", covered: calls.length, eligible: sum(parts.map((p) => p.modelSteps.length)) },
-      };
-      const first = parts[0].trajectory;
-      return { ...entry,
-        trace_steps: parts.flatMap((p) => p.modelSteps).map((step, i) => ({ turn: i + 1, input_tokens: step.metrics?.prompt_tokens ?? null,
-          output_tokens: step.metrics?.completion_tokens ?? null, cached_tokens: step.metrics?.cached_tokens ?? null, cost_usd: step.metrics?.cost_usd ?? null })),
-        trace_metadata: { schema_version: first.schema_version, agent: first.agent.name,
-          version: first.agent.version ?? null, model: first.agent.model_name ?? null },
-        trace_status: "available" as const, metrics, tools, inner_tools: inner, commands, ...(steps ? { steps } : {}),
-      };
-    } catch (error) { if (signal?.aborted) throw error; unreadable++; return entry; }
-  });
-  return { ...report, scope: `${report.scope}; primary trace reads requested (${unreadable} absent, truncated or unreadable)`, executions };
+    const complete = { ...report, executions };
+    if (current.size) progress?.(complete);
+    return complete;
+  } finally {
+    stopProgress();
+    signal?.removeEventListener("abort", stopProgress);
+  }
 }

@@ -53,6 +53,7 @@ from ge_api.routers import (
     identity,
     jobs,
     judges,
+    observability,
     orgs,
     owned_run_deletion,
     people,
@@ -407,6 +408,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/jobs/")
         or path == "/run-groups"
         or path.startswith("/run-groups/")
+        or path.startswith("/observability/")
         or path == "/skill-overlays"
         or path.startswith("/skill-overlays/")
         # One URL, per-user bodies: runs and trials are visibility-scoped
@@ -583,6 +585,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
+    app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)
