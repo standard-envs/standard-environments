@@ -1448,6 +1448,8 @@ async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
 ) -> None:
     """The real staging activity stays live while its input upload is awaiting IO."""
     import asyncio
+    from dataclasses import replace
+    from datetime import timedelta
 
     from temporalio.testing import ActivityEnvironment
 
@@ -1455,9 +1457,10 @@ async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
 
     analysis_id = await _seed(sessions, store)
     heartbeat = asyncio.Event()
+    pulses = 0
 
     async def upload(*args, **kwargs):
-        """Wait for a real activity heartbeat while the upload is pending."""
+        """Keep upload pending until repeated activity heartbeats arrive."""
         await asyncio.wait_for(heartbeat.wait(), timeout=1)
         return "cas:x/y", {}
 
@@ -1466,6 +1469,35 @@ async def test_staging_heartbeats_while_recorded_inputs_are_uploaded(
         _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
     )
     env = ActivityEnvironment()
-    env.on_heartbeat = lambda *details: heartbeat.set()
+    env.info = replace(env.info, heartbeat_timeout=timedelta(milliseconds=40))
+
+    def on_heartbeat(*details):
+        """Release the pending upload only after three scheduled pulses."""
+        nonlocal pulses
+        pulses += 1
+        if pulses >= 3:
+            heartbeat.set()
+
+    env.on_heartbeat = on_heartbeat
     assert await env.run(activities.stage, str(analysis_id)) == "cas:x/y"
-    assert heartbeat.is_set()
+    assert pulses >= 3
+    completed = pulses
+    await asyncio.sleep(0.03)
+    assert pulses == completed
+
+
+def test_plugin_activity_import_does_not_load_job_service():
+    """Plugin activity imports do not initialize the job service stack."""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import ge_worker.plugin_runs, sys; "
+            "assert 'ge_worker.service' not in sys.modules",
+        ],
+        check=True,
+        timeout=30,
+    )

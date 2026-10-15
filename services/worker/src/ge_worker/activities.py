@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import functools
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, cast
 from uuid import UUID
 
@@ -22,6 +21,7 @@ from ge_core.config import TemporalSettings
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
+from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.store import StaleRun
@@ -33,7 +33,6 @@ logger = logging.getLogger(__name__)
 _PASS_LIMIT = 500
 #: Temporal RPCs one pass keeps in flight at once.
 FAN_OUT = 20
-_HEARTBEAT_EVERY = 30.0
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 
@@ -85,29 +84,6 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
             ) from None
 
     return wrapper
-
-
-@contextlib.asynccontextmanager
-async def heartbeating() -> AsyncIterator[None]:
-    """Heartbeat while a step runs; a dead worker's step retries on its timeout."""
-    if not activity.in_activity():
-        yield
-        return
-    timeout = activity.info().heartbeat_timeout
-    every = min(_HEARTBEAT_EVERY, timeout.total_seconds() / 4) if timeout else 30.0
-
-    async def beat() -> None:
-        while True:
-            activity.heartbeat()
-            await asyncio.sleep(every)
-
-    task = asyncio.create_task(beat())
-    try:
-        yield
-    finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
 
 
 class JobActivities:

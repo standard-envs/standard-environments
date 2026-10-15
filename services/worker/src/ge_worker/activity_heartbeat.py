@@ -1,0 +1,33 @@
+"""Heartbeat lifetime shared by job and plugin activity steps."""
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+
+from temporalio import activity
+
+_HEARTBEAT_EVERY = 30.0
+
+
+@contextlib.asynccontextmanager
+async def heartbeating() -> AsyncIterator[None]:
+    """Heartbeat while a step runs; a dead worker's step retries on its timeout."""
+    if not activity.in_activity():
+        yield
+        return
+    timeout = activity.info().heartbeat_timeout
+    every = min(_HEARTBEAT_EVERY, timeout.total_seconds() / 4) if timeout else 30.0
+
+    async def beat() -> None:
+        """Pulse until the activity step exits or is cancelled."""
+        while True:
+            activity.heartbeat()
+            await asyncio.sleep(every)
+
+    task = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

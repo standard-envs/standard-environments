@@ -196,6 +196,7 @@ covers:
   - "services/orchestrator/src/ge_orchestrator/*.py"
   - "services/worker/src/ge_worker/workflows/*.py"
   - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/activity_heartbeat.py"
   - "services/worker/src/ge_worker/phases.py"
   - "services/worker/src/ge_worker/schedules.py"
   - "services/api/src/ge_api/db/tables/runner_preparation.py"
@@ -221,6 +222,8 @@ every 30 s, then retries finish with its secret intact until hand-back and filin
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
 heartbeats during input reads and uploads, with a one-minute heartbeat timeout
 and a one-hour execution limit; a lost worker retries under the three-attempt policy.
+Job and plugin activities share the independent `activity_heartbeat` helper; plugin
+imports do not initialize the job service stack.
 Already scheduled activities retain the timeouts recorded in their history. Launch
 cancellation waits for activity completion while a shield keeps the cancellation
 request on the workflow, even when launch does not heartbeat. A patch marker preserves

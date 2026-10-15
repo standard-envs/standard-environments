@@ -60,7 +60,7 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
-from ge_worker.activities import heartbeating
+from ge_worker.activity_heartbeat import heartbeating
 
 logger = logging.getLogger(__name__)
 

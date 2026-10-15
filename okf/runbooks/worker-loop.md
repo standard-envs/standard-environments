@@ -1049,6 +1049,8 @@ Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).
+The shared `activity_heartbeat` utility serves job and plugin activities without
+loading the job service stack when plugin activities are imported.
 
 The worker named-object client uses `gcp_worker_credentials`, matching its Cloud Run
 and Secret Manager clients; CAS `plugin-runs/` cleanup needs its scoped delete grant.
