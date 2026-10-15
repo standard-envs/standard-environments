@@ -3522,3 +3522,317 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
             await asyncio.gather(pending, return_exceptions=True)
             await preparing.rollback()
             await deleting.rollback()
+
+
+@pytest.mark.parametrize("invalid", ["utf8", "file_size", "packet_size"])
+async def test_preparation_refuses_unsupported_editable_overlay_text(
+    client, session, bundle_storage, refinement, invalid
+):
+    """Invalid selected text is refused before a refinement can queue execution."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, body = refinement
+    existing = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], existing.context["task_ids"]
+    )
+    conversation = await session.get(TaskQaSession, existing.session_id)
+    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+    content = (
+        b"\xff"
+        if invalid == "utf8"
+        else b"x" * (2 * 1024 * 1024 + (invalid == "file_size"))
+    )
+    blob = await bundle_storage.put_bytes(content)
+    paths = [f"skill/file-{i}.md" for i in range(9 if invalid == "packet_size" else 1)]
+    overlay = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            LayerEntry("skill", directory=True),
+            *[LayerEntry(path, blob.digest, len(content)) for path in paths],
+        ],
+        "uploaded text",
+    )
+    await session.commit()
+    response = await client.post(
+        base,
+        headers=as_user(ADMIN),
+        json={
+            **{key: value for key, value in body.items() if key != "plugin"},
+            "request_id": str(uuid4()),
+            "overlay_id": str(overlay.overlay_id),
+            "editable_paths": paths,
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert {"utf8": "UTF-8", "file_size": "exceeds", "packet_size": "16 MiB"}[
+        invalid
+    ] in response.text
+
+
+async def test_preparation_refuses_uploaded_reports_without_analyst_execution(
+    client, session, bundle_storage, refinement
+):
+    """Uploaded report evidence remains readable but cannot imply an analyst trace."""
+    from test_analyses_api import _custom_run_group
+
+    from ge_api.db.tables import RunGroupJob, RunGroupTask, Task
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, body = refinement
+    existing = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, existing.session_id)
+    report = await bundle_storage.put_bytes(b"report")
+    manifest = await bundle_storage.put_bytes(
+        encode_layer_manifest([LayerEntry("report.md", report.digest, 6)])
+    )
+    group = await _custom_run_group(session, ADMIN)
+    task = await session.get(Task, UUID(existing.context["task_ids"][0]))
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=task.archive_digest,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupJob(
+            group_id=group.group_id,
+            task_id=task.task_id,
+            job_id=UUID(existing.context["job_ids"][0]),
+        )
+    )
+    analysis = Analysis(
+        target_kind="run_group",
+        group_id=group.group_id,
+        producer="uploaded",
+        status="ready",
+        submitted_by=ADMIN,
+        manifest_digest=manifest.digest,
+        file_count=1,
+        unpacked_bytes=6,
+        public_inputs=False,
+    )
+    session.add(analysis)
+    await session.flush()
+    conversation.context = {
+        **{
+            key: value
+            for key, value in conversation.context.items()
+            if key != "task_sources"
+        },
+        "analysis_ids": [str(analysis.analysis_id)],
+        "group_ids": [str(group.group_id)],
+    }
+    await session.commit()
+    response = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    assert response.status_code == 422, response.text
+    assert "execution" in response.text
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    ["success", "failed", "stale", "submit_failed", "changed_tasks", "legacy"],
+)
+async def test_controlled_comparison_rerun_retains_history_and_drives_adoption(
+    client, session, bundle_storage, refinement, monkeypatch, outcome
+):
+    """Only a newly authorized, fully scored rerun replaces the effective evaluation."""
+    import sqlalchemy as sa
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import JobSubmission, RunGroup
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.services import run_groups
+    from ge_core.ports.runner import RunStatus
+
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    proposal = await service.prepare_comparison(
+        session,
+        bundle_storage,
+        principal,
+        row,
+        list(map(UUID, row.context["task_ids"])),
+        UUID(benchmark["benchmark_id"]),
+    )
+    await session.commit()
+    request = {
+        "custom_benchmark_id": benchmark["benchmark_id"],
+        "idempotency_key": str(uuid4()),
+        "qa_proposal_id": str(proposal.proposal_id),
+        "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
+        "runs": [
+            {
+                "agents": ["nop"],
+                "sandbox": {"provider": "docker"},
+                "skill_overlay_id": proposal.experiment[key],
+            }
+            for key in ["committed_overlay_id", "edited_overlay_id"]
+        ],
+    }
+    first = await client.post(
+        "/run-groups/comparisons", headers=as_user(ADMIN), json=request
+    )
+    assert first.status_code == 202, first.text
+    original = first.json()
+    original_ids = [group["group_id"] for group in original["groups"]]
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [
+                    UUID(child["job_id"])
+                    for group in original["groups"]
+                    for child in group["children"]
+                ]
+            )
+        )
+        .values(status=RunStatus.CANCELLED)
+    )
+    if outcome == "legacy":
+        for group in original["groups"]:
+            stored = await session.get(RunGroup, UUID(group["group_id"]))
+            stored.launch_request = {
+                key: value
+                for key, value in stored.launch_request.items()
+                if key != "qa_proposal_id"
+            }
+    if outcome == "changed_tasks":
+        proposal.experiment = {**proposal.experiment, "task_ids": []}
+    if outcome == "submit_failed":
+        from fastapi import HTTPException
+
+        async def fail_submit(*args, **kwargs):
+            """A refused submission preserves the previous effective result."""
+            raise HTTPException(409, "submission refused")
+
+        monkeypatch.setattr(
+            "ge_api.routers.run_group_reruns.submit_comparison", fail_submit
+        )
+    if outcome == "stale":
+        session.add(
+            SkillActivation(
+                owner_id=ADMIN,
+                target_key=row.target["key"],
+                refinement_id=row.refinement_id,
+                history=[],
+            )
+        )
+    await session.commit()
+    url = f"/run-groups/{original_ids[0]}/rerun"
+    rerun = await client.post(
+        url, headers=as_user(ADMIN), json={"idempotency_key": "controlled-retry"}
+    )
+    if outcome in {"stale", "submit_failed", "changed_tasks"}:
+        assert rerun.status_code == (422 if outcome == "changed_tasks" else 409), (
+            rerun.text
+        )
+        await session.refresh(proposal)
+        assert proposal.result["group_ids"] == original_ids
+        return
+    assert rerun.status_code == 202, rerun.text
+    replacement_id = rerun.json()["group_id"]
+    await session.refresh(proposal)
+    assert replacement_id in proposal.result["group_ids"]
+    assert proposal.result["evaluation_history"] == [
+        {
+            "comparison_id": original["comparison_id"],
+            "group_ids": original_ids,
+            "benchmark_id": benchmark["benchmark_id"],
+        }
+    ]
+    effective = dict(proposal.result)
+    replay = await client.post(
+        url, headers=as_user(ADMIN), json={"idempotency_key": "controlled-retry"}
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == replacement_id
+    await session.refresh(proposal)
+    assert proposal.result == effective
+    if outcome == "success":
+        from ge_api.db.tables import RunGroupJob
+
+        previous = dict(effective)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(
+                JobSubmission.job_id.in_(
+                    sa.select(RunGroupJob.job_id).where(
+                        RunGroupJob.group_id.in_(
+                            [UUID(value) for value in previous["group_ids"]]
+                        )
+                    )
+                )
+            )
+            .values(status=RunStatus.CANCELLED)
+        )
+        await session.commit()
+        second = await client.post(
+            f"/run-groups/{replacement_id}/rerun",
+            headers=as_user(ADMIN),
+            json={"idempotency_key": "controlled-second-retry"},
+        )
+        assert second.status_code == 202, second.text
+        await session.refresh(proposal)
+        effective = dict(proposal.result)
+        assert second.json()["group_id"] in effective["group_ids"]
+        assert effective["evaluation_history"][-1] == {
+            key: previous[key] for key in ("comparison_id", "benchmark_id", "group_ids")
+        }
+        replay = await client.post(
+            url, headers=as_user(ADMIN), json={"idempotency_key": "controlled-retry"}
+        )
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["group_id"] == replacement_id
+        await session.refresh(proposal)
+        assert proposal.result == effective
+    if outcome == "success":
+        original_replay = await client.post(
+            "/run-groups/comparisons", headers=as_user(ADMIN), json=request
+        )
+        assert original_replay.status_code == 202, original_replay.text
+        assert original_replay.json()["comparison_id"] == original["comparison_id"]
+        await session.refresh(proposal)
+        assert proposal.result == effective
+    for evaluated in [*effective["evaluation_history"], effective]:
+        for group_id in evaluated["group_ids"]:
+            assert await session.get(RunGroup, UUID(group_id)) is not None
+
+    async def read_projection(db, group_id, user):
+        """Supply retained scored projections after actual paired run admission."""
+        projection = evaluation_group()
+        projection.group_id = group_id
+        if outcome == "failed" or str(group_id) in original_ids:
+            projection.progress.failed_count = 1
+        return projection
+
+    monkeypatch.setattr(run_groups, "read_run_group", read_projection)
+    decision = await client.post(
+        base + f"/{row.refinement_id}/decision",
+        headers=as_user(ADMIN),
+        json={"decision": "activate", "reason": "Reviewed replacement evaluation"},
+    )
+    assert decision.status_code == (409 if outcome == "failed" else 200), decision.text
+    if outcome != "failed":
+        await session.refresh(row)
+        assert {value["group_id"] for value in row.feedback[-1]["evaluation"]} == set(
+            effective["group_ids"]
+        )

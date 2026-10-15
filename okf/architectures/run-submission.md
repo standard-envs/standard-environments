@@ -2528,7 +2528,10 @@ The final checker still comes from the installed plugin package. New benchmark
 runs resolve adopted private overlays after idempotency replay checks and only
 when the request opts into `use_active_skill` and did not supply an overlay.
 Comparison launch records retain each resolved overlay with the original concurrency
-totals, so Run again reuses those bytes after an activation changes or is reset.
+totals, so ordinary Run again reuses those bytes after an activation changes or is reset.
+A controlled Task QA comparison also retains its proposal identity: reruns revalidate
+frozen tasks, arms and activation state, then retain the previous evaluation IDs and
+record the replacement pair. Replayed older launches never rewind that pair.
 Null/omitted overlay without that opt-in still means image skills. A plugin version
 change uses the shipped bundle; Settings exposes and resets private revisions.
 See [Task QA](task-qa.md).

@@ -594,12 +594,9 @@ async def create_run_group_comparison(
             image_liveness,
         )
     if proposal is not None:
-        proposal.result = {
-            **proposal.result,
-            "comparison_id": str(result.comparison_id),
-            "benchmark_id": str(result.groups[0].custom_benchmark_id),
-            "group_ids": [str(group.group_id) for group in result.groups],
-        }
+        from ge_api.services.task_qa_proposals import record_experiment_result
+
+        await record_experiment_result(session, proposal, result)
     return result
 
 

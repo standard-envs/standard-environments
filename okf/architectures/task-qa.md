@@ -298,7 +298,12 @@ history cannot make CAS reads unbounded. Older overlays remain addressable by ID
 Code review uses the benchmark path.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
-and evidence scope. Explicit benchmark overlay selections stay authoritative even
+and evidence scope. Preparation reads the selected final baseline as bounded UTF-8
+text and rejects an editable/objective/feedback packet already over 16 MiB. The full
+evidence packet is checked during staging before Cloud Run starts; adding evidence
+can still exceed that cap. Uploaded report-only analyses lack analyst execution and
+are refused for refinement, while remaining usable in ordinary Task QA.
+Explicit benchmark overlay selections stay authoritative even
 when the benchmark has an active revision. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
 16,000-byte excerpts, omitted byte counts, full source artifacts, the complete baseline bundle and prior feedback.
@@ -392,6 +397,11 @@ that order through the comparison transaction. It refuses a changed active basel
 so reset, replacement or rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
 approval rules remain unchanged.
+Controlled comparison reruns reauthorize the same frozen proposal before submission,
+including task selection, overlay identities and current activation state. Successful
+submission changes the effective evaluation pair while retaining prior comparison and
+group IDs. Failed submission and idempotent replay do not replace that pair. Adoption
+checks the effective pair's completed, scored trials; a failed rerun is not adoptable.
 
 Activation requires both comparison arms to finish with every planned trial scored,
 plus an explicit human decision and reason. Adoption and rejection reauthorize the

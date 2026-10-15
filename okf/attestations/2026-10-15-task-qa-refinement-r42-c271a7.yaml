@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T15:23:15Z"
+  kind: reread
+  status: pass
+  method: "Read changed preparation, comparison-rerun and deletion-admission paragraphs against selected-file validation, shared packet serialization, require_live/locking reads and proposal-result history. Tested actual rerun submission and paused purge; unrelated note sections were not re-verified."
+  details: "Reject deterministic unsupported refinement input, fence ordinary admission, and retain authorized replacement evaluations without replay rewind."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T15:23:15Z"
+  kind: reread
+  status: pass
+  method: "Read changed preparation, comparison-rerun and deletion-admission paragraphs against selected-file validation, shared packet serialization, require_live/locking reads and proposal-result history. Tested actual rerun submission and paused purge; unrelated note sections were not re-verified."
+  details: "Reject deterministic unsupported refinement input, fence ordinary admission, and retain authorized replacement evaluations without replay rewind."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T15:23:15Z"
+  kind: reread
+  status: pass
+  method: "Read changed preparation, comparison-rerun and deletion-admission paragraphs against selected-file validation, shared packet serialization, require_live/locking reads and proposal-result history. Tested actual rerun submission and paused purge; unrelated note sections were not re-verified."
+  details: "Reject deterministic unsupported refinement input, fence ordinary admission, and retain authorized replacement evaluations without replay rewind."

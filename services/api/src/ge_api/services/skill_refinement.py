@@ -344,6 +344,12 @@ async def create_refinement(
         raise HTTPException(
             422, "Use the original execution evidence, not another refinement report"
         )
+    if any(not analysis.agent for analysis in source_analyses):
+        raise HTTPException(
+            422,
+            "Select plugin analyses with retained execution traces; "
+            "uploaded reports have no analyst execution",
+        )
     if request.plugin:
         root = plugins_root()
         if root is None:
@@ -437,6 +443,12 @@ async def create_refinement(
         base_overlay_id=baseline.overlay_id,
         feedback=feedback,
     )
+    try:
+        baseline_entries = await read_manifest(storage, baseline.manifest_digest)
+        files = await _editable_files(storage, row, baseline_entries)
+        _packet_bytes(row, baseline, files, [])
+    except (TaskTreeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
     db.add(row)
     await db.flush()
     return row
@@ -591,10 +603,7 @@ async def _store_refinement_packet(
     entries: list[LayerEntry],
 ) -> tuple[str, str]:
     """Store bounded excerpts and the input manifest without changing SQL state."""
-    files = []
-    for path in row.target["paths"]:
-        value = await read_manifest_file(storage, baseline_entries, path)
-        files.append(SkillFile(path=path, digest=value.digest, content=value.content))
+    files = await _editable_files(storage, row, baseline_entries)
     evidence_files = [
         entry for entry in entries if not entry.directory and entry.digest
     ]
@@ -643,6 +652,39 @@ async def _store_refinement_packet(
                 omitted_bytes=max(0, (entry.size or 0) - len(body)),
             )
         )
+    data = _packet_bytes(row, baseline, files, sources)
+    stored = await storage.put_bytes(data)
+    packet_digest = stored.digest
+    entries.append(LayerEntry("packet.json", stored.digest, len(data)))
+    entries.append(LayerEntry("baseline", directory=True))
+    entries.extend(
+        replace(entry, path=f"baseline/{entry.path}") for entry in baseline_entries
+    )
+    # Full source artifacts remain staged; a packet excerpt never replaces evidence.
+    manifest = await storage.put_bytes(
+        encode_layer_manifest(sorted(entries, key=lambda e: e.path))
+    )
+    return packet_digest, manifest.digest
+
+
+async def _editable_files(
+    storage: ObjectStorage, row: SkillRefinement, entries: tuple[LayerEntry, ...]
+) -> list[SkillFile]:
+    """Verify each selected baseline file before preparation or packet assembly."""
+    files = []
+    for path in row.target["paths"]:
+        value = await read_manifest_file(storage, entries, path)
+        files.append(SkillFile(path=path, digest=value.digest, content=value.content))
+    return files
+
+
+def _packet_bytes(
+    row: SkillRefinement,
+    baseline: SkillOverlay,
+    files: list[SkillFile],
+    sources: list[Source],
+) -> bytes:
+    """Apply the same serialized packet limit before preparation and after evidence."""
     objective_bytes = row.objective.encode()
     sources.append(
         Source(
@@ -669,18 +711,7 @@ async def _store_refinement_packet(
     data = packet.model_dump_json().encode()
     if len(data) > 16 * 1024 * 1024:
         raise ValueError("Refinement packet exceeds 16 MiB; select fewer files or runs")
-    stored = await storage.put_bytes(data)
-    packet_digest = stored.digest
-    entries.append(LayerEntry("packet.json", stored.digest, len(data)))
-    entries.append(LayerEntry("baseline", directory=True))
-    entries.extend(
-        replace(entry, path=f"baseline/{entry.path}") for entry in baseline_entries
-    )
-    # Full source artifacts remain staged; a packet excerpt never replaces evidence.
-    manifest = await storage.put_bytes(
-        encode_layer_manifest(sorted(entries, key=lambda e: e.path))
-    )
-    return packet_digest, manifest.digest
+    return data
 
 
 async def read_packet(storage: ObjectStorage, digest: str) -> Packet:

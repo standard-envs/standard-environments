@@ -444,6 +444,8 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 ## Deleting a benchmark
 
 Validated deletion admission persists `deletion_started_at` before artifact purging.
+Ordinary launch and membership-write admission reject this fence through
+`require_live`; locking reads refresh cached benchmark rows before checking it.
 Task QA activation checks this fence under the source benchmark lock, so a partial
 purge, cancellation or database disconnect cannot activate a revision from ambiguous
 evidence. A fresh deletion preview and confirmation retry cleanup; failed attempts

@@ -162,6 +162,8 @@ async def load_owned(
         query = query.with_for_update()
     elif for_share:
         query = query.with_for_update(read=True)
+    if for_update or for_share:
+        query = query.execution_options(populate_existing=True)
     benchmark = await session.scalar(query)
     if benchmark is None:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
@@ -169,7 +171,9 @@ async def load_owned(
 
 
 def require_live(benchmark: CustomBenchmark) -> None:
-    """Refuses an archived benchmark with a conflict."""
+    """Refuse new work on archived benchmarks or an admitted deletion."""
+    if benchmark.deletion_started_at is not None:
+        raise CustomBenchmarkConflict("this custom benchmark deletion has started")
     if benchmark.archived_at is not None:
         raise CustomBenchmarkConflict("this custom benchmark is archived")
 

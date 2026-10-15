@@ -523,7 +523,12 @@ async def prepare_experiment(
 
 
 async def validate_experiment(
-    db: AsyncSession, principal: Principal, proposal_id: UUID, body: Any
+    db: AsyncSession,
+    principal: Principal,
+    proposal_id: UUID,
+    body: Any,
+    *,
+    rerun: bool = False,
 ) -> TaskQaProposal:
     """A QA comparison changes only frozen prompt arms, with all other settings
     equal."""
@@ -612,9 +617,45 @@ async def validate_experiment(
         )
     approved = spec.get("approved_request")
     request = body.model_dump(mode="json")
+    if rerun and approved:
+        request["idempotency_key"] = approved["idempotency_key"]
     if approved and approved != request:
         raise HTTPException(
             409, "This proposal already has a different approved experiment"
         )
     proposal.experiment = {**spec, "approved_request": request}
     return proposal
+
+
+async def record_experiment_result(
+    db: AsyncSession, proposal: TaskQaProposal, result: Any
+) -> None:
+    """Retain evaluation history and bind new groups to their frozen proposal."""
+    from ge_api.db.tables import RunGroup
+
+    current = {
+        "comparison_id": str(result.comparison_id),
+        "benchmark_id": str(result.groups[0].custom_benchmark_id),
+        "group_ids": [str(group.group_id) for group in result.groups],
+    }
+    previous = {key: proposal.result[key] for key in current if key in proposal.result}
+    history = list(proposal.result.get("evaluation_history", []))
+    if any(item.get("comparison_id") == current["comparison_id"] for item in history):
+        return
+    if (
+        previous.get("comparison_id")
+        and previous != current
+        and previous not in history
+    ):
+        history.append(previous)
+    proposal.result = {**proposal.result, **current, "evaluation_history": history}
+    groups = await db.scalars(
+        sa.select(RunGroup).where(
+            RunGroup.group_id.in_([group.group_id for group in result.groups])
+        )
+    )
+    for group in groups:
+        group.launch_request = {
+            **(group.launch_request or {}),
+            "qa_proposal_id": str(proposal.proposal_id),
+        }

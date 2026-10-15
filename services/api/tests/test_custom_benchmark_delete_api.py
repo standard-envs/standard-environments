@@ -930,6 +930,11 @@ async def test_purge_fence_survives_commits_and_releases(
         )
         try:
             await asyncio.wait_for(entered.wait(), 3)
+            from ge_api.services.run_groups import RunGroupRefused, _select_custom_tasks
+
+            with pytest.raises(RunGroupRefused, match="deletion has started"):
+                await _select_custom_tasks(adopting, principal, benchmark_id, None)
+            await adopting.rollback()
             with pytest.raises(
                 HTTPException, match="Source benchmark deletion has started"
             ):
