@@ -555,8 +555,13 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
-  tasks share the same first-page batch and refresh as Show all. Each expansion scrolls independently and
+  tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
+  Matching task versions and resolved evaluation configurations aggregate in the task history.
+  Details pair each retained trial with its score; missing scores remain unknown. The row menu
+  offers Show all rounds, with a four-row scroll region. Opening it loads remaining history
+  pages serially so matching older rounds join the aggregate; counts say loaded rounds while
+  more pages remain. Mixed or unresolved configurations stay separate.
   Without IntersectionObserver, a measured short list fills until it can scroll or reaches the end. The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
   which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member's

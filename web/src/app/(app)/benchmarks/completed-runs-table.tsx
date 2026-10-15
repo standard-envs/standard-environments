@@ -1,6 +1,11 @@
+"use client";
+
+import { Fragment, useState } from "react";
+import { RowMenu } from "@/components/ui/row-menu";
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { retainedCostLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
+import { retainedCostLabel, retainedRunCostsLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import {
@@ -165,6 +170,37 @@ function hasConfigurationNote(run: Run): boolean {
   return resolved || Boolean(runContinuationLabel(run)) || Boolean(runSkillOverlayLabel(run));
 }
 
+/** Trial scores stay paired with their retained IDs; missing grades are never zero. */
+function RoundDetails({ run, onToggle, expanded, grouped = false }: { run: Run; onToggle: () => void; expanded: boolean; grouped?: boolean }) {
+  const items = run.trialIds.length > 1 ? [{ label: expanded ? "Hide rounds" : "Show all rounds", onSelect: onToggle }] : [];
+  return <div className="flex flex-col items-start gap-1">
+    <div className="max-h-[4lh] overflow-auto">
+      {run.trialIds.map((trialId, index) => <div key={trialId}>
+        <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">
+          {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1} · ${run.trialRewards?.[trialId]?.toFixed(2) ?? "—"}`}
+        </Link>
+        {run.trialIds.length === 1 && <span> · {run.trialRewards?.[trialId]?.toFixed(2) ?? "—"}</span>}
+      </div>)}
+    </div>
+    {grouped ? <RowMenu label="Actions for rounds" items={items} /> : <RunDeleteMenu run={run} items={items} />}
+  </div>;
+}
+
+/** Combine only proven matching configurations of the same task version. */
+function completedRunGroups(runs: readonly Run[], enabled: boolean): Run[][] {
+  const groups = new Map<string, Run[]>();
+  for (const run of runs) {
+    const configs = run.evaluationConfigurations ?? [];
+    const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
+      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest, run.skillOverlay, run.continuation])
+      : run.jobId;
+    const group = groups.get(key) ?? [];
+    group.push(run);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 /** Completed runs as a table; with `showVersion`, a Version column names each run's version. */
 export function CompletedRunsTable({
   runs,
@@ -172,6 +208,9 @@ export function CompletedRunsTable({
   showTask = false,
   showVersion = false,
   scrollContained = false,
+  groupRounds = false,
+  moreRoundsAvailable = false,
+  onShowAllRounds,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
@@ -180,7 +219,11 @@ export function CompletedRunsTable({
   showVersion?: boolean;
   /** The caller supplies scrolling; keep headers visible inside that viewport. */
   scrollContained?: boolean;
+  groupRounds?: boolean;
+  moreRoundsAvailable?: boolean;
+  onShowAllRounds?: () => void;
 }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
   const showConfiguration = runs.some(hasConfigurationNote);
   const headings = [
@@ -211,12 +254,18 @@ export function CompletedRunsTable({
           </tr>
         </thead>
         <tbody>
-          {runs.map((run) => {
+          {completedRunGroups(runs, groupRounds).map((members) => {
+            const grouped = members.length > 1;
+            const first = members[0];
+            const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
+            const run = grouped ? { ...first, trialIds: members.flatMap((member) => member.trialIds),
+              trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
+              reward: rewards.length ? Math.max(...rewards) : null } : first;
             const date = run.startedAt ?? run.submittedAt;
             const runtime = elapsedLabel(run.startedAt, run.finishedAt);
             const queued = elapsedLabel(run.submittedAt, run.startedAt);
             return (
-              <tr key={run.jobId} className="border-b border-border-soft align-top">
+              <Fragment key={run.jobId}><tr className="border-b border-border-soft align-top">
                 <td className="whitespace-nowrap px-3 py-2">
                   <time dateTime={date} suppressHydrationWarning>
                     {formatViewerTimestamp(date)}
@@ -240,8 +289,8 @@ export function CompletedRunsTable({
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">
-                  <span title="Run start to completion, including setup, waits, and grading." aria-label={runtime === null ? "Run elapsed not recorded" : undefined}>{runtime ?? "—"}</span>
-                  {queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
+                  <span title="Run start to completion, including setup, waits, and grading." aria-label={runtime === null ? "Run elapsed not recorded" : undefined}>{grouped ? `${run.trialIds.length} ${moreRoundsAvailable ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
+                  {!grouped && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">
                   {runModelLabel(run)}
@@ -266,25 +315,33 @@ export function CompletedRunsTable({
                 </td> : null}
                 <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
                 <td className="px-3 py-2">{run.trialIds.length}</td>
-                <td className="px-3 py-2"><RunTokens metrics={run.retainedMetrics} /></td>
+                <td className="px-3 py-2">{grouped ? <span>See rounds</span> : <RunTokens metrics={run.retainedMetrics} />}</td>
                 <td className="px-3 py-2">
-                  <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}</span>
+                  <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}</span>
                 </td>
                 <td className="px-3 py-2">
-                  <div className="flex flex-wrap gap-2">
-                    {run.trialIds.map((trialId, index) => (
-                      <Link
-                        key={trialId}
-                        href={`/trials/${trialId}`}
-                        className="whitespace-nowrap underline"
-                      >
-                        {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1}`}
-                      </Link>
-                    ))}
-                    <RunDeleteMenu run={run} />
-                  </div>
+                  <RoundDetails run={run} grouped={grouped} expanded={expanded.has(run.jobId)} onToggle={() => {
+                    if (!expanded.has(run.jobId)) onShowAllRounds?.();
+                    setExpanded((current) => {
+                    const next = new Set(current);
+                    if (next.has(run.jobId)) next.delete(run.jobId); else next.add(run.jobId);
+                    return next;
+                  });
+                  }} />
                 </td>
               </tr>
+              {expanded.has(run.jobId) && <tr data-round-expansion><td colSpan={headings.length} className="p-3">
+                <FourRowScroll label="All rounds">
+                  {grouped ? <CompletedRunsTable runs={members} ariaLabel="Individual rounds" scrollContained /> : <table className="w-full text-left" aria-label="Round scores">
+                    <thead className="sticky top-0 bg-panel"><tr><th>Round</th><th>Score</th><th>Details</th></tr></thead>
+                    <tbody>{run.trialIds.map((trialId, index) => <tr key={trialId} className="border-b border-border-soft">
+                      <td className="py-2">{index + 1}</td><td>{run.trialRewards?.[trialId]?.toFixed(2) ?? "—"}</td>
+                      <td><Link className="underline" href={`/trials/${trialId}`}>View round {index + 1}</Link></td>
+                    </tr>)}</tbody>
+                  </table>}
+                </FourRowScroll>
+              </td></tr>}
+              </Fragment>
             );
           })}
         </tbody>

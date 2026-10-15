@@ -208,6 +208,11 @@ prefilled taxonomy form (`okf/datasets/custom-benchmarks.md`). My tasks no longe
 forks; it lists the caller's forks by lineage (`forked=true`), whatever their
 visibility, and a failed forks load shows a Retry.
 
+Task run history on both benchmark pages fits four measured rows before scrolling.
+Matching task versions and recorded configurations aggregate into one row. Each trial
+link carries its score, and the row menu opens all rounds in another four-row scroll
+region. Individual job details and deletion remain available inside an aggregate.
+
 The dataset benchmark page and the custom benchmark page render their task rows
 through one component, `components/task-set-table.tsx` (`TaskSetTable`); the
 Inspect, Run and Fork buttons are its `TaskRowActions`. Each page still loads its

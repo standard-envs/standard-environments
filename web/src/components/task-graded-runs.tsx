@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
 import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
@@ -131,6 +132,7 @@ export function TaskRunExpansion({
   };
 }) {
   const viewport = useRef<HTMLDivElement>(null);
+  const [loadAllRounds, setLoadAllRounds] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const previousBatch = useRef({ page: batchResult?.page, updatedAt: batchResult?.updatedAt });
   const runs = useInfiniteQuery({
@@ -183,6 +185,12 @@ export function TaskRunExpansion({
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetching, isError]);
 
+  useEffect(() => {
+    if (loadAllRounds && hasNextPage && !isFetching && !isError) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
+
   const pages = runs.data?.pages;
   const error = batchResult?.error ?? runs.error;
   if (error && !pages) return <p role="alert" className="text-err">{error.message}</p>;
@@ -196,12 +204,9 @@ export function TaskRunExpansion({
   return (
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
       <h3 className="section-label">completed graded runs</h3>
-      <div
-        ref={viewport}
-        role="region"
-        aria-label={`Graded runs for task ${taskId}`}
-        tabIndex={0}
-        className="max-h-[min(32rem,60vh)] overflow-auto"
+      <FourRowScroll
+        viewportRef={viewport}
+        label={`Graded runs for task ${taskId}`}
         onScroll={(event) => {
           const element = event.currentTarget;
           if (element.scrollHeight - element.scrollTop - element.clientHeight <= 100
@@ -211,7 +216,8 @@ export function TaskRunExpansion({
         {items.length === 0 ? (
           <p className="text-faint">No completed graded runs.</p>
         ) : (
-          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained />
+          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds
+            moreRoundsAvailable={hasNextPage} onShowAllRounds={() => setLoadAllRounds(true)} />
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />
         {runs.isFetchingNextPage && <p role="status" className="text-faint">Loading older runs…</p>}
@@ -224,7 +230,7 @@ export function TaskRunExpansion({
             }}>Retry</Button>
           </div>
         )}
-      </div>
+      </FourRowScroll>
     </section>
   );
 }

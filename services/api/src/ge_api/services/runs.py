@@ -159,6 +159,7 @@ class RunRow:
     model_sampling: SamplingValues | None = None
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
+    trial_rewards: dict[UUID, float | None] | None = None
     retained_cost_usd: float | None = None
     retained_metrics: dict[str, Any] | None = None
 
@@ -472,6 +473,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         n_cancelled_trials=row.stats.n_cancelled_trials if row.stats else None,
         best_reward=row.best_reward,
         trial_ids=list(row.trial_ids),
+        trial_rewards=row.trial_rewards or {},
         evaluation_configurations=list(row.evaluation_configurations),
         evaluation_configuration_unresolved_count=(
             row.evaluation_configuration_unresolved_count
@@ -880,6 +882,9 @@ async def _hydrate_run_rows(
         retained_costs,
         retained_summaries,
     ) = await _trial_evidence_by_job(session, job_ids)
+    rewards = await trial_reward_summaries(
+        session, [trial_id for ids in trials.values() for trial_id in ids]
+    )
     replacements = await _replacements_by_job(session, job_ids)
     self_hosted = await _self_hosted_models_by_job(session, job_ids)
     return [
@@ -890,6 +895,10 @@ async def _hydrate_run_rows(
             dataset=row.dataset,
             best_reward=row.best_reward,
             trial_ids=trials.get(row.job.job_id, ()),
+            trial_rewards={
+                trial_id: rewards.get(trial_id, (None, None))[1]
+                for trial_id in trials.get(row.job.job_id, ())
+            },
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(
                 row.job.job_id, 0

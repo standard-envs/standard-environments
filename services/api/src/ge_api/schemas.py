@@ -3818,6 +3818,7 @@ class RunRead(BaseModel):
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
+    trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
     #: Distinct compatibility classes across authoritative trials; plural
     #: keeps mixed historical jobs honest instead of guessing one identity.
     evaluation_configurations: list[EvaluationConfigurationRead] = Field(

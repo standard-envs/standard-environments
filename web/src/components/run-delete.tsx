@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { RowMenu } from "@/components/ui/row-menu";
+import { RowMenu, type RowMenuItem } from "@/components/ui/row-menu";
 import { forgetDeletedRuns, rereadAfterDelete } from "@/data/delete-reread";
 import { ACTIVE_RUN_STATUSES, type Run } from "@/data/runs-client";
 import { deleteOwnerRuns, previewOwnerRunDeletion } from "@/data/skill2env-client";
@@ -14,14 +14,14 @@ import { errorText } from "./delete-notes";
 
 /** A ⋯ menu on one of the viewer's own finished runs: Delete run…, previewed then
     confirmed in place; another user's run, or one still pending or running, shows none. */
-export function RunDeleteMenu({ run }: { run: Run }) {
+export function RunDeleteMenu({ run, items = [] }: { run: Run; items?: readonly RowMenuItem[] }) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  if (!capabilities.canWrite || run.submittedBy !== identity.userId) return null;
-  if (ACTIVE_RUN_STATUSES.has(run.status)) return null;
+  const canDelete = capabilities.canWrite && run.submittedBy === identity.userId
+    && !ACTIVE_RUN_STATUSES.has(run.status);
 
   /** Asks the server to preview this run's delete; it refuses (409) a run it will not delete. */
   async function start() {
@@ -74,7 +74,7 @@ export function RunDeleteMenu({ run }: { run: Run }) {
         <RowMenu
           label={`Actions for run ${run.jobId.slice(0, 8)}`}
           disabled={busy}
-          items={[{ label: "Delete run…", tone: "danger", onSelect: () => void start() }]}
+          items={[...items, ...(canDelete ? [{ label: "Delete run…", tone: "danger" as const, onSelect: () => void start() }] : [])]}
         />
       )}
       {error ? (

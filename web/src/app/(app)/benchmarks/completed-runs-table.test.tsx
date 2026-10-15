@@ -482,3 +482,31 @@ it("formats elapsed durations spanning days", () => {
   })]} />);
   expect(screen.getByText("33:42:06")).toBeInTheDocument();
 });
+
+/** Each retained trial keeps its own grade and can expand into round rows. */
+it("shows round scores and opens all rounds from the row menu", async () => {
+  const user = userEvent.setup();
+  renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[run({ trialIds: ["trial-a", "trial-b"], trialRewards: { "trial-a": 0, "trial-b": 0.55 } })]} />);
+  expect(screen.getByRole("link", { name: "Trial 1 · 0.00" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Trial 2 · 0.55" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /Actions for run/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  expect(screen.getByRole("region", { name: "All rounds" })).toBeInTheDocument();
+});
+
+/** Separate jobs with identical recorded task/configuration share a disclosure row. */
+it("aggregates matching jobs while keeping versions and unknown configurations apart", async () => {
+  const user = userEvent.setup();
+  const config = { digest: "same-config", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 4, jobId: "a", trialIds: ["t1"], trialRewards: { t1: 0 }, evaluationConfigurations: [config] });
+  renderTable(<CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[
+    first, { ...first, jobId: "b", trialIds: ["t2"], trialRewards: { t2: 0.5 } },
+    { ...first, jobId: "c", taskVersion: 5 }, { ...first, jobId: "d", evaluationConfigurationUnresolvedCount: 1 },
+  ]} />);
+  const table = screen.getByRole("table", { name: "Grouped runs" });
+  expect(within(table).getAllByRole("row")).toHaveLength(4);
+  expect(within(table).getByText("2 rounds")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
+  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(3);
+});

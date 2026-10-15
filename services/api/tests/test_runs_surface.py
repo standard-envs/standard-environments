@@ -918,6 +918,10 @@ async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
     """
     row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
     assert row["trial_ids"] == [str(corpus["succeeded_trial"].trial_id)]
+    assert (
+        row["trial_rewards"][str(corpus["succeeded_trial"].trial_id)]
+        == row["best_reward"]
+    )
 
 
 async def test_run_names_the_strict_evaluation_configuration(client, corpus) -> None:
@@ -2439,3 +2443,19 @@ async def test_run_prefers_job_scoped_retained_receipt_without_allocating_trials
     assert trial.cost_usd is None
     assert trial.n_input_tokens is None
     assert row["best_reward"] == 0.8
+
+
+async def test_run_keeps_each_trials_own_score(client, session, corpus) -> None:
+    """A zero-scoring round must not inherit the run's best reward."""
+    trial = await _trial(
+        session,
+        job=corpus["private_succeeded"],
+        task=corpus["private_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.0},
+    )
+    await session.flush()
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["best_reward"] > 0
+    assert row["trial_rewards"][str(trial.trial_id)] == 0.0
+    assert len(row["trial_rewards"]) == 2

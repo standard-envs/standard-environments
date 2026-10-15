@@ -156,6 +156,7 @@ describe("fetchRuns", () => {
       finishedAt: "2026-08-27T02:17:41Z",
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
+      trialRewards: {},
       reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
