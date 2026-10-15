@@ -351,9 +351,10 @@ qualitative failure interpretation.
 Criterion performance includes every recorded criterion under its task, dimension
 and criterion ID, including signed scores. Task-local criterion IDs are never pooled
 across tasks. Missing criterion identities have an explicit unavailable count; a run
-without any criterion evidence has no empty criterion panel. Task performance remains
-the mean recorded scored reward per task, with scored/total execution coverage in its
-tooltip.
+without any criterion evidence has no empty criterion panel. The redundant Task
+performance panel is removed. Observability remains collapsed at the bottom and
+reports telemetry completeness with explicit counts and percentages; it does not
+measure agent performance.
 
 Tool counts follow `web/src/data/tool-activity.ts` and
 `packages/plugins/run-analysis/src/scripts/ra_tool_usage.py`, checked by the shared

@@ -12,3 +12,17 @@
   status: pass
   method: "Read the generic metric panel and resource sections against dashboard, resource-panel and aggregation code; corrected removed review panels, task-local criteria, task names and per-execution completeness. Other strategy sections were not re-read."
   details: "Resolve headless review finding about stale documentation of removed metric panels."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-metrics-audit"
+  at: "2026-10-15T16:14:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read Analyze metric sections against dashboard after explicit user clarification: Task performance removed, telemetry coverage collapsed at bottom with complete-execution counts. Unrelated note sections were not re-read."
+  details: "Apply clarified panel removals and collapse diagnostic coverage."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-metrics-audit"
+  at: "2026-10-15T16:14:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read Analyze metric sections against dashboard after explicit user clarification: Task performance removed, telemetry coverage collapsed at bottom with complete-execution counts. Unrelated note sections were not re-read."
+  details: "Apply clarified panel removals and collapse diagnostic coverage."

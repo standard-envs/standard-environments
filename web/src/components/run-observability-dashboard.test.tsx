@@ -116,9 +116,7 @@ it.each([
       metrics: { weighted_recall: { value: .5, source: "judge", covered: 1, eligible: 1 } } }] },
   }));
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="run-0" /></QueryClientProvider>);
-  const taskBars = screen.getByRole("heading", { name: /^Task performance/ }).closest("section")!;
-  const firstTaskBar = taskBars.querySelector('button[title] span[style*="background"]') as HTMLElement;
-  expect(parseFloat(firstTaskBar.style.width)).toBeCloseTo(rewards[0] === 0 ? 0 : 100 * 2 / 3, 12);
+  expect(screen.queryByRole("heading", { name: /^Task performance/ })).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const rewardBars = screen.getByRole("heading", { name: /^Mean reward by run/ }).closest("section")!;
   const bars = [...rewardBars.querySelectorAll('[role="group"][title] span[style*="background"]')] as HTMLElement[];
@@ -202,7 +200,7 @@ it("keeps generic criteria and tool evidence without interpreting answer-key fie
   for (const title of [/^Review accuracy/, /^Known bugs found/, /^Failure patterns/]) {
     expect(screen.queryByRole("heading", { name: title })).not.toBeInTheDocument();
   }
-  expect(screen.getByRole("button", { name: "code-review-team/vo-t01 0.25" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /^Task performance/ })).not.toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Health check misses model 1 · validator/recall / vo-t01-k01 0.5" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "git 6" })).toBeInTheDocument();
@@ -474,12 +472,27 @@ it("keeps task-local criterion IDs separate and plots negative recorded scores",
 });
 
 /** Verify empty execution sets remain unknown instead of reporting zero coverage. */
-it("does not turn absent execution coverage into zero percent", () => {
+it("does not turn absent execution coverage into zero percent", async () => {
   const run = teamRun();
   run.report.executions = [];
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId={run.id} /></QueryClientProvider>);
-  const panel = screen.getByRole("heading", { name: /^Telemetry coverage/ }).closest("section")!;
+  await userEvent.setup().click(screen.getByText("Observability · telemetry coverage"));
+  const panel = screen.getByRole("heading", { name: /^Telemetry coverage/ }).closest("details")!;
   expect(within(panel).getByText("No recorded observations for this chart.")).toBeInTheDocument();
   expect(within(panel).queryByRole("group", { name: /input tokens/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: /^Criterion performance/ })).not.toBeInTheDocument();
+});
+
+/** Keep diagnostics available without competing with recorded evaluation results. */
+it("puts telemetry completeness in a collapsed disclosure at the bottom", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
+  const summary = screen.getByText("Observability · telemetry coverage");
+  const disclosure = summary.closest("details")!;
+  expect(disclosure).not.toHaveAttribute("open");
+  expect(disclosure.nextElementSibling).toHaveTextContent("Missing measurements stay unknown");
+  expect(screen.getByRole("heading", { name: /^Telemetry coverage/ })).not.toBeVisible();
+  await userEvent.setup().click(summary);
+  expect(disclosure).toHaveAttribute("open");
+  expect(within(disclosure).getByRole("group", { name: "input tokens 66.67% · 2/3 complete" })).toBeInTheDocument();
+  expect(within(disclosure).getByText(/Coverage describes available evidence/)).toBeInTheDocument();
 });
