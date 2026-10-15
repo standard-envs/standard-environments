@@ -695,7 +695,9 @@ a refusal rolls back the settings write. The initial Group 1 preserves the legac
 scores until customized; the existing settings and revision endpoints still work.
 Initial links and browser history restore both the selected group and partition.
 A failed partition lookup offers Show available partitions, clearing the partition
-from state and the URL while keeping the selected group.
+from state and the URL while keeping the selected group. If a saved group was
+removed, Show available groups clears both group and partition URL parameters
+and loads the first remaining group.
 Saving refreshes the group list and its concurrency token through their shared
 leaderboard query prefix, so a second edit uses the newly saved version.
 
@@ -712,12 +714,18 @@ The editor defines groups by task families, a fixed inclusive numeric version
 range for every task, and allowed harness/version pairs. All matching runs
 contribute automatically, including future eligible runs. Editing an older group
 clears its explicit run filter on save; the existing API run fields remain for
-compatibility. New runs contribute only when their values
+compatibility. Duplication can retain harness versions already persisted in visible,
+available groups after their graded evidence is removed; arbitrary new values
+remain refused. New runs contribute only when their values
 match those selections; new task versions outside the saved range stay excluded.
 Separate creates independent leaderboard partitions; Combine pools only allowed
 values. Task-version partitions preserve each run's full selected version/digest
 set, using retained membership proof for partial launches and execution overrides
-for drafts. Harness-version partitions identify the harness as well as its version.
+for drafts. Each family retains every selected version/digest pair in canonical
+order; an executed slot replaces only its matching task ID's snapshot digest.
+Thus a run containing v1 and v2 stays separate from a v2-only revision set.
+Harness-version partitions identify the harness as well as its version in both
+their identity and selector label, even when harnesses otherwise combine.
 Model, reasoning, sampling, quantization, load settings and other frozen fields
 remain distinct rows unless the group explicitly combines the harness fields.
 

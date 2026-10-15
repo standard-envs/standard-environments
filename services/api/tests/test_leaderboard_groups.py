@@ -626,3 +626,115 @@ def test_group_choice_response_records_require_their_documented_fields(field, re
     document[field] = [record]
     with pytest.raises(ValidationError):
         LeaderboardGroupsRead.model_validate(document)
+
+
+async def test_version_vectors_preserve_multiple_family_versions_and_slot_overrides(
+    client, session, users
+):
+    """Keep complete, deterministic revision sets with matching execution overrides."""
+    from ge_api.leaderboard_budget import ReadBudget
+    from ge_api.services.leaderboard_groups import _evidence, _version_vectors
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark, versions, _ = await seed_comparison_evidence(session, task_count=1)
+    first, second = versions[1][0], versions[2][0]
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=1,
+            task_id=second.task_id,
+            task_digest=second.digest,
+        )
+    )
+    await session.flush()
+    both = await _launch(session, benchmark, [first, second], [first, second])
+    executed = await _slot_revision(session, both, first)
+    await _trial(session, both, first, digest=executed)
+    await _trial(session, both, second)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == first.task_id,
+        )
+    )
+    single = await _launch(session, benchmark, [second], [second])
+    await _trial(session, single, second)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings,
+        task_versions="separate",
+        run_group_ids=[str(both.group_id), str(single.group_id)],
+    )
+    page = await _preview(client, benchmark, group)
+    assert len(page["partitions"]) == 2
+    assert {tuple(p["run_group_ids"]) for p in page["partitions"]} == {
+        (str(both.group_id),),
+        (str(single.group_id),),
+    }
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    _, slots, runs = await _evidence(session, benchmark, principal, ReadBudget())
+    families = {(first.org, first.name): group["task_ids"][0]}
+    forward = await _version_vectors(
+        session, benchmark, slots, runs, families, ReadBudget()
+    )
+    backward = await _version_vectors(
+        session,
+        benchmark,
+        list(reversed(slots)),
+        list(reversed(runs)),
+        families,
+        ReadBudget(),
+    )
+    assert forward == backward
+    assert forward[str(both.group_id)][group["task_ids"][0]] == [
+        (1, executed),
+        (2, second.digest),
+    ]
+    assert forward[str(single.group_id)][group["task_ids"][0]] == [(2, second.digest)]
+
+
+async def test_separate_version_partition_labels_identify_combined_harnesses(
+    client, session, users
+):
+    """Equal release numbers on different harnesses retain distinguishable labels."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, harnesses="combine", harness_version_mode="separate"
+    )
+    page = await _preview(client, benchmark, group)
+    labels = [p["label"] for p in page["partitions"]]
+    assert len(labels) == len(set(labels))
+    assert any("codex" in label and "1.0.0" in label for label in labels)
+    assert any("claude-code" in label and "1.0.0" in label for label in labels)
+
+
+async def test_duplicate_retains_visible_saved_versions_after_evidence_is_removed(
+    client, session, users
+):
+    """Copy saved policy values after evidence removal; refuse unknown versions."""
+    from ge_api.db.tables import Trial
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await session.execute(sa.delete(Trial))
+    await session.flush()
+    current = await _settings(client, benchmark)
+    assert current["harness_versions"] == {}
+    original = next(g for g in current["groups"] if g["group_id"] == group["group_id"])
+    assert original["unavailable"] is False
+    duplicate = {**original, "group_id": str(uuid4()), "name": "Saved copy"}
+    result = await _save(client, benchmark, current, duplicate)
+    assert result.status_code == 200, result.text
+    after = result.json()
+    invalid = {
+        **duplicate,
+        "group_id": str(uuid4()),
+        "name": "Invalid",
+        "harness_versions": {"codex": ["never-observed-version"]},
+    }
+    refused = await _save(client, benchmark, after, invalid)
+    assert refused.status_code == 422
+    assert "observed harness versions" in refused.text

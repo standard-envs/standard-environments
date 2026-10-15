@@ -49,6 +49,7 @@ from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
 
 LEGACY_GROUP_ID = UUID(int=0)
+TaskVersionVector = dict[str, list[tuple[int, str]]]
 
 
 def saved_groups(benchmark: CustomBenchmark) -> list[LeaderboardComparisonGroup]:
@@ -329,6 +330,13 @@ def validate_groups(
     prior = {g.group_id: g for g in current.groups}
     visible_runs = {str(r.group_id) for r in current.run_groups}
     tasks = {str(t.task_id) for t in current.tasks}
+    allowed = {
+        harness: set(versions) for harness, versions in current.harness_versions.items()
+    }
+    for saved in current.groups:
+        if not saved.unavailable:
+            for harness, versions in saved.harness_versions.items():
+                allowed.setdefault(harness, set()).update(versions)
     for group in groups:
         group.name = group.name.strip()
         if group.unavailable:
@@ -373,11 +381,8 @@ def validate_groups(
             raise CustomBenchmarkInvalid(
                 "select allowed harnesses and at least one version per harness"
             )
-        allowed = current.harness_versions
-        previous = prior.get(group.group_id)
         for harness, versions in group.harness_versions.items():
-            retained = previous.harness_versions.get(harness, []) if previous else []
-            if not set(versions) <= set(allowed.get(harness, [])) | set(retained):
+            if not set(versions) <= allowed.get(harness, set()):
                 raise CustomBenchmarkInvalid("select observed harness versions")
 
 
@@ -388,9 +393,9 @@ async def _version_vectors(
     runs: list[Any],
     families: dict[tuple[str, str], str],
     budget: ReadBudget,
-) -> dict[str, dict[str, list[Any]]]:
-    """Reconstruct full selected revision sets, then apply executed slot overrides."""
-    vectors: dict[str, dict[str, list[Any]]] = defaultdict(dict)
+) -> dict[str, TaskVersionVector]:
+    """Reconstruct full selected revision sets, then apply matching slot overrides."""
+    revisions: dict[str, dict[UUID, tuple[str, int, str]]] = defaultdict(dict)
     snapshots = await budget.read(
         session,
         sa.select(BenchmarkMembershipSnapshot).where(
@@ -419,14 +424,27 @@ async def _version_vectors(
         for member in snapshot_members.get(run.benchmark_snapshot_digest, []):
             task = snapshot_tasks.get(member["task_id"])
             if task and (task.org, task.name) in families:
-                vectors[str(run.group_id)][families[(task.org, task.name)]] = [
+                revisions[str(run.group_id)][task.task_id] = (
+                    families[(task.org, task.name)],
                     task.version,
                     member["task_digest"],
-                ]
+                )
     for slot_record in slots:
         gid, task, digest = slot_record[:3]
         if (task.org, task.name) in families:
-            vectors[str(gid)][families[(task.org, task.name)]] = [task.version, digest]
+            revisions[str(gid)][task.task_id] = (
+                families[(task.org, task.name)],
+                task.version,
+                digest,
+            )
+    vectors: dict[str, TaskVersionVector] = defaultdict(dict)
+    for gid, members in revisions.items():
+        families_versions: dict[str, set[tuple[int, str]]] = defaultdict(set)
+        for family, version, digest in members.values():
+            families_versions[family].add((version, digest))
+        vectors[gid] = {
+            family: sorted(versions) for family, versions in families_versions.items()
+        }
     return vectors
 
 
@@ -434,7 +452,7 @@ def _partition_rows(
     rows: list[dict[str, Any]],
     families: dict[tuple[str, str], str],
     group: LeaderboardComparisonGroup,
-    vectors: dict[str, dict[str, list[Any]]],
+    vectors: dict[str, TaskVersionVector],
     selected_runs: set[str] | None,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], Counter[str]]:
     """Filter allowed evidence and project each original row into one partition."""
@@ -467,7 +485,9 @@ def _partition_rows(
         if group.task_versions == "separate":
             vector = vectors[source["round_pool"]]
             dimensions["task_versions"] = vector
-            numeric_versions = {value[0] for value in vector.values()}
+            numeric_versions = {
+                version for revisions in vector.values() for version, _ in revisions
+            }
             version_label = (
                 f"Task v{next(iter(numeric_versions))}"
                 if len(numeric_versions) == 1
@@ -483,7 +503,10 @@ def _partition_rows(
                 config["harness"],
                 config["harness_version"],
             ]
-            parts.append("Harness v" + config["harness_version"])
+            harness_label = (
+                config["harness"] if group.harnesses == "combine" else "Harness"
+            )
+            parts.append(harness_label + " v" + config["harness_version"])
         pid = canonical_run_group_digest(
             {"group_id": str(group.group_id), **dimensions}
         )

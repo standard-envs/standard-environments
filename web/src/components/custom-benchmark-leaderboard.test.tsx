@@ -344,3 +344,27 @@ it("recovers from a stale partition link without changing the selected group", a
     return request.searchParams.get("group_id") === SECOND && !request.searchParams.has("partition_id");
   })).toBe(true);
 });
+
+
+it.each([null, OLD])("recovers a removed group link with a sole remaining group (%s)", async (partition) => {
+  const params = new URLSearchParams({ leaderboard_group: SECOND });
+  if (partition) params.set("leaderboard_partition", partition);
+  window.history.replaceState(null, "", `/?${params}`);
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups")) return { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
+    const request = new URL(url, "http://localhost");
+    if (request.searchParams.get("group_id") === SECOND) throw new Error("unknown comparison group");
+    return partitionPage(url);
+  });
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Show available groups" }));
+  await screen.findByLabelText("Comparison partition");
+  expect(screen.getByLabelText("Leaderboard group")).toHaveValue(ID);
+  const restored = new URLSearchParams(window.location.search);
+  expect(restored.has("leaderboard_group")).toBe(false);
+  expect(restored.has("leaderboard_partition")).toBe(false);
+  expect(fetch.mock.calls.some(([url]) => {
+    const request = new URL(url, "http://localhost");
+    return request.searchParams.get("group_id") === ID && !request.searchParams.has("partition_id");
+  })).toBe(true);
+});

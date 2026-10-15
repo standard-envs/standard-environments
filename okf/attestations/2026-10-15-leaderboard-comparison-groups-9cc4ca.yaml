@@ -82,3 +82,10 @@
   status: pass
   method: "Read the group editor, read_groups/_visible_tasks and fixed choice response models against the updated Overall leaderboard paragraphs. Checked shared visible_to against member_rows_query; membership/slot share-revocation regressions fail with the original helper and pass after. Other sections were not reread."
   details: "Groups in the editor use tasks, numeric version range and harness rules with automatic matching runs; editing clears older explicit run filters. Document shared task visibility and typed existing task/run choices."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:59:24Z"
+  kind: reread
+  status: pass
+  method: "Read revision-set construction and projection, saved harness-version validation and unknown-group recovery against the updated Overall leaderboard paragraphs. Focused regressions reproduce all four findings before the fixes, including same-family version loss, duplicate labels, evidence removal and stale group links. The remainder of the note was not reread."
+  details: "Retain every family version/digest deterministically with matching-task slot overrides; identify harnesses in labels, recover removed group URLs and allow duplication of visible saved harness versions."
