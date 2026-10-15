@@ -81,3 +81,64 @@ async def test_workspace_reads_actual_analysis_rubric(
     assert hazard["weight"] == -1.0
     assert hazard["editable"] is False
     assert any(d["path"] == hazard["path"] for d in criteria["rubric_documents"])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        (
+            "[judge]\n"
+            'judge="openai/gpt-5"\n'
+            "[[criterion]]\n"
+            'name="quality"\n'
+            'description="Quality"\n'
+            'type="rubric"\n'
+            'levels=["bad", "good"]\n'
+            'files=["report.md"]'
+        ),
+        (
+            "[judge]\n"
+            'judge="claude-code"\n'
+            "[scoring]\n"
+            'aggregation="required_pass"\n'
+            "[[criterion]]\n"
+            'name="quality"\n'
+            'description="Quality"\n'
+            "weight=-1\n"
+            "optional=true"
+        ),
+    ],
+)
+def test_source_projection_preserves_invalid_combination_rejections(
+    source: str,
+) -> None:
+    """Read-only criteria retain runtime combination validation."""
+    from ge_api.services.authoring import AuthoringValidationError
+
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        project_criteria_sources([("tests/quality/judge.toml", source)])
+
+
+def test_source_annotations_are_json_serializable() -> None:
+    """TOML date annotations do not make an otherwise valid workspace unreadable."""
+    from ge_api.authoring_schemas import TaskCriteriaRead
+
+    source = (
+        "[judge]\n"
+        "[[criterion]]\n"
+        'name="quality"\n'
+        'description="Quality"\n'
+        'type="rubric"\n'
+        'levels=["bad", "good"]\n'
+        "[criterion.annotations]\n"
+        "recorded=2026-10-15\n"
+    )
+    projection = project_criteria_sources([("tests/quality/judge.toml", source)])
+    wire = TaskCriteriaRead.model_validate(projection).model_dump(mode="json")
+    assert (
+        wire["criteria"][0]["config"]["criterion"]["annotations"]["recorded"]
+        == "2026-10-15"
+    )
+    assert wire["rubric_documents"][0]["content"] == source

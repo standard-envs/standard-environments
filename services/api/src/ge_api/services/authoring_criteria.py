@@ -334,13 +334,13 @@ def _programmatic_records(source: str, path: str) -> tuple[_ProgrammaticRecord, 
 
 
 def _source_judge_criteria(
-    raw: dict[str, Any], path: str
+    raw: dict[str, Any], path: str, serialized: dict[str, Any]
 ) -> tuple[CriterionProjection, ...]:
     """Preserve valid RewardKit scoring that the structured editor cannot express."""
     from rewardkit.models import Rubric
 
     result = []
-    for item in raw["criterion"]:
+    for index, item in enumerate(raw["criterion"]):
         identifier = item.get("id") or item.get("name")
         weight = item.get("weight", 1.0)
         if (
@@ -363,9 +363,9 @@ def _source_judge_criteria(
                 dimension=_dimension(path, PurePosixPath(path).parent.name),
                 function="rk.llm_judge",
                 config={
-                    "criterion": item,
-                    "judge": raw["judge"],
-                    "scoring": raw.get("scoring", {}),
+                    "criterion": serialized["criterion"][index],
+                    "judge": serialized["judge"],
+                    "scoring": serialized.get("scoring", {}),
                 },
                 weight=float(weight),
                 editable=False,
@@ -386,10 +386,21 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     from rewardkit.models import JudgeTomlConfig
 
     validated = JudgeTomlConfig.model_validate(raw)
+    if (
+        validated.scoring.aggregation.replace("-", "_") == "required_pass"
+        and all(item.optional for item in validated.criterion)
+    ) or (
+        validated.judge.judge not in {"claude-code", "codex"}
+        and validated.judge.mode == "batched"
+        and any(item.files for item in validated.criterion)
+    ):
+        raise ValueError("judge rubric is invalid")
     if validated.scoring.aggregation.replace("-", "_") not in _AGGREGATIONS or any(
         item.type == "rubric" or item.weight < 0 for item in validated.criterion
     ):
-        return _source_judge_criteria(raw, path)
+        return _source_judge_criteria(
+            raw, path, validated.model_dump(mode="json", exclude_unset=True)
+        )
     judge = judge_table.get("judge", "anthropic/claude-sonnet-4-6")
     model = judge_table.get("model", judge)
     mode = judge_table.get("mode", "batched")
@@ -453,18 +464,6 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
                 ),
             )
         )
-    if (
-        aggregation == "required_pass"
-        and projected
-        and all(item.rubric is not None and item.rubric.optional for item in projected)
-    ):
-        raise ValueError("judge rubric is invalid")
-    if (
-        judge not in {"claude-code", "codex"}
-        and mode == "batched"
-        and any(item.rubric is not None and item.rubric.files for item in projected)
-    ):
-        raise ValueError("judge rubric is invalid")
     return tuple(projected)
 
 
