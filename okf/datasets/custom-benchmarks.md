@@ -702,6 +702,8 @@ removed, Show available groups clears both group and partition URL parameters
 and loads the first remaining group.
 Saving refreshes the group list and its concurrency token through their shared
 leaderboard query prefix, so a second edit uses the newly saved version.
+The web client passes revision, page offset, cancellation signal, group and
+partition together as named request options.
 
 Saved groups retain a server-derived org/name identity beside each selected UUID
 in their JSONB settings. Removing an unlaunched representative task version leaves

@@ -34,8 +34,10 @@ const pageSchema = z.object({
 
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;
 
-/** Read one page within an exact benchmark revision. */
-export async function fetchBenchmarkLeaderboard(benchmarkId: string, revision: string | null, offset: number, signal?: AbortSignal, groupId?: string | null, partitionId?: string | null) {
+/** Read one page for the named revision and comparison. */
+export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId }: {
+  revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null;
+}) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });
   if (revision) params.set("revision", revision);
   if (groupId) params.set("group_id", groupId);

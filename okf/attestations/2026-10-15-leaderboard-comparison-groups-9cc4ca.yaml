@@ -103,3 +103,10 @@
   status: pass
   method: "Read only the public configuration projection paragraph and private Overall leaderboard mapper/counting paragraphs against leaderboard_serialization.py, dataset_leaderboard.py and its private callers. Compared all three moved definitions by AST with only public-name renames; bodies are equivalent. Counter regression reproduces100identity reads for10rows before the fix. Remaining note sections were not reread."
   details: "Record the neutral unchanged public configuration/judge serializer and linear run count/exclusion summaries; public identity and disclosure semantics are preserved."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:16:47Z"
+  kind: reread
+  status: pass
+  method: "Read only the browser comparison request paragraph against fetchBenchmarkLeaderboard and its sole production caller. Checked documented callbacks in the two feature components with the TypeScript parser; removing comments preserves their syntax trees except the intended named fetch call. Existing30UI tests, touched eslint and tsc passed. Other note sections were not reread."
+  details: "Client fetch uses named revision/page/signal/group/partition options; concise callback purpose comments follow the repository rule without changing request serialization or UI behavior."

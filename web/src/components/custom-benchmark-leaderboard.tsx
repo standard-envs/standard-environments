@@ -30,7 +30,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
         <caption className="text-left">Task grades by round</caption>
         <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Evidence</th></tr></thead>
         <tbody>
-          {row.evidence.map((item) => (
+          {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
               <td><Link href={`/tasks/${item.task_id}/inspect`}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
@@ -65,10 +65,10 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const editorSession = useRef(0);
   const groupsQuery = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups"],
-    queryFn: ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
+    queryFn: /** Load saved groups and their edit token. */ ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
     refetchOnWindowFocus: false,
   });
-  useEffect(() => {
+  useEffect(/** Follow shared comparison links and browser history. */ () => {
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
       const params = new URLSearchParams(window.location.search);
@@ -76,7 +76,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       setRevision(null); setOffset(0);
     }
     restore(); window.addEventListener("popstate", restore);
-    return () => window.removeEventListener("popstate", restore);
+    return /** Detach comparison navigation when the view closes. */ () => window.removeEventListener("popstate", restore);
   }, []);
   /** Keep comparison identities in the URL and reset pagination together. */
   function chooseComparison(id: string | null, partition: string | null = null) {
@@ -91,7 +91,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   function openEditor(group?: ComparisonGroup) {
     editorSession.current += 1;
     setEditing(group);
-    setEditorRevision((value) => value + 1);
+    setEditorRevision(/** Advance the editor key for a new settings snapshot. */ (value) => value + 1);
   }
   /** Apply refreshed settings only while the requesting editor is still open. */
   async function reloadEditor() {
@@ -99,28 +99,28 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     const session = editorSession.current;
     const result = await groupsQuery.refetch();
     if (result.data && editorSession.current === session) {
-      openEditor(result.data.groups.find((g) => g.group_id === editing.group_id) ?? newComparisonGroup(result.data, editing.name));
+      openEditor(result.data.groups.find(/** Find the refreshed version of the edited group. */ (g) => g.group_id === editing.group_id) ?? newComparisonGroup(result.data, editing.name));
     }
   }
 
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const query = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), effectiveGroupId, partitionId, revision, offset],
-    queryFn: ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, revision, offset, signal, effectiveGroupId, partitionId),
+    queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
     refetchInterval: working ? 10_000 : 30_000,
-    placeholderData: (previous, previousQuery) => JSON.stringify(previousQuery?.queryKey.slice(-4, -2)) === JSON.stringify([effectiveGroupId, partitionId]) ? previous : undefined,
+    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => JSON.stringify(previousQuery?.queryKey.slice(-4, -2)) === JSON.stringify([effectiveGroupId, partitionId]) ? previous : undefined,
   });
   const groupSettings = groupsQuery.data;
-  const selectedGroup = groupSettings?.groups.find((g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
+  const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}
-    {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={() => void groupsQuery.refetch()}>Retry groups</button></p>}
+    {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void groupsQuery.refetch()}>Retry groups</button></p>}
     {groupSettings && <>
-      <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={(e) => chooseComparison(e.target.value)}>{groupSettings.groups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
-      <button disabled={groupSettings.archived} onClick={() => openEditor(newComparisonGroup(groupSettings, `Group ${groupSettings.groups.length + 1}`))}>Create group</button>
-      <button disabled={!selectedGroup} onClick={() => openEditor(selectedGroup)}>Edit group</button>
-      <button disabled={groupSettings.archived || !selectedGroup} onClick={() => selectedGroup && openEditor(selectedGroup.legacy ? newComparisonGroup(groupSettings, `${selectedGroup.name} copy`) : { ...selectedGroup, group_id: crypto.randomUUID(), name: `${selectedGroup.name} copy` })}>Duplicate group</button></div>
-      {editing && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={groupSettings} initial={editing} onReload={() => void reloadEditor()} onClose={() => openEditor()} onSaved={async (id) => {
+      <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
+      <button disabled={groupSettings.archived} onClick={/** Open a new group with current allowed values. */ () => openEditor(newComparisonGroup(groupSettings, `Group ${groupSettings.groups.length + 1}`))}>Create group</button>
+      <button disabled={!selectedGroup} onClick={/** Open the selected group for editing. */ () => openEditor(selectedGroup)}>Edit group</button>
+      <button disabled={groupSettings.archived || !selectedGroup} onClick={/** Copy the selected group under a new identity. */ () => selectedGroup && openEditor(selectedGroup.legacy ? newComparisonGroup(groupSettings, `${selectedGroup.name} copy`) : { ...selectedGroup, group_id: crypto.randomUUID(), name: `${selectedGroup.name} copy` })}>Duplicate group</button></div>
+      {editing && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={groupSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void reloadEditor()} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
         openEditor(); chooseComparison(id);
         await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
         // Groups extend this prefix, so this refreshes their list and save token too.
@@ -144,11 +144,11 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
         {settings}
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
         {groupId !== null && groupSettings && !selectedGroup
-          ? <button onClick={() => chooseComparison(null)}>Show available groups</button>
-          : partitionId !== null && <button onClick={() => chooseComparison(effectiveGroupId)}>Show available partitions</button>}
+          ? <button onClick={/** Recover a removed group by clearing both selectors. */ () => chooseComparison(null)}>Show available groups</button>
+          : partitionId !== null && <button onClick={/** Recover a removed partition within the selected group. */ () => chooseComparison(effectiveGroupId)}>Show available partitions</button>}
         <button onClick={/** Retry the selected leaderboard read. */ () => void query.refetch()}>Try again</button>
         {revision !== null || offset > 0 ? (
-          <button className="ml-4" onClick={() => { setRevision(null); setOffset(0); }}>Show current revision</button>
+          <button className="ml-4" onClick={/** Return to the current revision and first page. */ () => { setRevision(null); setOffset(0); }}>Show current revision</button>
         ) : null}
       </section>
     );
@@ -161,23 +161,23 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     ranks.add(row.rank);
     displayedRanks.set(label, ranks);
   }
-  const ks = [...new Set(data.items.flatMap((row) => Object.keys(row.pass_at_k)))]
-    .sort((a, b) => Number(a) - Number(b));
-  const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", ...ks.map((k) => `pass@${k}`), "Details"];
+  const ks = [...new Set(data.items.flatMap(/** Collect the pass-at-k columns present in these rows. */ (row) => Object.keys(row.pass_at_k)))]
+    .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
+  const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", ...ks.map(/** Label each pass-at-k column. */ (k) => `pass@${k}`), "Details"];
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
       {settings}
-      {data.partitions.length > 0 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={(e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map((part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
-      {Object.entries(data.exclusions).some(([, count]) => count > 0) && <details><summary>Evidence exclusions</summary>{Object.entries(data.exclusions).map(([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</details>}
+      {data.partitions.length > 0 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={/** Select a partition and reset its page. */ (e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map(/** Render each independent comparison partition. */ (part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
+      {Object.entries(data.exclusions).some(/** Show exclusions only when some evidence was excluded. */ ([, count]) => count > 0) && <details><summary>Evidence exclusions</summary>{Object.entries(data.exclusions).map(/** Render each evidence exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</details>}
       {data.revisions.length > 0 && <label>
         Benchmark revision{" "}
         <select
           aria-label="Benchmark revision"
           value={revision ?? data.revision}
-          onChange={(event) => { setRevision(data.revisions.find((item) => item.digest === event.target.value)?.current ? null : event.target.value); setOffset(0); }}
+          onChange={/** Select a retained revision and reset its page. */ (event) => { setRevision(data.revisions.find(/** Match the selected revision to its current marker. */ (item) => item.digest === event.target.value)?.current ? null : event.target.value); setOffset(0); }}
         >
-          {data.revisions.map((item) => (
+          {data.revisions.map(/** Render the retained revision choices. */ (item) => (
             <option key={item.digest} value={item.digest}>
               {item.current ? "Current" : "Historical"} · {item.digest.slice(7, 19)} · {item.task_count} tasks
             </option>
@@ -192,7 +192,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       {data.unresolved_group_ids.length > 0 ? (
         <details className="text-sm text-muted">
           <summary>{data.unresolved_group_ids.length} historical runs have no verifiable full benchmark revision and are excluded.</summary>
-          {data.unresolved_group_ids.map((id) => (
+          {data.unresolved_group_ids.map(/** Link unresolved groups to their retained run evidence. */ (id) => (
             <p key={id}><Link className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${id}`}>{id}</Link></p>
           ))}
         </details>
@@ -204,9 +204,9 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       ) : (
         <div className="overflow-x-auto">
           <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
-            <thead><tr>{headings.map((heading) => <th className="p-2" key={heading}>{heading}</th>)}</tr></thead>
+            <thead><tr>{headings.map(/** Render a leaderboard column heading. */ (heading) => <th className="p-2" key={heading}>{heading}</th>)}</tr></thead>
             <tbody>
-              {data.items.map((row) => (
+              {data.items.map(/** Render one ranked configuration and its evidence. */ (row) => (
                 <tr key={row.configuration_id} className="border-t border-border-soft align-top">
                   <td className="p-2">{row.rank}</td>
                   <td className="p-2">{modelLabel(row.configuration)}</td>
@@ -222,7 +222,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
                     ) : null}
                   </td>
                   <td className="p-2">{row.covered_tasks}/{row.task_count}</td>
-                  {ks.map((k) => (
+                  {ks.map(/** Render the configuration pass-at-k estimate. */ (k) => (
                     <td className="p-2" key={k}>
                       {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}
                     </td>
@@ -236,15 +236,15 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       )}
       {data.total > data.limit || offset > 0 ? (
         <nav aria-label="Leaderboard pages">
-          <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - data.limit))}>Previous</button>
+          <button disabled={offset === 0} onClick={/** Load the preceding leaderboard page. */ () => setOffset(Math.max(0, offset - data.limit))}>Previous</button>
           {" "}<span>{data.items.length ? `${offset + 1}–${Math.min(offset + data.limit, data.total)} of ${data.total}` : `No results on this page · ${data.total} total`}</span>{" "}
-          <button disabled={offset + data.limit >= data.total} onClick={() => setOffset(offset + data.limit)}>Next</button>
+          <button disabled={offset + data.limit >= data.total} onClick={/** Load the next leaderboard page. */ () => setOffset(offset + data.limit)}>Next</button>
         </nav>
       ) : null}
       {data.incomplete.length > 0 ? (
         <div>
           <h3>In progress · unranked</h3>
-          {data.incomplete.map((row) => (
+          {data.incomplete.map(/** Render an incomplete configuration and its coverage. */ (row) => (
             <div key={row.configuration_id} className="my-3 font-mono text-xs">
               <p>
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
