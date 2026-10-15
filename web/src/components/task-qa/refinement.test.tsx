@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest, type QaSession } from "@/data/task-qa-client";
 import { Refinement } from "./refinement";
-import { fetchCustomBenchmarks, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+import { forkedCopy } from "@/data/test-support";
+import { fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 vi.mock("@/data/plugin-settings-client", () => ({
@@ -275,4 +276,41 @@ it.each([undefined, "benchmark"])("offers eligible evaluation benchmarks for tar
   expect(screen.queryByRole("option", { name: "Public cases" })).not.toBeInTheDocument();
   if (targetBenchmark) expect(screen.queryByRole("option", { name: "Other cases" })).not.toBeInTheDocument();
   else expect(screen.getByRole("option", { name: "Other cases" })).toBeInTheDocument();
+});
+
+
+it("pages evaluation tasks and retains at most 200 selections across pages", async () => {
+  vi.mocked(fetchCustomBenchmarks).mockResolvedValue([
+    { benchmarkId: "benchmark", name: "Target cases", visibility: "private" },
+  ] as CustomBenchmark[]);
+  vi.mocked(fetchCustomBenchmarkMembers).mockClear();
+  vi.mocked(fetchCustomBenchmarkMembers).mockImplementation(async (_id, options) => ({
+    items: Array.from({ length: Math.min(options?.limit ?? 100, 201 - (options?.offset ?? 0)) }, (_, index) => ({
+      ordinal: index + (options?.offset ?? 0), runCount: 0,
+      task: { ...forkedCopy(`task-${index + (options?.offset ?? 0)}`),
+        name: `Case ${index + (options?.offset ?? 0)}` },
+    })), total: 201, limit: options?.limit ?? 100, offset: options?.offset ?? 0,
+  }));
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "eval", objective: "Choose bounded cases", status: "proposed",
+      candidate: {}, diffs: [], feedback: [], experiment: null, evaluation: {}, target: {} }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByLabelText("Case 0");
+  expect(fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(100);
+  for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
+  await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
+  await screen.findByLabelText("Case 100");
+  for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
+  await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
+  expect(await screen.findByLabelText("Case 200")).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Previous tasks" }));
+  expect(await screen.findByLabelText("Case 100")).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: "Configure baseline / candidate comparison" }));
+  expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/eval/experiment", "POST", {
+    benchmark_id: "benchmark", task_ids: Array.from({ length: 200 }, (_, i) => `task-${i}`),
+  });
 });

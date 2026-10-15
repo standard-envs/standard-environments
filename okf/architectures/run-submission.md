@@ -1961,7 +1961,9 @@ Skill refinement retains complete baseline/candidate overlays and its immutable
 input packet in shared CAS, rooted by `skill_overlays.manifest_digest` and
 `skill_refinements.packet_digest`/`inputs_digest`. Selected analyst native/ATIF
 objects are copied into that authorized input manifest without deleting their
-original `plugin-runs/<analysis_id>/traces/` objects. Refinement reports and the
+original `plugin-runs/<analysis_id>/traces/` objects. Synthetic execution receipts use
+`execution-receipts/<analysis_id>.json` in the input bundle, outside uploaded report paths.
+Refinement reports and the
 refiner's own traces follow the existing plugin-run storage path. Evaluations
 follow the existing run-group lane paths.
 

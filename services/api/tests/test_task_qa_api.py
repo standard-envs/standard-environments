@@ -979,3 +979,56 @@ async def test_open_question_without_selected_evidence(client, qa):
     sent, _ = await message(client, updated)
     assert sent["status"] == "queued"
     assert not sent["evidence"]
+
+
+@pytest.mark.parametrize("marker", ["owner_only", "skill_overlay"])
+async def test_task_run_picker_filters_private_jobs_before_pagination(
+    client, session, qa, marker
+):
+    """Foreign private jobs neither leak metadata nor consume an admin's page."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    row, context = qa
+    now = datetime.now(UTC)
+    config = (
+        {"owner_only": True}
+        if marker == "owner_only"
+        else {"skill_overlay": {"owner_only": True}}
+    )
+    jobs = [
+        JobSubmission(
+            job_id=uuid4(),
+            submitted_by="dev-lab",
+            status=RunStatus.SUCCEEDED,
+            task_id=UUID(context["task_ids"][0]),
+            harbor_job_config=config,
+            submitted_at=now,
+        )
+        for _ in range(51)
+    ]
+    visible = [
+        JobSubmission(
+            job_id=uuid4(),
+            submitted_by=owner,
+            status=RunStatus.SUCCEEDED,
+            task_id=UUID(context["task_ids"][0]),
+            harbor_job_config=payload,
+            submitted_at=now - timedelta(days=1),
+        )
+        for owner, payload in [(ADMIN, config), ("dev-lab", {})]
+    ]
+    session.add_all([*jobs, *visible])
+    await session.commit()
+    result = await client.get(
+        f"/task-qa/sessions/{row['session_id']}/task-runs", headers=as_user(ADMIN)
+    )
+    assert result.status_code == 200, result.text
+    assert {item["job_id"] for item in result.json()["items"]} == {
+        str(job.job_id) for job in visible
+    }
+    assert result.json()["next_offset"] is None
+    for job in jobs:
+        assert str(job.job_id) not in result.text

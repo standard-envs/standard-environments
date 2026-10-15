@@ -33,3 +33,24 @@
   status: pass
   method: "Read the Plugin runs section of worker-loop and the analysis-read permissions passage of run-outcome-classification against _target_ids and analysis_facts. Other sections were not re-read."
   details: "Documented shared refinement execution and owner-only report access with source reauthorization."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T12:57:46Z"
+  kind: reread
+  status: pass
+  method: "Read refinement evidence collection, trace copier, generated overlay persistence and evaluation picker against Task QA refinement sections and Where run files live; unrelated sections not reread."
+  details: "Private benchmark admission, collision-free execution receipts, shared native trace budget, generated overlay limits and paged capped evaluation selection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T12:57:46Z"
+  kind: reread
+  status: pass
+  method: "Read refinement evidence collection, trace copier, generated overlay persistence and evaluation picker against Task QA refinement sections and Where run files live; unrelated sections not reread."
+  details: "Private benchmark admission, collision-free execution receipts, shared native trace budget, generated overlay limits and paged capped evaluation selection."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:05:27Z"
+  kind: reread
+  status: pass
+  method: "Read My Tasks task-runs SQL, shared job_evidence_allowed predicate and both-marker pagination regressions against refinement privacy section; unrelated sections not reread."
+  details: "Private job visibility filters run-picker SQL before pagination, preserving owned private and ordinary admin-visible runs."

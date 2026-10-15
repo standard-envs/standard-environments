@@ -16,10 +16,11 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Analysis, SkillOverlay
+from ge_api.db.tables import Analysis, CustomBenchmark, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
+from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.task_qa import authorize_context
 from ge_api.services.task_tree import (
@@ -53,6 +54,8 @@ from ge_core.skill_refinement import (
 )
 
 PLUGIN = "trace-to-skill"
+MAX_EVIDENCE_FILES = 499
+EVIDENCE_LIMIT_ERROR = "Refinement has more than 499 evidence files; select fewer runs"
 
 
 async def owned_refinement(
@@ -128,6 +131,11 @@ async def overlay_from_entries(
     label: str,
 ) -> SkillOverlay:
     """Retain a complete immutable skill tree, including unchanged executable assets."""
+    unpacked_bytes = sum(e.size or 0 for e in entries)
+    if len(entries) > skill_overlays.MAX_OVERLAY_ENTRIES:
+        raise ValueError("Generated skill overlay exceeds the entry limit")
+    if unpacked_bytes > skill_overlays.MAX_OVERLAY_UNPACKED_BYTES:
+        raise ValueError("Generated skill overlay exceeds the unpacked byte limit")
     stored = await storage.put_bytes(
         encode_layer_manifest(sorted(entries, key=lambda e: e.path))
     )
@@ -137,7 +145,7 @@ async def overlay_from_entries(
         manifest_digest=stored.digest,
         folders=sorted(e.path for e in entries if e.directory and "/" not in e.path),
         file_count=sum(not e.directory for e in entries),
-        unpacked_bytes=sum(e.size or 0 for e in entries),
+        unpacked_bytes=unpacked_bytes,
         label=label[:200],
     )
     db.add(row)
@@ -296,7 +304,12 @@ async def create_refinement(
         }
     else:
         assert request.overlay_id
-        if conversation.benchmark_id is None:
+        benchmark = (
+            await db.get(CustomBenchmark, conversation.benchmark_id)
+            if conversation.benchmark_id
+            else None
+        )
+        if benchmark is None or benchmark.visibility != "private":
             raise HTTPException(
                 422, "Open Task QA in a private benchmark to refine its skill overlay"
             )
@@ -417,6 +430,7 @@ async def _collect_refinement_evidence(
     )
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
     baseline_entries = await read_manifest(storage, baseline.manifest_digest)
+    analyses = []
     for analysis_id in context.get("analysis_ids", []):
         analysis = await db.get(Analysis, UUID(analysis_id))
         assert analysis and analysis.manifest_digest
@@ -425,7 +439,7 @@ async def _collect_refinement_evidence(
             for e in await read_manifest(storage, analysis.manifest_digest)
             if not e.directory and may_read_analysis_file(analysis, principal, e.path)
         )
-        entries.extend(await analysis_trace_entries(reads, analysis))
+        analyses.append(analysis)
         executed = (
             await load_skill_overlay(db, principal, analysis.skill_overlay_id)
             if analysis.skill_overlay_id
@@ -471,7 +485,7 @@ async def _collect_refinement_evidence(
         receipt = await storage.put_bytes(metadata)
         entries.append(
             LayerEntry(
-                f"reports/{analysis_id}/execution-identity.json",
+                f"execution-receipts/{analysis_id}.json",
                 receipt.digest,
                 len(metadata),
             )
@@ -487,6 +501,15 @@ async def _collect_refinement_evidence(
                     "previous-candidate.json", prior_blob.digest, len(prior_bytes)
                 )
             )
+    remaining = MAX_EVIDENCE_FILES - sum(
+        not entry.directory and bool(entry.digest) for entry in entries
+    )
+    if remaining < 0:
+        raise ValueError(EVIDENCE_LIMIT_ERROR)
+    for analysis in analyses:
+        traces = await analysis_trace_entries(reads, analysis, max_files=remaining)
+        entries.extend(traces)
+        remaining -= len(traces)
     return entries, baseline, baseline_entries
 
 
@@ -505,10 +528,8 @@ async def _store_refinement_packet(
     evidence_files = [
         entry for entry in entries if not entry.directory and entry.digest
     ]
-    if len(evidence_files) > 499:
-        raise ValueError(
-            "Refinement has more than 499 evidence files; select fewer runs"
-        )
+    if len(evidence_files) > MAX_EVIDENCE_FILES:
+        raise ValueError(EVIDENCE_LIMIT_ERROR)
 
     async def read_prefix(entry: LayerEntry) -> bytes:
         """Read one bounded excerpt, including a retained empty artifact."""
@@ -537,7 +558,7 @@ async def _store_refinement_packet(
             kind = "analyst_execution"
         elif entry.path.startswith("executed-skills/"):
             kind = "executed_skill"
-        elif entry.path.startswith("reports/"):
+        elif entry.path.startswith(("reports/", "execution-receipts/")):
             kind = "analysis_report"
         else:
             kind = "benchmark_execution"
@@ -959,7 +980,9 @@ async def publish_override(
     return skill_reference(blob.digest, found.skill.name)
 
 
-async def analysis_trace_entries(reads: Any, analysis: Analysis) -> list[LayerEntry]:
+async def analysis_trace_entries(
+    reads: Any, analysis: Analysis, *, max_files: int = MAX_EVIDENCE_FILES
+) -> list[LayerEntry]:
     """Retain the analyst's own native and ATIF evidence separately from its report."""
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
     from ge_core.plugin_exec import run_files
@@ -969,9 +992,11 @@ async def analysis_trace_entries(reads: Any, analysis: Analysis) -> list[LayerEn
         raise ValueError("Analyst trace storage is unavailable for this refinement")
     store = GcsNamedObjectStore(config.bucket, project=config.project)
     prefix = run_files(analysis.analysis_id) + "traces/"
-    entries = []
+    entries: list[LayerEntry] = []
     try:
         async for name in store.names(prefix):
+            if len(entries) >= max_files:
+                raise ValueError(EVIDENCE_LIMIT_ERROR)
             relative = name.removeprefix(prefix)
             if not relative or ".." in PurePosixPath(relative).parts:
                 raise ValueError("Invalid analyst trace path")

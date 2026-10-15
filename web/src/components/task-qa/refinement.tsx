@@ -289,6 +289,8 @@ function RevisionCard({
     revision.target.benchmark_id ?? benchmarkId ?? "",
   );
   const [tasks, setTasks] = useState<string[]>([]);
+  const [taskOffset, setTaskOffset] = useState(0);
+  const taskPageSize = 100;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sourceId, setSourceId] = useState("");
@@ -322,20 +324,11 @@ function RevisionCard({
   const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
     ? evaluationBenchmark : "";
   const members = useQuery({
-    queryKey: ["refinement-eval-tasks", base, selectedBenchmark],
+    queryKey: ["refinement-eval-tasks", base, selectedBenchmark, taskOffset],
     enabled: ready && !!selectedBenchmark && !revision.experiment,
-    queryFn: async ({ signal }) => {
-      const result = [];
-      for (let offset = 0; ; offset += 500) {
-        const page = await fetchCustomBenchmarkMembers(
-          selectedBenchmark,
-          { offset, limit: 500 },
-          signal,
-        );
-        result.push(...page.items);
-        if (result.length >= page.total || !page.items.length) return result;
-      }
-    },
+    queryFn: ({ signal }) => fetchCustomBenchmarkMembers(
+      selectedBenchmark, { offset: taskOffset, limit: taskPageSize }, signal,
+    ),
   });
 
   /** Preserve the candidate and display any refusal beside the requested action. */
@@ -461,6 +454,7 @@ function RevisionCard({
               onChange={(event) => {
                 setEvaluationBenchmark(event.target.value);
                 setTasks([]);
+                setTaskOffset(0);
               }}
             >
               <option value="">Choose evaluation tasks</option>
@@ -475,22 +469,37 @@ function RevisionCard({
             Choose independent cases with a fixed evaluator. For an analyst
             skill, select your analysis evaluation benchmark.
           </p>
-          {members.data?.map(({ task }) => (
+          {members.data?.items.map(({ task }) => (
             <label key={task.id} className="flex gap-2">
               <input
                 type="checkbox"
                 checked={tasks.includes(task.id)}
+                disabled={!tasks.includes(task.id) && tasks.length >= 200}
                 onChange={() =>
                   setTasks((current) =>
                     current.includes(task.id)
                       ? current.filter((id) => id !== task.id)
-                      : [...current, task.id],
+                      : current.length < 200 ? [...current, task.id] : current,
                   )
                 }
               />
               {task.name}
             </label>
           ))}
+          {selectedBenchmark ? (
+            <div className="flex items-center gap-2">
+              <button className="button-secondary" disabled={members.isFetching || taskOffset === 0}
+                onClick={() => setTaskOffset((offset) => Math.max(0, offset - taskPageSize))}>
+                Previous tasks
+              </button>
+              <span>{tasks.length} / 200 selected · Page {Math.floor(taskOffset / taskPageSize) + 1}</span>
+              <button className="button-secondary"
+                disabled={members.isFetching || !members.data || taskOffset + taskPageSize >= members.data.total}
+                onClick={() => setTaskOffset((offset) => offset + taskPageSize)}>
+                Next tasks
+              </button>
+            </div>
+          ) : null}
           {members.error || benchmarks.error ? (
             <p role="alert">
               {members.error?.message || benchmarks.error?.message}

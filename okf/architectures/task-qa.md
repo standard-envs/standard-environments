@@ -296,7 +296,9 @@ The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
 At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
-the evidence count is checked before downloading file excerpts. Empty artifacts remain
+the evidence count is checked before downloading file excerpts. Report files, execution
+receipts and prior proposals reserve slots before native trace copying; all selected
+analyses share the remaining budget, and excess traces are refused before opening them. Empty artifacts remain
 in the packet with empty excerpts; CAS reads use a positive 16,000-byte limit and still
 reject missing objects. Prefix reads run in batches of at most 16, preserving source
 order and draining a failed batch before propagating its original storage error.
@@ -307,6 +309,7 @@ source kinds. Selected analyses with private overrides stage the actually execut
 overlay manifest and full files as owned `executed_skill` evidence, separately from
 the editable baseline. Execution receipts name both overlays and manifest digests,
 flag content mismatches, and never infer execution identity from the current pointer.
+They use `execution-receipts/<analysis_id>.json`, separate from uploaded `reports/` paths.
 Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. The staging coordinator delegates
 evidence collection and CAS packet assembly, then reauthorizes under a row lock
 before persisting the winning snapshot. These artifacts can
@@ -338,7 +341,8 @@ metadata, with no objective, paths, candidate, feedback or report content.
 A completed candidate must name this refinement, existing editable paths, exact
 baseline digests and known evidence IDs. The API checks these independently of the
 plugin's final check, scans replacement text for secrets, and creates a complete
-candidate overlay with unchanged files and modes preserved. Candidate output cannot
+candidate overlay with unchanged files and modes preserved. Generated trees obey the
+same unpacked-byte and entry limits as uploaded overlays. Candidate output cannot
 replace trusted checker code. The panel shows diffs, claims, counterexamples and
 retained source excerpts. Rejection records feedback; another attempt links to the
 rejected revision and carries that feedback forward. An insufficient-evidence result
@@ -349,7 +353,9 @@ Failed or cancelled induction marks the revision terminal. Relaunch refuses with
 a create-revision instruction; Revise preserves the prior execution and its access checks.
 
 Evaluation uses the existing comparison launcher with two frozen skill overlays.
-The picker offers private benchmarks only; a benchmark-overlay revision is restricted
+Overlay refinement admission requires a private benchmark before creating a revision.
+The evaluation picker fetches 100 tasks per page and retains at most 200 selections
+across pages. The picker offers private benchmarks only; a benchmark-overlay revision is restricted
 to its target benchmark, while plugin revisions can select another private benchmark.
 For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
 skills can run on separately authored analysis eval tasks. The evaluator is not
@@ -406,7 +412,8 @@ Operators can cancel private jobs, groups or plugin analyses through admin-only 
 that return only an acceptance acknowledgment; private read projections stay denied.
 
 Refinement evidence reads reauthorize their frozen scope; using or clearing an
-owned activation does not require access to its old evidence. Generic plugin
+owned activation does not require access to its old evidence. The My Tasks run picker applies the shared owner-only job predicate before pagination.
+Generic plugin
 diagnostics apply source authorization to refinements, private overlays and derived
 comparisons across inventories, file lists, individual downloads and archives.
 Inventories scan bounded batches until the requested number of authorized rows is

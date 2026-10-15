@@ -2317,6 +2317,7 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
         encode_layer_manifest(
             [
                 LayerEntry("report.md", report_blob.digest, 6),
+                LayerEntry("execution-identity.json", report_blob.digest, 6),
             ]
         )
     )
@@ -2343,8 +2344,17 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
         session, reads, principal, row.refinement_id
     )
     receipt_entry = next(
-        e for e in entries if e.path.endswith("execution-identity.json")
+        e
+        for e in entries
+        if e.path == f"execution-receipts/{analysis.analysis_id}.json"
     )
+    uploaded = next(
+        e
+        for e in entries
+        if e.path == f"reports/{analysis.analysis_id}/execution-identity.json"
+    )
+    assert await bundle_storage.get_bytes(uploaded.digest) == b"report"
+    assert len({e.path for e in entries}) == len(entries)
     receipt = json.loads(await bundle_storage.get_bytes(receipt_entry.digest))
     assert receipt["executed_skill_manifest_digest"] == executed.manifest_digest
     assert receipt["editable_baseline_overlay_id"] == str(baseline.overlay_id)
@@ -2767,3 +2777,177 @@ async def test_overlay_discovery_bounds_database_rows_before_manifest_reads(
     assert reads <= 100
     assert len([choice for choice in choices if "overlay_id" in choice]) == 100
     assert any(choice.get("plugin") == "run-analysis" for choice in choices)
+
+
+async def test_overlay_refinement_rejects_public_benchmark(client, session, refinement):
+    """Reject an impossible private comparison before allocating a revision."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, body = refinement
+    benchmark = await _create(client, user=ADMIN)
+    benchmark_row = await session.get(CustomBenchmark, UUID(benchmark["benchmark_id"]))
+    benchmark_row.visibility = "public"
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    conversation.benchmark_id = benchmark_row.benchmark_id
+    await session.commit()
+    body = {**body, "request_id": str(uuid4()), "overlay_id": record["base_overlay_id"]}
+    body.pop("plugin")
+    response = await client.post(base, headers=as_user(ADMIN), json=body)
+    assert response.status_code == 422, response.text
+    assert "private benchmark" in response.text
+
+
+@pytest.mark.parametrize("bound", ["bytes", "entries"])
+async def test_generated_candidate_respects_overlay_limits(
+    session, bundle_storage, refinement, monkeypatch, bound
+):
+    """An accepted proposal cannot persist an oversized executable skill tree."""
+    from ge_api.services import skill_overlays
+
+    _, record, _ = refinement
+    entries = await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    if bound == "bytes":
+        monkeypatch.setattr(
+            skill_overlays,
+            "MAX_OVERLAY_UNPACKED_BYTES",
+            sum(e.size or 0 for e in entries),
+        )
+    else:
+        monkeypatch.setattr(skill_overlays, "MAX_OVERLAY_ENTRIES", len(entries) - 1)
+    with pytest.raises(ValueError, match="overlay"):
+        await service.collect_candidate(
+            session, bundle_storage, Principal(user_id=ADMIN, role=Role.ADMIN), row
+        )
+    assert row.candidate_overlay_id is None
+    assert row.status == "queued"
+
+
+async def test_native_trace_enumeration_stops_before_excess_copy(api_app, monkeypatch):
+    """Stop listing and opening remote objects at the evidence admission bound."""
+    import io
+    from types import SimpleNamespace
+
+    from ge_core.gcp_batch import objects
+
+    seen = {"listed": 0, "opened": 0, "closed": False}
+
+    class Store:
+        """Count remote activity without using cloud storage."""
+
+        def __init__(self, *args, **kwargs):
+            """Accept the production constructor."""
+
+        async def names(self, prefix):
+            """Expose more objects than a packet permits."""
+            for i in range(1000):
+                seen["listed"] += 1
+                yield prefix + str(i)
+
+        def open_read(self, name):
+            """Count actual downloads."""
+            seen["opened"] += 1
+            return io.BytesIO(b"trace")
+
+        async def close(self):
+            """Record cleanup on refusal."""
+            seen["closed"] = True
+
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", Store)
+    reads = SimpleNamespace(
+        services=SimpleNamespace(
+            storage=api_app.state.services.storage,
+            settings=SimpleNamespace(
+                storage=SimpleNamespace(bucket="cas", project="test")
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="499 evidence"):
+        await service.analysis_trace_entries(reads, Analysis(analysis_id=uuid4()))
+    assert seen == {"listed": 500, "opened": 499, "closed": True}
+
+
+async def test_native_trace_budget_is_shared_across_selected_analyses(
+    session, api_app, bundle_storage, refinement, monkeypatch
+):
+    """Reports and receipts consume the same budget as all selected native traces."""
+    import io
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api import plugin_inputs
+    from ge_core.gcp_batch import objects
+
+    _, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    blob = await bundle_storage.put_bytes(b"report")
+    manifest = await bundle_storage.put_bytes(
+        encode_layer_manifest([LayerEntry("report.md", blob.digest, 6)])
+    )
+    analyses = [
+        Analysis(
+            analysis_id=uuid4(),
+            target_kind="jobs",
+            producer="run-analysis@0.1.0",
+            file_count=1,
+            unpacked_bytes=6,
+            public_inputs=False,
+            status="ready",
+            submitted_by=ADMIN,
+            model="fixture",
+            manifest_digest=manifest.digest,
+        )
+        for _ in range(2)
+    ]
+    session.add_all(analyses)
+    await session.flush()
+    row.context = {"analysis_ids": [str(analysis.analysis_id) for analysis in analyses]}
+    opened = []
+    closed = []
+
+    class Store:
+        """Provide a separately bounded remote collection for each analysis."""
+
+        def __init__(self, *args, **kwargs):
+            """Accept storage configuration."""
+
+        async def names(self, prefix):
+            """Each analysis is individually below the packet limit."""
+            for index in range(300):
+                yield prefix + str(index)
+
+        def open_read(self, name):
+            """Track downloads across both stores."""
+            opened.append(name)
+            return io.BytesIO(b"trace")
+
+        async def close(self):
+            """Track cleanup for success and refusal."""
+            closed.append(True)
+
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", Store)
+    monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=[]))
+    reads = SimpleNamespace(
+        services=SimpleNamespace(
+            storage=bundle_storage,
+            settings=SimpleNamespace(
+                storage=SimpleNamespace(bucket="cas", project="test")
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="499 evidence"):
+        await service._collect_refinement_evidence(
+            session,
+            reads,
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            row,
+            service.plugins_root(),
+        )
+    assert len(opened) == 495
+    assert sum(str(analyses[0].analysis_id) in name for name in opened) == 300
+    assert sum(str(analyses[1].analysis_id) in name for name in opened) == 195
+    assert closed == [True, True]
