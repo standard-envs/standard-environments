@@ -479,8 +479,7 @@ async def test_small_member_writes_overlap(tmp_path) -> None:
         _SlowStore(tmp_path / "cas"), _chunks(_archive(build))
     )
 
-    assert _SlowStore.most > 1
-    assert _SlowStore.most <= bundle_stream.SMALL_PUTS_IN_FLIGHT
+    assert _SlowStore.most == bundle_stream.SMALL_PUTS_IN_FLIGHT
     assert len([e for e in stored.entries if not e.directory]) == 41
 
 
@@ -523,3 +522,23 @@ async def test_a_folder_after_a_file_of_its_name_still_wins_when_writes_overlap(
     )
 
     assert next(e for e in stored.entries if e.path == "extra").directory
+
+
+async def test_a_large_member_after_a_pending_small_one_of_its_path_wins(
+    tmp_path,
+) -> None:
+    """A small file and then a large one at one path leave the large one, though
+    the small one's write is still running when the large one arrives."""
+    large = b"L" * (bundle_stream.SMALL_OBJECT_BYTES + 1)
+
+    def build(tar: tarfile.TarFile) -> None:
+        """A task.toml, a small `data.bin`, then a large `data.bin`."""
+        _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+        _add_bytes(tar, "data.bin", b"first copy")
+        _add_bytes(tar, "data.bin", large)
+
+    stored = await store_streamed_bundle(
+        _SlowStore(tmp_path / "cas"), _chunks(_archive(build))
+    )
+
+    assert next(e for e in stored.entries if e.path == "data.bin").size == len(large)

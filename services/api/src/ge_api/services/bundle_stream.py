@@ -38,8 +38,8 @@ MAX_MEMBER_PATH_BYTES = 4096
 _QUEUE_CHUNKS = 2
 #: Archive readers run here, never on the default pool their storage calls need.
 _READERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bundle-upload")
-#: Small members whose writes overlap the reading of later ones; each holds its bytes
-#: (at most SMALL_OBJECT_BYTES) until stored. One at a time took 504 s for 6,907 files.
+#: Small writes overlapping the next member's read; each holds at most SMALL_OBJECT_BYTES
+#: until stored. One at a time took 504 s for 6,907 files, 16 at once 61 s.
 SMALL_PUTS_IN_FLIGHT = 16
 _END = object()
 
