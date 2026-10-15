@@ -2817,6 +2817,105 @@
         "title": "BenchmarkLeaderboardRow",
         "type": "object"
       },
+      "BenchmarkLeaderboardSettings": {
+        "description": "Saved selection and bounded current task choices with a concurrency token.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Ids"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardTask"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "task_ids",
+          "tasks",
+          "archived"
+        ],
+        "title": "BenchmarkLeaderboardSettings",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardSettingsWrite": {
+        "description": "A current membership token and all-current or explicit task selection.",
+        "properties": {
+          "task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 100000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Ids"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "task_ids"
+        ],
+        "title": "BenchmarkLeaderboardSettingsWrite",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardTask": {
+        "description": "One selectable exact task version in the current benchmark.",
+        "properties": {
+          "task_digest": {
+            "title": "Task Digest",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_digest",
+          "task_name"
+        ],
+        "title": "BenchmarkLeaderboardTask",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -26004,6 +26103,100 @@
           }
         },
         "summary": "Read Benchmark Leaderboard",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/settings": {
+      "get": {
+        "description": "Read the saved task selection and current selectable membership.",
+        "operationId": "readLeaderboardSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Read Leaderboard Settings",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "put": {
+        "description": "Save a live benchmark's selection without launching or deleting any runs.",
+        "operationId": "updateLeaderboardSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BenchmarkLeaderboardSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Update Leaderboard Settings",
         "tags": [
           "custom-benchmarks"
         ]

@@ -1,9 +1,10 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
+import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
@@ -50,6 +51,8 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   devUserId: string;
   working?: boolean;
 }) {
+  const queryClient = useQueryClient();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [revision, setRevision] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const query = useQuery({
@@ -58,10 +61,19 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     refetchInterval: working ? 10_000 : 30_000,
     placeholderData: (previous) => previous,
   });
-  if (query.isPending) return <p className="p-4 text-muted">Loading leaderboard…</p>;
+  const settings = <div className="p-4">
+    <button onClick={() => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
+    {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={() => setSettingsOpen(false)} onSaved={async () => {
+      await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+      setRevision(null); setOffset(0); setSettingsOpen(false);
+      await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+    }} />}
+  </div>;
+  if (query.isPending) return <>{settings}<p className="p-4 text-muted">Loading leaderboard…</p></>;
   if (query.isError) {
     return (
       <div className="p-4">
+        {settings}
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
         <button onClick={() => void query.refetch()}>Try again</button>
         {revision !== null || offset > 0 ? (
@@ -84,6 +96,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
+      {settings}
       <label>
         Benchmark revision{" "}
         <select
@@ -99,7 +112,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
         </select>
       </label>
       <p className="text-sm text-muted">
-        Ranked by mean score across complete rounds. Each round includes every task under identical model and harness settings.
+        Ranked by mean score across complete rounds. Each round includes every selected task under identical model and harness settings.
         {" "}Pass@k estimates the chance of a full-mark score (≥ 1) in k attempts; fractional grades remain unchanged in the mean.
       </p>
       {data.unresolved_group_ids.length > 0 ? (

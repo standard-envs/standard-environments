@@ -25,6 +25,8 @@ from ge_api.deps import (
 from ge_api.leaderboard_budget import LeaderboardCapacityExceeded, capacity_error
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
+    BenchmarkLeaderboardSettings,
+    BenchmarkLeaderboardSettingsWrite,
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
     CustomBenchmarkRoundsPage,
@@ -55,11 +57,15 @@ from ge_api.services.custom_benchmarks import (
     find_exact,
     list_members,
     list_owned,
+    load_owned,
     owned_detail,
+    require_live,
     require_runnable,
     set_member_order,
     update_custom_benchmark,
 )
+from ge_api.services.leaderboard_settings import read_settings, write_settings
+from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
@@ -503,6 +509,14 @@ async def append_benchmark_tasks(
     return benchmark_read(row.benchmark, row.task_count)
 
 
+def leaderboard_response(page: BaseModel) -> Response:
+    """Serialize bounded leaderboard results while still inside admission."""
+    content = page.model_dump_json().encode()
+    if len(content) > leaderboard_budget.MAX_RESPONSE_BYTES:
+        raise capacity_error()
+    return Response(content=content, media_type="application/json")
+
+
 @router.get(
     "/{benchmark_id}/leaderboard",
     response_model=BenchmarkLeaderboardPage,
@@ -535,10 +549,7 @@ async def read_benchmark_leaderboard(
                     limit=min(limit, settings.max_page_size),
                     offset=offset,
                 )
-                content = page.model_dump_json().encode()
-                if len(content) > leaderboard_budget.MAX_RESPONSE_BYTES:
-                    raise capacity_error()
-                return Response(content=content, media_type="application/json")
+                return leaderboard_response(page)
     except LeaderboardCapacityExceeded as exc:
         raise HTTPException(503, detail=str(exc)) from exc
     except CustomBenchmarkNotFound as exc:
@@ -550,4 +561,71 @@ async def read_benchmark_leaderboard(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="leaderboard query exceeded its deadline",
             headers={"Retry-After": "1"},
+        ) from exc
+
+
+@router.get(
+    "/{benchmark_id}/leaderboard/settings",
+    response_model=BenchmarkLeaderboardSettings,
+    responses=_ERRORS,
+)
+async def read_leaderboard_settings(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> Response:
+    """Read the saved task selection and current selectable membership."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                benchmark = await load_owned(
+                    session, principal, benchmark_id, for_share=True
+                )
+                return leaderboard_response(await read_settings(session, benchmark))
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+        raise HTTPException(
+            503, detail=str(exc) or "leaderboard settings query timed out"
+        ) from exc
+
+
+@router.put(
+    "/{benchmark_id}/leaderboard/settings",
+    response_model=BenchmarkLeaderboardSettings,
+    responses=_ERRORS,
+)
+async def update_leaderboard_settings(
+    benchmark_id: UUID,
+    body: BenchmarkLeaderboardSettingsWrite,
+    principal: Contributor,
+    session: DbSession,
+) -> Response:
+    """Save a live benchmark's selection without launching or deleting any runs."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                benchmark = await load_owned(
+                    session, principal, benchmark_id, for_update=True
+                )
+                require_live(benchmark)
+                result = await write_settings(session, benchmark, body)
+                response = leaderboard_response(result)
+                await session.commit()
+                return response
+    except (
+        CustomBenchmarkNotFound,
+        CustomBenchmarkConflict,
+        CustomBenchmarkInvalid,
+    ) as exc:
+        raise http_error(exc) from exc
+    except RunGroupRefused as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+        raise HTTPException(
+            503, detail=str(exc) or "leaderboard settings update timed out"
         ) from exc

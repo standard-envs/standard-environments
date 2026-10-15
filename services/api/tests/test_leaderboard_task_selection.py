@@ -1,0 +1,147 @@
+"""Leaderboard selections project retained exact-version attempts without new runs."""
+
+import pytest
+import sqlalchemy as sa
+from test_custom_benchmark_leaderboard import _launch, _read
+from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _trial
+
+from ge_api.db.tables import CustomBenchmarkTask
+from ge_api.testing import as_user
+
+
+async def _settings(client, benchmark, user=OWNER):
+    """Read the current selection and membership concurrency token."""
+    return await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+        headers=as_user(user),
+    )
+
+
+async def _save(client, benchmark, task_ids, version=None, user=OWNER):
+    """Save an explicit task set or restore all-current mode."""
+    if version is None:
+        version = (await _settings(client, benchmark)).json()["version"]
+    return await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+        headers=as_user(user),
+        json={"version": version, "task_ids": task_ids},
+    )
+
+
+async def test_subset_recalculates_existing_rounds_and_preserves_history(
+    client, session, users
+):
+    """Selecting one of three tasks recalculates mean/pass@k from existing evidence."""
+    benchmark, tasks = await _benchmark(session, 3)
+    for grades in [(1, 0, 0), (0, 0, 0)]:
+        group = await _launch(session, benchmark, tasks, tasks)
+        for task, grade in zip(tasks, grades, strict=True):
+            await _trial(session, group, task, reward=grade)
+    full = (await _read(client, benchmark)).json()
+    assert full["items"][0]["mean_score"] == pytest.approx(1 / 6)
+    assert (await _save(client, benchmark, [str(tasks[0].task_id)])).status_code == 200
+    subset = (await _read(client, benchmark)).json()
+    row = subset["items"][0]
+    assert (row["task_count"], row["completed_rounds"], row["mean_score"]) == (
+        1,
+        2,
+        0.5,
+    )
+    assert row["pass_at_k"] == {"2": 1.0}
+    assert len(row["evidence"]) == 2
+    assert (await _save(client, benchmark, None)).status_code == 200
+    historical = (await _read(client, benchmark, revision=subset["revision"])).json()
+    assert historical["items"][0]["mean_score"] == 0.5
+    assert (await _read(client, benchmark)).json()["items"][0][
+        "mean_score"
+    ] == pytest.approx(1 / 6)
+
+
+async def test_removal_recalculates_and_empty_subset_never_becomes_all(
+    client, session, users
+):
+    """Removing selected members never broadens the saved selection."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, group, task)
+    await _save(client, benchmark, [str(tasks[0].task_id)])
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[0].task_id,
+        )
+    )
+    page = (await _read(client, benchmark)).json()
+    assert page["items"] == []
+    assert next(r for r in page["revisions"] if r["current"])["task_count"] == 0
+    await _save(client, benchmark, None)
+    assert (await _read(client, benchmark)).json()["items"][0]["task_count"] == 1
+
+
+async def test_settings_reject_stale_membership_and_selection(client, session, users):
+    """Concurrent edits cannot overwrite settings or use stale membership."""
+    benchmark, tasks = await _benchmark(session, 2)
+    version = (await _settings(client, benchmark)).json()["version"]
+    assert (
+        await _save(client, benchmark, [str(tasks[0].task_id)], version)
+    ).status_code == 200
+    assert (await _save(client, benchmark, None, version)).status_code == 409
+    version = (await _settings(client, benchmark)).json()["version"]
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+    assert (await _save(client, benchmark, None, version)).status_code == 409
+
+
+async def test_settings_validate_membership_and_access(client, session, users):
+    """Only visible live benchmarks accept nonempty unique current task selections."""
+    benchmark, tasks = await _benchmark(session, 2)
+    other, outside = await _benchmark(session, 1)
+    for ids in [[], [str(tasks[0].task_id)] * 2, [str(outside[0].task_id)]]:
+        assert (await _save(client, benchmark, ids)).status_code == 422
+    assert (await _settings(client, benchmark, STRANGER)).status_code == 404
+    assert (
+        await _save(client, benchmark, None, "sha256:" + "0" * 64, STRANGER)
+    ).status_code == 404
+
+
+async def test_added_tasks_do_not_expand_saved_subset(client, session, users):
+    """All-current expands with membership; an explicit selection stays fixed."""
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks[:1], tasks[:1])
+    await _trial(session, group, tasks[0], reward=0.4)
+    await _save(client, benchmark, [str(tasks[0].task_id)])
+    row = (await _read(client, benchmark)).json()["items"][0]
+    assert row["mean_score"] == 0.4
+    assert row["task_count"] == 1
+    await _save(client, benchmark, None)
+    page = (await _read(client, benchmark)).json()
+    assert page["items"] == []
+    assert page["incomplete"][0]["covered_tasks"] == 1
+
+
+async def test_archived_settings_are_read_only(client, session, users):
+    """History remains readable but archived benchmark settings cannot be edited."""
+    from datetime import UTC, datetime
+
+    benchmark, tasks = await _benchmark(session, 1)
+    benchmark.archived_at = datetime.now(UTC)
+    await session.flush()
+    assert (await _settings(client, benchmark)).json()["archived"] is True
+    assert (await _save(client, benchmark, None)).status_code == 409
+
+
+async def test_retention_refusal_rolls_back_settings(
+    client, session, users, monkeypatch
+):
+    """Snapshot quota refusal must leave the prior selection unchanged."""
+    from ge_api import custom_benchmark_limits
+
+    benchmark, tasks = await _benchmark(session, 2)
+    monkeypatch.setattr(custom_benchmark_limits, "BENCHMARK_SNAPSHOT_COUNT_LIMIT", 0)
+    assert (await _save(client, benchmark, [str(tasks[0].task_id)])).status_code == 409
+    assert (await _settings(client, benchmark)).json()["task_ids"] is None

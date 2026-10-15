@@ -1,4 +1,4 @@
-"""Pool private benchmark attempts only across identical membership snapshots."""
+"""Project proven private benchmark attempts onto selected exact task versions."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from ge_api.services.dataset_leaderboard import (
     _public_configuration,
     eligible_round_trials,
 )
+from ge_api.services.leaderboard_settings import selected_members
 from ge_api.services.run_groups import (
     canonical_run_group_digest,
     custom_benchmark_membership_digest,
@@ -99,13 +100,6 @@ async def _snapshot_evidence(
             session,
             sa.select(BenchmarkMembershipSnapshot).where(
                 BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
-                BenchmarkMembershipSnapshot.digest.in_(
-                    {
-                        g.benchmark_snapshot_digest
-                        for g in groups
-                        if g.benchmark_snapshot_digest
-                    }
-                ),
             ),
         )
     }
@@ -125,14 +119,15 @@ async def leaderboard_snapshots(
             .order_by(CustomBenchmarkTask.ordinal),
         )
     ]
-    current = {str(m.task_id): m.task_digest for m in members}
+    full_current = {str(m.task_id): m.task_digest for m in members}
+    current = selected_members(full_current, benchmark.leaderboard_task_ids)
     current_id = snapshot_digest(current)
     snapshots = {current_id: current}
     source = custom_benchmark_membership_digest(
         benchmark.benchmark_id,
         [(m.ordinal, str(m.task_id), m.task_digest) for m in members],
     )
-    known = {source: current}
+    known = {source: full_current}
     groups: list[RunGroup] = [
         record[0]
         for record in await budget.read(
@@ -147,6 +142,12 @@ async def leaderboard_snapshots(
     ]
     proven, overrides, retained = await _snapshot_evidence(
         session, benchmark.benchmark_id, groups, budget
+    )
+    snapshots.update(
+        {
+            key: {m["task_id"]: m["task_digest"] for m in value}
+            for key, value in retained.items()
+        }
     )
     known.update(proven)
     pools: dict[str, str] = {}
@@ -265,13 +266,18 @@ async def benchmark_leaderboard(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id),
         rank_samples=True,
     )
-    selected_pools = [pool for pool, identity in pools.items() if identity == chosen]
+    selected_pools = list(pools)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if selected_pools and members:
         statement = (
             sa.select(eligible, Trial.task_digest, Trial.job_id, Trial.task_name)
             .join(Trial, Trial.trial_id == eligible.c.trial_id)
-            .where(eligible.c.round_pool.in_(selected_pools))
+            .where(
+                eligible.c.round_pool.in_(selected_pools),
+                sa.tuple_(Trial.task_id, Trial.task_digest).in_(
+                    [(UUID(task), digest) for task, digest in members.items()]
+                ),
+            )
         )
         for result in await budget.read(session, statement):
             record = result._mapping

@@ -636,7 +636,8 @@ judge settings. Public benchmark pages are unchanged. See
 
 The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
-only within an identical full membership snapshot and evaluation configuration.
+for the selected task IDs and exact content digests under an identical evaluation
+configuration. Changing unrelated membership does not discard reusable attempts.
 The snapshot ignores task display order but includes each task id and exact content
 digest. New launches store full membership once per benchmark and digest in
 `benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
@@ -652,7 +653,21 @@ avoid decoding retained documents for quota accounting. The writer and reader sh
 only when the stored source digest matches current membership or a retained full
 launch, using typed run-group task slots collected by `_snapshot_evidence`; unresolved groups are disclosed and remain available in Run scores.
 
-The current revision opens by default; historical revisions remain selectable.
+Leaderboard settings use `GET`/`PUT /custom-benchmarks/{id}/leaderboard/settings`.
+Null `custom_benchmarks.leaderboard_task_ids` follows all current tasks; an explicit
+selection includes only its current members. Removing members recalculates scores;
+adding members expands only all-current mode. An empty intersection stays empty.
+The owner or an admin can edit live benchmarks; archived settings are read-only.
+The save token covers current membership and saved selection, so stale writes return
+409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
+previous and new nonempty task sets under existing snapshot quotas, without creating
+runs or changing benchmark membership. Historical selections remain available.
+Settings reads/writes share leaderboard admission, deadline and response limits;
+task choices use the same bounded SQL reads. Capacity or deadline refusal is 503.
+The checklist supports search and bounded keyboard scrolling. Save cancels stale
+score requests, returns to Current and recalculates; failed saves keep edits visible.
+
+The current selected revision opens by default; historical revisions remain selectable.
 Choosing Current resumes tracking live membership, and an out-of-range page keeps
 its Previous action. A first observation of settled runs cancels stale in-flight
 member and score reads before refreshing them.
@@ -671,7 +686,7 @@ and Run scores queries do not compute that extra ordering window.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
-A configuration qualifies when each task has one eligible grade. Its nth eligible
+A configuration qualifies when each selected task has one eligible grade. Its nth eligible
 sample per task forms round n, in the shared eligible-trial ordering. Incomplete
 configurations appear unranked, and extra samples in an unfinished round are shown
 in evidence but excluded from both metrics. This applies to every execution lane.

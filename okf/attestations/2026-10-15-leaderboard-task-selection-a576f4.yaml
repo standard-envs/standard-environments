@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:00:10Z"
+  kind: reread
+  status: pass
+  method: "Read the overall leaderboard section and runtime schema head paragraph against settings endpoints, selection projection and migration; other sections not reread."
+  details: "Persisted all-current or selected tasks, exact-version recalculation, historical selections, bounded owner/admin settings and new migration head."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:00:10Z"
+  kind: reread
+  status: pass
+  method: "Read the overall leaderboard section and runtime schema head paragraph against settings endpoints, selection projection and migration; other sections not reread."
+  details: "Persisted all-current or selected tasks, exact-version recalculation, historical selections, bounded owner/admin settings and new migration head."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for leaderboard_task_ids, leaderboard settings, schema readiness, ALEMBIC_HEAD and leaderboard; only worker admission timing is mentioned. Bodies not otherwise reread."
+  details: "Dependency-only: run-submission updates the schema-head sentence; task selection adds no worker scheduling or Task QA execution behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for leaderboard_task_ids, leaderboard settings, schema readiness, ALEMBIC_HEAD and leaderboard; only worker admission timing is mentioned. Bodies not otherwise reread."
+  details: "Dependency-only: run-submission updates the schema-head sentence; task selection adds no worker scheduling or Task QA execution behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T14:05:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for leaderboard_task_ids, leaderboard settings, schema readiness, ALEMBIC_HEAD and leaderboard; only worker admission timing is mentioned. Bodies not otherwise reread."
+  details: "Dependency-only: run-submission updates the schema-head sentence; task selection adds no worker scheduling or Task QA execution behavior."
