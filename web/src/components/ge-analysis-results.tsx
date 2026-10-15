@@ -147,7 +147,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           <p className="max-w-[75ch] text-muted">{verdict.evidence}</p>
         </li>)}</ol>
       </ReportSection> : null}
-      {prose ? <ReportSection id="ge-master" title="Master analysis"><div className="max-w-[85ch]"><Markdown images={false}>{prose}</Markdown></div></ReportSection> : null}
+      {prose ? <ReportSection id="ge-master" title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false}>{prose}</Markdown></div></ReportSection> : null}
       <p className="border-t border-border pt-4 text-xs text-muted">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
     </article>
   </div>;

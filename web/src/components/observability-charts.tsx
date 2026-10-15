@@ -43,6 +43,9 @@ export function Bars({ rows, maximum, onSelect, money = false, signed = false }:
   </Row>; })}</div>;
 }
 
+/** Anchor a bottom-axis tick so the right-most label ends at the plot edge instead of overflowing it. */
+const tickAnchor = (v: number) => (v === 1 ? "end" : "middle");
+
 /** Plot each scored trial against a measured resource, with direct evidence links. */
 export function Scatter({ rows, x, label, money = false }: { rows: ExecutionMetrics[]; x: (e: ExecutionMetrics) => number | null; label: string; money?: boolean }) {
   const points = rows.flatMap((e) => { const value = x(e); return e.outcome === "scored" && e.reward != null && value != null ? [{ e, value }] : []; });
@@ -53,7 +56,7 @@ export function Scatter({ rows, x, label, money = false }: { rows: ExecutionMetr
   const spanY = maxY - minY || 1;
   return <svg viewBox="0 0 560 240" role="img" aria-label={`Score versus ${label}`} className="w-full text-muted">
     {[0, .25, .5, .75, 1].map((v) => <g key={v}><line x1="42" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="32" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="15">{format(minY + v * spanY)}</text></g>)}
-    {[0, .25, .5, .75, 1].map((v) => <text key={v} x={42 + v * 496} y="219" textAnchor="middle" fill="currentColor" fontSize="15">{format(v * maxX, money)}</text>)}
+    {[0, .25, .5, .75, 1].map((v) => <text key={v} x={42 + v * 496} y="219" textAnchor={tickAnchor(v)} fill="currentColor" fontSize="15">{format(v * maxX, money)}</text>)}
     <text x="290" y="239" textAnchor="middle" fill="currentColor" fontSize="16">{label}</text>
     {points.map(({ e, value }) => <a key={e.execution_id} href={e.trial_id ? `/trials/${e.trial_id}` : undefined} aria-label={`${e.task_name ?? "Task name unavailable"}: score ${e.reward}, ${label} ${value}`}><circle cx={42 + value / maxX * 496} cy={200 - (e.reward! - minY) / spanY * 175} r="5.5" fill={COLORS[0]} fillOpacity=".7" stroke="var(--panel)"><title>{`${e.task_name ?? "Task name unavailable"}\nScore: ${e.reward}\n${label}: ${value}`}</title></circle></a>)}
   </svg>;
@@ -107,7 +110,7 @@ export function XY({ groups, x, y, xLabel, yLabel }: { groups: Group[]; x: (e: E
   if (!points.length) return <p className="flex min-h-52 items-center justify-center text-sm text-muted">{xLabel} and {yLabel.toLowerCase()} must both be recorded.</p>;
   const maxX = Math.max(1e-6, ...points.map((p) => p.a)), maxY = Math.max(1e-6, ...points.map((p) => p.b));
   return <svg viewBox="0 0 560 240" role="img" aria-label={`${yLabel} versus ${xLabel}`} className="w-full text-muted">
-    {[0, .5, 1].map((v) => <g key={v}><line x1="52" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="46" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="15">{format(v * maxY)}</text><text x={52 + v * 486} y="219" textAnchor="middle" fill="currentColor" fontSize="15">{format(v * maxX)}</text></g>)}
+    {[0, .5, 1].map((v) => <g key={v}><line x1="52" x2="538" y1={200 - v * 175} y2={200 - v * 175} stroke="var(--border-soft)" /><text x="46" y={204 - v * 175} textAnchor="end" fill="currentColor" fontSize="15">{format(v * maxY)}</text><text x={52 + v * 486} y="219" textAnchor={tickAnchor(v)} fill="currentColor" fontSize="15">{format(v * maxX)}</text></g>)}
     <text x="295" y="237" textAnchor="middle" fill="currentColor" fontSize="16">{xLabel}</text>
     {points.map((p) => <a key={`${p.group}:${p.e.execution_id}`} href={p.e.trial_id ? `/trials/${p.e.trial_id}` : undefined}><circle cx={52 + p.a / maxX * 486} cy={200 - p.b / maxY * 175} r="4.5" fill={p.color} fillOpacity=".75"><title>{`${p.group}\n${p.e.task_name ?? "Task name unavailable"}\n${xLabel}: ${format(p.a)}\n${yLabel}: ${format(p.b)}`}</title></circle></a>)}
   </svg>;

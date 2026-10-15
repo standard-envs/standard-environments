@@ -222,7 +222,7 @@
 .report .markdown-heading { margin-top: 1.4em; margin-bottom: 0.4em; font-weight: 600; color: var(--text); }
 .report h1.markdown-heading { font-size: 1.125rem; }
 .report h2.markdown-heading { font-size: 1rem; }
-.report :is(p, li) { font-size: 15px; line-height: 1.65; }
+.report-prose :is(p, li) { font-size: 15px; line-height: 1.65; }
 .report table { border: 1px solid var(--border); border-radius: 8px; border-collapse: separate; border-spacing: 0; overflow: hidden; font-size: 14px; }
 .report th { background: var(--elev2); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600; padding: 8px 12px; }
 .report td { padding: 7px 12px; border-color: var(--border-soft); font-variant-numeric: tabular-nums; }

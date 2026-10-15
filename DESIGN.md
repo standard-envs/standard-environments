@@ -31,7 +31,7 @@ colors:
   chart-teal: "oklch(0.78 0.1 170)"
   chart-amber: "oklch(0.84 0.11 80)"
   chart-rose: "oklch(0.78 0.1 355)"
-  chart-lime: "oklch(0.84 0.11 130)"
+  chart-lime: "oklch(0.86 0.1 140)"
   chart-peach: "oklch(0.82 0.08 50)"
   chart-violet: "oklch(0.75 0.1 295)"
   paper-mat: "oklch(0.3 0.013 242)"

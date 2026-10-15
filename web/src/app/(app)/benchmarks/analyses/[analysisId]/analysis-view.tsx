@@ -378,7 +378,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
                 // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
                 // is capped at 2 MiB, and the transcript viewer renders agent-written
                 // Markdown the same way; truncating would hide part of the report.
-                <div className="paper paper-report report rounded-xl border px-6 py-6"><div className="max-w-[85ch]"><Markdown images={false}>{withoutComments(file.data.content)}</Markdown></div></div>
+                <div className="paper paper-report report rounded-xl border px-6 py-6"><div className="report-prose max-w-[85ch]"><Markdown images={false}>{withoutComments(file.data.content)}</Markdown></div></div>
               )
             ) : null}
           </section>

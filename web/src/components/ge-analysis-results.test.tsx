@@ -24,6 +24,13 @@ it("leads the report with the pass count and the most common error cause", async
   expect(lead).toHaveTextContent("1 of 2 scored executions passed. The most common error cause is infra error, recorded on 1 of 3 executions.");
 });
 
+it("sizes only the analyst's Markdown as report prose, not the report's own captions", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
+  const heading = await screen.findByRole("heading", { name: "Existing master summary" });
+  expect(heading.closest(".report-prose")).not.toBeNull();
+  expect(screen.getByText(/Categories are the analyst/).closest(".report-prose")).toBeNull();
+});
+
 it("counts each exact weakness at most once per execution", () => {
   expect(findingCounts([{ weaknesses: "Timeout; Timeout; Poor search" }, { weaknesses: "Timeout" }, {}], "weaknesses")).toEqual([["Timeout", 2], ["Poor search", 1]]);
 });

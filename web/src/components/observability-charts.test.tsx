@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { ExecutionMetrics } from "@/data/observability";
-import { Bars, Distribution } from "./observability-charts";
+import { Bars, Distribution, Scatter, XY } from "./observability-charts";
 
 afterEach(cleanup);
 
@@ -95,4 +95,18 @@ it("moves a shown tooltip with its label when a panel scrolls", async () => {
   vi.spyOn(name.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 12, top: 140 } as DOMRect);
   fireEvent.scroll(window);
   expect(screen.getByRole("tooltip")).toHaveStyle({ left: "12px", top: "132px" });
+});
+
+it("anchors each scatter chart's right-most x label at its end so it stays inside the plot", () => {
+  const execution: ExecutionMetrics = {
+    execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,
+    configuration: {}, harness: "codex", model: "model", outcome: "scored", reward: 1,
+    metrics: {}, tools: {}, findings: {}, criteria: [], trace_status: "unavailable",
+  };
+  render(<><Scatter rows={[execution]} x={() => 0.2345} label="Reported cost ($)" money /><XY groups={[{ label, executions: [execution] }]} x={() => 3} y={() => 4} xLabel="Tokens" yLabel="Turns" /></>);
+  for (const name of ["Score versus Reported cost ($)", "Turns versus Tokens"]) {
+    const ticks = [...screen.getByRole("img", { name }).querySelectorAll('text[y="219"]')];
+    expect(ticks.at(-1)).toHaveAttribute("text-anchor", "end");
+    expect(ticks[0]).toHaveAttribute("text-anchor", "middle");
+  }
 });
