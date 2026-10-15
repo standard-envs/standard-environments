@@ -46,3 +46,9 @@
   kind: reread
   status: pass
   method: "Removed change dates from current-state sentences; reread the edited passages against trial_artifacts.py downloads and the transcript viewer, wording otherwise unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:58:56Z"
+  kind: reread
+  status: pass
+  method: "Removed change-history dates from the console-rendering row, TM-07 and TM-15; reread those rows against the transcript viewer and download code, behavior wording unchanged."
