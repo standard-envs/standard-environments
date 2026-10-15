@@ -1068,6 +1068,9 @@ async def test_batch_lists_one_graded_run_page_per_task(
         rewards={"reward": 0.1},
     )
     restricted_trial.owner_only = True
+    third_stats = await session.get(Job, third.job_id)
+    third_stats.n_total_trials = 2
+    third_stats.n_completed_trials = 2
     for trial in (
         corpus["succeeded_trial"],
         second_trial,
