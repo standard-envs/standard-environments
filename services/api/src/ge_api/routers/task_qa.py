@@ -922,13 +922,18 @@ async def launch_refinement(
         PLUGIN,
         authorized_refinement,
         refinement_record,
+        require_refinement_baseline,
     )
 
-    row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    row = await authorized_refinement(
+        db, principal, refinement_id, lock=True, activation_lock=True
+    )
     if row.session_id != session_id:
         raise HTTPException(404, "Refinement is not in this conversation")
     if row.status not in {"prepared", "queued"}:
         raise HTTPException(409, "Create a revision to run refinement again")
+    if row.analysis_id is None:
+        await require_refinement_baseline(db, principal, row)
     try:
         analysis = await launch_plugin_run(
             db,

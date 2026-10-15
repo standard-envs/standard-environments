@@ -567,22 +567,9 @@ async def validate_experiment(
             raise HTTPException(
                 409, "This candidate is no longer available for evaluation"
             )
-        from ge_api.db.tables.skill_refinements import SkillActivation
+        from ge_api.services.skill_refinement import require_refinement_baseline
 
-        activation = await db.get(
-            SkillActivation,
-            (principal.user_id, refinement.target["key"]),
-            populate_existing=True,
-        )
-        current = (
-            str(activation.refinement_id)
-            if activation and activation.refinement_id
-            else None
-        )
-        if current != refinement.target.get("expected_active_id"):
-            raise HTTPException(
-                409, "Active skill changed; prepare a new refinement before evaluation"
-            )
+        await require_refinement_baseline(db, principal, refinement)
         benchmark_id = UUID(spec["benchmark_id"])
     if (
         (benchmark_id is not None and body.custom_benchmark_id != benchmark_id)

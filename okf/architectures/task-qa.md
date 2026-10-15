@@ -365,6 +365,10 @@ Preparation shares the source benchmark lock before locking its conversation, an
 refuses committed deletion before retaining a revision. Idempotent preparation
 replays reauthorize the saved revision scope even after conversation evidence changes;
 revoked sources return 404, while history retains redacted recovery metadata.
+New induction launches take the activation-target lock before the refinement row
+and require the frozen active baseline to remain current. Evaluation shares that
+baseline check; an already-linked queued induction reuses its immutable execution
+even if the activation pointer subsequently changes.
 The evaluation picker fetches 100 tasks per page and retains at most 200 selections
 across pages. The picker offers private benchmarks only; a benchmark-overlay revision is restricted
 to its target benchmark, while plugin revisions can select another private benchmark.

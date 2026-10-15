@@ -535,6 +535,98 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
     )
 
 
+@pytest.mark.parametrize("change", ["reset", "replace", "activate"])
+@pytest.mark.parametrize("already_queued", [False, True])
+async def test_induction_admission_checks_baseline_but_reuses_queued_execution(
+    client, session, refinement, change, already_queued
+):
+    """Changed baselines block new paid work without replacing queued snapshots."""
+    import sqlalchemy as sa
+    from test_plugin_runs_api import CODEX_PICK
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    conversation = await session.get(TaskQaSession, row.session_id)
+    previous = SkillRefinement(
+        session_id=row.session_id,
+        request_id=uuid4(),
+        target={"key": row.target["key"]},
+        context=row.context,
+        objective="Previous candidate",
+        base_overlay_id=row.base_overlay_id,
+        candidate_overlay_id=row.base_overlay_id,
+        status="active",
+    )
+    session.add(previous)
+    await session.flush()
+    activation = SkillActivation(
+        owner_id=ADMIN,
+        target_key=row.target["key"],
+        refinement_id=None if change == "activate" else previous.refinement_id,
+        history=[],
+    )
+    session.add(activation)
+    row.target = {
+        **row.target,
+        "expected_active_id": None
+        if change == "activate"
+        else str(previous.refinement_id),
+    }
+    await session.commit()
+    saved = await client.put(
+        "/settings/plugins/trace-to-skill",
+        headers=as_user(ADMIN),
+        json={
+            "launch": "admins",
+            **CODEX_PICK,
+            "credential_id": str(conversation.credential_id),
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    route = base + f"/{record['refinement_id']}/launch"
+    if already_queued:
+        first = await client.post(route, headers=as_user(ADMIN))
+        assert first.status_code == 200, first.text
+    if change == "reset":
+        reset = await client.post(
+            "/task-qa/skill-activations/reset",
+            headers=as_user(ADMIN),
+            json={
+                "target_key": row.target["key"],
+                "expected_active_id": str(previous.refinement_id),
+            },
+        )
+        assert reset.status_code == 200, reset.text
+    else:
+        replacement = SkillRefinement(
+            session_id=row.session_id,
+            request_id=uuid4(),
+            target=previous.target,
+            context=row.context,
+            objective="Replacement candidate",
+            base_overlay_id=row.base_overlay_id,
+            candidate_overlay_id=row.base_overlay_id,
+            status="active",
+        )
+        session.add(replacement)
+        await session.flush()
+        activation.refinement_id = replacement.refinement_id
+        await session.commit()
+    response = await client.post(route, headers=as_user(ADMIN))
+    if already_queued:
+        assert response.status_code == 200, response.text
+        assert response.json()["analysis_id"] == first.json()["analysis_id"]
+    else:
+        assert response.status_code == 409, response.text
+        assert "Active skill changed" in response.text
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(Analysis)) == 0
+        )
+
+
 @pytest.mark.parametrize("terminal", ["failed", "cancelled"])
 async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     client, session, refinement, terminal
@@ -3084,9 +3176,12 @@ async def test_refinement_history_pages_bound_reads_and_retain_active_access(
 
 
 @pytest.mark.parametrize("rejection_first", [True, False])
-@pytest.mark.parametrize("decision", ["reject", "reset"])
+@pytest.mark.parametrize(
+    "decision,admission_kind",
+    [("reject", "evaluation"), ("reset", "evaluation"), ("reset", "induction")],
+)
 async def test_evaluation_admission_serializes_with_rejection(
-    isolated_engine, rejection_first, decision
+    isolated_engine, rejection_first, decision, admission_kind, monkeypatch
 ):
     """Comparison admission and rejection retain one ordered transaction winner."""
     import asyncio
@@ -3156,7 +3251,7 @@ async def test_evaluation_admission_serializes_with_rejection(
             base_overlay_id=overlay.overlay_id,
             candidate_overlay_id=overlay.overlay_id,
             proposal_id=proposal.proposal_id,
-            status="proposed",
+            status="proposed" if admission_kind == "evaluation" else "prepared",
         )
         seed.add(row)
         await seed.flush()
@@ -3204,7 +3299,35 @@ async def test_evaluation_admission_serializes_with_rejection(
                 * 2,
             }
         )
+
+    async def queue_analysis(db, *args, **kwargs):
+        """Replace only provider queueing after the real admission route's guards."""
+        analysis = Analysis(
+            target_kind="refinement",
+            producer="trace-to-skill@0.1.0",
+            status="queued",
+            public_inputs=False,
+            owner_only=True,
+            submitted_by=principal.user_id,
+        )
+        db.add(analysis)
+        await db.flush()
+        return analysis
+
+    monkeypatch.setattr("ge_api.services.plugin_runs.launch_plugin_run", queue_analysis)
     async with factory() as admission, factory() as rejecting:
+
+        async def admit():
+            """Exercise either real paid-work admission boundary."""
+            if admission_kind == "evaluation":
+                return await validate_experiment(
+                    admission, principal, proposal_id, body
+                )
+            from ge_api.routers.task_qa import launch_refinement
+
+            return await launch_refinement(
+                conversation.session_id, row_id, principal, admission, None, None, None
+            )
 
         async def reject():
             """Use the real decision lock and state transition."""
@@ -3230,11 +3353,9 @@ async def test_evaluation_admission_serializes_with_rejection(
 
         if rejection_first:
             await reject()
-            pending = asyncio.create_task(
-                validate_experiment(admission, principal, proposal_id, body)
-            )
+            pending = asyncio.create_task(admit())
         else:
-            await validate_experiment(admission, principal, proposal_id, body)
+            await admit()
             pending = asyncio.create_task(reject())
         try:
             with pytest.raises(asyncio.TimeoutError):
@@ -3245,7 +3366,11 @@ async def test_evaluation_admission_serializes_with_rejection(
                     HTTPException,
                     match="Active skill changed"
                     if decision == "reset"
-                    else "no longer available",
+                    else (
+                        "no longer available"
+                        if admission_kind == "evaluation"
+                        else "Create a revision"
+                    ),
                 ):
                     await asyncio.wait_for(pending, 3)
             else:

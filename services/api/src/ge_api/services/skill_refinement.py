@@ -266,6 +266,22 @@ async def target_options(
     return options
 
 
+async def require_refinement_baseline(
+    db: AsyncSession, principal: Principal, row: SkillRefinement
+) -> None:
+    """Refuse paid admission against a changed pointer under the target lock."""
+    activation = await db.get(
+        SkillActivation, (principal.user_id, row.target["key"]), populate_existing=True
+    )
+    current = (
+        str(activation.refinement_id)
+        if activation and activation.refinement_id
+        else None
+    )
+    if current != row.target.get("expected_active_id"):
+        raise HTTPException(409, "Active skill changed; prepare a new refinement")
+
+
 async def create_refinement(
     db: AsyncSession,
     storage: ObjectStorage,
