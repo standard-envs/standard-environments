@@ -2355,6 +2355,13 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
     )
     assert await bundle_storage.get_bytes(uploaded.digest) == b"report"
     assert len({e.path for e in entries}) == len(entries)
+    instructions = (
+        service.plugins_root()
+        / "trace-to-skill/src/plugin/skills/trace-to-skill/SKILL.md"
+    ).read_text()
+    assert ("inputs/" + receipt_entry.path).replace(
+        str(analysis.analysis_id), "<analysis_id>"
+    ) in instructions
     receipt = json.loads(await bundle_storage.get_bytes(receipt_entry.digest))
     assert receipt["executed_skill_manifest_digest"] == executed.manifest_digest
     assert receipt["editable_baseline_overlay_id"] == str(baseline.overlay_id)
@@ -2951,3 +2958,208 @@ async def test_native_trace_budget_is_shared_across_selected_analyses(
     assert sum(str(analyses[0].analysis_id) in name for name in opened) == 300
     assert sum(str(analyses[1].analysis_id) in name for name in opened) == 195
     assert closed == [True, True]
+
+
+async def test_refinement_history_pages_bound_reads_and_retain_active_access(
+    client, session, bundle_storage, refinement, monkeypatch
+):
+    """Older and active revisions remain reachable without rebuilding all history."""
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    original = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    rows = [
+        SkillRefinement(
+            session_id=original.session_id,
+            request_id=uuid4(),
+            target=original.target,
+            context=original.context,
+            objective=f"Revision {index}",
+            base_overlay_id=original.base_overlay_id,
+            status="proposed",
+            created_at=datetime.now(UTC) + timedelta(seconds=index),
+        )
+        for index in range(25)
+    ]
+    session.add_all(rows)
+    await session.flush()
+    await session.commit()
+    detail = AsyncMock(
+        side_effect=lambda db, storage, principal, row: {
+            "refinement_id": str(row.refinement_id)
+        }
+    )
+    monkeypatch.setattr(service, "detailed_record", detail)
+    newest = await client.post(base + "/refresh?limit=10", headers=as_user(ADMIN))
+    assert newest.status_code == 200, newest.text
+    assert [item["refinement_id"] for item in newest.json()] == [
+        str(row.refinement_id) for row in rows[-10:][::-1]
+    ]
+    assert detail.await_count == 10
+    older = await client.get(base + "?offset=20&limit=10", headers=as_user(ADMIN))
+    assert len(older.json()) == 6
+    assert older.json()[-1]["refinement_id"] == str(original.refinement_id)
+    await session.refresh(original)
+    assert original.candidate_overlay_id is None
+    assert original.status == "queued"
+    refreshed = await client.post(
+        base + "/refresh?offset=20&limit=10", headers=as_user(ADMIN)
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    await session.refresh(original)
+    assert original.status == "proposed"
+    assert original.candidate_overlay_id is not None
+    original.status = "active"
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=original.target["key"],
+            refinement_id=original.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    active = await client.post(
+        base + "/refresh?active_only=true&limit=10", headers=as_user(ADMIN)
+    )
+    assert active.json() == [{"refinement_id": str(original.refinement_id)}]
+    assert (
+        await client.get(base + "?limit=51", headers=as_user(ADMIN))
+    ).status_code == 422
+
+
+@pytest.mark.parametrize("rejection_first", [True, False])
+async def test_evaluation_admission_serializes_with_rejection(
+    isolated_engine, rejection_first
+):
+    """Comparison admission and rejection retain one ordered transaction winner."""
+    import asyncio
+
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import CustomBenchmark, User
+    from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession
+    from ge_api.refinement_schemas import RefinementDecision
+    from ge_api.schemas import RunGroupComparisonSubmitRequest
+    from ge_api.services.task_qa_proposals import validate_experiment
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = Principal(user_id="eval-race-owner", role=Role.ADMIN)
+    async with factory() as seed:
+        seed.add(User(user_id=principal.user_id, role=Role.ADMIN))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id=principal.user_id,
+            name="race",
+            domain_keys=[],
+            capability_keys=[],
+            taxonomy_version="1",
+        )
+        overlay = SkillOverlay(
+            owner_id=principal.user_id,
+            manifest_digest="sha256:" + "a" * 64,
+            folders=["skill"],
+            file_count=1,
+            unpacked_bytes=1,
+        )
+        seed.add_all([benchmark, overlay])
+        await seed.flush()
+        conversation = TaskQaSession(
+            owner_id=principal.user_id,
+            benchmark_id=benchmark.benchmark_id,
+            plugin_version="1",
+            model="fixture",
+        )
+        seed.add(conversation)
+        await seed.flush()
+        task_id = str(uuid4())
+        proposal = TaskQaProposal(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            status="evaluation_ready",
+            rationale="Compare",
+            changes=[],
+            experiment={
+                "benchmark_id": str(benchmark.benchmark_id),
+                "task_ids": [task_id],
+                "affected_task_ids": [task_id],
+                "task_drafts": {},
+                "committed_overlay_id": str(overlay.overlay_id),
+                "edited_overlay_id": str(overlay.overlay_id),
+            },
+        )
+        seed.add(proposal)
+        await seed.flush()
+        row = SkillRefinement(
+            session_id=conversation.session_id,
+            request_id=uuid4(),
+            target={"key": "plugin:run-analysis"},
+            context={},
+            objective="race",
+            base_overlay_id=overlay.overlay_id,
+            candidate_overlay_id=overlay.overlay_id,
+            proposal_id=proposal.proposal_id,
+            status="proposed",
+        )
+        seed.add(row)
+        await seed.flush()
+        proposal.result = {"refinement_id": str(row.refinement_id)}
+        await seed.commit()
+        row_id, proposal_id = row.refinement_id, proposal.proposal_id
+        body = RunGroupComparisonSubmitRequest.model_validate(
+            {
+                "custom_benchmark_id": str(benchmark.benchmark_id),
+                "idempotency_key": str(uuid4()),
+                "qa_proposal_id": str(proposal_id),
+                "selection": {"mode": "subset", "task_ids": [task_id]},
+                "runs": [
+                    {
+                        "agents": ["nop"],
+                        "sandbox": {"provider": "docker"},
+                        "skill_overlay_id": str(overlay.overlay_id),
+                    }
+                ]
+                * 2,
+            }
+        )
+    async with factory() as admission, factory() as rejecting:
+
+        async def reject():
+            """Use the real decision lock and state transition."""
+            candidate = await service.owned_refinement(rejecting, principal, row_id)
+            await service.decide(
+                rejecting,
+                principal,
+                candidate,
+                RefinementDecision(decision="reject", reason="Do not evaluate"),
+            )
+
+        if rejection_first:
+            await reject()
+            pending = asyncio.create_task(
+                validate_experiment(admission, principal, proposal_id, body)
+            )
+        else:
+            await validate_experiment(admission, principal, proposal_id, body)
+            pending = asyncio.create_task(reject())
+        try:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(asyncio.shield(pending), 0.2)
+            if rejection_first:
+                await rejecting.commit()
+                with pytest.raises(HTTPException, match="no longer available"):
+                    await asyncio.wait_for(pending, 3)
+            else:
+                await admission.commit()
+                await asyncio.wait_for(pending, 3)
+                await rejecting.commit()
+        finally:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+            await admission.rollback()
+            await rejecting.rollback()

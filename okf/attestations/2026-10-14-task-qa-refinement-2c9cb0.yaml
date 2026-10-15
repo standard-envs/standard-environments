@@ -54,3 +54,52 @@
   status: pass
   method: "Read My Tasks task-runs SQL, shared job_evidence_allowed predicate and both-marker pagination regressions against refinement privacy section; unrelated sections not reread."
   details: "Private job visibility filters run-picker SQL before pagination, preserving owned private and ordinary admin-visible runs."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: reread
+  status: pass
+  method: "Read receipt staging and shipped instructions, comparison validation and rejection locking, and refinement history/refresh queries plus UI against the corresponding Task QA sections; unrelated sections not reread."
+  details: "Reserved receipt contract, serialized evaluation admission and bounded history pages with explicit older and activated access."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:34:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
+  details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."

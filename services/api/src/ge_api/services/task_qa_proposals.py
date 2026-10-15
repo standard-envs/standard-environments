@@ -529,7 +529,19 @@ async def validate_experiment(
     equal."""
     from ge_api.services.task_qa import session_for
 
-    proposal = await db.get(TaskQaProposal, proposal_id, with_for_update=True)
+    proposal = await db.get(TaskQaProposal, proposal_id)
+    if proposal is None:
+        raise HTTPException(404, "Proposal not found")
+    refinement = None
+    if proposal.status == "evaluation_ready":
+        from ge_api.services.skill_refinement import authorized_refinement
+
+        refinement = await authorized_refinement(
+            db, principal, UUID(proposal.result["refinement_id"]), lock=True
+        )
+    proposal = await db.get(
+        TaskQaProposal, proposal_id, with_for_update=True, populate_existing=True
+    )
     if proposal is None:
         raise HTTPException(404, "Proposal not found")
     row = await session_for(db, principal, proposal.session_id)
@@ -542,12 +554,12 @@ async def validate_experiment(
     spec = proposal.experiment
     benchmark_id = row.benchmark_id
     if proposal.status == "evaluation_ready":
-        from ge_api.services.skill_refinement import authorized_refinement
-
-        refinement = await authorized_refinement(
-            db, principal, UUID(proposal.result["refinement_id"])
-        )
-        if refinement.proposal_id != proposal_id or refinement.status != "proposed":
+        if (
+            refinement is None
+            or str(refinement.refinement_id) != proposal.result["refinement_id"]
+            or refinement.proposal_id != proposal_id
+            or refinement.status != "proposed"
+        ):
             raise HTTPException(
                 409, "This candidate is no longer available for evaluation"
             )

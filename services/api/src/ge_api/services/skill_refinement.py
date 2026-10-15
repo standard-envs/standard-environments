@@ -123,6 +123,37 @@ async def authorized_refinement(
     return row
 
 
+async def refinement_page_ids(
+    db: AsyncSession,
+    principal: Principal,
+    session_id: UUID,
+    offset: int,
+    limit: int,
+    active_only: bool,
+) -> list[UUID]:
+    """Bound history reads and keep active revisions directly reachable."""
+    query = sa.select(SkillRefinement.refinement_id).where(
+        SkillRefinement.session_id == session_id
+    )
+    if active_only:
+        query = query.where(
+            SkillRefinement.refinement_id.in_(
+                sa.select(SkillActivation.refinement_id).where(
+                    SkillActivation.owner_id == principal.user_id
+                )
+            )
+        )
+    return list(
+        await db.scalars(
+            query.order_by(
+                SkillRefinement.created_at.desc(), SkillRefinement.refinement_id.desc()
+            )
+            .offset(offset)
+            .limit(limit)
+        )
+    )
+
+
 async def overlay_from_entries(
     db: AsyncSession,
     storage: ObjectStorage,

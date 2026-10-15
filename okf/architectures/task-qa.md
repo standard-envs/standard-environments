@@ -309,7 +309,8 @@ source kinds. Selected analyses with private overrides stage the actually execut
 overlay manifest and full files as owned `executed_skill` evidence, separately from
 the editable baseline. Execution receipts name both overlays and manifest digests,
 flag content mismatches, and never infer execution identity from the current pointer.
-They use `execution-receipts/<analysis_id>.json`, separate from uploaded `reports/` paths.
+They use `execution-receipts/<analysis_id>.json`, separate from uploaded `reports/` paths;
+the shipped refinement skill reads this reserved receipt path.
 Missing historical shipped bundles remain an explicit evidence limitation. An immutable packet is reused on staging retries. The staging coordinator delegates
 evidence collection and CAS packet assembly, then reauthorizes under a row lock
 before persisting the winning snapshot. These artifacts can
@@ -319,8 +320,10 @@ risk through November 12, 2026; evidence instructions do not isolate credentials
 This acceptance does not cover substituting another user’s private instruction bundle,
 which admission and execution reject through the credential-owner check.
 
-GET lists saved revisions without mutation. The panel automatically POSTs refresh
-while polling; collection commits each revision separately and marks malformed outputs
+GET lists saved revisions without mutation in newest-first pages (20 by default,
+50 maximum). The panel exposes older/newer pages and an Activated revisions only
+filter using current activation pointers. The panel automatically POSTs refresh
+for the displayed page while polling; collection commits each revision separately and marks malformed outputs
 invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep
 the revision retryable. Collection and cited-source reads share a bounded packet
 reader that checks the retained digest before parsing. Citation artifact failures
@@ -364,7 +367,9 @@ the complete overlay. Evaluation tasks must keep case inputs and trusted checker
 files outside that folder and reference those stable paths; data baked inside the
 replaced folder is removed. Model, judge, effort, repetition and lane settings must
 match between arms. Configuration share-locks the evaluation benchmark and requires
-every selected task to be a current member before retaining a proposal. A skill proposal has `evaluation_ready` status and can lack a
+every selected task to be a current member before retaining a proposal. Evaluation
+admission holds the source benchmark/refinement locks before its proposal lock
+through the comparison transaction, so rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
 approval rules remain unchanged.
 

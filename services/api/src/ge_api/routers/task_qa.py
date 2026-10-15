@@ -743,19 +743,24 @@ async def refinement_targets(
 
 @router.get("/sessions/{session_id}/refinements")
 async def refinements(
-    session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
+    session_id: UUID,
+    principal: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=50),
+    active_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Read saved refinement state without collecting or changing candidates."""
-    from ge_api.db.tables.skill_refinements import SkillRefinement
-    from ge_api.services.skill_refinement import authorized_refinement, detailed_record
+    from ge_api.services.skill_refinement import (
+        authorized_refinement,
+        detailed_record,
+        refinement_page_ids,
+    )
 
     await owned_session(db, principal, session_id)
-    ids = list(
-        await db.scalars(
-            sa.select(SkillRefinement.refinement_id)
-            .where(SkillRefinement.session_id == session_id)
-            .order_by(SkillRefinement.created_at)
-        )
+    ids = await refinement_page_ids(
+        db, principal, session_id, offset, limit, active_only
     )
     from ge_api.db.tables.skill_refinements import SkillActivation
     from ge_api.services.skill_refinement import owned_refinement
@@ -795,20 +800,30 @@ async def refinements(
 
 @router.post("/sessions/{session_id}/refinements/refresh")
 async def refresh_refinements(
-    session_id: UUID, principal: CurrentUser, db: DbSession, storage: Storage
+    session_id: UUID,
+    principal: CurrentUser,
+    db: DbSession,
+    storage: Storage,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=50),
+    active_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Collect completed candidates, committing each revision independently."""
     from ge_api.db.tables.skill_refinements import SkillRefinement
     from ge_api.services.skill_refinement import (
         authorized_refinement,
         collect_candidate,
+        refinement_page_ids,
     )
 
     await owned_session(db, principal, session_id)
+    page_ids = await refinement_page_ids(
+        db, principal, session_id, offset, limit, active_only
+    )
     ids = list(
         await db.scalars(
             sa.select(SkillRefinement.refinement_id).where(
-                SkillRefinement.session_id == session_id,
+                SkillRefinement.refinement_id.in_(page_ids),
                 SkillRefinement.candidate_overlay_id.is_(None),
                 SkillRefinement.analysis_id.is_not(None),
                 SkillRefinement.status.not_in(
@@ -854,7 +869,9 @@ async def refresh_refinements(
                 },
             ]
         await db.commit()
-    records = await refinements(session_id, principal, db, storage)
+    records = await refinements(
+        session_id, principal, db, storage, offset, limit, active_only
+    )
     for record in records:
         if record["refinement_id"] in unavailable:
             record["artifact_unavailable"] = True

@@ -67,6 +67,9 @@ export function Refinement({
   benchmarkId?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [activeOnly, setActiveOnly] = useState(false);
+  const historyPageSize = 20;
   const [targetKey, setTargetKey] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
   const [objective, setObjective] = useState("");
@@ -87,10 +90,10 @@ export function Refinement({
       ),
   });
   const revisions = useQuery({
-    queryKey: ["refinements", row.session_id],
+    queryKey: ["refinements", row.session_id, historyOffset, activeOnly],
     enabled: open,
     queryFn: ({ signal }) =>
-      qaRequest<Revision[]>(`${base}/refinements/refresh`, "POST", undefined, signal),
+      qaRequest<Revision[]>(`${base}/refinements/refresh?offset=${historyOffset}&limit=${historyPageSize}&active_only=${activeOnly}`, "POST", undefined, signal),
     refetchInterval: (query) =>
       open &&
       query.state.data?.some((item) =>
@@ -136,7 +139,9 @@ export function Refinement({
       setParentId(null);
       setObjective("");
       attempt.current = { signature: "", id: "" };
-      await revisions.refetch();
+      setHistoryOffset(0);
+      setActiveOnly(false);
+      if (historyOffset === 0 && !activeOnly) await revisions.refetch();
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -240,6 +245,22 @@ export function Refinement({
               {error || targets.error?.message || revisions.error?.message}
             </p>
           ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex gap-2">
+              <input type="checkbox" checked={activeOnly} onChange={(event) => {
+                setActiveOnly(event.target.checked); setHistoryOffset(0);
+              }} />
+              Activated revisions only
+            </label>
+            <button className="button-secondary" disabled={revisions.isFetching || historyOffset === 0}
+              onClick={() => setHistoryOffset((offset) => Math.max(0, offset - historyPageSize))}>
+              Newer revisions
+            </button>
+            <button className="button-secondary" disabled={revisions.isFetching || (revisions.data?.length ?? 0) < historyPageSize}
+              onClick={() => setHistoryOffset((offset) => offset + historyPageSize)}>
+              Older revisions
+            </button>
+          </div>
           {revisions.data?.map((revision) => (
             <RevisionCard
               key={revision.refinement_id}

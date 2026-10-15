@@ -54,7 +54,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
           ],
         },
       ];
-    if (path.endsWith("/refresh")) return [];
+    if (path.split("?")[0].endsWith("/refresh")) return [];
     if (method === "POST") return { refinement_id: "revision" };
     return [];
   });
@@ -63,7 +63,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
   await screen.findByRole("option", { name: "Analysis" });
   expect(screen.getByRole("link", { name: "Settings → Plugins → Skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
   expect(qaRequest).toHaveBeenCalledWith(
-    "/sessions/session/refinements/refresh", "POST", undefined, expect.any(AbortSignal),
+    "/sessions/session/refinements/refresh?offset=0&limit=20&active_only=false", "POST", undefined, expect.any(AbortSignal),
   );
   await user.selectOptions(
     screen.getByLabelText("Skill"),
@@ -141,7 +141,7 @@ it("reuses the prepare request after response loss", async () => {
           paths: ["analyze-runs/SKILL.md"],
         },
       ];
-    if (path.endsWith("/refresh")) return [];
+    if (path.split("?")[0].endsWith("/refresh")) return [];
     if (method === "POST") {
       requests.push(body as { request_id: string });
       if (requests.length === 1) throw new Error("Response lost");
@@ -300,11 +300,11 @@ it("pages evaluation tasks and retains at most 200 selections across pages", asy
   await userEvent.click(screen.getByText("Refine a skill"));
   await screen.findByLabelText("Case 0");
   expect(fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
-  expect(screen.getAllByRole("checkbox")).toHaveLength(100);
-  for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
+  expect(screen.getAllByRole("checkbox", { name: /^Case / })).toHaveLength(100);
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) fireEvent.click(checkbox);
   await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
   await screen.findByLabelText("Case 100");
-  for (const checkbox of screen.getAllByRole("checkbox")) fireEvent.click(checkbox);
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) fireEvent.click(checkbox);
   await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
   expect(await screen.findByLabelText("Case 200")).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Previous tasks" }));
@@ -313,4 +313,28 @@ it("pages evaluation tasks and retains at most 200 selections across pages", asy
   expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/eval/experiment", "POST", {
     benchmark_id: "benchmark", task_ids: Array.from({ length: 200 }, (_, i) => `task-${i}`),
   });
+});
+
+
+it("pages saved revisions and explicitly opens active history", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    const active = path.includes("active_only=true");
+    const older = path.includes("offset=20");
+    return Array.from({ length: active || older ? 1 : 20 }, (_, i) => ({
+      refinement_id: active ? "active" : older ? "old" : `recent-${i}`,
+      objective: active ? "Active historical revision" : older ? "Older revision" : `Recent ${i}`,
+      status: "prepared", candidate: {}, feedback: [], experiment: null, evaluation: {}, target: {},
+    }));
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Recent 0");
+  await userEvent.click(screen.getByRole("button", { name: "Older revisions" }));
+  await screen.findByText("Older revision");
+  expect(screen.queryByText("Recent 0")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Older revisions" })).toBeDisabled();
+  await userEvent.click(screen.getByLabelText("Activated revisions only"));
+  await screen.findByText("Active historical revision");
+  expect(screen.getByRole("button", { name: "Newer revisions" })).toBeDisabled();
 });
