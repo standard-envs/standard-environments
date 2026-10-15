@@ -3,7 +3,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { z } from "zod";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { csvRecords } from "@/lib/csv";
 import { useIdentity } from "@/lib/identity";
@@ -85,6 +85,7 @@ function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row
 export function GEAnalysisResults({ analysisId, place }: { analysisId: string; place?: { index: number; total: number } }) {
   const { identity } = useIdentity();
   const [field, setField] = useState("error_type");
+  const uid = useId();
   const query = useQuery({
     queryKey: ["ge-analysis-results", identity.userId, analysisId],
     queryFn: async ({ signal }) => {
@@ -118,14 +119,14 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
     </header>
     <article className="paper paper-report report space-y-6 rounded-xl border px-6 py-6">
       {rows.length ? <>
-        <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} scored executions passed.{" "}
+        <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed.{" "}
           {topCause ? <>The most common error cause is <strong className="font-semibold">{topCause[0].replaceAll("_", " ")}</strong>, recorded on {topCause[1]} of {rows.length} executions.</> : "No error causes were recorded."}</p>
         <dl className="grid grid-cols-1 divide-y divide-border overflow-hidden rounded-lg border border-border bg-elev sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <Figure label="Passed" value={`${passed}/${recordedPasses}`} />
           <Figure label="Error cause classified" value={`${classified}/${rows.length}`} />
           <Figure label="Executions analyzed" value={String(rows.length)} />
         </dl>
-        <ReportSection id="ge-patterns" title="Patterns" aside={<select aria-label="Analysis finding" className="rounded-md border border-border bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}>
+        <ReportSection id={`${uid}-patterns`} title="Patterns" aside={<select aria-label="Analysis finding" className="rounded-md border border-border bg-panel px-2 py-1.5 text-sm text-text" value={field} onChange={(e) => setField(e.target.value)}>{PATTERN_FIELDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}>
           <ul className="space-y-2.5">{counts.slice(0, 12).map(([label, count], index) => <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 text-sm">
             <span className="truncate text-text" title={label}>{label.replaceAll("_", " ")}</span>
             <span className="tabular-nums text-muted">{count} of {rows.length}</span>
@@ -133,11 +134,11 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           </li>)}</ul>
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
-        <ReportSection id="ge-tasks" title={<>Task analyses <span className="font-normal text-muted">· {rows.length}</span></>}>
+        <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {rows.length}</span></>}>
           <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{rows.map((row, index) => <TaskAnalysis key={`${row.trial_id}-${index}`} analysisId={analysisId} row={row} reportHref={reportHref} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
-      {recommendations ? <ReportSection id="ge-recommendations" title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
+      {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>
         <ol className="report-rows overflow-hidden rounded-lg border border-border">{recommendations.suggestions.map((suggestion) => <li key={suggestion.id} className="space-y-1.5 px-4 py-3 text-sm">
           <p className="flex flex-wrap items-center gap-2"><span className="font-medium text-text">{suggestion.task}</span><span className="rounded bg-elev2 px-1.5 py-0.5 text-xs text-muted">{suggestion.where.replaceAll("_", " ")}</span></p>
           <p className="max-w-[75ch] text-text">{suggestion.change}</p>
@@ -147,7 +148,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           <p className="max-w-[75ch] text-muted">{verdict.evidence}</p>
         </li>)}</ol>
       </ReportSection> : null}
-      {prose ? <ReportSection id="ge-master" title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false}>{prose}</Markdown></div></ReportSection> : null}
+      {prose ? <ReportSection id={`${uid}-master`} title="Master analysis"><div className="report-prose max-w-[85ch]"><Markdown images={false}>{prose}</Markdown></div></ReportSection> : null}
       <p className="border-t border-border pt-4 text-xs text-muted">Categories are the analyst’s judgment; execution failures and measured usage are in Metrics.</p>
     </article>
   </div>;

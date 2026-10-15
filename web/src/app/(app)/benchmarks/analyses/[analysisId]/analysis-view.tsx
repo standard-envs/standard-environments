@@ -373,7 +373,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
             {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
             {file.data ? (
               file.data.path.endsWith(".csv") ? (
-                <ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} />
+                <div className="paper paper-report report rounded-xl border px-6 py-6"><ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} /></div>
               ) : (
                 // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
                 // is capped at 2 MiB, and the transcript viewer renders agent-written

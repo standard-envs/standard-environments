@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { findingCounts, GEAnalysisResults } from "./ge-analysis-results";
@@ -20,8 +20,9 @@ it("reuses existing report findings without counting missing classifications as 
 
 it("leads the report with the pass count and the most common error cause", async () => {
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
-  const lead = await screen.findByText(/scored executions passed/);
-  expect(lead).toHaveTextContent("1 of 2 scored executions passed. The most common error cause is infra error, recorded on 1 of 3 executions.");
+  // results.csv writes passed=False for failed and ungraded attempts too, so the count is not "scored".
+  const lead = await screen.findByText(/executions passed/);
+  expect(lead).toHaveTextContent("1 of 2 executions passed. The most common error cause is infra error, recorded on 1 of 3 executions.");
 });
 
 it("sizes only the analyst's Markdown as report prose, not the report's own captions", async () => {
@@ -29,6 +30,17 @@ it("sizes only the analyst's Markdown as report prose, not the report's own capt
   const heading = await screen.findByRole("heading", { name: "Existing master summary" });
   expect(heading.closest(".report-prose")).not.toBeNull();
   expect(screen.getByText(/Categories are the analyst/).closest(".report-prose")).toBeNull();
+});
+
+it("keeps each report's section labels pointing at its own headings when several reports render", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /><GEAnalysisResults analysisId="other-report" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getAllByRole("region", { name: "Patterns" })).toHaveLength(2));
+  const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const region of document.querySelectorAll("section[aria-labelledby]")) {
+    const label = document.getElementById(region.getAttribute("aria-labelledby")!);
+    expect(region.contains(label)).toBe(true);
+  }
 });
 
 it("counts each exact weakness at most once per execution", () => {
