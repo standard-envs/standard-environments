@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched these dependents for run-submission, credential and scan references. The shared matcher changes throughput only, preserving findings, budgets and workflow behavior. These notes were not otherwise re-read."
   details: "Dependency-only coverage for the run-submission credential matcher paragraph."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-scan-shape-matching"
+  at: "2026-10-15T17:37:05Z"
+  kind: reread
+  status: pass
+  method: "Read the changed scan paragraph against _upload_patterns and _leaks after review: only boundary-leading patterns without alternatives, groups or nondefault flags combine; all others retain their searches. Added regressions fail on the reviewed commit and pass after correction. Other architecture sections were not re-read."
+  details: "Preserve alternative, capture and flag semantics when future credential patterns are added."

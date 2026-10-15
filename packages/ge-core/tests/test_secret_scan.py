@@ -4,6 +4,7 @@ whole-file scan, in linear time, and package configs are read for auth."""
 from __future__ import annotations
 
 import io
+import re
 import time
 
 import pytest
@@ -358,4 +359,22 @@ def test_grouped_shapes_preserve_matches_and_word_boundaries(
             expected = any(
                 pattern.search(text) for pattern in secret_scan._UPLOAD_SHAPES
             )
-            assert bool(secret_scan._UPLOAD_PATTERN.search(text)) == expected
+            assert any(p.search(text) for p in secret_scan._UPLOAD_MATCHERS) == expected
+
+
+@pytest.mark.parametrize("text", ["xbar", " aa", " zz", " hello", "no match"])
+def test_registry_extensions_keep_regex_semantics(
+    text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Alternatives, capture numbers and flags survive matcher construction."""
+    patterns = (
+        re.compile(r"\bfoo|bar"),
+        re.compile(r"\b(a)\1"),
+        re.compile(r"\b(z)\1"),
+        re.compile(r"\bHELLO", re.IGNORECASE),
+    )
+    monkeypatch.setattr(secret_scan, "_UPLOAD_SHAPES", patterns)
+    combined = secret_scan._upload_patterns()
+    assert any(p.search(text) for p in combined) == any(
+        p.search(text) for p in patterns
+    )

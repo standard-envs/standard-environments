@@ -62,16 +62,25 @@ _UPLOAD_SHAPES = (
 )
 
 
-def _upload_pattern() -> re.Pattern[str]:
-    """Share the word-boundary search across credential shapes."""
-    bounded = [p.pattern[2:] for p in _UPLOAD_SHAPES if p.pattern.startswith(r"\b")]
-    unbounded = [p.pattern for p in _UPLOAD_SHAPES if not p.pattern.startswith(r"\b")]
-    alternatives = [r"\b(?:" + "|".join(bounded) + ")"] if bounded else []
-    alternatives.extend("(?:" + pattern + ")" for pattern in unbounded)
-    return re.compile("|".join(alternatives))
+def _upload_patterns() -> tuple[re.Pattern[str], ...]:
+    """Share simple boundary searches; keep other regex semantics independent."""
+    bounded = [
+        p
+        for p in _UPLOAD_SHAPES
+        if p.pattern.startswith(r"\b")
+        and not p.groups
+        and p.flags == re.UNICODE
+        and "|" not in p.pattern
+    ]
+    combined = (
+        (re.compile(r"\b(?:" + "|".join(p.pattern[2:] for p in bounded) + ")"),)
+        if bounded
+        else ()
+    )
+    return combined + tuple(p for p in _UPLOAD_SHAPES if p not in bounded)
 
 
-_UPLOAD_PATTERN = _upload_pattern()
+_UPLOAD_MATCHERS = _upload_patterns()
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
@@ -171,7 +180,7 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
     """Whether *data*, read from a file called *name*, holds a credential."""
     text = data.decode("latin-1")
     return bool(
-        _UPLOAD_PATTERN.search(text)
+        any(pattern.search(text) for pattern in _UPLOAD_MATCHERS)
         or _has_jwt(text)
         or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _config_auth(name, data))

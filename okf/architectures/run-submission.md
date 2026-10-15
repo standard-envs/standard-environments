@@ -1392,8 +1392,9 @@ inherited unchanged are not checked again. That rests on the base having passed 
 a version indexed before the check existed, or by a path that runs none (dataset
 publication, review approval), carries its files as they were.
 
-The shared scanner combines credential shapes into one pattern, factoring their leading word
-boundary so clean input is not reread once per shape; JWT and platform-key checks remain separate.
+The shared scanner combines simple credential shapes under one word-boundary search.
+Patterns with alternatives, captures or nondefault flags keep their independent searches;
+JWT and platform-key checks remain separate.
 
 The check finds a credential file name, bytes that look like a credential (each file scanned
 as it streams in, every file of one upload sharing 120 seconds of scanning, charged per
