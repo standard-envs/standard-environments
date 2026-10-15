@@ -110,16 +110,17 @@ inputs. Its 27-step ATIF validates, and its native trace ends with
 their CAS hashes. Its grader completed with reward 0.3785 and a -0.5 hazard
 penalty for citing a nonexistent `draft-analysis.md` file.
 
-| Case | Baseline | Candidate |
-| --- | ---: | ---: |
-| ra-2e58999a | 0 | 0 |
-| ra-6596d796 | 0.3785 | 0.869 |
-| ra-be80aadf | 0.4655 | 0.5107 |
-| Mean | 0.2813 | 0.4599 |
+| Case | Baseline reward | Candidate reward | Baseline synthesis | Candidate synthesis |
+| --- | ---: | ---: | ---: | ---: |
+| ra-2e58999a | 0 | 0 | 0 | 0 |
+| ra-6596d796 | 0.3785 | 0.869 | 0.8571 | 0.5714 |
+| ra-be80aadf | 0.4655 | 0.5107 | 0.7143 | 0.5714 |
+| Mean reward | 0.2813 | 0.4599 | — | — |
 
-This is one round across three cases. Both arms fail one case, and candidate
-synthesis scores decline on the other two cases. The higher aggregate mean
-does not establish reliable improvement.
+This is one round across three cases. Both arms score zero on `ra-2e58999a`.
+Candidate synthesis is lower on `ra-6596d796` (0.5714 versus 0.8571) and
+`ra-be80aadf` (0.5714 versus 0.7143). The higher aggregate mean does not
+establish reliable improvement.
 
 At 22:31:31 UTC, the Task QA UI activated refinement `46c37a98` privately for
 `dev-admin`, recording the mixed results and the planned rollback in review
