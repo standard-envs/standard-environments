@@ -63,7 +63,9 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal): Promise
       return {
         id: g.groupId, target: { kind: "run_group" as const, groupId: g.groupId },
         label: `${taskSummary} · ${configurationLabel}`, configurationLabel, tasks,
-        groupingKey: JSON.stringify([g.targets, g.environment, g.skillOverlay, g.children.map((child) => [child.taskId, child.taskVersion ?? null, child.draftRevisionSequence ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]),
+        // Attempt count changes sample size, not identity; funding source is not model configuration.
+        // Keep judge settings separate because they change how those samples are scored.
+        groupingKey: JSON.stringify([g.targets.map((t) => [t.harness, t.harnessVersion ?? null, t.modelName, t.modelProvider, t.reasoningEffort, t.judge ?? null]), g.environment, g.skillOverlay, g.children.map((child) => [child.taskId, child.taskVersion ?? null, child.draftRevisionSequence ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]),
         completion: `${g.attempts.scoredCount}/${g.attempts.totalCount} graded attempts`,
         date: g.createdAt,
         configuration: { targets: g.targets, environment: g.environment, skillOverlay: g.skillOverlay, taskSetDigest: g.taskSetDigest },

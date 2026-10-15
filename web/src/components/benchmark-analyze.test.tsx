@@ -568,7 +568,7 @@ it("remembers an explicitly empty selection without overriding a shared URL", as
 it("combines matching completed rounds while separating harness and task versions", async () => {
   const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
   const page = await original({ kind: "custom", id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
-  const items = [page.items[0], { ...page.items[0], groupId: "repeat-two" }, { ...page.items[0], groupId: "repeat-three" }, page.items[1],
+  const items = [page.items[0], { ...page.items[0], groupId: "repeat-two", nAttempts: 1, targets: [{ ...page.items[0].targets[0], credentialSource: "byo_api_key" as const }] }, { ...page.items[0], groupId: "repeat-three", nAttempts: 3, targets: [{ ...page.items[0].targets[0], credentialSource: "platform" as const }] }, page.items[1],
     { ...page.items[0], groupId: "other-harness", targets: [{ ...page.items[0].targets[0], harnessVersion: "2" }] }];
   vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
