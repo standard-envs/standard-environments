@@ -111,17 +111,41 @@ async def test_settings_validate_membership_and_access(client, session, users):
 
 async def test_added_tasks_do_not_expand_saved_subset(client, session, users):
     """All-current expands with membership; an explicit selection stays fixed."""
-    benchmark, tasks = await _benchmark(session, 2)
-    group = await _launch(session, benchmark, tasks[:1], tasks[:1])
+    benchmark, tasks = await _benchmark(session, 1)
+    _, added = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks, tasks)
     await _trial(session, group, tasks[0], reward=0.4)
     await _save(client, benchmark, [str(tasks[0].task_id)])
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=1,
+            task_id=added[0].task_id,
+            task_digest=added[0].digest,
+        )
+    )
+    await session.flush()
     row = (await _read(client, benchmark)).json()["items"][0]
     assert row["mean_score"] == 0.4
     assert row["task_count"] == 1
+    assert (await _settings(client, benchmark)).json()["task_ids"] == [
+        str(tasks[0].task_id)
+    ]
     await _save(client, benchmark, None)
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=2,
+            task_id=added[1].task_id,
+            task_digest=added[1].digest,
+        )
+    )
+    await session.flush()
     page = (await _read(client, benchmark)).json()
     assert page["items"] == []
     assert page["incomplete"][0]["covered_tasks"] == 1
+    assert page["incomplete"][0]["task_count"] == 3
+    assert next(r for r in page["revisions"] if r["current"])["task_count"] == 3
 
 
 async def test_archived_settings_are_read_only(client, session, users):
