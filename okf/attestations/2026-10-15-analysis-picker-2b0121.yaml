@@ -1,0 +1,7 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-picker"
+  at: "2026-10-15T18:07:28Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against benchmark-analyze.tsx (report(), AnalysisList, pick, SELECTION_FIELDS), ge-analysis-results.tsx (header, TaskAnalysis, analysis_path), globals.css .surface-neutral, observability-charts.tsx (Panel scroll, BAR_NEUTRAL); the picker, task-row and scroll tests failed before and pass now; checked in a browser on worktree servers. The rest of the note was not re-read."
+  details: "GE Analyze: choose the shown analysis, task analyses, neutral palette"

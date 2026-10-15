@@ -196,6 +196,19 @@ Launching individual analyses no longer automatically launches a comparison. The
 existing Prompts tab remains the prompt editor; the duplicate Edit prompts link is
 removed from Analyze.
 
+Which report GE Analyze shows (2026-10-15): each run shows its newest ready
+run-analysis report unless the URL's `analysis` parameter names another ready report
+of that run; a collapsed "All analyses of this run" list (date, plugin version, model,
+input tokens, status) picks one into the URL, opens it, or deletes it through the
+existing delete menu. Comparison syntheses are not analyses of the run and are left
+out of that list. The report itself opens with a header naming its date, plugin
+version and model; a "Task analyses" list above the master analysis gives one row per
+`results.csv` row and opens that task's own report from its `analysis_path`. The
+Analyze surfaces render on a neutral palette (`.surface-neutral` in `globals.css`):
+blue marks links and selection, green, red and amber mark state, and a bar with no
+color of its own is neutral. Criterion performance and Tool activity scroll within a
+fixed height, like the run tables.
+
 Both views list only run groups with something to analyze. A group whose every slot
 was cancelled, with no completed trial and no retried slot (`hasAnalyzableSlots`; a task's status folds several targets into one, so a completed trial or a retried slot, whose earlier
 attempts stay in the lineage, keeps the group) is left out of the run list even when
