@@ -9,23 +9,25 @@
  * default), so a model that emits a `<script>` tag renders it as text.
  */
 
+import type { ComponentPropsWithoutRef } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 
 import { cn } from "@/lib/utils";
 
-const COMPONENTS: Components = {
-  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
-  a: ({ children, href }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-accent underline underline-offset-2"
-    >
+/** Preserve ordinary links when a report does not handle their destination. */
+export function MarkdownLink({ children, href }: ComponentPropsWithoutRef<"a">) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
       {children}
     </a>
-  ),
+  );
+}
+
+const COMPONENTS: Components = {
+  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
+  a: MarkdownLink,
   ul: ({ children }) => (
     <ul className="my-1.5 list-disc pl-4 marker:text-faint">{children}</ul>
   ),
@@ -33,10 +35,10 @@ const COMPONENTS: Components = {
     <ol className="my-1.5 list-decimal pl-4 marker:text-faint">{children}</ol>
   ),
   li: ({ children }) => <li className="my-0.5">{children}</li>,
-  h1: ({ children }) => <h1 className="markdown-heading text-text">{children}</h1>,
-  h2: ({ children }) => <h2 className="markdown-heading text-text">{children}</h2>,
-  h3: ({ children }) => <h3 className="markdown-heading text-text">{children}</h3>,
-  h4: ({ children }) => <h4 className="markdown-heading text-text">{children}</h4>,
+  h1: ({ children, id }) => <h1 id={id} className="markdown-heading text-text">{children}</h1>,
+  h2: ({ children, id }) => <h2 id={id} className="markdown-heading text-text">{children}</h2>,
+  h3: ({ children, id }) => <h3 id={id} className="markdown-heading text-text">{children}</h3>,
+  h4: ({ children, id }) => <h4 id={id} className="markdown-heading text-text">{children}</h4>,
   blockquote: ({ children }) => (
     <blockquote className="my-1.5 border-l border-border pl-2.5 text-faint">
       {children}
@@ -82,14 +84,18 @@ export function Markdown({
   children,
   className,
   images = true,
+  components,
+  headingPrefix,
 }: {
   children: string;
   className?: string;
   images?: boolean;
+  components?: Components;
+  headingPrefix?: string;
 }) {
   return (
     <div className={cn("text-sm leading-[1.7] break-words", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={images ? COMPONENTS : NO_IMAGES}>
+      <ReactMarkdown rehypePlugins={headingPrefix ? [[rehypeSlug, { prefix: headingPrefix }]] : []} remarkPlugins={[remarkGfm]} components={{ ...(images ? COMPONENTS : NO_IMAGES), ...components }}>
         {children}
       </ReactMarkdown>
     </div>

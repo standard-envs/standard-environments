@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -87,6 +87,114 @@ function renderView(detail: analysesApi.AnalysisDetail = DETAIL) {
 }
 
 describe("AnalysisView", () => {
+  it("opens retained Markdown citations and CSV links inside the report", async () => {
+    const user = userEvent.setup();
+    renderView();
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path, content: path === "SUMMARY.md"
+        ? "[Capability evidence](sections/tool_api_use/summary.md)"
+        : path.endsWith("summary.md")
+          ? "# Cited evidence\n[Results](../../results.csv)\n[External](https://example.org/report)"
+          : RESULTS_CSV,
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    }));
+    await user.click(await screen.findByRole("button", { name: "Capability evidence" }));
+    expect(await screen.findByRole("heading", { name: "Cited evidence" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "External" })).toHaveAttribute("href", "https://example.org/report");
+    await user.click(screen.getByRole("button", { name: "Results" }));
+    expect(await screen.findByText("pinchbench/blog")).toBeInTheDocument();
+    expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(ANALYSIS_ID, "results.csv", expect.any(AbortSignal));
+  });
+
+  it("scrolls to cited headings after loading and on repeated same-file clicks", async () => {
+    const user = userEvent.setup();
+    const scroll = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    renderView();
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path, content: path === "SUMMARY.md"
+        ? "[Details](sections/tool_api_use/summary.md#evidence-1)"
+        : "## Evidence\nFirst section.\n## Evidence\nSecond section.\n[Again](#evidence-1)\n[Unicode](#caf%C3%A9)\n###### Café",
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    }));
+    await user.click(await screen.findByRole("button", { name: "Details" }));
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(scroll.mock.instances.at(-1)).toBe(screen.getAllByRole("heading", { name: "Evidence" })[1]);
+    scroll.mockClear();
+    await user.click(screen.getByRole("button", { name: "Again" }));
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.instances[0]).toBe(screen.getAllByRole("heading", { name: "Evidence" })[1]);
+    await user.click(screen.getByRole("button", { name: "Unicode" }));
+    await waitFor(() => expect(scroll.mock.instances.at(-1)).toBe(screen.getByRole("heading", { name: "Café" })));
+  });
+
+  it("does not rescan a large manifest for each citation", async () => {
+    let pathReads = 0;
+    const files = [file("SUMMARY.md")];
+    const citations: string[] = [];
+    for (let index = 0; index < 200; index++) {
+      const path = `sections/tools/tasks/task-${index}.md`;
+      const entry = file(path);
+      Object.defineProperty(entry, "path", {
+        /** Count manifest reads to detect repeated scans while rendering citations. */
+        get: () => { pathReads++; return path; },
+      });
+      files.push(entry);
+      citations.push(`[Citation ${index}](${path})`);
+    }
+    renderView({ ...DETAIL, files });
+    vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
+      path: "SUMMARY.md", content: citations.join("\n\n"),
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    });
+    expect(await screen.findByRole("button", { name: "Citation 199" })).toBeInTheDocument();
+    expect(pathReads).toBeLessThan(10000);
+  });
+
+  it.each(["100%", "a?b", "a#b"])("opens citations from literal manifest directory %s", async (directory) => {
+    const entryFile = `sections/${directory}/summary.md`;
+    const destination = `sections/${directory}/analysis.md`;
+    renderView({ ...DETAIL, entryFile, files: [file(entryFile), file(destination)] });
+    vi.mocked(analysesApi.fetchAnalysisFile).mockImplementation(async (_id, path) => ({
+      path, content: "[Details](analysis.md)",
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Details" }));
+    expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(ANALYSIS_ID, destination, expect.any(AbortSignal));
+  });
+
+  it.each(["extra.csv", "RESULTS.CSV", "nested/results.csv"])("keeps unsupported CSV %s as an ordinary link", async (path) => {
+    renderView({ ...DETAIL, files: [...DETAIL.files, file(path)] });
+    vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
+      path: "SUMMARY.md", content: `[Supplement](${path})`,
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    });
+    expect(await screen.findByRole("link", { name: "Supplement" })).toHaveAttribute("href", path);
+  });
+
+  it.each([
+    ["sections/tool_api_use/%73ummary.md#evidence", true],
+    ["sections/missing.md", false],
+    ["sections", false],
+    ["https://example.org/sections/tool_api_use/summary.md", false],
+    ["//example.org/sections/tool_api_use/summary.md", false],
+    ["sections/%ZZ.md", false],
+  ])("resolves only retained report files: %s", async (href, retained) => {
+    renderView();
+    vi.mocked(analysesApi.fetchAnalysisFile).mockResolvedValue({
+      path: "SUMMARY.md", content: `[Evidence](${href})`,
+      digest: `sha256:${"a".repeat(64)}`, sizeBytes: 10, mode: "0644",
+    });
+    const citation = await screen.findByRole(retained ? "button" : "link", { name: "Evidence" });
+    expect(citation).toBeInTheDocument();
+    if (retained) {
+      await userEvent.setup().click(citation);
+      expect(analysesApi.fetchAnalysisFile).toHaveBeenCalledWith(
+        ANALYSIS_ID, "sections/tool_api_use/summary.md", expect.any(AbortSignal),
+      );
+    }
+  });
+
   it("opens a refinement report without querying an empty jobs target", async () => {
     renderView({ ...DETAIL, targetKind: "refinement", jobIds: [], roundId: null });
     expect(await screen.findByRole("heading", { name: "Skill refinement" })).toBeInTheDocument();
@@ -96,6 +204,7 @@ describe("AnalysisView", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
     CONTENT["results.csv"] = RESULTS_CSV;
   });
 
