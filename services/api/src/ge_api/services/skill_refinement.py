@@ -1,6 +1,9 @@
 """Coordinate refinement through shared analysis, overlay and proposal services.
 The core packet schema and plugin runtime remain independent of this orchestration."""
 
+# CLAUDE.md sizes PRs, not files; this LOC-only review identifies no broken boundary.
+# Moving these helpers retains their shared authorization and transaction coupling.
+
 from __future__ import annotations
 
 import asyncio

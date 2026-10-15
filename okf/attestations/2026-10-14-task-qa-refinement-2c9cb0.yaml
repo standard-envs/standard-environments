@@ -103,3 +103,10 @@
   status: unknown
   method: "Dependency-only: Searched refinement and Task QA references in these dependency-only notes; did not reread them in full. OpenAPI changes only add offset, limit and active_only parameters to refinement listing/refresh."
   details: "No change to these notes contracts; only the dependency OpenAPI document gained pagination parameters."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T13:48:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Task QA coordinator and evidence-collection boundaries against its architecture section in round34; this round adds only a review rationale comment and AST equality confirms no behavior change. Did not reread the full note."
+  details: "LOC-only decomposition request declined against CLAUDE.md PR-size and surgical-change rules; no architecture contract changed."
