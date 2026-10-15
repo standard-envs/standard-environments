@@ -352,3 +352,163 @@ async def test_settings_capacity_refusals(
     assert response.status_code == 503
     assert "interactive leaderboard capacity" in response.json()["detail"]
     assert "retry-after" not in response.headers
+
+
+async def test_run_group_tasks_complete_subset_rounds(client, session, users):
+    """A nine-task launch can define its own leaderboard within a larger benchmark."""
+    benchmark, tasks = await _benchmark(session, 20)
+    group = await _launch(session, benchmark, tasks[:9], tasks)
+    for task in tasks[:9]:
+        await _trial(session, group, task, reward=0.4)
+    assert not (await _read(client, benchmark)).json()["items"]
+    settings = (await _settings(client, benchmark)).json()
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+        headers=as_user(OWNER),
+        json={
+            "version": settings["version"],
+            "task_ids": None,
+            "source_group_id": str(group.group_id),
+        },
+    )
+    assert response.status_code == 200
+    page = (await _read(client, benchmark)).json()
+    assert len(page["items"]) == 1
+    assert page["items"][0]["task_count"] == 9
+    assert page["items"][0]["mean_score"] == pytest.approx(0.4)
+
+
+async def _save_source(
+    client, benchmark, group, *, ignore_versions=False, task_ids=None, user=OWNER
+):
+    """Choose a source and matching mode using the current concurrency token."""
+    settings = (await _settings(client, benchmark, user)).json()
+    return await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+        headers=as_user(user),
+        json={
+            "version": settings["version"],
+            "task_ids": task_ids,
+            "source_group_id": str(group.group_id),
+            "ignore_task_versions": ignore_versions,
+        },
+    )
+
+
+async def test_any_version_pools_draft_revisions_and_preserves_history(
+    client, session, users
+):
+    """Exact versions isolate attempts; Any version combines them."""
+    from test_custom_benchmark_rounds_api import _slot_revision
+
+    benchmark, tasks = await _benchmark(session, 1)
+    original = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, original, tasks[0], reward=0.2)
+    revised = await _launch(session, benchmark, tasks, tasks)
+    digest = await _slot_revision(session, revised, tasks[0])
+    await _trial(session, revised, tasks[0], reward=1, digest=digest)
+    response = await _save_source(client, benchmark, revised)
+    assert response.status_code == 200
+    assert (
+        next(
+            g
+            for g in response.json()["run_groups"]
+            if g["group_id"] == str(revised.group_id)
+        )["tasks"][0]["task_digest"]
+        == digest
+    )
+    exact = (await _read(client, benchmark)).json()
+    assert exact["items"][0]["mean_score"] == 1
+    assert exact["items"][0]["completed_rounds"] == 1
+    assert not exact["ignore_task_versions"]
+    assert (
+        await _save_source(client, benchmark, revised, ignore_versions=True)
+    ).status_code == 200
+    combined = (await _read(client, benchmark)).json()
+    assert combined["ignore_task_versions"]
+    row = combined["items"][0]
+    assert row["mean_score"] == pytest.approx(0.6)
+    assert row["completed_rounds"] == 2
+    assert row["pass_at_k"] == {"2": 1}
+    assert {e["task_digest"] for e in row["evidence"]} == {digest, tasks[0].digest}
+    assert (await _save_source(client, benchmark, revised)).status_code == 200
+    historical = (await _read(client, benchmark, revision=combined["revision"])).json()
+    assert historical["ignore_task_versions"]
+    assert historical["items"][0]["mean_score"] == pytest.approx(0.6)
+
+
+async def test_any_version_matches_published_versions_in_same_namespace(
+    client, session, users
+):
+    """Published task IDs can change; equal names in other namespaces stay excluded."""
+    from uuid import uuid4
+
+    from test_custom_benchmark_rounds_api import _digest
+
+    from ge_api.db.tables import Task
+
+    benchmark, tasks = await _benchmark(session, 1)
+    old = tasks[0]
+    original = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, original, old, reward=0.2)
+    new = Task(
+        task_id=uuid4(),
+        org=old.org,
+        name=old.name,
+        version=2,
+        digest=_digest("new-published"),
+        archive_digest=_digest("new-archive"),
+        contributor_id=OWNER,
+        title=old.title,
+    )
+    session.add(new)
+    await session.flush()
+    old.superseded_by_task_id = new.task_id
+    await session.flush()
+    revised = await _launch(session, benchmark, [new], [new])
+    await _trial(session, revised, new, reward=1)
+    foreign = Task(
+        org="other",
+        name=old.name,
+        version=1,
+        digest=_digest("foreign-published"),
+        archive_digest=_digest("foreign-archive"),
+        contributor_id=OWNER,
+        title=old.title,
+    )
+    session.add(foreign)
+    await session.flush()
+    other = await _launch(session, benchmark, [foreign], [foreign])
+    await _trial(session, other, foreign, reward=0)
+    assert (
+        await _save_source(client, benchmark, revised, ignore_versions=True)
+    ).status_code == 200
+    row = (await _read(client, benchmark)).json()["items"][0]
+    assert row["task_count"] == 1
+    assert row["completed_rounds"] == 2
+    assert row["mean_score"] == pytest.approx(0.6)
+    assert {e["task_id"] for e in row["evidence"]} == {
+        str(old.task_id),
+        str(new.task_id),
+    }
+
+
+async def test_group_sources_enforce_benchmark_and_private_evidence_access(
+    client, session, users
+):
+    """A benchmark admin cannot select another owner's private run group."""
+    from test_custom_benchmark_rounds_api import ADMIN
+
+    benchmark, tasks = await _benchmark(session, 1)
+    private = await _launch(session, benchmark, tasks, tasks)
+    private.owner_only = True
+    await session.flush()
+    assert (await _settings(client, benchmark, ADMIN)).json()["run_groups"] == []
+    assert (
+        await _save_source(client, benchmark, private, user=ADMIN)
+    ).status_code == 422
+    outside, other_tasks = await _benchmark(session, 1)
+    other = await _launch(session, outside, other_tasks, other_tasks)
+    assert (await _save_source(client, benchmark, other)).status_code == 422
+    assert (await _save_source(client, benchmark, private)).status_code == 200
+    assert (await _read(client, benchmark, user=ADMIN)).json()["items"] == []

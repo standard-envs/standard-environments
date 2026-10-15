@@ -14,13 +14,14 @@ const rowSchema = z.object({
   pass_at_k: z.record(z.string(), z.number()),
   evidence: z.array(z.object({
     task_id: z.string().uuid(), task_name: z.string(), trial_id: z.string().uuid(), job_id: z.string().uuid(),
-    group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(),
+    task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(),
   })),
 });
 
 const pageSchema = z.object({
   items: z.array(rowSchema), total: z.number(), limit: z.number(), offset: z.number(),
   revision: z.string(),
+  ignore_task_versions: z.boolean().default(false),
   revisions: z.array(z.object({ digest: z.string(), task_count: z.number(), current: z.boolean() })),
   incomplete: z.array(rowSchema), unresolved_group_ids: z.array(z.string().uuid()),
 });
@@ -34,9 +35,13 @@ export async function fetchBenchmarkLeaderboard(benchmarkId: string, revision: s
   return pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard?${params}`, { signal }));
 }
 
+const taskSchema = z.object({ task_id: z.string().uuid(), task_digest: z.string(), task_name: z.string() });
 const settingsSchema = z.object({
   version: z.string(), task_ids: z.array(z.string().uuid()).nullable(), archived: z.boolean(),
-  tasks: z.array(z.object({ task_id: z.string().uuid(), task_digest: z.string(), task_name: z.string() })),
+  tasks: z.array(taskSchema),
+  source_group_id: z.string().uuid().nullable().default(null),
+  ignore_task_versions: z.boolean().default(false),
+  run_groups: z.array(z.object({ group_id: z.string().uuid(), created_at: z.string(), tasks: z.array(taskSchema) })).default([]),
 });
 export type LeaderboardSettings = z.infer<typeof settingsSchema>;
 
@@ -46,8 +51,8 @@ export async function fetchLeaderboardSettings(benchmarkId: string, signal?: Abo
 }
 
 /** Save all-current or an explicit task subset without starting another run. */
-export async function saveLeaderboardSettings(benchmarkId: string, version: string, taskIds: string[] | null) {
+export async function saveLeaderboardSettings(benchmarkId: string, version: string, taskIds: string[] | null, sourceGroupId: string | null = null, ignoreTaskVersions = false) {
   return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, {
-    method: "PUT", body: JSON.stringify({ version, task_ids: taskIds }),
+    method: "PUT", body: JSON.stringify({ version, task_ids: taskIds, source_group_id: sourceGroupId, ignore_task_versions: ignoreTaskVersions }),
   }));
 }

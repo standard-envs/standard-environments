@@ -35,7 +35,7 @@ it("saves only the selected tasks and concurrency token", async () => {
   expect(screen.getByText(/1 of 2 tasks included/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
   await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID], source_group_id: null, ignore_task_versions: false });
 });
 
 /** Verify the editor restores all-current mode with null rather than a frozen list. */
@@ -92,7 +92,7 @@ it("keeps the opened token and edits when settings refetch in the background", a
   expect(screen.getByLabelText(/Beta/)).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
   await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID], source_group_id: null, ignore_task_versions: false });
 });
 
 
@@ -137,5 +137,21 @@ it("keeps edits and the original token after a failed settings refetch", async (
   expect(input).toHaveValue("Alpha");
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
   await waitFor(/** Wait for the save callback. */ () => expect(saved).toHaveBeenCalledOnce());
-  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID] });
+  expect(JSON.parse(String(fetch.mock.calls.find(/** Locate the submitted save. */ ([, init]) => init?.method === "PUT")?.[1]?.body))).toEqual({ version: "original", task_ids: [ID], source_group_id: null, ignore_task_versions: false });
+});
+
+/** Select historical group tasks and opt into version-independent matching. */
+it("selects run-group tasks and any-version matching", async () => {
+  const groupId = "00000000-0000-4000-8000-000000000003";
+  const { fetch, saved } = mount({ ...settings, run_groups: [{ group_id: groupId, created_at: "2026-10-15T12:00:00Z", tasks: [settings.tasks[1]] }] });
+  fireEvent.change(await screen.findByLabelText("Leaderboard task source"), { target: { value: groupId } });
+  expect(screen.getByText(/1 of 1 tasks included/)).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText("Selected tasks"));
+  expect(screen.getByLabelText(/Beta/)).toBeChecked();
+  expect(screen.queryByLabelText(/Alpha/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Task version matching"), { target: { value: "any" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body));
+  expect(body).toEqual({ version: "original", task_ids: [SECOND], source_group_id: groupId, ignore_task_versions: true });
 });

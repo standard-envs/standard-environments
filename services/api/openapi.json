@@ -2682,6 +2682,10 @@
             "title": "Score",
             "type": "number"
           },
+          "task_digest": {
+            "title": "Task Digest",
+            "type": "string"
+          },
           "task_id": {
             "format": "uuid",
             "title": "Task Id",
@@ -2704,6 +2708,7 @@
           "job_id",
           "group_id",
           "round_number",
+          "task_digest",
           "score",
           "included"
         ],
@@ -2717,6 +2722,11 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
           },
           "incomplete": {
             "items": {
@@ -2886,6 +2896,30 @@
             "title": "Archived",
             "type": "boolean"
           },
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
+          },
+          "run_groups": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardTaskSource"
+            },
+            "title": "Run Groups",
+            "type": "array"
+          },
+          "source_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Group Id"
+          },
           "task_ids": {
             "anyOf": [
               {
@@ -2925,6 +2959,23 @@
       "BenchmarkLeaderboardSettingsWrite": {
         "description": "A current membership token and all-current or explicit task selection.",
         "properties": {
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
+          },
+          "source_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Group Id"
+          },
           "task_ids": {
             "anyOf": [
               {
@@ -2976,6 +3027,35 @@
           "task_name"
         ],
         "title": "BenchmarkLeaderboardTask",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardTaskSource": {
+        "description": "A visible run group and the exact task versions it launched.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardTask"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id",
+          "created_at",
+          "tasks"
+        ],
+        "title": "BenchmarkLeaderboardTaskSource",
         "type": "object"
       },
       "Body_ingest": {
@@ -9894,9 +9974,57 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           }
         },
         "title": "GradingRetryRequest",
+        "type": "object"
+      },
+      "GradingTaskVersionRead": {
+        "description": "One version of a trial's task a grading retry may target.",
+        "properties": {
+          "default": {
+            "default": false,
+            "title": "Default",
+            "type": "boolean"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "version"
+        ],
+        "title": "GradingTaskVersionRead",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -22658,6 +22786,13 @@
             ],
             "title": "Grading Source Judge"
           },
+          "grading_task_versions": {
+            "items": {
+              "$ref": "#/components/schemas/GradingTaskVersionRead"
+            },
+            "title": "Grading Task Versions",
+            "type": "array"
+          },
           "harbor_payload": {
             "additionalProperties": true,
             "title": "Harbor Payload",
@@ -28036,6 +28171,7 @@
     },
     "/datasets/facets": {
       "get": {
+        "description": "Count facets from shared visible members and their pinned legacy labels.",
         "operationId": "datasetFacets",
         "parameters": [
           {

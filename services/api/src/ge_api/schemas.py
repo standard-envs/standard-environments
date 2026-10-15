@@ -3537,6 +3537,8 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
 
     version: str
     task_ids: list[UUID] | None = Field(max_length=100_000)
+    source_group_id: UUID | None = None
+    ignore_task_versions: bool = False
 
 
 class BenchmarkLeaderboardTask(BaseModel):
@@ -3547,6 +3549,14 @@ class BenchmarkLeaderboardTask(BaseModel):
     task_name: str
 
 
+class BenchmarkLeaderboardTaskSource(BaseModel):
+    """A visible run group and the exact task versions it launched."""
+
+    group_id: UUID
+    created_at: datetime
+    tasks: list[BenchmarkLeaderboardTask]
+
+
 class BenchmarkLeaderboardSettings(BaseModel):
     """Saved selection and bounded current task choices with a concurrency token."""
 
@@ -3554,6 +3564,9 @@ class BenchmarkLeaderboardSettings(BaseModel):
     task_ids: list[UUID] | None
     tasks: list[BenchmarkLeaderboardTask]
     archived: bool
+    source_group_id: UUID | None = None
+    ignore_task_versions: bool = False
+    run_groups: list[BenchmarkLeaderboardTaskSource] = Field(default_factory=list)
 
 
 class BenchmarkLeaderboardEvidence(BaseModel):
@@ -3565,6 +3578,7 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     job_id: UUID
     group_id: UUID
     round_number: int
+    task_digest: str
     score: float
     included: bool
 
@@ -3600,6 +3614,7 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     revisions: list[BenchmarkLeaderboardRevision]
     incomplete: list[BenchmarkLeaderboardRow]
     unresolved_group_ids: list[UUID]
+    ignore_task_versions: bool = False
 
 
 class CompletedRoundMemberRead(BaseModel):

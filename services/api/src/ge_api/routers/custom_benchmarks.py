@@ -585,7 +585,9 @@ async def read_leaderboard_settings(
                 benchmark = await load_owned(
                     session, principal, benchmark_id, for_share=True
                 )
-                return leaderboard_response(await read_settings(session, benchmark))
+                return leaderboard_response(
+                    await read_settings(session, benchmark, principal)
+                )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     except LeaderboardCapacityExceeded as exc:
@@ -623,7 +625,7 @@ async def update_leaderboard_settings(
                     session, principal, benchmark_id, for_update=True
                 )
                 require_live(benchmark)
-                result = await write_settings(session, benchmark, body)
+                result = await write_settings(session, benchmark, body, principal)
                 response = leaderboard_response(result)
                 await session.commit()
                 return response

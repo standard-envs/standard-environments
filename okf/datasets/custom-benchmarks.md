@@ -655,8 +655,10 @@ judge settings. Public benchmark pages are unchanged. See
 
 The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
-for the selected task IDs and exact content digests under an identical evaluation
-configuration. Changing unrelated membership does not discard reusable attempts.
+for the selected tasks under an identical evaluation configuration. Exact-version
+matching is the default; Any version combines published versions with the same
+namespace and task name, including their executed draft revisions. Each evidence
+row retains the actual task ID and digest. Changing unrelated membership does not discard reusable attempts.
 The snapshot ignores task display order but includes each task id and exact content
 digest. New launches store full membership once per benchmark and digest in
 `benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
@@ -677,16 +679,27 @@ are not disclosed to peer admins. Scoring applies the same trial/job privacy pre
 as Run scores before cross-launch ranking or evidence serialization.
 
 Leaderboard settings use `GET`/`PUT /custom-benchmarks/{id}/leaderboard/settings`.
-Null `custom_benchmarks.leaderboard_task_ids` follows all current tasks; an explicit
-selection includes only its current members; settings reads omit removed IDs while
-the version token covers the stored selection. Removing members recalculates scores;
+The task source is current benchmark membership or one visible run group. Group
+choices use its launched slots and executed draft revision overrides, including
+tasks no longer in current benchmark membership. Choosing a group sets the required
+tasks, not the contributing runs: matching attempts across launches remain eligible.
+Null `custom_benchmarks.leaderboard_task_ids` includes all tasks in that source; an
+explicit selection includes only its remaining members. Current-membership settings
+omit removed IDs while the version token covers the stored selection. Removing members recalculates scores;
 adding members expands only all-current mode. An empty intersection stays empty.
 The owner or an admin can edit live benchmarks; archived settings are read-only.
-The save token covers current membership and saved selection, so stale writes return
+The save token covers current membership, visible group task choices, source, version
+matching mode and saved selection, so stale writes return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
 runs or changing benchmark membership. Saving updates the benchmark modification
-timestamp and reuses its single bounded membership read. Historical selections remain available.
+timestamp. All task reads share one cumulative budget. Historical selections retain
+the matching mode: an explicit `*` digest in a comparison snapshot denotes Any
+version; execution snapshots continue to carry exact digests. Duplicate published
+versions of one namespace/name count as one task in Any version mode. A selected
+group, explicit subset or retained comparison can use proven task-slot attempts
+even when a legacy group has no full benchmark snapshot. It does not infer a full
+historical membership from that group. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
 only for run evidence or the requested revision. Snapshots referenced exclusively
 by hidden owner-only groups are omitted from history and direct historical reads.
@@ -699,7 +712,7 @@ Background score or settings errors retain the open editor, its edits and its ve
 An explicit settings reload replaces edits only after a successful read.
 
 The current selected revision opens by default; historical revisions remain selectable.
-Choosing Current resumes tracking live membership, and an out-of-range page keeps
+Choosing Current uses the saved source and version mode, and an out-of-range page keeps
 its Previous action. A first observation of settled runs cancels stale in-flight
 member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.

@@ -59,6 +59,10 @@ class CustomBenchmark(Base):
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
     leaderboard_task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    leaderboard_source_group_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    leaderboard_ignore_task_versions: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     deletion_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

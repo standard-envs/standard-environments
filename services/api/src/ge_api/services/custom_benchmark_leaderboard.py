@@ -15,6 +15,7 @@ import sqlalchemy as sa
 from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api import leaderboard_budget
 from ge_api.db.tables import (
@@ -24,6 +25,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
+    Task,
     Trial,
 )
 from ge_api.leaderboard_budget import ReadBudget, capacity_error
@@ -39,6 +41,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
 from ge_api.services.leaderboard_settings import selected_members
+from ge_api.services.leaderboard_sources import comparison_members, task_sources
 from ge_api.services.run_groups import (
     canonical_run_group_digest,
     custom_benchmark_membership_digest,
@@ -155,7 +158,20 @@ async def leaderboard_snapshots(
         )
     ]
     full_current = {str(m.task_id): m.task_digest for m in members}
-    current = selected_members(full_current, benchmark.leaderboard_task_ids)
+    selected_source = full_current
+    if benchmark.leaderboard_source_group_id:
+        sources = await task_sources(
+            session, benchmark, principal, budget, benchmark.leaderboard_source_group_id
+        )
+        selected_source = {
+            str(t.task_id): t.task_digest for g in sources for t in g.tasks
+        }
+    current = await comparison_members(
+        session,
+        selected_members(selected_source, benchmark.leaderboard_task_ids),
+        benchmark.leaderboard_ignore_task_versions,
+        budget,
+    )
     current_id = snapshot_digest(current)
     snapshots = {current_id: current}
     source = custom_benchmark_membership_digest(
@@ -198,6 +214,14 @@ async def leaderboard_snapshots(
         elif group.dataset_manifest_digest in known:
             full = {**known[group.dataset_manifest_digest], **overrides[group.group_id]}
         else:
+            if (
+                benchmark.leaderboard_source_group_id
+                or benchmark.leaderboard_ignore_task_versions
+                or benchmark.leaderboard_task_ids is not None
+                or revision in retained
+            ):
+                pools[str(group.group_id)] = current_id
+                continue
             unresolved.append(group.group_id)
             continue
         cells += len(full)
@@ -249,7 +273,8 @@ def aggregate_configuration(
     )
     evidence = [
         BenchmarkLeaderboardEvidence(
-            task_id=UUID(task_id),
+            task_id=row.get("executed_task_id", UUID(task_id)),
+            task_digest=row["task_digest"],
             task_name=row["task_name"],
             trial_id=row["trial_id"],
             job_id=row["job_id"],
@@ -321,22 +346,46 @@ async def benchmark_leaderboard(
         selected_membership = sa.func.jsonb_each_text(
             sa.literal(members, type_=JSONB)
         ).table_valued("key", "value")
+        executed_task = aliased(Task)
+        selected_task = aliased(Task)
         statement = (
-            sa.select(eligible, Trial.task_digest, Trial.job_id, Trial.task_name)
+            sa.select(
+                eligible,
+                Trial.task_digest,
+                Trial.job_id,
+                Trial.task_name,
+                selected_membership.c.key.label("leaderboard_task_id"),
+            )
             .join(Trial, Trial.trial_id == eligible.c.trial_id)
+            .join(executed_task, executed_task.task_id == Trial.task_id)
+            .join(
+                selected_task,
+                sa.and_(
+                    selected_task.org == executed_task.org,
+                    selected_task.name == executed_task.name,
+                ),
+            )
             .join(
                 selected_membership,
                 sa.and_(
-                    Trial.task_id == sa.cast(selected_membership.c.key, sa.Uuid),
-                    Trial.task_digest == selected_membership.c.value,
+                    selected_task.task_id
+                    == sa.cast(selected_membership.c.key, sa.Uuid),
+                    sa.or_(
+                        selected_membership.c.value == "*",
+                        sa.and_(
+                            Trial.task_id == selected_task.task_id,
+                            Trial.task_digest == selected_membership.c.value,
+                        ),
+                    ),
                 ),
             )
             .where(eligible.c.round_pool.in_(selected_pools))
         )
         for result in await budget.read(session, statement):
-            record = result._mapping
-            if members.get(str(record["task_id"])) == record["task_digest"]:
-                grouped[record["config_digest"]].append(dict(record))
+            record = dict(result._mapping)
+            record["executed_task_id"] = record["task_id"]
+            record["task_id"] = UUID(record["leaderboard_task_id"])
+            grouped[record["config_digest"]].append(record)
     if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
@@ -374,4 +423,6 @@ async def benchmark_leaderboard(
         ],
         incomplete=progress,
         unresolved_group_ids=unresolved,
+        ignore_task_versions=bool(members)
+        and all(value == "*" for value in members.values()),
     )

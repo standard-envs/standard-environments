@@ -12,15 +12,18 @@ from ge_api.schemas import (
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
     BenchmarkLeaderboardTask,
+    BenchmarkLeaderboardTaskSource,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
 )
+from ge_api.services.leaderboard_sources import comparison_members, task_sources
 from ge_api.services.run_groups import (
     canonical_run_group_digest,
     retain_benchmark_snapshot,
 )
+from ge_core.ports.identity import Principal
 
 
 def selected_members(
@@ -36,10 +39,14 @@ def selected_members(
 
 
 async def read_settings(
-    session: AsyncSession, benchmark: CustomBenchmark
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    budget: ReadBudget | None = None,
 ) -> BenchmarkLeaderboardSettings:
     """Return bounded task choices and a membership/selection concurrency token."""
-    records = await ReadBudget().read(
+    budget = budget or ReadBudget()
+    records = await budget.read(
         session,
         sa.select(
             CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest, Task.name
@@ -52,18 +59,42 @@ async def read_settings(
         BenchmarkLeaderboardTask(task_id=r[0], task_digest=r[1], task_name=r[2])
         for r in records
     ]
-    return settings_document(benchmark, tasks)
+    groups = await task_sources(session, benchmark, principal, budget)
+    return settings_document(benchmark, tasks, groups)
 
 
 def settings_document(
-    benchmark: CustomBenchmark, tasks: list[BenchmarkLeaderboardTask]
+    benchmark: CustomBenchmark,
+    tasks: list[BenchmarkLeaderboardTask],
+    groups: list[BenchmarkLeaderboardTaskSource],
 ) -> BenchmarkLeaderboardSettings:
     """Project the saved selection using task choices already read under the lock."""
-    current_ids = {t.task_id for t in tasks}
+    source = (
+        next(
+            (
+                g.tasks
+                for g in groups
+                if g.group_id == benchmark.leaderboard_source_group_id
+            ),
+            [],
+        )
+        if benchmark.leaderboard_source_group_id
+        else tasks
+    )
+    current_ids = {t.task_id for t in source}
     return BenchmarkLeaderboardSettings(
         version=canonical_run_group_digest(
             {
                 "members": sorted((str(t.task_id), t.task_digest) for t in tasks),
+                "source": str(benchmark.leaderboard_source_group_id),
+                "ignore_versions": benchmark.leaderboard_ignore_task_versions,
+                "groups": [
+                    (
+                        str(g.group_id),
+                        [(str(t.task_id), t.task_digest) for t in g.tasks],
+                    )
+                    for g in groups
+                ],
                 "selection": None
                 if benchmark.leaderboard_task_ids is None
                 else sorted(map(str, benchmark.leaderboard_task_ids)),
@@ -73,6 +104,9 @@ def settings_document(
         if benchmark.leaderboard_task_ids is None
         else [task for task in benchmark.leaderboard_task_ids if task in current_ids],
         tasks=tasks,
+        run_groups=groups,
+        source_group_id=benchmark.leaderboard_source_group_id,
+        ignore_task_versions=benchmark.leaderboard_ignore_task_versions,
         archived=benchmark.archived_at is not None,
     )
 
@@ -81,28 +115,54 @@ async def write_settings(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     body: BenchmarkLeaderboardSettingsWrite,
+    principal: Principal,
 ) -> BenchmarkLeaderboardSettings:
     """Save under the caller's benchmark lock, preserving prior exact selections."""
-    current = await read_settings(session, benchmark)
+    budget = ReadBudget()
+    current = await read_settings(session, benchmark, principal, budget)
     if current.version != body.version:
         raise CustomBenchmarkConflict(
             "benchmark tasks or leaderboard settings changed; "
             "reload settings and try again"
         )
-    members = {str(t.task_id): t.task_digest for t in current.tasks}
+    sources = {g.group_id: g.tasks for g in current.run_groups}
+    if body.source_group_id is not None and body.source_group_id not in sources:
+        raise CustomBenchmarkInvalid("select a visible run group from this benchmark")
+    tasks = (
+        current.tasks if body.source_group_id is None else sources[body.source_group_id]
+    )
+    members = {str(t.task_id): t.task_digest for t in tasks}
     if body.task_ids is not None and (
         not body.task_ids
         or len(set(body.task_ids)) != len(body.task_ids)
         or not set(map(str, body.task_ids)).issubset(members)
     ):
         raise CustomBenchmarkInvalid(
-            "select at least one unique task from the current benchmark"
+            "select at least one unique task from the selected task source"
         )
-    for selection in (benchmark.leaderboard_task_ids, body.task_ids):
-        chosen = selected_members(members, selection)
-        if chosen:
-            await retain_benchmark_snapshot(session, benchmark.benchmark_id, chosen)
+    prior_tasks = (
+        current.tasks
+        if current.source_group_id is None
+        else sources.get(current.source_group_id, [])
+    )
+    prior = selected_members(
+        {str(t.task_id): t.task_digest for t in prior_tasks},
+        benchmark.leaderboard_task_ids,
+    )
+    chosen = selected_members(members, body.task_ids)
+    for selection, ignore in (
+        (prior, current.ignore_task_versions),
+        (chosen, body.ignore_task_versions),
+    ):
+        if selection:
+            await retain_benchmark_snapshot(
+                session,
+                benchmark.benchmark_id,
+                await comparison_members(session, selection, ignore, budget),
+            )
     benchmark.leaderboard_task_ids = body.task_ids
+    benchmark.leaderboard_source_group_id = body.source_group_id
+    benchmark.leaderboard_ignore_task_versions = body.ignore_task_versions
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    return settings_document(benchmark, current.tasks)
+    return settings_document(benchmark, current.tasks, current.run_groups)
