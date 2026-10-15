@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Analysis, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
-from ge_api.refinement_schemas import RefinementCreate
+from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.task_qa import authorize_context
 from ge_api.services.task_tree import (
@@ -502,12 +502,27 @@ async def _store_refinement_packet(
         raise ValueError(
             "Refinement has more than 499 evidence files; select fewer runs"
         )
+
+    async def read_prefix(entry: LayerEntry) -> bytes:
+        """Read one bounded excerpt, including a retained empty artifact."""
+        assert entry.digest
+        return await storage.get_prefix(entry.digest, 16000)
+
+    bodies: list[bytes] = []
+    for start in range(0, len(evidence_files), 16):
+        results = await asyncio.gather(
+            *(read_prefix(entry) for entry in evidence_files[start : start + 16]),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            bodies.append(result)
     sources = []
-    for entry in evidence_files:
+    for entry, body in zip(evidence_files, bodies, strict=True):
         assert entry.digest
         # TM-30 accepts trace injection until 2026-11-12 (security-threat-model.md).
         # Private instruction bundles still require credential-owner agreement.
-        body = await storage.get_prefix(entry.digest, 16000)
         text = body.decode("utf-8", errors="replace")
         if entry.path == "previous-candidate.json":
             kind = "previous_proposal"
@@ -763,7 +778,10 @@ async def prepare_comparison(
 
 
 async def decide(
-    db: AsyncSession, principal: Principal, row: SkillRefinement, decision: Any
+    db: AsyncSession,
+    principal: Principal,
+    row: SkillRefinement,
+    decision: RefinementDecision,
 ) -> None:
     """Record human rejection or compare-and-swap a privately active skill revision."""
     row = await owned_refinement(

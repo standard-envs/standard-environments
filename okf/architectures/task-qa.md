@@ -292,7 +292,8 @@ A linked revision also receives the prior candidate as a proposal, not evidence.
 At most 499 evidence files plus the human objective fit one packet, capped at 16 MiB;
 the evidence count is checked before downloading file excerpts. Empty artifacts remain
 in the packet with empty excerpts; CAS reads use a positive 16,000-byte limit and still
-reject missing objects.
+reject missing objects. Prefix reads run in batches of at most 16, preserving source
+order and draining a failed batch before propagating its original storage error.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
 without retained execution traces refuse staging instead of inventing coverage.
 Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct

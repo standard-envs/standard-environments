@@ -1368,6 +1368,73 @@ async def test_refresh_isolates_missing_packet_and_get_is_read_only(
     assert again.json() == refreshed.json()
 
 
+@pytest.mark.parametrize("failed_read", [False, True])
+async def test_evidence_reads_are_bounded_concurrent_and_ordered(
+    session, api_app, bundle_storage, refinement, monkeypatch, failed_read
+):
+    """Independent reads overlap without reordering the retained source records."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from test_plugin_inputs import _reads
+
+    from ge_api import plugin_inputs
+
+    _, record, _ = refinement
+    blob = await bundle_storage.put_bytes(b"trace")
+    evidence = [LayerEntry(f"trace-{i}.txt", blob.digest, 5) for i in range(35)]
+    monkeypatch.setattr(
+        plugin_inputs, "record_inputs", AsyncMock(return_value=list(evidence))
+    )
+    original = bundle_storage.get_prefix
+    active = peak = calls = 0
+
+    async def read(digest, limit):
+        """Yield once so simultaneous storage requests can be counted."""
+        nonlocal active, peak, calls
+        if digest != blob.digest:
+            return await original(digest, limit)
+        active += 1
+        calls += 1
+        call = calls
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0)
+            if failed_read and call == 1:
+                raise FileNotFoundError("missing retained evidence")
+            return await original(digest, limit)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", read)
+    if failed_read:
+        with pytest.raises(FileNotFoundError, match="missing retained evidence"):
+            await service.refinement_inputs(
+                session,
+                _reads(api_app, AsyncMock(return_value=None)),
+                Principal(user_id=ADMIN, role=Role.ADMIN),
+                UUID(record["refinement_id"]),
+            )
+        assert calls == 16
+        assert active == 0
+        return
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, AsyncMock(return_value=None)),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        UUID(record["refinement_id"]),
+    )
+    assert 1 < peak <= 16
+    assert active == 0
+    packet_entry = next(entry for entry in entries if entry.path == "packet.json")
+    packet = Packet.model_validate_json(
+        await bundle_storage.get_bytes(packet_entry.digest)
+    )
+    assert [s.path for s in packet.sources if s.path.startswith("trace-")] == [
+        entry.path for entry in evidence
+    ]
+
+
 @pytest.mark.parametrize("body", [b"", b"retained", b"x" * 20000])
 async def test_evidence_prefix_retains_empty_files_and_bounds_content(
     session, api_app, bundle_storage, refinement, monkeypatch, body
