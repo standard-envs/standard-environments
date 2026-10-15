@@ -5,3 +5,10 @@
   status: pass
   method: "Read the new review runbook against CLAUDE.md Git rules6/7, scripts/review_receipt.py and .githooks/pre-push; observed native codex-cli0.162.1 completion events and ran53focused receipt/hook tests. No other runbook sections exist."
   details: "Codex sessions use native Codex CLI reviews with retained JSONL and checked invocation receipts; Claude sessions keep the existing route."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/codex-review-policy"
+  at: "2026-10-15T22:27:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the control_plane_allowlist.toml diff: one outside row covers two quoted Harbor container-state exclusions in historical attestation2026-10-15-shared-step-regrade-99ad3d.yaml. Searched the Skill2Env note for the registry, that attestation, excluded container paths, stores-nothing and temporary folders; its registry dependency and unrelated checkout/home text do not describe this row. Note body otherwise not reread or reverified."
+  details: "Dependency-only acknowledgement of the historical container-path guard registry repair; Skill2Env execution, storage and authoring behavior are unchanged."
