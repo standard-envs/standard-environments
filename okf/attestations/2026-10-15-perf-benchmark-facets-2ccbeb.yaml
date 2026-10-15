@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/perf-benchmark-facets"
+  at: "2026-10-15T15:30:03Z"
+  kind: reread
+  status: pass
+  method: "Read Benchmark discovery against dataset_facets, current_publication_ids, matching_members and publication_conditions; inspected real shared-data query plans and browser filtering. Other sections were not reverified."
+  details: "Document DISTINCT ON publication selection and reuse of visible facet memberships with legacy labels."

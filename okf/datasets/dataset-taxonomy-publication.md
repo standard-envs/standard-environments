@@ -441,6 +441,12 @@ omitted; options sort by count descending, then label. During the controlled
 backfill, members without a v1 assignment contribute their legacy scalar as a
 temporary key, label, and value so existing filters remain discoverable.
 
+Current-publication selection uses PostgreSQL `DISTINCT ON (name)`, ordered by
+creation time and dataset ID descending. Facets reuse the visible membership
+query when both axes have the same effective filters and carry legacy labels
+from that query instead of joining tasks again. Counts and visibility rules are
+unchanged; differently filtered axes retain separate membership queries.
+
 Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.
 The screen persists controls in URL parameters, debounces keywords by 300 ms,
