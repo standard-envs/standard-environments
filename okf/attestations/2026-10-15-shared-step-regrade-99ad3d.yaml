@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for regrade, shared mode, shared verifier, container state, retry-grading, other_versions and _admit_other_version; worker-loop's regrade-source materialisation copies the whole trial folder, so state/ rides along and no claim moves. The rest was not read."
   details: "Named by the impact check only because run-submission.md or test_jobs_api.py changed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T18:56:27Z"
+  kind: reread
+  status: pass
+  method: "Read the pin-history step against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin c507634d; the rest of the note was not re-read."
+  details: "Pin history gains the 2026-10-15 move to c507634d (harbor-patches#32)."
