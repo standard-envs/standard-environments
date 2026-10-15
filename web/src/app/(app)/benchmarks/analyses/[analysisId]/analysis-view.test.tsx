@@ -267,6 +267,18 @@ describe("AnalysisView", () => {
     expect(screen.getByText("1 of 2 matched task pairs")).toBeInTheDocument();
   });
 
+  /** results.csv renders on the same report sheet as the Markdown files. */
+  it("puts the results table on the same report sheet as the Markdown files", async () => {
+    const user = userEvent.setup();
+    renderView();
+    const summarySheet = (await screen.findByText("Of 147 tasks, 138 passed in the first round.")).closest(".paper-report");
+    expect(summarySheet).not.toBeNull();
+    const nav = await screen.findByRole("navigation", { name: "Analysis files" });
+    await user.click(within(nav).getByRole("button", { name: "Results table" }));
+    const table = await screen.findByRole("table", { name: "Analysis results" });
+    expect(table.closest(".paper-report")?.className).toBe(summarySheet!.className);
+  });
+
   it("mounts a published results table a page at a time", async () => {
     // Review (Codex, PR 783): a report's CSV is untrusted and may hold huge row counts.
     const user = userEvent.setup();

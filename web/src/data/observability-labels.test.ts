@@ -83,3 +83,10 @@ it("uses shared configuration labels to distinguish singleton runs", () => {
   expect(labels.every((label) => label.includes(new Date(runs[0].date).toLocaleString()))).toBe(true);
   expect(labels.join(" ")).not.toContain("technical-id");
 });
+
+/** Compared runs draw from the shared chart palette, then fall back to generated hues. */
+it("colours compared runs from the shared chart palette before falling back", () => {
+  const colors = runColors(Array.from({ length: 8 }, (_, i) => `run-${i}`));
+  expect([...colors.values()].slice(0, 7)).toEqual(Array.from({ length: 7 }, (_, i) => `var(--chart-${i + 1})`));
+  expect(colors.get("run-7")).toMatch(/^hsl\(/);
+});

@@ -483,6 +483,14 @@ it("does not turn absent execution coverage into zero percent", async () => {
   expect(screen.queryByRole("heading", { name: /^Criterion performance/ })).not.toBeInTheDocument();
 });
 
+/** The telemetry coverage chart sits on paper like every other Metrics chart. */
+it("puts the telemetry coverage chart on paper", async () => {
+  const run = teamRun();
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId={run.id} /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByText("Observability · telemetry coverage"));
+  expect(screen.getByRole("heading", { name: /^Telemetry coverage/ }).closest(".paper")).not.toBeNull();
+});
+
 /** Keep diagnostics available without competing with recorded evaluation results. */
 it("puts telemetry completeness in a collapsed disclosure at the bottom", async () => {
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
