@@ -90,6 +90,16 @@ def _resolved_source_path(root: Path, declared: str) -> Path:
     return resolved
 
 
+def custom_agent_source_paths(binding: CustomAgentBinding) -> tuple[str, ...]:
+    """Return the canonical behavior closure, keeping direct entrypoints first."""
+    declared_paths = binding.direct_source_paths
+    if _DECLARATION_SOURCE_PATH in declared_paths or len(set(declared_paths)) != len(
+        declared_paths
+    ):
+        raise ValueError(_INVALID_SOURCE_PATH)
+    return tuple(dict.fromkeys((*declared_paths, *_COMMON_SOURCE_PATHS)))
+
+
 def custom_agent_source_sha256(
     binding: CustomAgentBinding, *, source_root: Path | None = None
 ) -> str:
@@ -99,12 +109,7 @@ def custom_agent_source_sha256(
         if source_root is not None
         else Path(__file__).resolve().parents[1]
     )
-    declared_paths = binding.direct_source_paths
-    if _DECLARATION_SOURCE_PATH in declared_paths or len(set(declared_paths)) != len(
-        declared_paths
-    ):
-        raise ValueError(_INVALID_SOURCE_PATH)
-    source_paths = sorted(set(declared_paths).union(_COMMON_SOURCE_PATHS))
+    source_paths = sorted(custom_agent_source_paths(binding))
     files = {
         relative: hashlib.sha256(
             _resolved_source_path(root, relative).read_bytes()
@@ -216,6 +221,7 @@ __all__ = [
     "SOURCE_COMMAND",
     "begin_direct_port_source",
     "current_harbor_source",
+    "custom_agent_source_paths",
     "custom_agent_source_sha256",
     "finish_direct_port_source",
 ]

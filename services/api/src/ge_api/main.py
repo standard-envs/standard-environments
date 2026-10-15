@@ -49,6 +49,7 @@ from ge_api.routers import (
     diagnostics,
     draft_deletion,
     forks,
+    harnesses,
     health,
     identity,
     jobs,
@@ -402,7 +403,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
     """Keep every principal-scoped response out of shared caches."""
     path = request.url.path
     existing_private_read = request.method == "GET" and (
-        path == "/agents"
+        path.startswith("/harnesses")
+        or path == "/agents"
         or path == "/tasks"
         or path.startswith("/tasks/")
         or path.startswith("/jobs/")
@@ -438,6 +440,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
     )
     if (
         existing_private_read
+        or path.startswith("/harnesses")
         or _is_authoring_path(path)
         or path.startswith("/catalog/")
         # Definitions are authenticated and run rows include `requested_by`;
@@ -574,6 +577,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(identity.router)
     app.include_router(agents.router)
+    app.include_router(harnesses.router)
     app.include_router(bundles.router)
     app.include_router(uploads.router)
     app.include_router(tasks.router)

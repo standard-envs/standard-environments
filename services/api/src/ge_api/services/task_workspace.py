@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
 from dataclasses import dataclass
 from threading import Lock
 from uuid import UUID
@@ -12,6 +11,7 @@ from weakref import WeakKeyDictionary
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -206,24 +206,6 @@ def _projection_semaphore() -> asyncio.Semaphore:
         return semaphore
 
 
-async def _await_without_cancelling[Result](
-    task: asyncio.Task[Result],
-) -> Result:
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError as cancelled:
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-            except BaseException:
-                break
-        with suppress(BaseException):
-            task.result()
-        raise cancelled
-
-
 async def _produce_projection(
     storage: ObjectStorage,
     archive_digest: str,
@@ -285,7 +267,7 @@ async def read_task_workspace(
     if task.archive_digest is None:
         raise AuthoringValidationError("task bundle is absent from object storage")
     cache_key = (task.task_id, task.archive_digest, task.digest)
-    projection = await _await_without_cancelling(
+    projection = await await_without_cancelling(
         _projection_task(storage, task.archive_digest, task.digest, cache_key)
     )
     instruction, task_toml, criteria = projection

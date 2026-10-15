@@ -1,0 +1,337 @@
+"""Portable harness source packages, validated without importing user code."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import re
+import tarfile
+import tomllib
+import unicodedata
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import PurePosixPath, PureWindowsPath
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+MAX_ARCHIVE = 32 * 1024 * 1024
+MAX_UNPACKED = 128 * 1024 * 1024
+MAX_FILES = 10000
+MAX_PATH_BYTES = 1024
+MAX_DIRECTORY_HEADERS = MAX_FILES * (MAX_PATH_BYTES // 2) + 1
+MAX_METADATA_BYTES = (2 * MAX_FILES + 1) * 1024
+MAX_COMPONENT_BYTES = 255
+MAX_MANIFEST_BYTES = 64 * 1024
+MAX_REQUIREMENTS_BYTES = 1024 * 1024
+MAX_REQUIREMENT_LINE_BYTES = 8 * 1024
+MAX_REQUIREMENT_LINES = 10_000
+
+
+def is_exact_commit(revision: object) -> bool:
+    """Accept only a full lowercase Git commit identifier from untrusted metadata."""
+    return (
+        isinstance(revision, str)
+        and re.fullmatch(r"[0-9a-f]{40}", revision) is not None
+    )
+
+
+class SourceBudgetExceeded(ValueError):
+    """A source archive exceeded its compressed, expanded or member budget."""
+
+
+class SourceFiles(dict[str, bytes]):
+    """Source bytes with executable permissions preserved across transports."""
+
+    def __init__(self) -> None:
+        """Start an empty source tree with no executable files."""
+        super().__init__()
+        self.executables: set[str] = set()
+
+
+class HarnessManifest(BaseModel):
+    """The execution metadata carried in a project's ge.toml [harness] section."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,79}$")
+    entrypoint: str | None = Field(
+        default=None,
+        max_length=MAX_PATH_BYTES,
+        pattern=r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$",
+    )
+    requirements: str | None = Field(default=None, max_length=MAX_PATH_BYTES)
+    parent: str | None = Field(
+        default=None, max_length=80, pattern=r"^[a-z0-9][a-z0-9-]{0,79}$"
+    )
+
+
+def safe_path(value: str) -> str:
+    """Require a canonical relative POSIX filename before reading or writing it."""
+    path = PurePosixPath(value)
+    if (
+        not value
+        or not path.parts
+        or path.is_absolute()
+        or PureWindowsPath(value).drive
+        or str(path) != value
+        or any(p.lower() in {"..", ".git"} for p in path.parts)
+        or "\\" in value
+        or "\x00" in value
+        or len(value.encode("utf-8")) > MAX_PATH_BYTES
+        or any(len(part.encode("utf-8")) > MAX_COMPONENT_BYTES for part in path.parts)
+    ):
+        raise ValueError(f"Unsafe package path: {value[:160]!r}")
+    return value
+
+
+class _ArchiveReader(io.BufferedIOBase):
+    """Limit all decompressed tar bytes, including hidden extension headers."""
+
+    def __init__(self, source: gzip.GzipFile) -> None:
+        """Track one archive's remaining expansion budget."""
+        self.source = source
+        self.remaining = MAX_UNPACKED + MAX_METADATA_BYTES
+
+    def read(self, size: int | None = -1) -> bytes:
+        """Refuse expansion before tarfile can accumulate oversized metadata."""
+        limit = self.remaining + 1
+        data = self.source.read(limit if size is None or size < 0 else min(size, limit))
+        self.remaining -= len(data)
+        if self.remaining < 0:
+            raise SourceBudgetExceeded(
+                "Harness archive exceeds expanded metadata limit"
+            )
+        return data
+
+
+@contextmanager
+def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
+    """Stream bounded tar content without temporary disk or path extraction."""
+    if len(data) > MAX_ARCHIVE:
+        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+    try:
+        with (
+            gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
+            tarfile.open(fileobj=_ArchiveReader(zipped), mode="r|") as archive,
+        ):
+            yield archive
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
+        raise ValueError("Expected a complete .tar.gz harness archive") from None
+
+
+def unpack(data: bytes) -> SourceFiles:
+    """Read bounded regular files without extracting onto the API filesystem."""
+    return _unpack(data, repository=False)
+
+
+def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
+    """Apply package limits to relative files after optional repository wrapping."""
+    if len(data) > MAX_ARCHIVE:
+        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+    result = SourceFiles()
+    root: str | None = None
+    size = 0
+    directories = 0
+    with source_archive(data) as archive:
+        for member in archive:
+            name = member.name
+            if repository:
+                prefix, separator, name = name.partition("/")
+                safe_path(prefix)
+                if root is not None and prefix != root:
+                    raise ValueError("Repository archive must have one root")
+                root = prefix
+                if not separator and not member.isdir():
+                    raise ValueError("Repository archive file has no root")
+            if member.isdir():
+                directories += 1
+                if directories > MAX_DIRECTORY_HEADERS:
+                    raise SourceBudgetExceeded(
+                        "Harness archive exceeds directory count limit"
+                    )
+                continue
+            name = safe_path(name)
+            if not member.isfile() or name in result:
+                raise ValueError(f"Duplicate or non-regular file: {name}")
+            size += member.size
+            if size > MAX_UNPACKED or len(result) >= MAX_FILES:
+                raise SourceBudgetExceeded(
+                    "Harness archive exceeds expanded size or file count limit"
+                )
+            handle = archive.extractfile(member)
+            if handle is None:
+                raise ValueError(f"Missing archive file: {name}")
+            result[name] = handle.read()
+            if member.mode & 0o111:
+                result.executables.add(name)
+    if repository and not result:
+        raise ValueError("Repository archive must have one root")
+    _reject_file_collisions(result)
+    return result
+
+
+def _reject_file_collisions(files: dict[str, bytes]) -> None:
+    """Reject case or canonical Unicode aliases without changing original paths."""
+    identities = {unicodedata.normalize("NFC", path).casefold() for path in files}
+    if len(identities) != len(files):
+        raise ValueError("Package file paths collide under portable name comparison")
+    for path in identities:
+        parent = path.rpartition("/")[0]
+        while parent:
+            if parent in identities:
+                raise ValueError("Package file paths collide with parent directories")
+            parent = parent.rpartition("/")[0]
+
+
+def pack(files: dict[str, bytes]) -> bytes:
+    """Build a deterministic archive from a bounded source tree."""
+    if len(files) > MAX_FILES or sum(map(len, files.values())) > MAX_UNPACKED:
+        raise ValueError("Harness tree exceeds expanded size or file count limit")
+    _reject_file_collisions(files)
+    buffer = io.BytesIO()
+    with (
+        gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as archive,
+    ):
+        for path, content in sorted(files.items()):
+            info = tarfile.TarInfo(safe_path(path))
+            info.size = len(content)
+            # Plain byte mappings mean non-executable; transports retain SourceFiles.
+            info.mode = (
+                0o755
+                if isinstance(files, SourceFiles) and path in files.executables
+                else 0o644
+            )
+            archive.addfile(info, io.BytesIO(content))
+    data = buffer.getvalue()
+    if len(data) > MAX_ARCHIVE:
+        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+    return data
+
+
+def manifest(files: dict[str, bytes]) -> HarnessManifest:
+    """Validate files and exact dependency pins without executing setup code."""
+    configuration = files.get("ge.toml", b"")
+    if len(configuration) > MAX_MANIFEST_BYTES:
+        raise ValueError("ge.toml exceeds the configuration size limit")
+    try:
+        document = tomllib.loads(configuration.decode("utf-8"))
+        parsed = HarnessManifest.model_validate(document.get("harness", {}))
+    except (UnicodeError, tomllib.TOMLDecodeError, ValidationError):
+        raise ValueError(
+            "Invalid ge.toml; check UTF-8 TOML and the [harness] fields"
+        ) from None
+    if parsed.entrypoint and entrypoint_path(files, parsed.entrypoint) is None:
+        raise ValueError("Harness entrypoint module is absent from the package")
+    if parsed.requirements:
+        path = safe_path(parsed.requirements)
+        if path not in files:
+            raise ValueError("Harness requirements file is absent")
+        from packaging.requirements import InvalidRequirement, Requirement
+
+        for line in requirement_lines(files[path]):
+            line = re.sub(r"\s+#.*$", "", line).strip()
+            # re.sub replaces every hash annotation, including joined continuations.
+            line = re.sub(r"\s+--hash=\S+", "", line)
+            if not line or line.startswith("#"):
+                continue
+            try:
+                requirement = Requirement(line)
+            except InvalidRequirement:
+                raise ValueError(
+                    "Invalid requirements entry; use package==version pins"
+                ) from None
+            pins = list(requirement.specifier)
+            if (
+                requirement.url
+                or len(pins) != 1
+                or pins[0].operator != "=="
+                or "*" in pins[0].version
+            ):
+                raise ValueError("Harness dependencies must use exact == versions")
+    return parsed
+
+
+def requirement_lines(data: bytes) -> list[str]:
+    """Bound uploaded requirements before decoding and parsing logical lines."""
+    if len(data) > MAX_REQUIREMENTS_BYTES:
+        raise ValueError("requirements file exceeds the size limit")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError:
+        raise ValueError("Invalid requirements encoding; use UTF-8 text") from None
+    lines = text.replace("\\\r\n", " ").replace("\\\n", " ").splitlines()
+    if len(lines) > MAX_REQUIREMENT_LINES:
+        raise ValueError("requirements file exceeds the line count limit")
+    if any(len(line.encode("utf-8")) > MAX_REQUIREMENT_LINE_BYTES for line in lines):
+        raise ValueError("requirements entry exceeds the logical line size limit")
+    return lines
+
+
+def scan_source(
+    files: dict[str, bytes], *, platform_key_prefix: str | None = None
+) -> None:
+    """Apply the existing credential scan before a source archive leaves its owner."""
+    from ge_core.secret_scan import (
+        DEFAULT_KEY_PREFIX,
+        Findings,
+        InspectionBudget,
+        OverBudget,
+        platform_key,
+        refusal_summary,
+        scan_file,
+    )
+
+    findings = Findings()
+    platform = platform_key(platform_key_prefix or DEFAULT_KEY_PREFIX)
+    budget = InspectionBudget(bytes_left=MAX_UNPACKED, members_left=MAX_FILES)
+    try:
+        for name, content in files.items():
+            budget.spend(members=1)
+            scan_file(
+                io.BytesIO(content), name, len(content), 0, platform, findings, budget
+            )
+    except OverBudget as exc:
+        raise SourceBudgetExceeded(
+            f"Source credential inspection limit: {exc}"
+        ) from exc
+    if findings:
+        raise ValueError(
+            "Remove credentials before uploading: " + refusal_summary(findings)
+        )
+
+
+def entrypoint_path(files: dict[str, bytes], entrypoint: str | None) -> str | None:
+    """Find the declared module in flat, package or src layouts."""
+    if not entrypoint:
+        return None
+    module = entrypoint.split(":")[0].replace(".", "/")
+    candidates = (
+        module + ".py",
+        module + "/__init__.py",
+        "src/" + module + ".py",
+        "src/" + module + "/__init__.py",
+    )
+    return next((path for path in candidates if path in files), None)
+
+
+def repository_name(url: str) -> str:
+    """Accept only a credential-free HTTPS GitHub repository identity."""
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    name = parsed.path.strip("/").removesuffix(".git")
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "github.com"
+        or not re.fullmatch(r"[\w.-]+/[\w.-]+", name)
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("Source is not a GitHub repository; use its upstream link")
+    return name
+
+
+def unpack_repository(data: bytes) -> SourceFiles:
+    """Strip one validated GitHub archive root before checking source path limits."""
+    return _unpack(data, repository=True)

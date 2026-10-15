@@ -9,6 +9,7 @@ requires-python = ">=3.12"
 # lets `ge` wrap whatever harbor the contributor already has installed.
 dependencies = [
     "typer==0.27.1",
+    "pathspec==1.1.1",
     # Our own contracts package, not a third-party tree. The validity gate's
     # definition of "the main score" has to be one definition -- the CLI runs
     # the gate on a laptop and the worker runs it server-side (SPEC 3.4), and a

@@ -3,6 +3,7 @@
 from ge_api.adapters.harbor_roster import native_agent_definitions
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem, load_agent_catalog
 from ge_core.harbor.custom_agents import custom_agent_binding
+from ge_core.harbor.harness_sources import source_description
 from ge_core.harbor.pin import harbor_pin
 from ge_core.models.agent_roster import NativeAgentDefinition
 
@@ -33,8 +34,7 @@ def list_agent_catalog() -> AgentCatalog:
                 name=definition.name,
                 family="harbor",
                 origin="harbor_native",
-                description="Built into the pinned Harbor runtime. Launch availability "
-                "depends on the caller's credentials and retained routing evidence.",
+                description=source_description(definition.name),
                 upstream_url=pin.url or "https://github.com/harborframework/harbor",
                 upstream_revision=pin.commit or pin.version or "",
                 source_paths=[],

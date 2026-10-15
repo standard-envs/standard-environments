@@ -103,6 +103,10 @@ class ApiSettings(BaseSettings):
             )
         return self.database_url
 
+    #: Retained harness versions and compressed archive bytes per owner.
+    harness_max_versions: int = Field(default=10, gt=0)
+    harness_max_bytes: int = Field(default=1024**3, gt=0)
+
     # --- service ----------------------------------------------------------
     title: str = "general-environments API"
     #: Bumped when the OpenAPI contract changes, since the frontend generates

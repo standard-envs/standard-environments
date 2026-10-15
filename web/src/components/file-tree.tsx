@@ -51,15 +51,30 @@ interface FileTreeProps {
   readonly selectedPath?: string | null;
   readonly onSelectFile?: (entry: ManifestEntry) => void;
   readonly compact?: boolean;
+  /** Open the initially selected file's ancestors when the tree mounts. */
+  readonly revealSelected?: boolean;
 }
 
+/** Render manifest files with collapsible directories and optional initial selection reveal. */
 export function FileTree({
   entries,
   selectedPath,
   onSelectFile,
   compact = false,
+  revealSelected = false,
 }: FileTreeProps) {
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(/** Expand the initially selected file’s ancestor directories when requested. */ () => {
+    const ancestors = new Set<string>();
+    if (revealSelected && selectedPath) {
+      for (
+        let parent = parentOf(selectedPath);
+        parent !== null;
+        parent = parentOf(parent)
+      )
+        ancestors.add(parent);
+    }
+    return ancestors;
+  });
   const rows = ordered(entries);
   const files = rows.filter((entry) => !entry.directory);
   const directories = rows.length - files.length;

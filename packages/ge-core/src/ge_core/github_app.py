@@ -487,6 +487,26 @@ class GithubApp:
             async for chunk in response.aiter_bytes():
                 yield chunk
 
+    async def archive(
+        self, token: str, full_name: str, revision: str, limit: int
+    ) -> bytes:
+        """Download one commit archive with a compressed-size bound."""
+        data = bytearray()
+        async with self._client.stream(
+            "GET",
+            f"{API}/repos/{full_name}/tarball/{quote(revision, safe='')}",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+            follow_redirects=True,
+        ) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                if len(data) + len(chunk) > limit:
+                    raise ValueError(
+                        "Repository archive exceeds the harness package limit"
+                    )
+                data.extend(chunk)
+        return bytes(data)
+
     async def _write(
         self, method: str, token: str, full_name: str, path: str, **kwargs: object
     ) -> httpx.Response:
