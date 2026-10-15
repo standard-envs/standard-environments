@@ -3536,7 +3536,7 @@ class LeaderboardComparisonGroup(BaseModel):
     """A saved, bounded comparison over task families and allowed run settings."""
 
     group_id: UUID
-    name: str = Field(min_length=1)
+    name: str = Field(min_length=1, max_length=200)
     legacy: bool = False
     unavailable: bool = False
     task_ids: list[UUID] = Field(default_factory=list)

@@ -36,7 +36,7 @@ function mount(handler: (url: string, init?: RequestInit) => object | Promise<ob
   return Object.assign(fetch, { client });
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {
@@ -239,4 +239,108 @@ it("keeps group and partition navigation in requests and URLs without stale comp
   expect(await screen.findByText("0.9500")).toBeInTheDocument();
   expect(screen.getByLabelText("Comparison partition")).toHaveValue(CURRENT);
   window.history.replaceState(null, "", "/");
+});
+
+
+const SECOND = "11111111-0000-4000-8000-0000000000bb";
+
+/** Saved comparison choices with realistic task and harness settings. */
+function groupSettings() {
+  const group = { group_id: ID, name: "Group 1", legacy: false, unavailable: false, task_ids: [ID], run_group_ids: null, task_version_from: 1, task_version_to: 3, harness_versions: { codex: ["1.0"] }, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
+  return { version: "token-0", archived: false, groups: [group, { ...group, group_id: SECOND, name: "Group 2" }], tasks: [{ task_id: ID, task_name: "Alpha", org: "owner", versions: [1, 2, 3] }], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
+}
+
+/** Build a score response for the partition requested by the browser. */
+function partitionPage(url: string) {
+  const params = new URL(url, "http://localhost").searchParams;
+  const partition = params.get("partition_id") ?? CURRENT;
+  return page({ partition_id: partition, partitions: [CURRENT, OLD].map((id) => ({ partition_id: id, label: id === CURRENT ? "First comparison" : "Second comparison", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 })) });
+}
+
+it("restores the group and partition from an initial shared URL", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
+  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : partitionPage(url));
+  await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND));
+  await waitFor(() => expect(screen.getByLabelText("Comparison partition")).toHaveValue(OLD));
+  expect(fetch.mock.calls.some(([url]) => { const params = new URL(url, "http://localhost").searchParams; return params.get("group_id") === SECOND && params.get("partition_id") === OLD; })).toBe(true);
+});
+
+it("restores group and partition requests after browser history navigation", async () => {
+  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : partitionPage(url));
+  await screen.findByLabelText("Leaderboard group");
+  await act(async () => {
+    window.history.pushState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND));
+  await waitFor(() => expect(screen.getByLabelText("Comparison partition")).toHaveValue(OLD));
+  expect(fetch.mock.calls.some(([url]) => { const params = new URL(url, "http://localhost").searchParams; return params.get("group_id") === SECOND && params.get("partition_id") === OLD; })).toBe(true);
+});
+
+it.each([false, true])("ignores an editor reload after cancel or replacement (%s)", async (replace) => {
+  let finish!: (value: object) => void;
+  let reads = 0;
+  const fetch = mount((url, init) => {
+    if (url.endsWith("/groups") && init?.method === "PUT") throw new Error("settings changed; reload");
+    if (url.endsWith("/groups")) return ++reads === 1 ? groupSettings() : new Promise<object>((resolve) => { finish = resolve; });
+    return page();
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await screen.findByText(/settings changed; reload/);
+  fireEvent.click(screen.getByRole("button", { name: "Reload settings (discard edits)" }));
+  await waitFor(() => expect(fetch.mock.calls.filter(([url, init]) => url.endsWith("/groups") && init?.method !== "PUT")).toHaveLength(2));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  if (replace) fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+  await act(async () => { finish({ ...groupSettings(), version: "new-token" }); });
+  await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toBeInTheDocument());
+  if (replace) expect(screen.getByLabelText("Group name")).toHaveValue("Group 3");
+  else expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument();
+});
+
+it("refreshes saved groups and uses the fresh token for a second save", async () => {
+  let settings = groupSettings();
+  const versions: string[] = [];
+  mount((url, init) => {
+    if (!url.endsWith("/groups")) return page();
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      versions.push(body.version);
+      settings = { ...settings, version: `token-${versions.length}`, groups: body.groups };
+    }
+    return settings;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Added comparison" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await screen.findByRole("option", { name: "Added comparison" });
+  await waitFor(() => expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Edit group" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Added comparison");
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Renamed comparison" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await screen.findByRole("option", { name: "Renamed comparison" });
+  expect(versions).toEqual(["token-0", "token-1"]);
+});
+
+
+it("recovers from a stale partition link without changing the selected group", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=missing`);
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups")) return groupSettings();
+    const params = new URL(url, "http://localhost").searchParams;
+    if (params.get("partition_id") === "missing") throw new Error("unknown comparison partition");
+    return partitionPage(url);
+  });
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Show available partitions" }));
+  await screen.findByLabelText("Comparison partition");
+  expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND);
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("leaderboard_group")).toBe(SECOND);
+  expect(params.has("leaderboard_partition")).toBe(false);
+  expect(fetch.mock.calls.some(([url]) => {
+    const request = new URL(url, "http://localhost");
+    return request.searchParams.get("group_id") === SECOND && !request.searchParams.has("partition_id");
+  })).toBe(true);
 });

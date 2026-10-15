@@ -312,6 +312,10 @@ async def test_unlaunched_representative_survives_a_visible_new_version(
         .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
         .values(task_id=new.task_id, task_digest=new.digest)
     )
+    from ge_api.services.task_deletion import remove_version
+
+    await remove_version(session, old)
+    await session.flush()
     current = await _settings(client, benchmark)
     assert (
         next(g for g in current["groups"] if g["group_id"] == group["group_id"])[
@@ -322,6 +326,17 @@ async def test_unlaunched_representative_survives_a_visible_new_version(
     assert (await _read(client, benchmark, group_id=group["group_id"])).json()["items"][
         0
     ]["task_count"] == 1
+    edited = [
+        {**g, "name": "Still editable"} if g["group_id"] == group["group_id"] else g
+        for g in current["groups"]
+    ]
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": current["version"], "groups": edited},
+    )
+    assert response.status_code == 200, response.text
+    assert any(t["task_id"] == str(old.task_id) for t in response.json()["tasks"])
 
 
 async def test_saved_allow_lists_exclude_new_harness_versions_and_task_families(
@@ -406,3 +421,138 @@ async def test_comparison_group_count_and_names_have_no_unmeasured_size_caps(
     )
     assert response.status_code == 200, response.text
     assert len(response.json()["groups"]) == 102
+
+
+async def test_internal_family_identity_is_server_derived_and_visibility_bound(
+    client, session, users
+):
+    """Ignore forged family metadata and mask a family with no visible version."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    group["task_families"] = {group["task_ids"][0]: ["forged", "hidden"]}
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await session.refresh(benchmark)
+    stored = next(
+        g for g in benchmark.leaderboard_groups if g["group_id"] == group["group_id"]
+    )
+    assert stored["task_families"][group["task_ids"][0]] == [
+        versions[1][0].org,
+        versions[1][0].name,
+    ]
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    for run in runs:
+        run.owner_only = True
+    await session.flush()
+    from test_custom_benchmark_rounds_api import ADMIN
+
+    response = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(ADMIN),
+    )
+    hidden = next(
+        g for g in response.json()["groups"] if g["group_id"] == group["group_id"]
+    )
+    assert hidden["unavailable"] is True
+    assert hidden["task_ids"] == []
+    assert "task_families" not in response.text
+    result = await _read(client, benchmark, user=ADMIN, group_id=group["group_id"])
+    assert result.status_code == 404
+    assert "unavailable" in result.text
+
+
+async def test_public_digest_ignores_private_fields_but_preserves_row_identity(
+    client, session, users
+):
+    """Share public digests while keeping private execution identities distinct."""
+    from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+    from ge_api.services.run_groups import canonical_run_group_digest
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    other = await _launch(session, benchmark, versions[1], versions[1])
+    for task in versions[1]:
+        _, trial = await _trial(session, other, task)
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "environment": {"lane": "different-private-lane"},
+        }
+        trial.evaluation_config_digest = canonical_run_group_digest(
+            trial.evaluation_config
+        )
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, run_group_ids=[str(runs[0].group_id), str(other.group_id)]
+    )
+    page = await _preview(client, benchmark, group)
+    assert page["total"] == 2
+    first, second = page["items"]
+    assert first["configuration_id"] != second["configuration_id"]
+    assert first["configuration"] == second["configuration"]
+    mixed = await _preview(client, benchmark, comparison_document(settings))
+    config = next(
+        row["configuration"]
+        for row in mixed["items"]
+        if row["configuration"]["harness"].startswith("Mixed")
+    )
+    public = {k: v for k, v in config.items() if k not in {"digest", "judges"}}
+    public = {
+        k: v
+        for k, v in public.items()
+        if k not in {"model_parameters", "model_load_settings"} or v
+    }
+    assert config["digest"] == public_evaluation_configuration_digest(public)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_group_names_share_benchmark_name_limit(client, session, users, legacy):
+    """Reject oversized names for both legacy and explicit saved groups."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = (
+        {**settings["groups"][0], "name": "x" * 201}
+        if legacy
+        else comparison_document(settings, name="x" * 201)
+    )
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": settings["version"], "groups": [group]},
+    )
+    assert response.status_code == 422
+
+
+async def test_oversized_group_response_rolls_back_settings(
+    client, session, users, monkeypatch, api_app
+):
+    """A response capacity refusal leaves the saved settings and token unchanged."""
+    from contextlib import asynccontextmanager
+
+    from ge_api import leaderboard_budget
+    from ge_api.deps import get_session
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    before = await _settings(client, benchmark)
+    await session.commit()
+
+    @asynccontextmanager
+    async def request_session():
+        """Exercise production commit/rollback handling inside fixture isolation."""
+        yield session
+
+    monkeypatch.setattr(api_app.state, "sessionmaker", request_session, raising=False)
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    benchmark_id = benchmark.benchmark_id
+    with monkeypatch.context() as limited:
+        limited.setattr(leaderboard_budget, "MAX_RESPONSE_BYTES", 1)
+        response = await _save(client, benchmark, before, comparison_document(before))
+    assert response.status_code == 503
+    response = await client.get(
+        f"/custom-benchmarks/{benchmark_id}/leaderboard/groups", headers=as_user(OWNER)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == before

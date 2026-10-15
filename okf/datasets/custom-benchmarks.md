@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
@@ -190,6 +191,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
@@ -686,8 +688,22 @@ Saved comparison groups are named, owner-scoped settings on the benchmark, selec
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL
 parameters and query-cache identities. Create, rename, edit and duplicate operate
 on a settings snapshot; saving detects concurrent edits, and archived benchmarks
-are read-only. Group names are unique ignoring case so the dropdown is unambiguous. The initial Group 1 preserves the legacy task-source settings and
+are read-only. Group names share the benchmark name limit of 200 characters and
+are unique ignoring case so the dropdown is unambiguous. Serialized settings
+responses share the 8 MiB leaderboard response limit, checked before committing;
+a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
+Initial links and browser history restore both the selected group and partition.
+A failed partition lookup offers Show available partitions, clearing the partition
+from state and the URL while keeping the selected group.
+Saving refreshes the group list and its concurrency token through their shared
+leaderboard query prefix, so a second edit uses the newly saved version.
+
+Saved groups retain a server-derived org/name identity beside each selected UUID
+in their JSONB settings. Removing an unlaunched representative task version leaves
+the comparison readable and editable when another authorized version remains.
+Only visible task choices supply that identity on save; client family metadata is
+ignored, and a family with no visible version still makes the group unavailable.
 
 Explicit groups select task families across versions, all benchmark runs or named
 contributing run groups, a fixed inclusive numeric version range for every task,
@@ -703,9 +719,14 @@ remain distinct rows unless the group explicitly combines the harness fields.
 Preview reports resulting partitions, contributing runs, task coverage and exclusion
 counts before saving. Every lane uses the existing graded-evidence eligibility and
 retry-root deduplication; each partition ranks only balanced complete rounds with
-the existing fractional mean and Harbor pass@k estimator. Details retain public
+the existing fractional mean and Harbor pass@k estimator, shared with legacy
+comparisons through `leaderboard_scoring.py`. Snapshot reconstruction and row
+partition projection remain separate from that scoring. Details retain public
 original configuration variants and each executed task ID, version, digest and
 trial. Mixed harness fields say Mixed rather than displaying the first variant.
+The public configuration digest covers the displayed public settings, including
+Mixed labels; the separate configuration ID retains the full projected identity.
+Differences confined to private fields keep distinct rows with the same public digest.
 Unavailable saved task families or private source runs are masked and the comparison
 is refused instead of shrinking its required task set or disclosing private IDs.
 Group edits never change task membership, launches, grades, trials or retained files.
@@ -789,7 +810,8 @@ as 503; deadline responses include Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
 Background score or settings errors retain the open editor, its edits and its version token.
-An explicit settings reload replaces edits only after a successful read.
+An explicit settings reload replaces edits only after a successful read, while
+the requesting editor remains open; closing or replacing it discards pending reloads.
 
 The current selected revision opens by default; historical revisions remain selectable.
 Choosing Current uses the saved source and version mode, and an out-of-range page keeps

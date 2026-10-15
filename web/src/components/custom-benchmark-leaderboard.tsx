@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -62,6 +62,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const [partitionId, setPartitionId] = useState<string | null>(null);
   const [editing, setEditing] = useState<ComparisonGroup>();
   const [editorRevision, setEditorRevision] = useState(0);
+  const editorSession = useRef(0);
   const groupsQuery = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups"],
     queryFn: ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
@@ -86,6 +87,22 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     window.history.pushState(null, "", url);
   }
 
+  /** Replace or close the editor and invalidate reloads from the preceding session. */
+  function openEditor(group?: ComparisonGroup) {
+    editorSession.current += 1;
+    setEditing(group);
+    setEditorRevision((value) => value + 1);
+  }
+  /** Apply refreshed settings only while the requesting editor is still open. */
+  async function reloadEditor() {
+    if (!editing) return;
+    const session = editorSession.current;
+    const result = await groupsQuery.refetch();
+    if (result.data && editorSession.current === session) {
+      openEditor(result.data.groups.find((g) => g.group_id === editing.group_id) ?? newComparisonGroup(result.data, editing.name));
+    }
+  }
+
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const query = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), effectiveGroupId, partitionId, revision, offset],
@@ -100,17 +117,13 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={() => void groupsQuery.refetch()}>Retry groups</button></p>}
     {groupSettings && <>
       <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={(e) => chooseComparison(e.target.value)}>{groupSettings.groups.map((group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
-      <button disabled={groupSettings.archived} onClick={() => setEditing(newComparisonGroup(groupSettings, `Group ${groupSettings.groups.length + 1}`))}>Create group</button>
-      <button disabled={!selectedGroup} onClick={() => setEditing(selectedGroup)}>Edit group</button>
-      <button disabled={groupSettings.archived || !selectedGroup} onClick={() => selectedGroup && setEditing(selectedGroup.legacy ? newComparisonGroup(groupSettings, `${selectedGroup.name} copy`) : { ...selectedGroup, group_id: crypto.randomUUID(), name: `${selectedGroup.name} copy` })}>Duplicate group</button></div>
-      {editing && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={groupSettings} initial={editing} onReload={() => void groupsQuery.refetch().then((result) => {
-        if (result.data) {
-          setEditing(result.data.groups.find((g) => g.group_id === editing.group_id) ?? newComparisonGroup(result.data, editing.name));
-          setEditorRevision((value) => value + 1);
-        }
-      })} onClose={() => setEditing(undefined)} onSaved={async (id) => {
-        setEditing(undefined); chooseComparison(id);
+      <button disabled={groupSettings.archived} onClick={() => openEditor(newComparisonGroup(groupSettings, `Group ${groupSettings.groups.length + 1}`))}>Create group</button>
+      <button disabled={!selectedGroup} onClick={() => openEditor(selectedGroup)}>Edit group</button>
+      <button disabled={groupSettings.archived || !selectedGroup} onClick={() => selectedGroup && openEditor(selectedGroup.legacy ? newComparisonGroup(groupSettings, `${selectedGroup.name} copy`) : { ...selectedGroup, group_id: crypto.randomUUID(), name: `${selectedGroup.name} copy` })}>Duplicate group</button></div>
+      {editing && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={groupSettings} initial={editing} onReload={() => void reloadEditor()} onClose={() => openEditor()} onSaved={async (id) => {
+        openEditor(); chooseComparison(id);
         await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+        // Groups extend this prefix, so this refreshes their list and save token too.
         await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
       }} />}
     </>}
@@ -130,6 +143,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       <section aria-label="Overall leaderboard" className="space-y-4 p-4">
         {settings}
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
+        {partitionId !== null && <button onClick={() => chooseComparison(effectiveGroupId)}>Show available partitions</button>}
         <button onClick={/** Retry the selected leaderboard read. */ () => void query.refetch()}>Try again</button>
         {revision !== null || offset > 0 ? (
           <button className="ml-4" onClick={() => { setRevision(null); setOffset(0); }}>Show current revision</button>

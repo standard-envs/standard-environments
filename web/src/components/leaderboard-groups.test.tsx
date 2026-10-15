@@ -23,6 +23,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("previews group-wide ranges and saves task, run and allowed harness filters", async () => {
   const { fetch, saved } = mount();
+  expect(screen.getByLabelText("Group name")).toHaveAttribute("maxlength", "200");
   fireEvent.click(screen.getByText("Tasks (2 selected)"));
   fireEvent.click(screen.getByLabelText(/Beta/));
   fireEvent.change(screen.getByLabelText("Task versions To"), { target: { value: "3" } });

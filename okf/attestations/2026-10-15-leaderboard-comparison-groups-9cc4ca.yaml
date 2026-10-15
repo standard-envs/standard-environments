@@ -47,3 +47,17 @@
   status: pass
   method: "Read the category-B JSONB contract against custom_benchmarks.leaderboard_groups, LeaderboardComparisonGroup/GroupsWrite and write_groups. Added the exact validated whole-document configuration exception to test_category_b_tables_have_no_jsonb and documented why SQL does not query its fields; remaining note sections not reread."
   details: "Add the new saved-group configuration column to the explicit category-B schema exception list without changing the guard assertion."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:38:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section against the shared leaderboard_scoring module, snapshot/vector and partition projection helpers, and editor session reload guard. Read the initial-link/popstate request tests and save/refetch token regression; existing cancellation regression fails both cases before the fix. Other note sections were not reread."
+  details: "Document acyclic shared scoring, group/partition history restoration, existing group-prefix invalidation and pending reload cancellation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:43:02Z"
+  kind: reread
+  status: pass
+  method: "Read Overall leaderboard saved-family identity, public-digest and editor recovery paragraphs against leaderboard_groups.py, schemas.py and both group UI components. Verified task-version deletion/read/edit/save, forged identity and visibility masking, private versus public identity, stale URL recovery and 200-character names in focused regressions. Response overflow uses production get_session commit/rollback; other note sections were not reread."
+  details: "Document server-derived stable family identities, stale partition recovery, public configuration digest, existing benchmark name limit and pre-commit serialized response bound."

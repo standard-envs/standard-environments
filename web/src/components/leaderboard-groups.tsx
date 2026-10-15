@@ -46,7 +46,7 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
     <h3>{settings.groups.some((g) => g.group_id === group.group_id) ? "Edit group" : "Create group"}</h3>
     <fieldset disabled={busy || settings.archived} className="space-y-4">
       <legend className="sr-only">Comparison group settings</legend>
-      <label className="block">Group name <input aria-label="Group name" value={group.name} onChange={(e) => edit({ name: e.target.value })} className="border border-border-soft p-1" /></label>
+      <label className="block">Group name <input aria-label="Group name" maxLength={200} value={group.name} onChange={(e) => edit({ name: e.target.value })} className="border border-border-soft p-1" /></label>
       {group.legacy ? <><p>This group preserves the existing task source, task selection and version matching. Rename it here, or choose explicit comparison settings to select allowed values.</p><button onClick={() => edit({ ...newComparisonGroup(settings, group.name), group_id: group.group_id })}>Customize comparison</button></> : <>
         <details><summary className="cursor-pointer border border-border-soft p-2">Tasks ({group.task_ids.length} selected)</summary><p className="text-sm text-muted">Select task families across versions. The version range below applies to every selected task.</p>
           <label className="block">Find tasks <input aria-label="Find group tasks" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
