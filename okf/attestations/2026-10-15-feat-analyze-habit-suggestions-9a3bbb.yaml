@@ -1,0 +1,14 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-habit-suggestions"
+  at: "2026-10-15T17:54:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added run-analysis 0.5.0 paragraph and the two new sources against this branch's ra_common.py (TASK_SUGGESTION_WHERE, RUN_SUGGESTION_WHERE, prior_run_suggestions), ra_check.py (check_misses, check_run_block), ra_report.py (habits_table, run_recommendations, master_reusable), miss-causes.toml, TASK-BRIEF and MASTER-BRIEF; the 93-of-150 figure is from the six 0.4.1 recommendations.json files pulled on 2026-10-15. The rest of the note was not re-read"
+  details: "Added run-analysis 0.5.0: task analyses record misses with causes and habits, and agent suggestions come only from the master summary, citing two or more tasks"
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-habit-suggestions"
+  at: "2026-10-15T18:20:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.5.0 paragraph's citation sentence against check_run_block, Run.run_recommendations and habit_id on this branch after the Codex P1 fix; the rest of the note was not re-read"
+  details: "Run suggestions now cite habit ids, and the script derives their tasks"

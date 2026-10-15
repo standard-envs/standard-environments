@@ -51,8 +51,11 @@ Each file has these sections in this order:
  ],
  "what_changed": "one sentence",
  "improvement": "one sentence",
+ "misses": [
+  {"cause": "examined_not_tested", "habit": "one imperative line: the habit that would have caught it on any task of this kind"}
+ ],
  "suggestions": [
-  {"where": "task_prompt", "change": "one sentence: what to change", "expect": "one sentence: what the next run should show"}
+  {"where": "grader", "change": "one sentence: what to change", "expect": "one sentence: what the next run should show"}
  ],
  "verdicts": [
   {"id": "<earlier suggestion id>", "verdict": "improved", "evidence": "one sentence citing this run"}
@@ -68,12 +71,17 @@ Rules for the block, which a script checks:
 - `unknown` is allowed only with an `error_reason` that says what you checked.
 - `failure_mode` is one line of at most 20 words, empty when the execution passed.
 - `strengths` and `weaknesses` are lists of phrases of at most 12 words; either may be empty.
+- `misses` lists each thing the grader expected that this task's executions did not deliver,
+  once per thing rather than once per execution, and is empty when nothing was missed. `cause`
+  is one key from "Why it was missed" below: ask why the agent missed it, not only what it
+  missed. `habit` is one imperative line in general words, ready to paste into the agent's
+  instructions: the working habit that would have caught this miss on any task of this kind. It
+  never names this task's files, values or defect (see "Keep the grader's answers out"). Leave
+  `habit` empty for a cause that carries none; an `unreachable` miss is a `grader` or
+  `environment` suggestion instead.
 - `suggestions` holds at most three changes, most useful first, each tied to something you
-  observed. `where` is one of `task_prompt` (the instruction the agent reads), `grader`,
-  `environment` or `agent_setup`. A `task_prompt` suggestion says exactly what to add, remove
-  or reword in how the agent works, so the task's author can edit the prompt and run it again;
-  it never says what the agent should find (see "Keep the grader's answers out"). It may be
-  empty, and empty is the right answer when no general change would help.
+  observed. {{suggestion_scope}} It may be empty, and empty is the right answer when no general
+  change would help.
 - `verdicts` judges the earlier suggestions listed for the task, one entry per id, and is
   empty when none are listed. `verdict` is `improved`, `no_change`, `worse` or `cant_tell`:
   compare this run with what the suggestion expected, and say in `evidence` what shows it.
@@ -97,6 +105,10 @@ docstrings"). A missing value is unknown, never zero.
 ## Error types
 
 {{error_types}}
+
+## Why it was missed
+
+{{miss_causes}}
 
 `hints` in a facts file are platform signals that often go with an error type. They are leads
 to check against the files, and the platform's own label is sometimes wrong.

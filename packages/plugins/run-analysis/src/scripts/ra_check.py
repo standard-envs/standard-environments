@@ -40,20 +40,36 @@ def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def check_loop(block: dict[str, Any], prior: list[dict[str, Any]]) -> list[str]:
-    """Problems with the analysis's suggestions and its verdicts on the earlier ones."""
-    problems: list[str] = []
+def _suggestions(block: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The block's suggestions, or None when they are not a list of objects."""
     suggestions = block.get("suggestions", [])
     if not isinstance(suggestions, list) or not all(isinstance(s, dict) for s in suggestions):
+        return None
+    return suggestions
+
+
+def check_loop(
+    block: dict[str, Any],
+    prior: list[dict[str, Any]],
+    wheres: tuple[str, ...] = ra_common.SUGGESTION_WHERE,
+    limit: int | None = ra_common.MAX_SUGGESTIONS,
+) -> list[str]:
+    """Problems with the analysis's suggestions and its verdicts on the earlier ones."""
+    problems: list[str] = []
+    suggestions = _suggestions(block)
+    if suggestions is None:
         problems.append("suggestions must be a list of objects")
         suggestions = []
-    if len(suggestions) > ra_common.MAX_SUGGESTIONS:
-        problems.append(f"suggestions holds at most {ra_common.MAX_SUGGESTIONS}, most useful first")
+    if limit is not None and len(suggestions) > limit:
+        problems.append(f"suggestions holds at most {limit}, most useful first")
+    # Said where the refusal is, so an analyst that suggests an agent change learns where it goes.
+    moved = "" if "agent_setup" in wheres else "; how the agent works goes in `misses` as a habit"
     for number, suggestion in enumerate(suggestions, start=1):
-        if suggestion.get("where") not in ra_common.SUGGESTION_WHERE:
-            problems.append(f"suggestion {number}: where must be one of: {', '.join(ra_common.SUGGESTION_WHERE)}")
+        if suggestion.get("where") not in wheres:
+            problems.append(f"suggestion {number}: where must be one of: {', '.join(wheres)}{moved}")
         for name in ("change", "expect"):
-            if not str(suggestion.get(name) or "").strip():
+            value = suggestion.get(name)
+            if not isinstance(value, str) or not value.strip():
                 problems.append(f"suggestion {number}: {name} must be one sentence")
     verdicts = block.get("verdicts", [])
     if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
@@ -71,8 +87,50 @@ def check_loop(block: dict[str, Any], prior: list[dict[str, Any]]) -> list[str]:
     for verdict in verdicts:
         if verdict.get("verdict") not in ra_common.VERDICTS:
             problems.append(f"verdict on {verdict.get('id')} must be one of: {', '.join(ra_common.VERDICTS)}")
-        elif not str(verdict.get("evidence") or "").strip():
+        elif not isinstance(verdict.get("evidence"), str) or not verdict["evidence"].strip():
             problems.append(f"verdict on {verdict.get('id')} needs evidence from this run")
+    return problems
+
+
+def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
+    """Problems with the analysis's `misses`: each a known cause and, where it carries one, a habit."""
+    misses = block.get("misses")
+    if not isinstance(misses, list) or not all(isinstance(m, dict) for m in misses):
+        return ["misses must be a list of objects, empty when nothing was missed"]
+    problems: list[str] = []
+    for number, miss in enumerate(misses, start=1):
+        cause, habit = miss.get("cause"), miss.get("habit", "")
+        if not isinstance(cause, str) or cause not in causes:
+            problems.append(f"miss {number}: cause must be one of: {', '.join(causes)}")
+        elif not isinstance(habit, str):
+            problems.append(f"miss {number}: habit must be a string")
+        elif causes[cause]["habit"] and not habit.strip():
+            problems.append(f"miss {number}: cause `{cause}` needs the habit that would have caught it")
+    return problems
+
+
+def check_run_block(
+    text: str, habits: list[tuple[str, str, str]], task_count: int, prior: list[dict[str, Any]]
+) -> list[str]:
+    """Problems with the master summary's block: each run suggestion cites the recorded habits it
+    merges by id, from enough tasks, and each earlier run suggestion gets a verdict."""
+    try:
+        block = parse_block(text)
+    except ValueError as exc:
+        return [str(exc)]
+    problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None)
+    need = min(ra_common.RUN_SUGGESTION_TASKS, task_count)
+    rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
+    for number, suggestion in enumerate(_suggestions(block) or [], start=1):
+        cited = suggestion.get("habits")
+        if not isinstance(cited, list) or not cited or not _strings(cited):
+            problems.append(f"suggestion {number}: habits must list the ids (H1, H2...) of the habits it merges")
+            continue
+        unknown = [habit for habit in cited if habit not in rows]
+        if unknown:
+            problems.append(f"suggestion {number}: no recorded habit has the id {', '.join(unknown)}")
+        elif len({rows[habit][0] for habit in cited}) < need:
+            problems.append(f"suggestion {number}: the habits it merges come from fewer than {need} tasks")
     return problems
 
 
@@ -122,6 +180,8 @@ def check_analysis(
     prior: list[dict[str, Any]] | None = None,
     *,
     out: Path,
+    causes: dict[str, Any],
+    wheres: tuple[str, ...] = ra_common.TASK_SUGGESTION_WHERE,
 ) -> list[str]:
     """Every problem in one task's analysis; an empty list means it is valid."""
     try:
@@ -134,7 +194,8 @@ def check_analysis(
     for name in ("what_changed", "improvement"):
         if not isinstance(block.get(name), str):
             problems.append(f"{name} must be a string")
-    problems += check_loop(block, prior or [])
+    problems += check_loop(block, prior or [], wheres)
+    problems += check_misses(block, causes)
     entries = block.get("executions")
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         return [*problems, "executions must be a list of objects, one per execution"]
@@ -187,6 +248,8 @@ def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str
     drafts are promoted first, since every reader passes through here."""
     ra_common.promote_drafts(out, index)
     registry = ra_common.load_config("error-types.toml")
+    causes = ra_common.load_config("miss-causes.toml")
+    wheres = ra_common.task_suggestion_where(index)
     prior = ra_common.prior_suggestions(out)
     results: dict[str, tuple[str, list[str]]] = {}
     for task_id, executions in ra_common.rounds(index).items():
@@ -197,7 +260,8 @@ def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str
             results[task_id] = ("pending", ["no analysis file yet"])
             continue
         earlier = prior.get(index["tasks"][task_id]["name"], [])
-        problems = check_analysis(path.read_text(encoding="utf-8"), task_id, executions, registry, earlier, out=out)
+        text = path.read_text(encoding="utf-8")
+        problems = check_analysis(text, task_id, executions, registry, earlier, out=out, causes=causes, wheres=wheres)
         results[task_id] = ("invalid" if problems else "valid", problems)
     return results
 

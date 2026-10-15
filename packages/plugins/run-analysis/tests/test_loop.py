@@ -60,7 +60,7 @@ def test_a_suggestion_outside_the_known_kinds_is_named(api, out):
 
     problems = " | ".join(_problems(out)[TASK_PASSED_ONCE])
 
-    assert "where must be one of: task_prompt, grader, environment, agent_setup" in problems
+    assert "where must be one of: grader, environment" in problems
     assert "suggestion 1: expect must be one sentence" in problems
 
 

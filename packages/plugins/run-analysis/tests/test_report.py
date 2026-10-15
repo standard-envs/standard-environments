@@ -47,7 +47,9 @@ def write_as_agent(brief_path, names):
     written = [path for path in WRITE_PATH.findall(text) if path.endswith(names)]
     assert len(set(written)) == len(names)
     for path in set(written):
-        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n")
+        # The master summary ends with its typed block (MASTER-BRIEF.md.tmpl), here with nothing to suggest.
+        block = '\n```json\n{"suggestions": [], "verdicts": []}\n```\n' if path.endswith("SUMMARY.md") else ""
+        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{block}")
 
 
 def write_all_reports(out, capsys):

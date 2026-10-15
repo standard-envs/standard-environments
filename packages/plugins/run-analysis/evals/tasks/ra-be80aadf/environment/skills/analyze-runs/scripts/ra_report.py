@@ -237,8 +237,86 @@ class Run:
             return scope
         return "run groups " + ", ".join(g["group_id"][:8] for g in self.index["run_groups"])
 
+    def habits(self) -> list[tuple[str, str, str]]:
+        """Each habit a valid task analysis recorded for a miss whose cause carries one:
+        (task name, cause, habit), by task."""
+        causes = ra_common.load_config("miss-causes.toml")
+        # The filter runs before the tuple, so a habit-free cause never reaches miss["habit"].
+        found = [
+            (self.index["tasks"][task_id]["name"], miss["cause"], miss["habit"].strip())
+            for task_id, block in self.blocks.items()
+            for miss in block["misses"]
+            if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip()
+        ]
+        return sorted(found)
+
+    def habits_table(self) -> str:
+        """The recorded habits as the master brief lists them."""
+        rows = [
+            f"| {ra_common.habit_id(number)} | " + " | ".join(ra_common.display_name(cell) for cell in habit) + " |"
+            for number, habit in enumerate(self.habits(), start=1)
+        ]
+        if not rows:
+            return "(none: no task analysis recorded a habit)"
+        return "\n".join(["| Id | Task | Cause | Habit |", "|---|---|---|---|", *rows])
+
+    def run_prior(self) -> str:
+        """The previous analysis's run suggestions, each to be judged once by the master summary."""
+        clean = ra_common.one_line
+        lines = [
+            f"- `{clean(item['id'])}` ({clean(item.get('where'))}; tasks {clean(', '.join(map(str, item['tasks'])))}): "
+            f"{clean(item.get('change', ''))} Expected: {clean(item.get('expect', ''))}"
+            for item in ra_common.prior_run_suggestions(self.out)
+        ]
+        return "\n".join(lines) or "(none: no previous analysis was given, or it made no run suggestions)"
+
+    def run_block_problems(self) -> list[str]:
+        """Problems with the master summary's json block; empty for one job, which has no master."""
+        if ra_common.single_task(self.index):
+            return []
+        path = self.out / "SUMMARY.md"
+        if not path.is_file():
+            return ["no SUMMARY.md yet"]
+        # Only a valid task analysis can record a habit, so only those count toward the minimum.
+        prior = ra_common.prior_run_suggestions(self.out)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.blocks), prior)
+
+    def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
+        if ra_common.single_task(self.index) or not self.master_reusable():
+            return [], []
+        block = ra_check.parse_block((self.out / "SUMMARY.md").read_text(encoding="utf-8"))
+        whole: dict[str, Any] = {"task_id": None, "task_version": None, "draft_revisions": []}
+        rows = {ra_common.habit_id(number): row for number, row in enumerate(self.habits(), start=1)}
+        suggestions = []
+        for number, s in enumerate(block.get("suggestions", []), start=1):
+            merged = [rows[habit] for habit in s["habits"]]
+            tasks = list(dict.fromkeys(name for name, _, _ in merged))
+            suggestions.append(
+                {
+                    "id": f"run:{number}",
+                    **whole,
+                    "task": ", ".join(tasks),
+                    "tasks": tasks,
+                    "habits": [habit for _, _, habit in merged],
+                    **{k: s[k] for k in ("where", "change", "expect")},
+                }
+            )
+        verdicts = [
+            {"id": v["id"], **whole, "task": ra_common.WHOLE_RUN, "verdict": v["verdict"], "evidence": v["evidence"]}
+            for v in block.get("verdicts", [])
+        ]
+        return suggestions, verdicts
+
     def recommendations(self) -> dict[str, Any]:
-        """recommendations.json: each valid analysis's suggestions, and its verdicts on the earlier ones."""
+        """recommendations.json: the task suggestions, the master summary's run suggestions, and the
+        verdicts on the earlier ones."""
+        found = self.task_recommendations()
+        suggestions, verdicts = self.run_recommendations()
+        return {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
+
+    def task_recommendations(self) -> dict[str, Any]:
+        """Each valid task analysis's suggestions, and its verdicts on the earlier ones."""
         source = self.out / ra_common.PREVIOUS_DIR / "source.json"
         previous = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
         suggestions: list[dict[str, Any]] = []
@@ -269,8 +347,9 @@ class Run:
         }
 
     def verdict_table(self) -> str:
-        """The verdicts on the previous analysis's suggestions, counted and listed, for the summaries."""
-        verdicts = self.recommendations()["verdicts"]
+        """The task analyses' verdicts on the previous suggestions, counted and listed, for the summaries;
+        the master's own verdicts are left out, since the master brief is built from this table."""
+        verdicts = self.task_recommendations()["verdicts"]
         if not verdicts:
             return "(none: no previous analysis was given)"
         counts = ", ".join(
@@ -298,12 +377,18 @@ class Run:
             self.stats_markdown(list(self.index["tasks"])),
             self.capability_table(),
             self.verdict_table(),
+            self.habits_table(),
+            self.run_prior(),
             *summaries,
         )
 
-    def master_reusable(self) -> bool:
+    def master_current(self) -> bool:
         """Whether SUMMARY.md was built from what is on disk now."""
         return ra_common.built_from(self.out / "SUMMARY.md") == self.master_fingerprint()
+
+    def master_reusable(self) -> bool:
+        """Whether SUMMARY.md is current and its block valid; otherwise the master is briefed again."""
+        return self.master_current() and not self.run_block_problems()
 
 
 def write_group_briefs(run: Run, only: str | None = None) -> dict[str, Any]:
@@ -364,6 +449,8 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "download": run.download_line(),
                 "agents": agents,
                 "verdicts": run.verdict_table(),
+                "habits": run.habits_table(),
+                "run_prior": run.run_prior(),
                 "summaries": "\n".join(f"- {run.label(c)}: `{run.group_files(c)[1]}`" for c in run.reported()),
             },
         ),
@@ -482,8 +569,10 @@ def finish(run: Run) -> dict[str, Any]:
             for path in run.group_files(capability):
                 if ra_common.built_from(path) != expected:
                     problems.append(f"{path.relative_to(run.out)}: missing, or built from older task analyses")
-        if not run.master_reusable():
+        if not run.master_current():
             problems.append("SUMMARY.md: missing, or built from older capability-group summaries")
+        else:
+            problems += [f"SUMMARY.md: {message}" for message in run.run_block_problems()]
     return {
         "csv": str(run.out / "results.csv"),
         "csv_lines": len(list(csv.reader(io.StringIO(text)))) - 1,
