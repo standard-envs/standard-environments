@@ -172,6 +172,37 @@ def test_the_ingest_reader_decides_the_projection_from_the_trial_tree(
     assert not by_name["oracle-trial"].transcript_projection_decided
 
 
+async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> None:
+    """Cancelling the caller cannot free a projection slot while its fold still runs."""
+    import asyncio
+    import threading
+
+    import pytest
+
+    from ge_api.services.transcript_projection import (
+        PROJECTION_SLOTS,
+        run_in_projection_slot,
+    )
+
+    entered, release = threading.Event(), threading.Event()
+
+    def fold() -> None:
+        """Run until the test releases it."""
+        entered.set()
+        release.wait(timeout=5)
+
+    free_before = PROJECTION_SLOTS._value
+    task = asyncio.create_task(run_in_projection_slot(fold))
+    await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    assert PROJECTION_SLOTS._value == free_before - 1  # still held by the fold
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert PROJECTION_SLOTS._value == free_before
+
+
 async def test_ingest_folds_a_deferred_projection_when_it_records_the_trial(
     session, users
 ) -> None:

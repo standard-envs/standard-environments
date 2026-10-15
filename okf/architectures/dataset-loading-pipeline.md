@@ -510,7 +510,7 @@ a miss), so the rest of the listing still answers; a store fault while reading o
 `LaneOutputUnavailable`, which the app answers 503. A tail preview is one ranged read of
 the last `MAX_ARTIFACT_BYTES` (`ObjectStorage.read_range`, unverified like the sniffing
 `head`), so no JSON read holds a whole file; a download streams the whole object through
-the verifying reader, and the web reads a cut agent trace whole from it (2026-10-14).
+the verifying reader, and the web reads a cut agent trace whole from it.
 `run_outputs.py` gained a sibling selector, `trial_subtree`
 (457): the same job/trial prefix match with no size cap, for the worker to rebuild
 one trial's *full* evidence into a local-lane regrade wrapper

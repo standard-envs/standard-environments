@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -21,6 +22,26 @@ from ge_api.services.trial_artifacts import (
 #: Whole-transcript re-folds are CPU and memory heavy; two run at once per
 #: process, the rest queue (PR 243, Codex security finding).
 PROJECTION_SLOTS = asyncio.Semaphore(2)
+
+
+async def run_in_projection_slot[T](work: Callable[[], T]) -> T:
+    """Run blocking *work* in a thread under a projection slot; a cancelled caller
+    keeps the slot until the thread ends, since a thread cannot be stopped."""
+    async with PROJECTION_SLOTS:
+        worker = asyncio.create_task(asyncio.to_thread(work))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            with suppress(Exception):
+                worker.result()
+            raise
 
 
 async def stored_projection(
@@ -75,8 +96,7 @@ async def projected_transcript(
         known, projected = await stored_projection(session, trial_id)
         if known:
             return projected
-    async with PROJECTION_SLOTS:
-        projected = await asyncio.to_thread(compute)
+    projected = await run_in_projection_slot(compute)
     if trial_id is not None:
         await record_projection(session, trial_id, projected)
     return projected

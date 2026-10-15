@@ -34,3 +34,15 @@
   kind: reread
   status: pass
   method: "Read the TB12 and TM-25 relay rows against live_relay.py: MAX_READ_BYTES is 32 MiB and a read loads at most one batch past it (a batch is up to 64 MiB); reworded both rows to match."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:26:28Z"
+  kind: reread
+  status: pass
+  method: "Removed change dates from current-state sentences; reread the edited passages against trial_artifacts.py downloads and the transcript viewer, wording otherwise unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T12:26:28Z"
+  kind: reread
+  status: pass
+  method: "Removed change dates from current-state sentences; reread the edited passages against trial_artifacts.py downloads and the transcript viewer, wording otherwise unchanged."

@@ -178,8 +178,8 @@ from ge_api.services.retained_metrics import (
 )
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.transcript_projection import (
-    PROJECTION_SLOTS,
     record_projection,
+    run_in_projection_slot,
 )
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
@@ -2491,8 +2491,7 @@ async def ingest_trial_result(
         if sidecars_allowed and evidence.transcript_projection_decided:
             projected = evidence.transcript_projection
             if evidence.transcript_fold is not None:
-                async with PROJECTION_SLOTS:
-                    projected = await asyncio.to_thread(evidence.transcript_fold)
+                projected = await run_in_projection_slot(evidence.transcript_fold)
             await record_projection(
                 session, trial_id, _run_scrubbed_projection(projected, scrub)
             )

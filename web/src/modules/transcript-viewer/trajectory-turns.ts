@@ -85,7 +85,7 @@ export interface TimelineSegment {
   readonly lineCount: number;
 }
 
-/** Rows per segment: 50,000 steps mounted at once froze Chrome 25.8 s (PR 939, Q25). */
+/** Rows per segment: 50,000 steps mounted at once froze Chrome for 25.8 s. */
 export const SEGMENT_ROWS = 200;
 
 /** Split turns into segments of about *size* rows, keeping every row in order. */
