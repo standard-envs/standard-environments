@@ -5,3 +5,9 @@
   status: pass
   method: "Read the refinement packet, collection, citation read and candidate validation code against the staging paragraphs; other Task QA flows were not re-audited."
   details: "Replace the 499-file excerpt cap with file metadata under the existing 16 MiB serialized packet budget; staged files remain available for agent-selected reads and citation excerpts load on demand."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/refinement-evidence-inventory"
+  at: "2026-10-15T18:40:49Z"
+  kind: reread
+  status: pass
+  method: "Read the packet inventory limit paragraph against _packet_bytes and read_packet; both now use MAX_PACKET_BYTES. Checked lazy citation truncation and missing-object regressions; unrelated note sections not reread."

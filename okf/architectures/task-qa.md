@@ -316,6 +316,7 @@ duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
 New packets inventory evidence without downloading prefixes or limiting the file count to 499.
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
+Construction and retained packet reads use the same size limit.
 Report files, receipts and prior proposals consume the same inventory byte budget as analyst traces;
 trace enumeration stops before opening a file whose metadata cannot fit the remaining budget.
 The agent selects staged files to read and cites their packet source IDs. Empty and large files

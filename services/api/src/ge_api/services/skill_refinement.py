@@ -715,8 +715,8 @@ def _packet_bytes(
 
 async def read_packet(storage: ObjectStorage, digest: str) -> Packet:
     """Read bounded retained packet bytes and verify their address before parsing."""
-    data = await storage.get_prefix(digest, 16 * 1024 * 1024 + 1)
-    if len(data) > 16 * 1024 * 1024 or content_digest(data) != digest:
+    data = await storage.get_prefix(digest, MAX_PACKET_BYTES + 1)
+    if len(data) > MAX_PACKET_BYTES or content_digest(data) != digest:
         raise TaskTreeUnavailable("Retained packet does not match its content address")
     return Packet.model_validate_json(data)
 
