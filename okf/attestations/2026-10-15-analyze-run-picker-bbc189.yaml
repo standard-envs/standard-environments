@@ -5,3 +5,10 @@
   status: pass
   method: "Read Harbor trial analysis section against benchmark-analyze.tsx, run-groups-client.ts, run-group API serialization and focused regression tests; unrelated console sections not reverified."
   details: "Completed comparison eligibility, immutable task labels, matching round grouping and user/benchmark-scoped sticky selection."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/fix-analyze-run-picker"
+  at: "2026-10-15T16:10:39Z"
+  kind: reread
+  status: pass
+  method: "Read Analyze and prompt-launch paragraphs against custom-benchmark-detail.tsx, benchmark-analyze.tsx and focused UI regressions; other benchmark lifecycle sections not reverified."
+  details: "Completed-only picker, preserved Runs diagnostics, sticky selection and prompt launch progress handoff."

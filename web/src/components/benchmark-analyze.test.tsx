@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
@@ -585,4 +585,66 @@ it("combines matching completed rounds while separating harness and task version
   expect(screen.getByRole("checkbox", { name: new RegExp(`Select .*${SECOND}`) })).not.toBeChecked();
   await user.click(screen.getByText("3 rounds"));
   expect(screen.getByRole("checkbox", { name: /repeat-two/ })).toBeChecked();
+});
+
+
+it("does not save an automatic default or fight another tab's selection", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const view = mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  expect(Object.keys(localStorage).filter((key) => key.startsWith("ge.analyze-selection:"))).toEqual([]);
+  view.unmount();
+  window.history.replaceState(null, "", `/?compare=${FIRST}&baseline=${FIRST}`);
+  mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  const key = Object.keys(localStorage).find((key) => key.startsWith("ge.analyze-selection:"))!;
+  const other = `compare=${SECOND}&baseline=${SECOND}`;
+  act(() => {
+    localStorage.setItem(key, other);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: other }));
+  });
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(other));
+  expect(new URLSearchParams(window.location.search).get("compare")).toBe(FIRST);
+});
+
+it("does not rewrite another tab's saved preference when this URL stays explicit", async () => {
+  mount();
+  await screen.findByText(/Choose runs and baseline · 2 selected/);
+  const key = Object.keys(localStorage).find((key) => key.startsWith("ge.analyze-selection:"))!;
+  const other = `compare=${SECOND}&baseline=${SECOND}`;
+  act(() => {
+    localStorage.setItem(key, other);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: other }));
+  });
+  await waitFor(() => expect(localStorage.getItem(key)).toBe(other));
+});
+
+it.each(["custom", "dataset"] as const)("excludes current unfinished or failed work even with older scored results in %s", async (kind) => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind, id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const scored = page.items[0];
+  const blocked = ["queuedCount", "runningCount", "failedCount", "cancelledCount"].map((field) => ({
+    ...scored, groupId: field, progress: { ...scored.progress, [field]: 1 },
+  }));
+  const empty = { ...scored, groupId: "empty", attempts: { ...scored.attempts, totalCount: 0, scoredCount: 0 } };
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [scored, ...blocked, empty], total: 6 });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  mount(kind);
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  await userEvent.setup().click(screen.getByText(/Choose runs and baseline/));
+  expect(screen.getAllByRole("checkbox").filter((node) => node.getAttribute("aria-label")?.startsWith("Select "))).toHaveLength(1);
+});
+
+it("shows recorded draft revisions and explicit missing task metadata", async () => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  const page = await original({ kind: "custom", id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
+  const group = page.items[0];
+  const children = [{ ...group.children[0], draftRevisionSequence: 2 }, { ...group.children[0], taskId: SECOND, taskName: null, taskVersion: null }];
+  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [{ ...group, children }], total: 1 });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  mount();
+  await screen.findByText(/Choose runs and baseline · 1 selected/);
+  await userEvent.setup().click(screen.getByText(/Choose runs and baseline/));
+  expect(screen.getByText("code-review/ge-d02 · v4 · draft r2")).toBeVisible();
+  expect(screen.getByText("Task name unavailable · version unavailable")).toBeVisible();
 });

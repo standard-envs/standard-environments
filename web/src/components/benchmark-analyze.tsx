@@ -23,6 +23,7 @@ import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
 
 const MAX_METRICS_RUNS = 8;
+const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration"] as const;
 
 interface Candidate {
   id: string;
@@ -201,13 +202,13 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
     return <tr key={c.id} className="border-t border-border-soft">
         <td><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} disabled={!selected.includes(c.id) && limit !== undefined && selectedCount >= limit} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
         <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
-        <td className="max-w-sm py-3 pr-4">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="max-w-xl py-3"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className="whitespace-nowrap px-2">{c.completion}</td>
-        <td className="whitespace-nowrap px-2">{new Date(c.date).toLocaleString()}</td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
+        <td className="min-w-52 max-w-sm py-3 pr-4">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="max-w-xl py-3"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className="whitespace-nowrap px-2">{c.completion}</td>
+        <td className="whitespace-nowrap px-2"><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td><td>{selected.includes(c.id) ? <AnalyzeControl target={c.target} /> : "Select to view"}</td>
       </tr>;
   }
   const matching = [...batches.values()].filter((batch) => filter.toLowerCase().trim().split(/\s+/).every((term) => batch.some((c) => `${c.label} ${c.tasks.join(" ")} ${c.date}`.toLowerCase().includes(term))));
   return <details className="rounded-lg border border-border-soft p-3"><summary className="cursor-pointer text-sm">Choose runs and baseline · {selectedCount} selected</summary><p className="mt-2 text-xs text-muted">Only completed, graded rounds are shown. Matching model, harness, configuration and task versions share one row. Expand rounds to choose a baseline or individual rounds.</p><div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm">
-    <thead><tr><th>Select</th><th>Baseline</th><th>Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th>Analysis</th></tr></thead>
+    <thead><tr><th className="pr-3">Select</th><th className="pr-3">Baseline</th><th className="pr-3">Tasks / versions</th><th>Configuration</th><th>Completed</th><th>Date</th><th>Analysis</th></tr></thead>
     <tbody>{matching.map((batch) => {
       if (batch.length === 1) return roundRow(batch[0]);
       const first = batch[0], ids = batch.map((c) => c.id);
@@ -309,19 +310,30 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
 /** Observe preferences changed in another tab without sharing selections across benchmarks. */
 function subscribeSelection(listener: () => void) {
   window.addEventListener("storage", listener);
-  return () => window.removeEventListener("storage", listener);
+  window.addEventListener("ge-analyze-selection", listener);
+  return () => {
+    window.removeEventListener("storage", listener);
+    window.removeEventListener("ge-analyze-selection", listener);
+  };
 }
 
 /** Defer browser preferences until hydration. */
 function serverSelection(): null { return null; }
 
+/** Copy the shareable comparison fields into a URL or stored preference. */
+function copySelection(from: Pick<URLSearchParams, "getAll">, to: URLSearchParams) {
+  for (const field of SELECTION_FIELDS) from.getAll(field).forEach((value) => to.append(field, value));
+}
+
 /** Keep only comparison selection fields in browser preferences. */
 function rememberSelection(key: string, params: URLSearchParams) {
   const saved = new URLSearchParams();
-  for (const field of ["compare", "baseline", "baseline_configuration"]) {
-    params.getAll(field).forEach((value) => saved.append(field, value));
-  }
-  try { localStorage.setItem(key, saved.toString()); } catch { /* Selection still works when browser storage is unavailable. */ }
+  copySelection(params, saved);
+  try {
+    if (localStorage.getItem(key) === saved.toString()) return;
+    localStorage.setItem(key, saved.toString());
+    window.dispatchEvent(new Event("ge-analyze-selection"));
+  } catch { /* Selection still works when browser storage is unavailable. */ }
 }
 
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
@@ -330,6 +342,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
   const { identity } = useIdentity();
   const urlParams = useSearchParams();
   const storageKey = `ge.analyze-selection:${identity.userId}:${source.kind}:${source.id}`;
+  /** Read this identity and benchmark only; an unavailable store has no preference. */
   const readSaved = useCallback(() => {
     try { return localStorage.getItem(storageKey) ?? ""; } catch { return ""; }
   }, [storageKey]);
@@ -338,9 +351,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     const restored = new URLSearchParams(urlParams.toString());
     if (!restored.has("compare") && !restored.has("baseline") && savedSelection) {
       const saved = new URLSearchParams(savedSelection);
-      for (const field of ["compare", "baseline", "baseline_configuration"]) {
-        saved.getAll(field).forEach((value) => restored.append(field, value));
-      }
+      copySelection(saved, restored);
     }
     return restored;
   }, [urlParams, savedSelection]);
@@ -349,13 +360,17 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     const url = new URL(window.location.href);
     if (!url.searchParams.has("compare") && !url.searchParams.has("baseline") && savedSelection) {
       const saved = new URLSearchParams(savedSelection);
-      for (const field of ["compare", "baseline", "baseline_configuration"]) {
-        saved.getAll(field).forEach((value) => url.searchParams.append(field, value));
-      }
+      copySelection(saved, url.searchParams);
       window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
     }
-    if (url.searchParams.has("compare")) rememberSelection(storageKey, url.searchParams);
   }, [storageKey, savedSelection]);
+  const explicitSelection = new URLSearchParams();
+  copySelection(urlParams, explicitSelection);
+  const explicitSelectionText = explicitSelection.toString();
+  useEffect(() => {
+    const explicit = new URLSearchParams(explicitSelectionText);
+    if (explicit.has("compare")) rememberSelection(storageKey, explicit);
+  }, [storageKey, explicitSelectionText]);
   const requested = params.getAll("compare").filter(Boolean);
   const [filter, setFilter] = useState("");
   const [workspace, setWorkspace] = useState("metrics");
@@ -375,16 +390,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     const ids = available.map((c) => c.id);
     const selectionChanged = params.has("compare") && requested.some((id) => !ids.includes(id));
     const baselineChanged = params.has("baseline") && params.get("baseline") !== baseline;
-    if (!selectionChanged && !baselineChanged) {
-      const saved = new URLSearchParams(params.toString());
-      if (!saved.has("compare")) {
-        if (ids.length) ids.forEach((id) => saved.append("compare", id));
-        else saved.set("compare", "");
-      }
-      if (baseline) saved.set("baseline", baseline);
-      rememberSelection(storageKey, saved);
-      return;
-    }
+    if (!selectionChanged && !baselineChanged) return;
     const url = new URL(window.location.href);
     if (selectionChanged) {
       url.searchParams.delete("compare");
