@@ -266,14 +266,14 @@ async def benchmark_leaderboard(
         session, benchmark, budget, revision
     )
     counts = {key: len(value) for key, value in snapshots.items()}
-    for record in await budget.read(
+    for snapshot_record in await budget.read(
         session,
         sa.select(
             BenchmarkMembershipSnapshot.digest,
             sa.func.jsonb_array_length(BenchmarkMembershipSnapshot.members),
         ).where(BenchmarkMembershipSnapshot.benchmark_id == benchmark.benchmark_id),
     ):
-        counts[record[0]] = record[1]
+        counts[snapshot_record[0]] = snapshot_record[1]
     chosen = current if revision is None else revision
     if chosen not in snapshots:
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
