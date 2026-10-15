@@ -1016,10 +1016,37 @@ deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop s
 VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
 the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, writes the run's secret, runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
-30 s, and always files the result and deletes the secret. A slow staging (a whole round's
+30 s, and files the result before deleting the secret. After requesting cancellation,
+finish reads the execution state before cleaning files of a deleted analysis. It retries
+while the execution is still running or the state read fails. A retryable cancellation,
+status, secret-read, rotation, result-read or filing/cleanup failure keeps the secret
+for retry; cleanup removes it only after successful completion. Missing secrets are
+idempotent, while transient secret-read failures propagate. Deleted analyses retain deployment and execution in
+`deleted_analysis_runs`, so a lost launch activity result does not lose shutdown
+authority. A launch completing after deletion commits its handle before requesting
+cancellation; finish can recover that handle even if cancellation fails. Once the
+execution is terminal, finish uses the retained agent to publish a refreshed sign-in
+before deleting the run secret, even when the analysis is gone; credential revocation
+and replacement still prevent publishing. This requires the launch result
+(secret version/source reference); the retained record stores no secret metadata. A slow staging (a whole round's
 files) shows as a long `plugin_run_stage` activity, not a lane stall. Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform
 through `deploy.env` (`okf/runbooks/main-vm.md`).
+
+The worker named-object client uses `gcp_worker_credentials`, matching its Cloud Run
+and Secret Manager clients; CAS `plugin-runs/` cleanup needs its scoped delete grant.
+
+When deleting named plugin-run files, API deletion and late worker finish retain a
+valid report root from any bounded result document they observe. API deletion
+commits all observed roots using its current session before locking deletion rows,
+then reloads the root and revalidates permissions, state and the plan under locks.
+This needs one connection at a time and preserves roots across later file/commit
+failures while leaving rows retryable.
+Filing that loses
+to cancellation or deletion retains both the original and normalized report roots.
+This preserves known roots for manual cleanup, not atomic publication: an aborted
+upload or a result arriving between the read and prefix removal can still leave
+unknown CAS objects, which the sweep deliberately leaves alone.
 
 Comparison analyses wait in staging while a source is queued, checking again every 30 seconds without starting a container. A failed or cancelled source fails the comparison with a request to retry that source and create a new comparison. After 24 hours still waiting, it fails with a retry instruction. Once sources are ready, the comparison uses its own plugin execution. Round staging preserves a private previous report's visibility restriction.

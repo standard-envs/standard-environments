@@ -7,8 +7,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 
-from ge_api.db.tables import JobProviderPhase, JobSubmission, Task
+from ge_api.db.tables import (
+    Analysis,
+    DeletedAnalysisTree,
+    JobProviderPhase,
+    JobSubmission,
+    Task,
+)
 from ge_api.services.content_store_sweep import (
     SweepRefused,
     live_root_digests,
@@ -182,7 +189,9 @@ async def test_sweep_delete_keeps_a_purged_root_a_live_handle_still_names(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert report.deleted == []
     assert await storage.exists(stored.digest)
@@ -228,7 +237,9 @@ async def test_sweep_keeps_a_purged_root_another_live_row_still_names(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert report.deleted == []
     assert await storage.exists(stored.digest)
@@ -245,12 +256,16 @@ async def test_sweep_deletes_a_purged_root_only_after_a_complete_scan(
     )
     await _purged_job(session, uuid4(), output_digest=stored.digest)
 
-    truncated = await sweep_content_store(session, storage, limit=1, delete=True)
+    truncated = await sweep_content_store(
+        session, storage, limit=1, delete=True, writers_stopped=True
+    )
 
     assert stored.digest not in truncated.deleted
     assert await storage.exists(stored.digest)
 
-    complete = await sweep_content_store(session, storage, delete=True)
+    complete = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert stored.digest in complete.deleted
     assert complete.deleted.index(stored.digest) == len(complete.deleted) - 1
@@ -329,7 +344,9 @@ async def test_sweep_delete_removes_a_purged_runs_orphans_and_keeps_a_shared_lea
         session, name="kept-task", archive_digest=task_bundle.digest
     )
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert purged_only.digest in report.deleted
     assert unique_leaf in report.deleted
@@ -400,7 +417,7 @@ async def test_delete_is_refused_while_a_run_is_live(session, users, tmp_path) -
     await session.flush()
 
     with pytest.raises(SweepRefused, match="1 run"):
-        await sweep_content_store(session, storage, delete=True)
+        await sweep_content_store(session, storage, delete=True, writers_stopped=True)
     # A dry run still reports.
     assert (await sweep_content_store(session, storage)).scanned == 0
 
@@ -485,7 +502,9 @@ async def test_a_cli_snapshot_named_only_by_output_dir_is_kept(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert retained.digest not in {sample.digest for sample in report.samples}
     assert shared_leaf not in report.deleted
@@ -537,7 +556,9 @@ async def test_a_cli_imports_path_and_projection_roots_protect_their_leaves(
     )
     await session.flush()
 
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
 
     assert shared_leaf not in report.deleted
     assert await storage.exists(shared_leaf)
@@ -574,3 +595,213 @@ async def test_the_batch_bucket_stays_in_the_sweep_after_its_trees_are_migrated(
     names = [name async for name, _ in configured_content_stores(settings, Mock())]
 
     assert len(names) == stores and names[0] == "default"
+
+
+def _report_row(manifest_digest: str, status: str = "ready") -> Analysis:
+    """A live analysis whose report is *manifest_digest*, as `store_report` files it."""
+    ready = status == "ready"
+    return Analysis(
+        target_kind="jobs",
+        producer="run-analysis@0.4.0",
+        submitted_by=RUNNER,
+        status=status,
+        manifest_digest=manifest_digest if ready else None,
+        file_count=1 if ready else None,
+        unpacked_bytes=1 if ready else None,
+    )
+
+
+async def test_sweep_delete_frees_a_deleted_analysiss_report_and_keeps_a_shared_leaf(
+    session, users, tmp_path
+) -> None:
+    """A deleted analysis's own files go; a page a live report shares stays."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    shared = b"## Summary\nshared by two reports\n"
+    deleted = await storage.put_dir_layered(
+        _tree(
+            tmp_path / "gone",
+            ("index.md", b"only the deleted report"),
+            ("summary.md", shared),
+        )
+    )
+    live = await storage.put_dir_layered(
+        _tree(tmp_path / "live", ("summary.md", shared))
+    )
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    entries = decode_layer_manifest(await storage.get_bytes(deleted.digest))
+    own = next(e.digest for e in entries if e.path == "index.md")
+    kept = next(e.digest for e in entries if e.path == "summary.md")
+    session.add(DeletedAnalysisTree(manifest_digest=deleted.digest))
+    session.add(_report_row(live.digest))
+    await session.flush()
+
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
+
+    assert {deleted.digest, own} <= set(report.deleted)
+    assert await storage.exists(kept)
+    assert await storage.exists(live.digest)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DeletedAnalysisTree)
+        )
+        == 0
+    )
+
+
+async def test_a_delete_recorded_during_the_sweep_waits_for_the_next_one(
+    session, users, tmp_path
+) -> None:
+    """Security review: clearing every row after the scan would drop a root recorded
+    mid-sweep that this pass never read, leaving its files unreclaimable."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    first = await storage.put_dir_layered(
+        _tree(tmp_path / "a", ("a.md", b"first report"))
+    )
+    late = "sha256:" + "e" * 64
+    session.add(DeletedAnalysisTree(manifest_digest=first.digest))
+    await session.flush()
+    scan = storage.iter_digests
+
+    async def recording_midway():  # noqa: ANN202
+        """List the store as usual, recording another delete once the scan began."""
+        session.add(DeletedAnalysisTree(manifest_digest=late))
+        await session.flush()
+        async for digest in scan():
+            yield digest
+
+    storage.iter_digests = recording_midway  # type: ignore[method-assign]
+
+    await sweep_content_store(session, storage, delete=True, writers_stopped=True)
+
+    left = list(await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest)))
+    assert left == [late]
+
+
+async def test_delete_is_refused_while_an_analysis_is_queued(
+    session, users, tmp_path
+) -> None:
+    """A report filed mid-sweep may reuse a leaf the sweep is about to delete."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    session.add(_report_row("", status="queued"))
+    await session.flush()
+
+    with pytest.raises(SweepRefused, match="1 run"):
+        await sweep_content_store(session, storage, delete=True, writers_stopped=True)
+
+
+async def test_a_renewed_tombstone_survives_the_sweep(session, users, tmp_path) -> None:
+    """Deleting the last report sharing a root mid-scan preserves its cleanup marker."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    tree = await storage.put_dir_layered(
+        _tree(tmp_path / "shared-report", ("summary.md", b"shared report"))
+    )
+    session.add(DeletedAnalysisTree(manifest_digest=tree.digest))
+    session.add(_report_row(tree.digest))
+    await session.flush()
+    scan = storage.iter_digests
+
+    async def renew_midway():
+        """Renew the shared root after this sweep decided it was still reachable."""
+        await session.execute(sa.delete(Analysis))
+        await session.execute(
+            sa.update(DeletedAnalysisTree).values(deleted_at=sa.func.clock_timestamp())
+        )
+        async for digest in scan():
+            yield digest
+
+    storage.iter_digests = renew_midway
+    await sweep_content_store(session, storage, delete=True, writers_stopped=True)
+
+    assert (
+        await session.scalar(sa.select(DeletedAnalysisTree.manifest_digest))
+        == tree.digest
+    )
+    assert await storage.exists(tree.digest)
+    await sweep_content_store(session, storage, delete=True, writers_stopped=True)
+    assert not await storage.exists(tree.digest)
+
+
+async def test_destructive_sweep_requires_stopped_writer_confirmation() -> None:
+    """Even an idle database cannot prove that uploads have stopped across stacks."""
+    from unittest.mock import Mock
+
+    session, storage = Mock(), Mock()
+    with pytest.raises(SweepRefused, match="writers"):
+        await sweep_content_store(session, storage, delete=True)
+    assert not session.mock_calls and not storage.mock_calls
+
+
+async def test_cli_refuses_delete_without_writer_confirmation(
+    monkeypatch, capsys
+) -> None:
+    """The destructive CLI refuses before connecting to any configured store."""
+    from ge_api import cli
+
+    def unexpected_settings():
+        """The refusal must happen before configuring a database or storage client."""
+        raise AssertionError("connected before confirming maintenance")
+
+    monkeypatch.setattr(cli, "get_settings", unexpected_settings)
+    args = cli.build_parser().parse_args(["content-store-sweep", "--delete"])
+    assert await cli._run_content_store_sweep(args) == 2
+    assert "--writers-stopped" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("destructive", [False, True])
+async def test_cli_preserves_dry_run_and_accepts_confirmed_maintenance(
+    monkeypatch, session, tmp_path, destructive
+) -> None:
+    """The real CLI forwards maintenance confirmation, while dry runs need none."""
+    from contextlib import asynccontextmanager
+
+    from ge_api import cli
+
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    @asynccontextmanager
+    async def scope():
+        """Use this test's isolated transaction."""
+        yield session
+
+    async def stores(settings, default):
+        """Visit one local CAS with no publishers."""
+        yield "default", storage
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: None)
+    monkeypatch.setattr(cli, "build_object_storage", lambda _: storage)
+    monkeypatch.setattr(cli, "configured_content_stores", stores)
+    flags = ["--delete", "--writers-stopped"] if destructive else []
+    args = cli.build_parser().parse_args(["content-store-sweep", *flags])
+    assert await cli._run_content_store_sweep(args) == 0
+
+
+async def test_deleted_report_root_already_owned_as_leaf_is_expanded(
+    session, users, tmp_path
+) -> None:
+    """A manifest stored inside another tree still owns its own report children."""
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    deleted = await storage.put_dir_layered(
+        _tree(tmp_path / "report", ("index.md", b"deleted report content"))
+    )
+    manifest = await storage.get_bytes(deleted.digest)
+    child = decode_layer_manifest(manifest)[0].digest
+    enclosing = await storage.put_dir_layered(
+        _tree(tmp_path / "job", ("report-manifest.json", manifest))
+    )
+    await _purged_job(session, uuid4(), output_digest=enclosing.digest)
+    session.add(DeletedAnalysisTree(manifest_digest=deleted.digest))
+    await session.flush()
+
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
+
+    assert {enclosing.digest, deleted.digest, child} <= set(report.deleted)
+    assert not await storage.exists(child)
+    assert await session.get(DeletedAnalysisTree, deleted.digest) is None

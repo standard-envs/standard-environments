@@ -890,6 +890,8 @@ owner transaction lock, allows at most 1,000 selected trial IDs, and retains at
 most 256 request records per owner, including withdrawn requests. Sharing history
 is paginated with default 50, maximum 100. Unsupported overlap/quota returns 429.
 
+Owned deletion keeps its `DeletionConfirmation` OpenAPI component and preview-token
+payload; draft deletion likewise keeps `DraftDeletionConfirm`.
 Owned deletion uses a server-issued hashed preview token and confirmation, with
 up to 200 runs per preview and at most five previews per owner within the shared
 limit. Confirmation locks source jobs and task identities, rechecks eligibility

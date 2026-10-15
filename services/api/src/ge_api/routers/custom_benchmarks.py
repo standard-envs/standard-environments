@@ -30,6 +30,7 @@ from ge_api.schemas import (
     CustomBenchmarkRoundsPage,
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
+    DeletionConfirm,
     Page,
     TaxonomyAxisRead,
     TaxonomyRegistryRead,
@@ -277,10 +278,8 @@ class BenchmarkDeletionPreviewRead(BaseModel):
     last_activity_at: datetime
 
 
-class BenchmarkDeletionConfirm(BaseModel):
+class BenchmarkDeletionConfirm(DeletionConfirm):
     """The preview token one confirmation consumes."""
-
-    preview_token: str = Field(min_length=1, max_length=100)
 
 
 class BenchmarkDeletionRead(BaseModel):

@@ -124,6 +124,9 @@ streamed uploads can delete their staging copy. The `ge-poc-storage` binding sta
 VM switched off, since the laptop uploads either way. It was applied with a plan targeted
 at that resource alone (2 added, 0 changed, 0 destroyed).
 
+`main_vm_plugin_run_cleanup` grants the API runtime delete-only access under CAS
+`plugin-runs/`. Apply this binding before using analysis deletion on the VM.
+
 ## 2. Fill the secrets
 
 Each process presents its own Temporal certificate (see [the Temporal server runbook](temporal-server.md)).

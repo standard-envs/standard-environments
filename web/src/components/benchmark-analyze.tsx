@@ -18,6 +18,7 @@ import { fetchRunGroups, hasAnalyzableSlots, type BenchmarkSource } from "@/data
 import { configurationKey, configurationName, matchedTasks, metricMaximum, metricSummary, metricTotal, metricsReportSchema, scoredMean, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
 import { configurationLabels } from "@/data/observability-labels";
 import { useIdentity } from "@/lib/identity";
+import { AnalysisDeleteMenu } from "./analysis-delete";
 import { formatSeconds } from "@/lib/utils";
 import { displayModelName } from "@/lib/self-hosted";
 
@@ -340,6 +341,15 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     router.replace(`${url.pathname}${url.search}`, { scroll: false });
   }
 
+  /** Clear a selected report removed directly or through a dependent comparison. */
+  function dismissDeletedComparison(deletedIds: readonly string[]) {
+    const url = new URL(window.location.href);
+    const selectedId = url.searchParams.get("comparison");
+    if (!selectedId || !deletedIds.includes(selectedId)) return;
+    url.searchParams.delete("comparison");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
   const comparisonId = params.get("comparison");
   const comparison = useQuery({
     queryKey: ["analyses", identity.userId, "comparison", comparisonId],
@@ -363,7 +373,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       {comparison.error ? <p role="alert">{comparison.error.message}</p> : null}
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
-    {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId}><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link></li>)}</ul></details> : null}
+    {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {list.isPending ? <p>Loading runs…</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}

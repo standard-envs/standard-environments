@@ -500,6 +500,31 @@ async def _hold_slot(
             held_by.pop(user_id, None)
 
 
+async def analysis_delete_slot(
+    request: Request, config: ApiConfig
+) -> AsyncIterator[None]:
+    """Admit confirmation before auth/DB, reserving pool capacity for other requests."""
+    capacity = config.database_pool_size + config.database_max_overflow
+    unlimited = config.database_pool_size == 0 or config.database_max_overflow == -1
+    limit = 2 if unlimited else min(2, capacity - 1)
+    if limit < 1:
+        raise HTTPException(
+            503, "analysis deletion is unavailable; contact an administrator"
+        )
+    held = getattr(request.app.state, "analysis_deletions_in_flight", 0)
+    if held >= limit:
+        raise HTTPException(
+            429,
+            "analysis deletion is busy; retry shortly",
+            headers={"Retry-After": "30"},
+        )
+    request.app.state.analysis_deletions_in_flight = held + 1
+    try:
+        yield
+    finally:
+        request.app.state.analysis_deletions_in_flight -= 1
+
+
 async def upload_slot(principal: CurrentUser) -> AsyncIterator[None]:
     """Hold one of the caller's upload slots for the request; 429 past the cap."""
     detail = f"at most {MAX_UPLOADS_PER_USER} uploads at once; retry shortly"

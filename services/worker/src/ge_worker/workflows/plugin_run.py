@@ -1,5 +1,5 @@
 """One in-app plugin run: stage its inputs, start its Cloud Run execution, look at it
-every 30 seconds until it ends, then file it and delete its secret whatever happened."""
+every 30 s until it ends, then retry filing and hand-back before secret deletion."""
 
 from __future__ import annotations
 

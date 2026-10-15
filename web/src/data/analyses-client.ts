@@ -51,6 +51,8 @@ export interface Analysis {
   readonly error: string | null;
   /** Whether the viewer may cancel this queued run: its launcher or an admin. */
   readonly canCancel: boolean;
+  /** Whether the viewer may delete this finished analysis: its launcher or an admin. */
+  readonly canDelete: boolean;
   /** Token counts the plugin run's CLI reported; null when it reported none. */
   readonly tokens: AnalysisTokens | null;
   readonly fileCount: number | null;
@@ -99,6 +101,7 @@ const analysisWireSchema = z.object({
   agent: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
   can_cancel: z.boolean().optional(),
+  can_delete: z.boolean().optional(),
   input_tokens: z.number().int().nullable().optional(),
   cached_input_tokens: z.number().int().nullable().optional(),
   output_tokens: z.number().int().nullable().optional(),
@@ -143,6 +146,7 @@ function analysisFromWire(wire: z.infer<typeof analysisWireSchema>): Analysis {
     agent: wire.agent ?? null,
     error: wire.error ?? null,
     canCancel: wire.can_cancel ?? false,
+    canDelete: wire.can_delete ?? false,
     tokens:
       wire.input_tokens == null && wire.output_tokens == null
         ? null
@@ -243,14 +247,17 @@ export async function fetchAnalysisLaunchOptions(
   return { plugin: wire.plugin, version: wire.version, targets: wire.targets, refusal: wire.refusal };
 }
 
-/** A refused launch, with the message and code the API gave. */
-export class AnalysisLaunchError extends Error {
+/** A refused analysis action, retaining the API message, code and HTTP status. */
+export class AnalysisActionError extends Error {
   /** A refusal saying *message*, with the *code* a control maps to a repair. */
-  constructor(message: string, readonly code: string | null) {
+  constructor(message: string, readonly code: string | null, readonly status?: number) {
     super(message);
     this.name = "AnalysisLaunchError";
   }
 }
+
+/** Keep the original constructor export for existing callers. */
+export { AnalysisActionError as AnalysisLaunchError };
 
 /** Run the analysis plugin in the app on *target*, on the agent, model and credential an
  *  admin chose; the analysis comes back queued. */
@@ -268,8 +275,42 @@ export async function cancelAnalysis(analysisId: string): Promise<Analysis> {
   return analysisAction(`/analyses/${encodeURIComponent(analysisId)}/cancel`);
 }
 
-/** POST one analysis action, refused as an `AnalysisLaunchError` with the API's code. */
+/** What deleting one analysis removes: it, the comparisons built on it, and how many
+    follow-ups keep their report but lose the link to it. */
+export interface AnalysisDeletionPreview {
+  readonly analysisIds: readonly string[];
+  readonly previewToken: string;
+  readonly comparisons: number;
+  readonly clearedFollowups: number;
+}
+
+const deletionPreviewSchema = z.object({
+  analysis_ids: z.array(z.string().uuid()),
+  preview_token: z.string(),
+  comparisons: z.number().int().nonnegative(),
+  cleared_followups: z.number().int().nonnegative(),
+});
+
+/** Ask what deleting *analysisId* removes; refused for a queued one or another's. */
+export async function previewAnalysisDeletion(analysisId: string): Promise<AnalysisDeletionPreview> {
+  const wire = deletionPreviewSchema.parse(await analysisPost(`/analyses/${encodeURIComponent(analysisId)}/delete/preview`));
+  return { analysisIds: wire.analysis_ids, previewToken: wire.preview_token, comparisons: wire.comparisons, clearedFollowups: wire.cleared_followups };
+}
+
+/** Delete the previewed analysis and its comparisons; refused once that set has changed. */
+export async function deleteAnalysis(analysisId: string, previewToken: string): Promise<readonly string[]> {
+  const payload = await analysisPost(`/analyses/${encodeURIComponent(analysisId)}/delete`, { preview_token: previewToken });
+  return z.object({ deleted_analysis_ids: z.array(z.string().uuid()) }).parse(payload).deleted_analysis_ids;
+}
+
+/** POST one analysis action, refused as an `AnalysisActionError` with the API's code. */
 async function analysisAction(path: string, body?: object): Promise<Analysis> {
+  return analysisFromWire(analysisWireSchema.parse(await analysisPost(path, body)));
+}
+
+/** POST an analysis action, retaining the API message, code and status in
+ * AnalysisActionError; the launch export and error.name remain compatible. */
+async function analysisPost(path: string, body?: object): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -283,13 +324,13 @@ async function analysisAction(path: string, body?: object): Promise<Analysis> {
         ? detail
         : typeof (detail as { message?: unknown } | undefined)?.message === "string"
           ? (detail as { message: string }).message
-          : `Analysis launch failed (${response.status}).`;
+          : `Analysis request failed (${response.status}).`;
     const code = typeof (detail as { code?: unknown } | undefined)?.code === "string"
       ? (detail as { code: string }).code
       : null;
-    throw new AnalysisLaunchError(message, code);
+    throw new AnalysisActionError(message, code, response.status);
   }
-  return analysisFromWire(analysisWireSchema.parse(payload));
+  return payload;
 }
 
 /** Queue a persisted synthesis of selected source reports; the worker waits for queued sources. */

@@ -1,0 +1,516 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for analysis deletion, can_delete, deleted_analysis_trees, ALEMBIC_HEAD/schema_revision, RunFiles, plugin-runs/ and queued-analysis wording; none states what this diff changes (temporal-orchestration and worker-loop describe dispatching queued analyses, which is untouched). Named because shared files (schemas.py, settings.py RunFiles, tables/__init__.py, schema_revision.py, routers/services analyses.py) changed. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the content-store sweep passage in run-submission.md and the GE Analyze sections around the new one against content_store_sweep.py, analysis_deletion.py, routers/analyses.py and analysis-delete.tsx."
+  details: "run-submission: the sweep reclaims deleted analyses' report roots from deleted_analysis_trees and refuses --delete while an analysis is queued. ge-analyze-implementation: new 'Deleting an analysis' section with the approved rules."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T01:59:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the content-store sweep passage in run-submission.md and the GE Analyze sections around the new one against content_store_sweep.py, analysis_deletion.py, routers/analyses.py and analysis-delete.tsx."
+  details: "run-submission: the sweep reclaims deleted analyses' report roots from deleted_analysis_trees and refuses --delete while an analysis is queued. ge-analyze-implementation: new 'Deleting an analysis' section with the approved rules."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:13:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for DeletionConfirm, preview_token, delete/preview and confirm: custom-benchmarks describes the benchmark and run delete routes by behaviour, skill2env-authoring only lists source paths; the request body is unchanged ({preview_token}, 1-100 chars), only the Python model moved to schemas.DeletionConfirm (review finding #1, 5ed104bb3). Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:13:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for DeletionConfirm, preview_token, delete/preview and confirm: custom-benchmarks describes the benchmark and run delete routes by behaviour, skill2env-authoring only lists source paths; the request body is unchanged ({preview_token}, 1-100 chars), only the Python model moved to schemas.DeletionConfirm (review finding #1, 5ed104bb3). Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:31:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Where run files live' and the GE Analyze delete section against analysis_deletion.py and ge_worker/plugin_runs.py finish."
+  details: "run-submission: plugin-runs/<id>/ is removed by the analysis delete and again by plugin_run_finish when the row is gone. ge-analyze-implementation: the delete section names the worker's late-trace cleanup."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analysis-delete"
+  at: "2026-10-14T02:31:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Where run files live' and the GE Analyze delete section against analysis_deletion.py and ge_worker/plugin_runs.py finish."
+  details: "run-submission: plugin-runs/<id>/ is removed by the analysis delete and again by plugin_run_finish when the row is gone. ge-analyze-implementation: the delete section names the worker's late-trace cleanup."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:32:27Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and content-store sweep passages against delete_analysis, sweep_content_store and PluginRunActivities.finish, and their new regression tests. Other sections were not re-read."
+  details: "Repeat deletes renew tombstones; a sweep only clears exact versions observed before reachability tracing. Worker finish retries until cancellation is terminal before deleted-analysis file cleanup. Automatic shared-CAS cleanup remains unresolved in the PR."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:32:27Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion and content-store sweep passages against delete_analysis, sweep_content_store and PluginRunActivities.finish, and their new regression tests. Other sections were not re-read."
+  details: "Repeat deletes renew tombstones; a sweep only clears exact versions observed before reachability tracing. Worker finish retries until cancellation is terminal before deleted-analysis file cleanup. Automatic shared-CAS cleanup remains unresolved in the PR."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:33:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin runs section against PluginRunActivities.finish, CloudRunJobs.get and PluginRunWorkflow finish retry policy; other sections were not re-read."
+  details: "Finish verifies terminal execution after cancellation and retries cleanup while still running or state lookup fails, while retaining secret revocation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:33:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis, delete, sweep and finish and read the Temporal PluginRunWorkflow paragraph. No Task QA or workflow sequencing implementation changed; the full notes were not re-read."
+  details: "Shared run-submission note now documents renewed tombstones and retrying terminal-state proof before deleted plugin trace cleanup."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:33:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for analysis, delete, sweep and finish and read the Temporal PluginRunWorkflow paragraph. No Task QA or workflow sequencing implementation changed; the full notes were not re-read."
+  details: "Shared run-submission note now documents renewed tombstones and retrying terminal-state proof before deleted plugin trace cleanup."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:01Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and analysis deletion passages against CLI parser/_run_content_store_sweep and sweep_content_store. Checked service callers and tests for destructive versus dry runs. Other note sections were not re-read."
+  details: "User approved manual reclamation. Destructive sweeps now require explicit operator confirmation that all CAS writers across deployments are stopped for the entire sweep; the idle count is secondary, and delete does not schedule automatic reclamation."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:01Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and analysis deletion passages against CLI parser/_run_content_store_sweep and sweep_content_store. Checked service callers and tests for destructive versus dry runs. Other note sections were not re-read."
+  details: "User approved manual reclamation. Destructive sweeps now require explicit operator confirmation that all CAS writers across deployments are stopped for the entire sweep; the idle count is secondary, and delete does not schedule automatic reclamation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:49:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for content-store-sweep, writers-stopped, sweep_content_store, reclaim and CAS writer. Changed retention tests only affirm their isolated storage has no writers; no execution or retention policy code in these notes changed. Full notes were not re-read."
+  details: "Manual content-store deletion now requires explicit stopped-writer confirmation; no automatic worker schedule or shared-CAS publication lock was added."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T17:53:03Z"
+  kind: reread
+  status: pass
+  method: "Read the analysis deletion passage against AnalysisDeleteMenu.confirm and BenchmarkAnalyze.dismissDeletedComparison; direct, cascaded and unrelated selected-comparison tests exercise the URL and rendered banner. Other note sections were not re-read."
+  details: "Deletion passes the complete removed-ID set to its callback; the Analyze workspace clears only selected comparisons in that set, preserving other URL state."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
+  details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
+  details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:09:53Z"
+  kind: reread
+  status: pass
+  method: "Read analysis deletion and plugin finish passages against DeletedAnalysisRun/migration, delete_analysis row locks and audit insertion, worker launch/finish fallback and focused tests. Checked detail return handler and benchmark selection callback for URL parity. Other note sections were not re-read."
+  details: "Retain immutable minimal deletion attribution with nullable known usage and recovery deployment/handle; late launch fills handle once before cancellation, and finish recovers it after row deletion. Concurrent planning ignores vanished comparisons. Detail deletion drops selected comparison from return URL."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:27:46Z"
+  kind: reread
+  status: pass
+  method: "Read known-root cleanup passages against delete_analysis transaction ordering and real-engine rollback tests; other sections not reread."
+  details: "Observed result roots commit independently before any named prefix is removed, preserving roots after later file/commit failure while live-row deletion remains retryable."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:27:46Z"
+  kind: reread
+  status: pass
+  method: "Read known-root cleanup passages against delete_analysis transaction ordering and real-engine rollback tests; other sections not reread."
+  details: "Observed result roots commit independently before any named prefix is removed, preserving roots after later file/commit failure while live-row deletion remains retryable."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:29:57Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules passage against current delete_analysis behavior and compared the wording diff; other sections not reread."
+  details: "Removed dated approval provenance while preserving current deletion behavior; approval history remains in PR928."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:44:43Z"
+  kind: reread
+  status: pass
+  method: "Read known-root capture and worker finish passages against same-session marker commit ordering, fresh root reload and locked revalidation; other note sections not reread."
+  details: "Marker capture uses one connection at a time, commits before deletion locks, and revalidates root/plan afterward. Reader contracts moved out of FastAPI wiring; unknown publication boundary unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:44:43Z"
+  kind: reread
+  status: pass
+  method: "Read known-root capture and worker finish passages against same-session marker commit ordering, fresh root reload and locked revalidation; other note sections not reread."
+  details: "Marker capture uses one connection at a time, commits before deletion locks, and revalidates root/plan afterward. Reader contracts moved out of FastAPI wiring; unknown publication boundary unchanged."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:56:52Z"
+  kind: reread
+  status: pass
+  method: "Read deletion snapshot and finish/rotation passages against retained agent schema, deletion insertion, worker fallback and existing guarded credential publisher; other sections not reread."
+  details: "Deleted runs retain non-secret agent format for credential rotation before per-run secret cleanup; revocation/replacement guards and lost-launch metadata limitation remain."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:56:52Z"
+  kind: reread
+  status: pass
+  method: "Read deletion snapshot and finish/rotation passages against retained agent schema, deletion insertion, worker fallback and existing guarded credential publisher; other sections not reread."
+  details: "Deleted runs retain non-secret agent format for credential rotation before per-run secret cleanup; revocation/replacement guards and lost-launch metadata limitation remain."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T18:56:52Z"
+  kind: reread
+  status: pass
+  method: "Read deletion snapshot and finish/rotation passages against retained agent schema, deletion insertion, worker fallback and existing guarded credential publisher; other sections not reread."
+  details: "Deleted runs retain non-secret agent format for credential rotation before per-run secret cleanup; revocation/replacement guards and lost-launch metadata limitation remain."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:11:21Z"
+  kind: reread
+  status: pass
+  method: "Read finish secret lifecycle passages against completed-only cleanup, rotation exception handling, workflow retries and failure-then-retry tests; other sections not reread."
+  details: "Per-run secret survives retryable finish failures until hand-back and filing/cleanup succeed; missing secrets remain idempotent. Existing deletion OpenAPI model identities restored without changing payloads."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:11:21Z"
+  kind: reread
+  status: pass
+  method: "Read finish secret lifecycle passages against completed-only cleanup, rotation exception handling, workflow retries and failure-then-retry tests; other sections not reread."
+  details: "Per-run secret survives retryable finish failures until hand-back and filing/cleanup succeed; missing secrets remain idempotent. Existing deletion OpenAPI model identities restored without changing payloads."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:11:21Z"
+  kind: reread
+  status: pass
+  method: "Read finish secret lifecycle passages against completed-only cleanup, rotation exception handling, workflow retries and failure-then-retry tests; other sections not reread."
+  details: "Per-run secret survives retryable finish failures until hand-back and filing/cleanup succeed; missing secrets remain idempotent. Existing deletion OpenAPI model identities restored without changing payloads."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:44Z"
+  kind: reread
+  status: pass
+  method: "Read owned-run and benchmark deletion passages against restored request model names and unchanged token constraints; other sections not reread."
+  details: "Public OpenAPI component names remain DeletionConfirmation, DraftDeletionConfirm and BenchmarkDeletionConfirm while field validation is shared."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:44Z"
+  kind: reread
+  status: pass
+  method: "Read owned-run and benchmark deletion passages against restored request model names and unchanged token constraints; other sections not reread."
+  details: "Public OpenAPI component names remain DeletionConfirmation, DraftDeletionConfirm and BenchmarkDeletionConfirm while field validation is shared."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:45Z"
+  kind: reread
+  status: pass
+  method: "Read ADR activity decoupling/recovery and current worker status, plus architecture control queue/plugin workflow paragraph against workflow finish call; only its module docstring changes, activity contracts and retry configuration unchanged. Other sections not reread."
+  details: "Finish activity retains retry material; workflow scheduling and infrastructure decisions unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:12:45Z"
+  kind: reread
+  status: pass
+  method: "Read ADR activity decoupling/recovery and current worker status, plus architecture control queue/plugin workflow paragraph against workflow finish call; only its module docstring changes, activity contracts and retry configuration unchanged. Other sections not reread."
+  details: "Finish activity retains retry material; workflow scheduling and infrastructure decisions unchanged."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:24Z"
+  kind: reread
+  status: pass
+  method: "Read deletion transaction/admission passages against route decorator dependency ordering, ApiSettings pool configuration and blocked-cleanup route tests; other sections not reread."
+  details: "Confirmation admission fails fast before identity/DB access, caps at two and reserves finite pool headroom; previews and rollback semantics unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:24Z"
+  kind: reread
+  status: pass
+  method: "Read deletion transaction/admission passages against route decorator dependency ordering, ApiSettings pool configuration and blocked-cleanup route tests; other sections not reread."
+  details: "Confirmation admission fails fast before identity/DB access, caps at two and reserves finite pool headroom; previews and rollback semantics unchanged."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/pr928-takeover"
+  at: "2026-10-14T19:18:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for analysis_delete_slot, confirm_delete_analysis, analysis deletion and DeletionConfirm; no hits. Impact is through shared deps/router/source-note edges; existing identity, dataset, worker and outcome behavior unchanged. Notes not reread."
+  details: "Only analysis confirmation gets pre-auth admission; preview and all other routes retain existing dependencies."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:26:58Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules against planner authorization and preview/confirmation regression; checked private comparison readability."
+  details: "Generic dependency refusal hides private comparison ownership and dependency metadata on both deletion routes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:34:44Z"
+  kind: reread
+  status: pass
+  method: "Rechecked documented stale confirmation refusal against all five planner branches; their message and error code are unchanged."
+  details: "Five stale refusal branches now reuse one module message constant."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:31Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules and plugin storage paragraphs against parent cascade guards, bounded graph planning and scoped worker IAM; updated changed semantics."
+  details: "Parent deletion preserves analyses for explicit cleanup; bounded topological planning; worker plugin-runs delete-only grant."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:31Z"
+  kind: reread
+  status: pass
+  method: "Read deletion rules and plugin storage paragraphs against parent cascade guards, bounded graph planning and scoped worker IAM; updated changed semantics."
+  details: "Parent deletion preserves analyses for explicit cleanup; bounded topological planning; worker plugin-runs delete-only grant."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin_run_cleanup, _MAX_PLAN_ITEMS, _dependents_first and _refuse_pinned_reports: no matches; these dependent notes were not reread."
+  details: "No workflow or Task QA behavior changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin_run_cleanup, _MAX_PLAN_ITEMS, _dependents_first and _refuse_pinned_reports: no matches; these dependent notes were not reread."
+  details: "No workflow or Task QA behavior changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T19:53:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin_run_cleanup, _MAX_PLAN_ITEMS, _dependents_first and _refuse_pinned_reports: no matches; these dependent notes were not reread."
+  details: "No workflow or Task QA behavior changes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:03:21Z"
+  kind: reread
+  status: pass
+  method: "Read deletion planning and result-root capture against the storage-only batch helper and concurrency/failure tests."
+  details: "Result reads run in batches of eight; failures and cancellation drain tasks before deletion proceeds."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:16:36Z"
+  kind: reread
+  status: pass
+  method: "Read deletion cleanup rules against sweep root expansion and the manifest-as-leaf regression; reviewed Task QA invariant comment."
+  details: "Recorded manifests expand even if already seen as leaves; comment states behavior without review history."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:17:02Z"
+  kind: reread
+  status: pass
+  method: "Read shared CAS storage and manual sweep rules against root/leaf overlap handling; root expansion preserves existing known-root and live-reference semantics."
+  details: "Sweep expands every recorded root independently of whether its digest was already encountered as a leaf."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:13Z"
+  kind: reread
+  status: pass
+  method: "Read affected deletion-recovery, plugin-run storage, worker lifecycle and main-VM IAM paragraphs against client construction, conditional role grants and HTTP recovery tests."
+  details: "API ADC runtime and impersonated worker have scoped plugin-run deletion; browser recovers lost response through 404 re-preview using the full confirmed set."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-14T20:33:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched plugin_run_api_cleanup, main_vm_plugin_run_cleanup, build_plugin_run_deps and AnalysisDeleteMenu: no matches. These dependency-only notes were not reread."
+  details: "No onboarding, database cutover, Task QA or workflow orchestration changes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analysis-delete"
+  at: "2026-10-15T14:06:17Z"
+  kind: reread
+  status: pass
+  method: "Read approved follow-up unlink rule against update, preservation regression and confirmation wording; checked action-error alias compatibility."
+  details: "Confirmation explicitly discloses cross-author predecessor unlink while preserving reports; action error retains launch alias and name."
