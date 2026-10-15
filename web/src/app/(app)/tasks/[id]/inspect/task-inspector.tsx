@@ -319,6 +319,7 @@ function Environment({
   );
 }
 
+/** Render task criteria with each row’s supported weight visibility. */
 function Criteria({ task }: { task: TaskInspection }) {
   if (task.criteria.criteria.length === 0) {
     return (

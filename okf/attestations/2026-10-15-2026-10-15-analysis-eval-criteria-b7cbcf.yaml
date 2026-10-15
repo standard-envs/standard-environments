@@ -29,3 +29,9 @@
   kind: reread
   status: pass
   method: "Read mixed-weight visibility contract against unchanged list and both inspector renderers. Strengthened row-level weight visibility and input assertions; inverted hero row condition fails the regression. Added callback documentation. Other sections not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T20:02:04Z"
+  kind: reread
+  status: pass
+  method: "Read retained benchmark rubrics against both inspector renderers; added function documentation only, weight policy unchanged."

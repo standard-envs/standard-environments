@@ -234,6 +234,7 @@ function fileKind(path: string): string {
 
 function ExplorerLoading() { return <div className={styles.loadingRows}>{[0, 1, 2, 3, 4].map((row) => <span key={row} style={{ width: `${88 - row * 7}%` }} />)}</div>; }
 
+/** Show validity checks and criteria with weights only where their scoring policy permits. */
 function EvaluationWorkspace({ task }: { task: TaskInspection }) {
   const gate = task.gate;
   const showWeights = task.criteria.criteria.some((criterion) => criterionShowsWeight(criterion, task.criteria.aggregation));
