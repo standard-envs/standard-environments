@@ -119,6 +119,9 @@ function SpeechIcon() {
 /** The text a mounted row shows, credential-shaped spans masked.
  * Masking keeps the length and runs only when a body mounts. */
 function useRedacted(text: string): string {
+  // Synchronous on purpose: it runs once when a reader opens a row (1.7 s measured
+  // for a 25 MB result), and chunking it would mount unmasked text or need a second
+  // render path; collapsed rows never pay it.
   return useMemo(() => redactSecrets(text), [text]);
 }
 
