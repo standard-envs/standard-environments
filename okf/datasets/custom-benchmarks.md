@@ -857,6 +857,10 @@ Exceeding capacity returns 503 without Retry-After, never partial rankings; indi
 Run scores remain available. These limits apply to every private execution lane.
 Cross-launch sample ranking is opt-in; public leaderboard
 and Run scores queries do not compute that extra ordering window.
+Private leaderboard scores, comparison-group choices and previews omit unused run
+metrics from eligible-trial reads. Their queries retain the same eligibility, retry
+lineage and sample ordering without aggregating retained token/cost payloads;
+public leaderboards and Run scores still request those metrics.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.

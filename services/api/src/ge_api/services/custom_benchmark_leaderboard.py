@@ -272,6 +272,7 @@ async def _matching_trials(
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
+        include_run_metrics=False,
     )
     selected_pools = list(pools)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)

@@ -109,6 +109,7 @@ async def _evidence(
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
+        include_run_metrics=False,
     )
     rows = [
         dict(r._mapping)
