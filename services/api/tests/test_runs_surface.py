@@ -1060,7 +1060,20 @@ async def test_batch_lists_one_graded_run_page_per_task(
         submitted_by=RUNNER,
         rewards={"reward": 0.8},
     )
-    for trial in (corpus["succeeded_trial"], second_trial, third_trial):
+    restricted_trial = await _trial(
+        session,
+        job=third,
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.1},
+    )
+    restricted_trial.owner_only = True
+    for trial in (
+        corpus["succeeded_trial"],
+        second_trial,
+        third_trial,
+        restricted_trial,
+    ):
         trial.finished_at = NOW
         trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
     await session.flush()
@@ -1095,6 +1108,10 @@ async def test_batch_lists_one_graded_run_page_per_task(
     assert public_digest == _public_config_digest(third_trial.evaluation_config)
     assert public_digest != third_trial.evaluation_config_digest
     assert benchmark_page["items"][0]["evaluation_configuration_unresolved_count"] == 0
+    assert benchmark_page["items"][0]["trial_rewards"] == {
+        str(third_trial.trial_id): 0.8,
+        str(restricted_trial.trial_id): 0.1,
+    }
 
     hidden = await client.post(
         "/runs/by-tasks",
@@ -1122,6 +1139,9 @@ async def test_batch_lists_one_graded_run_page_per_task(
     ][0]["digest"]
     assert stranger_digest == _public_config_digest(third_trial.evaluation_config)
     assert stranger_digest != third_trial.evaluation_config_digest
+    assert public.json()["tasks"][0]["items"][0]["trial_rewards"] == {
+        str(third_trial.trial_id): 0.8,
+    }
 
 
 async def test_batch_rejects_an_unbounded_hydration_product(client) -> None:
