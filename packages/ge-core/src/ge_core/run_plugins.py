@@ -221,7 +221,14 @@ class Plugin:
         )
 
     def instruction(
-        self, kind: str, ids: list[str], *, model: str, skill_dir: str, out: str
+        self,
+        kind: str,
+        ids: list[str],
+        *,
+        model: str,
+        skill_dir: str,
+        out: str,
+        inputs: str | None = None,
     ) -> str:
         """The agent's instruction for a *kind* target over *ids*, with the skill
         installed at *skill_dir* and the report written to *out*."""
@@ -233,7 +240,9 @@ class Plugin:
             target=target,
             model=model,
             skill_dir=skill_dir,
-            inputs=f"{skill_dir}/{self.inputs.folder}",
+            inputs=inputs
+            if inputs is not None
+            else f"{skill_dir}/{self.inputs.folder}",
             out=out,
         )
 

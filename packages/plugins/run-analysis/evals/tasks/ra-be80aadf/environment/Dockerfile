@@ -17,7 +17,7 @@ RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
  && codex --version \
  && useradd --create-home --uid 1000 --shell /bin/bash analyst
 COPY skills /opt/analysis-skills
-COPY inputs/ /opt/analysis-skills/analyze-runs/inputs/
+COPY inputs/ /opt/analysis-eval/inputs/
 COPY skills/analyze-runs /opt/analysis-eval/skill
 COPY plugin.toml order.json collect_report.py /opt/analysis-eval/
 RUN chmod -R a+rX,go-w /opt/analysis-skills /opt/analysis-eval \
