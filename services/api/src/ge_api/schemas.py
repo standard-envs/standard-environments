@@ -3751,7 +3751,7 @@ class TaskRunBatchRequest(BaseModel):
 
     task_ids: list[UUID] = Field(min_length=1, max_length=500)
     limit: int = Field(default=20, ge=1, le=50)
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(default=0, ge=0, le=2**63 - 1)
 
     @field_validator("task_ids")
     @classmethod

@@ -61,3 +61,10 @@
   status: pass
   method: "Read continuation loader and expansion refresh against this section; other sections were not re-read."
   details: "Matching continuation offsets share bounded requests drained serially per expanded view, with per-caller cancellation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:29:36Z"
+  kind: reread
+  status: pass
+  method: "Read TaskRunBatchRequest offset bound against continuation paragraph; other sections were not re-read."
+  details: "Reject offsets above PostgreSQL bigint range without an arbitrary history-depth cutoff."

@@ -764,7 +764,7 @@ deadline to slot wait plus query and hydration; expiry returns `503` with a
 one-second retry hint. Each expanded task has its own keyboard-accessible scroll
 region, capped at 32rem or 60vh, with sticky column headers. Scrolling near the
 bottom automatically appends older runs through `POST /runs/by-tasks` with an
-`offset`; there are no Previous/Next controls. The query limits run IDs before
+`offset` within PostgreSQL bigint range; there are no Previous/Next controls. The query limits run IDs before
 hydrating rows and restricts dataset membership to task versions on that page.
 Continuation uses `has_more`, without an exact total-count query. Polling does not
 cancel a continuation already in flight. Continuation refreshes at matching offsets
