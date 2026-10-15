@@ -4,6 +4,7 @@ whole-file scan, in linear time, and package configs are read for auth."""
 from __future__ import annotations
 
 import io
+import time
 
 import pytest
 from secret_scan_support import PLATFORM, TOKEN, grows_linearly
@@ -310,3 +311,51 @@ def test_an_application_default_credentials_file_is_a_credential_file() -> None:
     assert secret_scan.secret_name(
         "home/.config/gcloud/application_default_credentials.json"
     )
+
+
+def test_clean_input_scan_avoids_a_full_pass_per_shape() -> None:
+    """Scan a clean file faster than separate shape searches."""
+    text = "ordinary retained execution evidence and task instructions\n" * 100_000
+
+    def elapsed(scan) -> float:
+        """Use the fastest of three samples to reduce scheduling noise."""
+        samples = []
+        for _ in range(3):
+            started = time.perf_counter()
+            assert not scan()
+            samples.append(time.perf_counter() - started)
+        return min(samples)
+
+    reference = elapsed(lambda: any(p.search(text) for p in secret_scan._UPLOAD_SHAPES))
+    actual = elapsed(lambda: secret_scan._leaks("notes.txt", text.encode(), PLATFORM))
+    assert actual < reference * 0.65, (actual, reference)
+
+
+@pytest.mark.parametrize("prefix", ["", " ", "x", "é", "_", "-", "\n"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-ant-oat01-" + "a" * 16,
+        "sk-ant-" + "a" * 16,
+        "sk-proj-" + "a" * 20,
+        "ghp_" + "a" * 16,
+        "AKIA" + "A" * 16,
+        "AIza" + "a" * 30,
+        "xoxb-" + "a" * 16,
+        "bEaReR " + "a" * 20,
+        "github_pat_" + "a" * 30,
+        "ya29." + "a" * 20,
+        "-----BEGIN RSA PRIVATE KEY-----",
+    ],
+)
+def test_grouped_shapes_preserve_matches_and_word_boundaries(
+    prefix: str, token: str
+) -> None:
+    """Keep each shape and its Unicode word-boundary behavior."""
+    for ending in ("", "x", "é", " ", "\n"):
+        for value in (token, token[:-1], token[:4]):
+            text = prefix + value + ending
+            expected = any(
+                pattern.search(text) for pattern in secret_scan._UPLOAD_SHAPES
+            )
+            assert bool(secret_scan._UPLOAD_PATTERN.search(text)) == expected

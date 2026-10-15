@@ -60,6 +60,18 @@ _UPLOAD_SHAPES = (
     tuple(pattern for name, pattern in SHAPES if name not in _QUADRATIC_SHAPES)
     + _EXTRA_SHAPES
 )
+
+
+def _upload_pattern() -> re.Pattern[str]:
+    """Share the word-boundary search across credential shapes."""
+    bounded = [p.pattern[2:] for p in _UPLOAD_SHAPES if p.pattern.startswith(r"\b")]
+    unbounded = [p.pattern for p in _UPLOAD_SHAPES if not p.pattern.startswith(r"\b")]
+    alternatives = [r"\b(?:" + "|".join(bounded) + ")"] if bounded else []
+    alternatives.extend("(?:" + pattern + ")" for pattern in unbounded)
+    return re.compile("|".join(alternatives))
+
+
+_UPLOAD_PATTERN = _upload_pattern()
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
@@ -159,7 +171,7 @@ def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
     """Whether *data*, read from a file called *name*, holds a credential."""
     text = data.decode("latin-1")
     return bool(
-        any(pattern.search(text) for pattern in _UPLOAD_SHAPES)
+        _UPLOAD_PATTERN.search(text)
         or _has_jwt(text)
         or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _config_auth(name, data))
