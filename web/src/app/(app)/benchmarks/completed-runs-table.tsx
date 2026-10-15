@@ -256,6 +256,8 @@ export function CompletedRunsTable({
           </tr>
         </thead>
         <tbody>
+          {/* Grouping is opt-in; expanded jobs reuse these columns with grouping disabled.
+              Keeping one renderer preserves cost, configuration and deletion behavior in both views. */}
           {completedRunGroups(runs, groupRounds).map(([groupKey, members]) => {
             const grouped = members.length > 1;
             const first = members[0];
