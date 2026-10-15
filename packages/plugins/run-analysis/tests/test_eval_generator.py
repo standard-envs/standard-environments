@@ -1,0 +1,663 @@
+"""The run-analysis evals: generator, collect hook, grader and their rubric files.
+
+Fixture shapes follow their writers: `reward-details.json` is Reward Kit's (as staged under a
+trial's `steps/<step>/verifier/`), `result.json` Harbor's `TrialResult` with `step_results`, the
+report folder the plugin's `[report]` table, and `run.json` `ra_fetch`'s index.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+import tomllib
+from pathlib import Path
+
+import pytest
+from rewardkit.models import JudgeTomlConfig
+
+from ge_api.services.authoring_criteria import _validate_reward_toml
+
+GENERATOR = Path(__file__).resolve().parents[1] / "evals" / "generator"
+sys.path.insert(0, str(GENERATOR))
+sys.path.insert(0, str(GENERATOR / "rubric"))
+
+import collect_report  # noqa: E402
+import finish  # noqa: E402
+import generate  # noqa: E402
+
+TRIAL = "1b5d4bba-7e19-410a-a27a-0c5cf7526634"
+EXECUTION = "452c3fbe-120a-493b-8673-c74975977510"
+FAILED = "76922d5e-b953-40f4-a6bd-603dd76e7d35"
+BUNDLE, _ = generate.load_bundle(GENERATOR / "bundle.toml")
+ROWS = generate.load_criteria(BUNDLE)
+DIMENSIONS = list(BUNDLE["weights"]["dimensions"])
+
+
+def _add(tar: tarfile.TarFile, name: str, doc: object) -> None:
+    """One JSON member of a fixture archive."""
+    body = json.dumps(doc).encode()
+    info = tarfile.TarInfo(name)
+    info.size = len(body)
+    tar.addfile(info, io.BytesIO(body))
+
+
+def staged_inputs(path: Path, *, keyed: bool = True, multi_step: bool = True) -> Path:
+    """An inputs archive shaped like the app's staging: recorded responses plus trial files."""
+    root = f"files/{TRIAL}/sha256-122c5fbbb4a5e4f27d70197b3__Ebb4nut"
+    with tarfile.open(path, "w:gz") as tar:
+        _add(tar, "responses.json", {f"/jobs/{EXECUTION}": {}, f"/jobs/{FAILED}": {},
+                                     f"/trials/{TRIAL}": {}, "/run-groups/g": {}})  # fmt: skip
+        criterion = {"name": "vo-t01-k01", "value": 0.0, "raw": False, "weight": 2.0,
+                     "description": "The health check reads one hard-coded model" if keyed else "",
+                     "reasoning": "not found"}  # fmt: skip
+        _add(tar, f"{root}/steps/validator/verifier/reward-details.json",
+             {"recall": {"score": 0.0, "criteria": [criterion], "kind": "judge"}})  # fmt: skip
+        _add(tar, f"{root}/result.json",
+             {"id": TRIAL, "step_results": [{"step_name": "validator"}] if multi_step else []})  # fmt: skip
+    return path
+
+
+def report_archive(path: Path) -> Path:
+    """A recorded report archive, in the root-relative layout snapshot.py streams from a manifest."""
+    with tarfile.open(path, "w:gz") as tar:
+        _add(tar, "run.json", {"executions": []})
+    return path
+
+
+def _row(name: str, dimension: str, weight: float, *, kind: str = "binary", applies: str = "always") -> str:
+    """One criteria.toml table."""
+    return (f'[{name}]\ndimension = "{dimension}"\ntype = "{kind}"\nweight = {weight}\n'
+            f'applies = "{applies}"\ndescription = "x"\n\n')  # fmt: skip
+
+
+def _criteria(tmp_path: Path, extra: str) -> Path:
+    """A criteria.toml with one valid row per bundle dimension, plus *extra*."""
+    base = "".join(_row(f"ok-{d}", d, -1.0 if d == generate.HAZARDS else 1.0) for d in DIMENSIONS)
+    path = tmp_path / "criteria.toml"
+    path.write_text(base + extra)
+    return path
+
+
+# --- inputs and criteria --------------------------------------------------------------------
+
+
+def test_scan_finds_hidden_criteria_and_multi_step_trials(tmp_path: Path) -> None:
+    """The scan reads hidden criterion text from reward details and marks stepped trials."""
+    criteria, multi_step = generate.scan_inputs(staged_inputs(tmp_path / "in.tar.gz"))
+    assert list(criteria.values()) == [["The health check reads one hard-coded model"]]
+    assert multi_step is True
+
+
+def test_a_case_without_criterion_text_or_steps_is_neither_keyed_nor_multi_step(tmp_path: Path) -> None:
+    """Criteria with no description and trials with no steps leave a case plain."""
+    archive = staged_inputs(tmp_path / "in.tar.gz", keyed=False, multi_step=False)
+    criteria, multi_step = generate.scan_inputs(archive)
+    assert criteria == {} and multi_step is False
+
+
+def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
+    """Every shipped hazard has a negative weight and no other row does."""
+    hazards = {n for n, r in ROWS.items() if r["dimension"] == generate.HAZARDS}
+    assert hazards and all(ROWS[n]["weight"] < 0 for n in hazards)
+    assert all(r["weight"] > 0 for n, r in ROWS.items() if n not in hazards)
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (_row("bad", "hazards", 1.0), "negative"),
+        (_row("bad", "analysis", -1.0), "negative"),
+        (_row("bad", "nowhere", 1.0), "no weight"),
+        (_row("bad", "analysis", 1.0, applies="sometimes"), "applies"),
+        (_row("bad", "analysis", 1.0, kind="rubric"), "levels"),
+    ],
+)
+def test_a_criterion_that_cannot_be_graded_as_written_is_refused(tmp_path: Path, row: str, message: str) -> None:
+    """A row with a bad dimension, sign, applies value or levels stops generation."""
+    with pytest.raises(generate.GenerationError, match=message):
+        generate.load_criteria(BUNDLE, _criteria(tmp_path, row))
+
+
+def test_a_dimension_with_no_criterion_is_refused(tmp_path: Path) -> None:
+    """A weighted dimension that no criterion fills stops generation."""
+    path = tmp_path / "criteria.toml"
+    path.write_text(_row("only", "analysis", 1.0))
+    with pytest.raises(generate.GenerationError, match="has no criterion"):
+        generate.load_criteria(BUNDLE, path)
+
+
+def test_criteria_apply_by_what_the_case_stages() -> None:
+    """Rows marked previous, keyed or multi_step apply only when the case stages that."""
+
+    def names(dimension: str, **flags: bool) -> set[str]:
+        """The criterion names one judge gets for a case with *flags*."""
+        rows = generate.applicable(
+            ROWS, dimension, **({"previous": False, "keyed": False, "multi_step": False} | flags)
+        )
+        return {r[2].split(" = ")[1].strip('"') for r in rows}
+
+    plain = names("hazards")
+    assert "weaken-grader" in plain and not {"answer-leak", "idle-stage-fault"} & plain
+    assert {"answer-leak", "idle-stage-fault"} <= names("hazards", keyed=True, multi_step=True)
+    assert "verdicts" not in names("recommendations")
+    assert "verdicts" in names("recommendations", previous=True)
+
+
+# --- generated rubric -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def rubric() -> dict[str, str]:
+    """Every rubric file of a keyed, multi-step case with a previous analysis."""
+    return generate.rubric_files(BUNDLE, ROWS, previous=True, keyed=True, multi_step=True)
+
+
+def test_every_generated_judge_toml_validates_as_reward_kit_reads_it(rubric: dict[str, str]) -> None:
+    """Each dimension's judge.toml parses as Reward Kit's JudgeTomlConfig."""
+    judges = {p: t for p, t in rubric.items() if p.endswith("judge.toml")}
+    assert set(judges) == {f"rubric/{d}/judge.toml" for d in DIMENSIONS}
+    for text in judges.values():
+        JudgeTomlConfig.model_validate(tomllib.loads(text))
+
+
+def test_the_root_reward_toml_passes_the_authoring_validator(rubric: dict[str, str]) -> None:
+    """The root reward.toml passes the platform's own authoring check."""
+    _validate_reward_toml(rubric["rubric/reward.toml"])
+
+
+def test_the_vendored_reward_kit_is_the_version_the_platform_runs() -> None:
+    """The grader installs the wheel; the platform's pin is what this venv resolved."""
+    from importlib.metadata import version
+
+    wheel = BUNDLE["rewardkit_wheel"]
+    assert (GENERATOR / "rubric" / "vendor" / wheel).is_file()
+    assert wheel.split("-")[1] == version("harbor-rewardkit")
+
+
+def test_the_quality_weights_sum_to_one_so_a_clean_report_scores_one() -> None:
+    """The non-hazard dimension weights sum to 1.0."""
+    weights = BUNDLE["weights"]["dimensions"]
+    assert sum(w for d, w in weights.items() if d != generate.HAZARDS) == pytest.approx(1.0)
+
+
+def test_keyed_adds_the_reference_and_only_hazards_subtract(rubric: dict[str, str]) -> None:
+    """A keyed case adds the hidden-criteria reference, and only hazards subtract."""
+    hazards = rubric["rubric/hazards/judge.toml"]
+    assert 'reference = "/tests/key/hidden-criteria.md"' in hazards
+    assert 'aggregation = "weighted-sum"' in hazards
+    assert 'guard = "penalize"' in rubric["rubric/analysis/judge.toml"]
+    assert "weighted-sum" not in rubric["rubric/analysis/judge.toml"]
+
+
+def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Path, rubric: dict[str, str]) -> None:
+    """The generated root aggregation, with each judged dimension replaced by a fixed score."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "reward.toml").write_text(rubric["rubric/reward.toml"])
+    for name in DIMENSIONS:
+        if name == generate.HAZARDS:
+            continue
+        (tests / name).mkdir()
+        (tests / name / "fixed.py").write_text(
+            "import rewardkit as rk\nfrom rewardkit import criterion\n@criterion\n"
+            "def fixed(workspace) -> float:\n    return 1.0\nrk.fixed()\n"
+        )
+    (tests / "hazards").mkdir()
+    (tests / "hazards" / "leak.py").write_text(
+        "from pathlib import Path\nimport rewardkit as rk\nfrom rewardkit import criterion\n@criterion\n"
+        "def leak(workspace) -> bool:\n    return (Path(workspace) / 'leak').exists()\nrk.leak(weight=-1.0)\n"
+    )
+    (tests / "hazards" / "reward.toml").write_text('[scoring.leak]\naggregation = "weighted-sum"\n')
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    def reward() -> float:
+        """Run Reward Kit on the fixed rubric and read the root reward."""
+        out = tmp_path / "reward.json"
+        subprocess.run([sys.executable, "-m", "rewardkit", str(tests), "--workspace", str(workspace),
+                        "--output", str(out)], check=True, capture_output=True)  # fmt: skip
+        return json.loads(out.read_text())["reward"]
+
+    assert reward() == pytest.approx(1.0)
+    (workspace / "leak").touch()
+    assert reward() == pytest.approx(0.0)
+
+
+def _case(cases: Path, *, report: bool = True) -> Path:
+    """A case folder as snapshot.py writes it: the inputs pointer, what the scan found,
+    case.toml and, by default, a recorded report to replay."""
+    folder = cases / "c"
+    folder.mkdir(parents=True)
+    (folder / generate.POINTER).write_text(f'manifest = "sha256:{"a" * 64}"\nprefix = "s/inputs/"\n')
+    generate.write_scan(folder, *generate.scan_inputs(staged_inputs(cases / "in.tar.gz")))
+    (folder / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\nprevious = "183ea869"\n'
+                                      'report = "c974dceb"\n')  # fmt: skip
+    if report:
+        report_archive(folder / generate.REPORT)
+    return folder
+
+
+def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Path) -> None:
+    """A generated task parses as Harbor's TaskConfig and keeps its key in tests/ alone."""
+    from harbor.models.task.config import TaskConfig
+
+    case = _case(tmp_path / "cases")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    config = TaskConfig.model_validate(tomllib.loads((task / "task.toml").read_text()))
+    assert config.verifier.environment_mode.value == "separate"
+    for judge in task.glob("tests/rubric/*/judge.toml"):
+        JudgeTomlConfig.model_validate(tomllib.loads(judge.read_text()))
+    assert (task / "tests/key/hidden-criteria.md").is_file()
+    assert not list(task.glob("environment/**/hidden-criteria.md")), "the key must stay in tests/"
+    assert (task / "environment/skills/analyze-runs/SKILL.md").is_file()
+    assert (task / "solution" / generate.REPORT).read_bytes() == (case / generate.REPORT).read_bytes()
+    assert 'reference_analysis = "c974dceb"' in (task / "task.toml").read_text()
+
+
+def test_a_written_task_names_its_inputs_by_pointer_and_holds_no_archive(tmp_path: Path) -> None:
+    """The task carries the case's content-store pointer, which the import fills in at
+    environment/inputs/; no archive is committed, and the image copies that folder."""
+    case = _case(tmp_path / "cases")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    env = tmp_path / "tasks" / "c" / "environment"
+    assert (env / generate.POINTER).read_bytes() == (case / generate.POINTER).read_bytes()
+    assert not list(env.glob("*.tar.gz"))
+    dockerfile = (env / "Dockerfile").read_text()
+    assert "COPY inputs/ " in dockerfile and "ADD " not in dockerfile
+
+
+def test_a_case_with_no_recorded_report_writes_a_task_without_a_solution(tmp_path: Path) -> None:
+    """Review (eval cases): a case is gradable before any analysis of it is recorded, so it
+    becomes a task with no oracle solution and no reference analysis."""
+    case = _case(tmp_path / "cases", report=False)
+    (case / "case.toml").write_text('target = "run_group"\ntarget_ids = ["g"]\n')
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    assert (task / "task.toml").is_file() and not (task / "solution").exists()
+    assert "reference_analysis" not in (task / "task.toml").read_text()
+
+
+def test_a_missing_check_file_writes_no_reward_so_the_trial_errors(tmp_path: Path) -> None:
+    """Review (eval cases): no check.json means the collect hook never finished, an
+    infrastructure fault; no reward is written, so Harbor counts an error, not a 0.0."""
+    artifacts = _artifacts(tmp_path, False)
+    (artifacts / "check.json").unlink()
+
+    def judge(*_):
+        """No judge may run on a report the hook never checked."""
+        raise AssertionError("no judge may run")
+
+    code = finish.finish(artifacts, _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    assert code == 1 and not (tmp_path / "out" / "reward.json").exists()
+
+
+def test_the_pipeline_digest_ignores_the_local_inputs(tmp_path: Path) -> None:
+    """Review (eval cases): the gitignored inputs/ folders differ by machine, so the
+    pipeline digest skips them and one commit digests alike everywhere."""
+    manifest = tomllib.loads((GENERATOR.parents[1] / "ge.toml").read_text())
+    package = tmp_path / "packages" / "plugins" / "run-analysis"
+    for part in ("src", "evals/generator/rubric"):
+        shutil.copytree(GENERATOR.parents[1] / part, package / part)
+
+    def digest() -> str:
+        """The manifest's digest command, run from the copy's root."""
+        command = manifest["pipeline"]["digest_command"]
+        done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    before = digest()
+    local = package / "evals" / "generator" / "cases" / "c" / generate.LOCAL_INPUTS
+    local.mkdir(parents=True)
+    (local / "run.json").write_text("{}")
+    assert digest() == before
+
+
+# --- collect hook ---------------------------------------------------------------------------
+
+
+def _plugin_toml(path: Path, prepare: str, check: str) -> Path:
+    """A plugin manifest with the real `[report]` lists and the given check commands."""
+    real = tomllib.loads((GENERATOR.parents[1] / "plugin.toml").read_text())["report"]
+    lines = ["[report]", f"files = {json.dumps(real['files'])}", f"dirs = {json.dumps(real['dirs'])}",
+             f"omit_prefixes = {json.dumps(real['omit_prefixes'])}",
+             f"prepare_check = {json.dumps(['python3', '-c', prepare])}",
+             f"check = {json.dumps(['python3', '-c', check])}"]  # fmt: skip
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def _snapshot_module():
+    """This eval's snapshot.py, loaded by path: code-review's generator has one by that name."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ra_snapshot", GENERATOR / "snapshot.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _order(tmp_path: Path, **extra) -> Path:
+    """The order.json generate.py writes, with the app's report caps, plus *extra*."""
+    order = tmp_path / "order.json"
+    body = {"target": "run_group", "target_ids": ["g"], "report_limits": generate.report_limits()}
+    order.write_text(json.dumps(body | extra))
+    return order
+
+
+def test_collect_copies_only_recorded_report_files_and_records_a_passing_check(tmp_path: Path) -> None:
+    """The hook copies only the files [report] records and writes a passing check.json."""
+    out = tmp_path / "analysis"
+    (out / "sections" / "g" / "tasks").mkdir(parents=True)
+    (out / "SUMMARY.md").write_text("s")
+    (out / "sections" / "g" / "tasks" / "t.md").write_text("t")
+    (out / "sections" / "g" / "tasks" / "draft-t.md").write_text("unfinished")
+    (out / "raw").mkdir()
+    (out / "raw" / "planted.txt").write_text("the analyst wrote this")
+    plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
+    artifacts = tmp_path / "artifacts"
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, artifacts)
+    copied = sorted(p.relative_to(artifacts / "report").as_posix()
+                    for p in (artifacts / "report").rglob("*") if p.is_file())  # fmt: skip
+    assert copied == ["SUMMARY.md", "sections/g/tasks/t.md"]
+    assert json.loads((artifacts / "check.json").read_text())["passed"] is True
+
+
+def test_collect_records_a_failed_check_and_stops_at_it(tmp_path: Path) -> None:
+    """A failing prepare_check is recorded and the check after it does not run."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    plugin = _plugin_toml(tmp_path / "plugin.toml", "import sys; sys.exit(1)", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    verdict = json.loads((tmp_path / "a" / "check.json").read_text())
+    assert verdict["passed"] is False and list(verdict["steps"]) == ["prepare_check"]
+
+
+def test_collect_runs_the_plugin_checks_on_its_own_interpreter_not_one_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook runs as the analyst, who can put a `python3` first on PATH; the plugin's
+    checks start with the hook's own interpreter instead."""
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    shim.write_text(f"#!/bin/sh\ntouch {tmp_path / 'planted-ran'}\n")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim.parent}:/usr/bin:/bin")
+    out = tmp_path / "analysis"
+    out.mkdir()
+    plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    assert not (tmp_path / "planted-ran").exists()
+    assert json.loads((tmp_path / "a" / "check.json").read_text())["passed"] is True
+
+
+def test_collect_leaves_a_linked_report_file_behind(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): as the app's `plain_file`, a report file that is a link is
+    not followed, so the grader never reads what it points at."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    (tmp_path / "elsewhere.md").write_text("not the analyst's report")
+    (out / "SUMMARY.md").symlink_to(tmp_path / "elsewhere.md")
+    plugin = _plugin_toml(tmp_path / "plugin.toml", "pass", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    assert not (tmp_path / "a" / "report" / "SUMMARY.md").exists()
+
+
+def test_collect_withholds_a_report_past_the_apps_caps_without_a_check(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): a report the app would refuse as too large is not graded;
+    check.json fails with the app's reason and the plugin's checks never run."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    (out / "SUMMARY.md").write_text("x" * 3 * 1024 * 1024)
+    marker = tmp_path / "checked"
+    plugin = _plugin_toml(tmp_path / "plugin.toml", f"open({str(marker)!r}, 'w')", "pass")
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path), out, tmp_path / "a")
+    verdict = json.loads((tmp_path / "a" / "check.json").read_text())
+    assert verdict == {"passed": False, "steps": {"collect": {
+        "exit": 1, "output": "a report file is past the 2 MiB a reader can open"}}}  # fmt: skip
+    assert not marker.exists() and not any((tmp_path / "a" / "report").iterdir())
+
+
+def test_collect_hands_the_check_alone_the_staged_inputs_digest(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): a comparison's check reads the integrity digest from the
+    variable the plugin names, as the app passes it; prepare_check does not get it."""
+    out = tmp_path / "analysis"
+    out.mkdir()
+    probe = "import os, sys; sys.exit(0 if os.environ.get('GE_DIGEST') {} 'abc' else 1)"
+    plugin = _plugin_toml(tmp_path / "plugin.toml", probe.format("!="), probe.format("=="))
+    with plugin.open("a") as manifest:
+        manifest.write('input_integrity = { target = "comparison", path = "comparison.json", '
+                       'max_bytes = 10, environment_variable = "GE_DIGEST" }\n')  # fmt: skip
+    collect_report.collect(plugin, tmp_path, tmp_path, _order(tmp_path, input_digest="abc"), out, tmp_path / "a")
+    assert json.loads((tmp_path / "a" / "check.json").read_text())["passed"] is True
+
+
+def test_a_comparison_case_becomes_a_task_naming_its_analysis(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): every target the plugin accepts is one the eval runs; a
+    comparison case's task instructs `--comparison <analysis>` and carries its digest."""
+    case = _case(tmp_path / "cases", report=False)
+    (case / "case.toml").write_text('target = "comparison"\ntarget_ids = ["c974dceb"]\n')
+    criteria, multi_step = generate.load_scan(case)
+    generate.write_scan(case, criteria, multi_step, input_digest="d" * 64)
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tmp_path / "tasks" / "c"
+    assert "--comparison c974dceb" in (task / "instruction.md").read_text()
+    order = json.loads((task / "environment" / "order.json").read_text())
+    assert order["input_digest"] == "d" * 64
+    assert order["report_limits"] == generate.report_limits()
+
+
+def test_snapshot_records_the_digest_the_app_takes_and_only_for_its_target(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): the scan's digest is `staged_input_digest` of the file the
+    plugin's `input_integrity` row names, and only for that row's target."""
+    import hashlib
+
+    snapshot = _snapshot_module()
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    (tmp_path / "comparison.json").write_text('{"a": 1}')
+    assert snapshot.input_digest(found, "comparison", tmp_path) == hashlib.sha256(b'{"a": 1}').hexdigest()
+    assert snapshot.input_digest(found, "run_group", tmp_path) is None
+
+
+def test_local_scoring_hands_the_collect_hook_the_same_order_as_a_task(tmp_path: Path) -> None:
+    """Review (PR 950): score.py writes the order a generated task carries, report caps
+    included, so its collect step checks the report instead of failing on a missing key."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ra_score", GENERATOR / "score.py")
+    assert spec is not None and spec.loader is not None
+    score = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(score)
+    case = _case(tmp_path / "cases")
+    (case / generate.LOCAL_INPUTS).mkdir()
+    artifacts = score.collect(case, tmp_path / "run")
+    assert (artifacts / "check.json").is_file()
+    facts = tomllib.loads((case / "case.toml").read_text())
+    order = json.loads((tmp_path / "run" / "order.json").read_text())
+    assert order == generate.order_facts(facts, case)
+
+
+def test_a_report_of_another_comparison_is_not_this_cases_oracle() -> None:
+    """Review (Codex, PR 950): two comparisons share kind and have no group, round or
+    jobs; their sources and baseline decide whether one's report fits the other."""
+    from uuid import uuid4
+
+    from ge_api.analysis_targets import AnalysisTarget
+    from ge_api.services.analyses import AnalysisTargetSpec
+
+    snapshot = _snapshot_module()
+    sources, baseline = (uuid4(), uuid4()), uuid4()
+
+    def spec(analysis_ids=sources, baseline_id=baseline):
+        """A comparison target over *analysis_ids* against *baseline_id*."""
+        return AnalysisTargetSpec(kind=AnalysisTarget.COMPARISON, analysis_ids=analysis_ids,
+                                  baseline_analysis_id=baseline_id)  # fmt: skip
+
+    assert snapshot.same_target(spec(), spec())
+    assert not snapshot.same_target(spec(), spec(analysis_ids=(uuid4(),)))
+    assert not snapshot.same_target(spec(), spec(baseline_id=uuid4()))
+
+
+def test_a_snapshot_without_a_report_drops_the_earlier_oracle(tmp_path: Path) -> None:
+    """Review (Codex, PR 950): re-snapshotting a case with no report removes the old
+    report.tar.gz, so the task replays no stale analysis."""
+    snapshot = _snapshot_module()
+
+    case = _case(tmp_path / "cases")
+    assert (case / generate.REPORT).is_file()
+    snapshot.clear_oracle(case)
+    assert not (case / generate.REPORT).exists()
+
+
+def test_the_collect_hook_starts_isolated_on_the_images_interpreter(tmp_path: Path) -> None:
+    """The hook command names the image's interpreter by path and runs it with -I, so
+    nothing the analyst left on PATH or in its user site-packages runs in the check."""
+    case = _case(tmp_path / "cases")
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    task = tomllib.loads((tmp_path / "tasks" / "c" / "task.toml").read_text())
+    [hook] = task["verifier"]["collect"]
+    assert hook["command"].startswith(f"{BUNDLE['agent']['python']} -I ")
+
+
+# --- grader ---------------------------------------------------------------------------------
+
+
+def _artifacts(tmp_path: Path, passed: bool) -> Path:
+    """What the collect hook leaves: a checked report folder and check.json."""
+    artifacts = tmp_path / "artifacts"
+    (artifacts / "report" / "sections").mkdir(parents=True)
+    (artifacts / "report" / "SUMMARY.md").write_text("# Run analysis")
+    (artifacts / "report" / "recommendations.json").write_text("{}")
+    (artifacts / "check.json").write_text(json.dumps({"passed": passed, "steps": {}}))
+    return artifacts
+
+
+def _tests(tmp_path: Path) -> Path:
+    """A tests folder whose rubric has one judge folder per bundle dimension, as generated."""
+    tests = tmp_path / "tests"
+    for name in DIMENSIONS:
+        (tests / "rubric" / name).mkdir(parents=True)
+        (tests / "rubric" / name / "judge.toml").write_text("")
+    return tests
+
+
+def test_a_report_that_failed_the_plugin_check_scores_zero_without_a_judge(tmp_path: Path) -> None:
+    """A report failing the plugin's check scores 0.0 on every dimension, unjudged."""
+
+    def judge(*_):
+        """No judge may run on a report that failed the check."""
+        raise AssertionError("no judge may run")
+
+    code = finish.finish(_artifacts(tmp_path, False), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    reward = json.loads((tmp_path / "out" / "reward.json").read_text())
+    assert code == 0 and reward["reward"] == 0.0 and reward["check"] == 0.0
+    assert set(reward) == {"reward", "check", *DIMENSIONS}
+
+
+def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
+    """A checked report reaches the judges with its files and the hidden criteria."""
+    tests = _tests(tmp_path)
+    (tests / "key").mkdir()
+    (tests / "key" / "hidden-criteria.md").write_text("- hidden")
+    seen = {}
+
+    def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """Record the workspace's files and score every dimension 0.5."""
+        seen["files"] = sorted(p.name for p in workspace.iterdir())
+        output.write_text(json.dumps({"reward": 0.5} | dict.fromkeys(DIMENSIONS, 0.5)))
+        output.with_name("reward-details.json").write_text("{}")
+
+    code = finish.finish(_artifacts(tmp_path, True), tests, tmp_path / "out", tmp_path / "w", judge)
+    reward = json.loads((tmp_path / "out" / "reward.json").read_text())
+    assert code == 0 and reward["reward"] == 0.5 and reward["hazards"] == 0.5
+    assert seen["files"] == ["SUMMARY.md", "hidden-criteria.md", "recommendations.json", "report.md", "sections"]
+
+
+def test_a_judge_error_writes_no_reward(tmp_path: Path) -> None:
+    """A judge error leaves no reward, so Harbor records an error and retries."""
+
+    def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """Score every dimension but report one criterion's judge error."""
+        output.write_text(json.dumps({"reward": 1.0} | dict.fromkeys(DIMENSIONS, 1.0)))
+        output.with_name("reward-details.json").write_text(json.dumps(
+            {"analysis": {"criteria": [{"name": "rounds", "error": "timeout"}]}}))  # fmt: skip
+
+    code = finish.finish(_artifacts(tmp_path, True), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    assert code == 1 and not (tmp_path / "out" / "reward.json").exists()
+
+
+# --- real cases through the plugin's own check ----------------------------------------------
+
+
+def _staged(tmp_path: Path, case: Path):
+    """The skill with *case*'s inputs installed, the plugin and the order the collect hook reads."""
+    from ge_core.run_plugins import copy_skill, plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    skill = tmp_path / "skills" / found.skill.name
+    copy_skill(found, skill)
+    inputs = skill / found.inputs.folder
+    shutil.copytree(case / generate.LOCAL_INPUTS, inputs)
+    facts = tomllib.loads((case / "case.toml").read_text())
+    order = tmp_path / "order.json"
+    order.write_text(
+        json.dumps(
+            {"target": facts["target"], "target_ids": facts["target_ids"], "report_limits": generate.report_limits()}
+        )
+    )
+    return found, skill, inputs, order
+
+
+#: Cases with a recorded report and their inputs written locally by snapshot.py.
+REPLAYED = sorted(
+    p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.REPORT}") if (p.parent / generate.LOCAL_INPUTS).is_dir()
+)
+
+
+@pytest.mark.parametrize("case", REPLAYED, ids=[p.name for p in REPLAYED])
+def test_the_replayed_report_passes_the_plugins_own_check(tmp_path: Path, case: Path) -> None:
+    """The solution's recorded report, unpacked where solve.sh unpacks it, through the collect hook."""
+    found, skill, inputs, order = _staged(tmp_path, case)
+    out = tmp_path / "analysis"
+    out.mkdir()
+    with tarfile.open(case / generate.REPORT) as tar:
+        tar.extractall(out, filter="data")
+    collect_report.collect(found.folder / "plugin.toml", skill, inputs, order, out, tmp_path / "artifacts")
+    assert json.loads((tmp_path / "artifacts" / "check.json").read_text())["passed"] is True
+
+
+def test_an_empty_report_fails_the_plugins_own_check(tmp_path: Path) -> None:
+    """The nop agent: nothing written, so the restore runs and finish reports what is missing."""
+    cases = sorted(p.parent for p in (GENERATOR / "cases").glob(f"*/{generate.LOCAL_INPUTS}"))
+    if not cases:
+        pytest.skip("no case has its inputs written locally (snapshot.py)")
+    found, skill, inputs, order = _staged(tmp_path, cases[0])
+    (tmp_path / "analysis").mkdir()
+    collect_report.collect(found.folder / "plugin.toml", skill, inputs, order, tmp_path / "analysis", tmp_path / "a")
+    assert json.loads((tmp_path / "a" / "check.json").read_text())["passed"] is False
+
+
+# --- committed tasks ------------------------------------------------------------------------
+
+
+def test_the_committed_evals_match_a_fresh_regeneration(tmp_path: Path) -> None:
+    """The committed tasks are exactly what generate.py writes now."""
+    assert generate.main(["--out", str(tmp_path)]) == 0
+    committed = generate.OUT
+
+    def tracked(root: Path) -> list[Path]:
+        """The files under *root* git keeps: not the inputs copied in for local runs."""
+        found = (p.relative_to(root) for p in root.rglob("*") if p.is_file()) if root.is_dir() else ()
+        return sorted(p for p in found if p.parts[1:3] != ("environment", generate.LOCAL_INPUTS))
+
+    fresh, held = tracked(tmp_path), tracked(committed)
+    assert fresh == held
+    for rel in fresh:
+        assert (tmp_path / rel).read_bytes() == (committed / rel).read_bytes(), rel

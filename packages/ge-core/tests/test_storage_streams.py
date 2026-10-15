@@ -457,3 +457,26 @@ def test_read_exactly_gathers_a_raw_reader_that_returns_one_chunk_per_read() -> 
     )
 
     assert read_exactly(reader, len(data)) == data
+
+
+async def test_stored_chunks_opens_the_blocking_reader_off_the_event_loop() -> None:
+    """Review (PR 950): `open_reader` is blocking per the port, so `stored_chunks` opens
+    it in a worker thread, not on the loop that serves requests."""
+    import threading
+
+    from ge_core.storage_stream import stored_chunks
+
+    loop_thread = threading.get_ident()
+    opened_on: list[int] = []
+
+    class Storage:
+        """Records the thread `open_reader` runs on."""
+
+        def open_reader(self, digest: str, *, expected_size: int) -> io.BytesIO:
+            """A reader over fixed bytes, noting the calling thread."""
+            opened_on.append(threading.get_ident())
+            return io.BytesIO(b"abc")
+
+    chunks = [c async for c in stored_chunks(Storage(), "sha256:" + "0" * 64, 3)]  # type: ignore[arg-type]
+    assert b"".join(chunks) == b"abc"
+    assert opened_on and opened_on[0] != loop_thread

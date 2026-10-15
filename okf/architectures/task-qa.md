@@ -11,6 +11,7 @@ sources:
 depends_on: []
 covers:
   - "images/plugin-run/Dockerfile"
+  - "infra/gcpbatch/main.tf"
   - "infra/main-vm/env.example"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
@@ -253,9 +254,20 @@ inspect the completed evaluations before using the existing manual PR flow.
 ## Deployment and validation
 
 Set `GE_WORKER_TASK_QA_API_URL` in `/etc/ge/control-plane.env` to the API address
-reachable from the Cloud Run job,
-with the same deployment and database as its control worker. Existing plugin-run
+reachable from the Cloud Run job and using the same database and artifact storage
+as its control worker. The callback authenticates the session generation capability,
+not a browser cookie; the worker still dispatches only its deployment's sessions.
+A local worker using the shared Cloud SQL database and GCS may use the hosted
+callback without exposing the local development identity bridge. Isolated local
+databases require their own reachable callback. Existing plugin-run
 project, job, service-account, CAS and Secret Manager configuration is required.
+The worker secret-management IAM condition admits both `ge-plugin-` analysis
+secrets and `ge-task-qa-` conversation-generation secrets; no other prefix is added.
+On `dev.general-environments.ai`, the tunnel routes only
+`^/task-qa/runtime/[0-9a-fA-F-]{36}/[0-9]+/(next|events|tools)$` to the hosted API
+at `http://127.0.0.1:8001`. Other paths keep the web service and its sign-in boundary.
+Set `GE_WORKER_TASK_QA_API_URL=https://dev.general-environments.ai` in the
+control-plane Secret Manager env and recreate the worker after changing it.
 No production runtime depends on a developer machine. Enabling Settings alone does
 not deploy the updated image or supply the worker's API URL.
 

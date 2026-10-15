@@ -46,7 +46,7 @@ from ge_api.services.repo_sources import (
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import set_visibility
-from ge_core.bundle import LegacyTarballBundle
+from ge_core.bundle import MAX_BUNDLE_ENTRIES, LegacyTarballBundle
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
@@ -54,20 +54,28 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
+from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
+from ge_core.repo_manifest import (
+    DEFAULT_GATE_EVIDENCE,
+    DEFAULT_MANIFEST_PATH,
+    MAX_MANIFEST_BYTES,
+)
 from ge_core.repo_tasks import (
+    POINTER_SUFFIX,
     at_or_under,
     bounded,
     folder_files,
     packed,
+    parse_pointer,
+    pointed_files,
     task_folders,
 )
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
-from ge_core.storage_stream import TooLarge
+from ge_core.storage_stream import TooLarge, stored_chunks
 
 #: A gate result larger than this is not read.
 MAX_EVIDENCE_BYTES = 64 * 1024
@@ -368,6 +376,70 @@ async def pending_paths(
     return list(await session.scalars(query))
 
 
+async def _pointed_chunks(
+    storage: ObjectStorage, entry: TreeEntry
+) -> AsyncGenerator[bytes]:
+    """A pointed-to file's bytes; one the store lost refuses the folder, not retries."""
+    try:
+        async for chunk in stored_chunks(storage, entry.sha, entry.size):
+            yield chunk
+    except FileNotFoundError as exc:
+        raise ValueError(
+            f"{entry.path}: {entry.sha} is not in the content store"
+        ) from exc
+
+
+async def _pointed(
+    storage: ObjectStorage,
+    github: GithubApp,
+    token: str,
+    source: RepoSource,
+    files: Sequence[TreeEntry],
+    reads: asyncio.Semaphore | None = None,
+) -> dict[str, TreeEntry]:
+    """The files the folder's `*.cas.toml` pointers name in the content store, by path;
+    ValueError for a bad pointer, a missing manifest or a path git already holds."""
+
+    def blob(entry: TreeEntry) -> AsyncGenerator[bytes]:
+        """One pointer's bytes from GitHub."""
+        return github.blob(token, source.full_name, entry.sha)
+
+    reader = blob if reads is None else bounded(blob, reads)
+    committed = {entry.path for entry in files}
+    found: dict[str, TreeEntry] = {}
+    for entry in files:
+        if not entry.path.endswith(POINTER_SUFFIX):
+            continue
+        if entry.size > MAX_MANIFEST_BYTES:
+            raise ValueError(f"{entry.path} is over {MAX_MANIFEST_BYTES} bytes")
+        raw = bytearray()
+        async with aclosing(reader(entry)) as chunks:
+            async for chunk in chunks:
+                raw += chunk
+        pointer = parse_pointer(entry.path, bytes(raw))
+        # Review note (eval cases plan, principal-approved 2026-10-14): no owner check;
+        # the store keys everything by sha256, so naming one takes knowing its digest.
+        # An owner check would need a new record of who staged each manifest.
+        try:
+            manifest = await read_layer_manifest(storage, pointer.manifest)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"{entry.path}: {pointer.manifest} is not in the content store"
+            ) from exc
+        for named in pointed_files(
+            entry.path, pointer, decode_layer_manifest(manifest)
+        ):
+            if named.path in committed or named.path in found:
+                raise ValueError(
+                    f"{named.path} is both committed and named by a pointer"
+                )
+            found[named.path] = named
+            # The stream's own entry cap, met here so no later manifest is read.
+            if len(committed) + len(found) > MAX_BUNDLE_ENTRIES:
+                raise ValueError(f"bundle has more than {MAX_BUNDLE_ENTRIES} entries")
+    return found
+
+
 async def import_task(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -412,13 +484,19 @@ async def import_task(
                 "links and submodules cannot be imported: " + ", ".join(listing.skipped)
             )
 
+        stored = await _pointed(storage, github, token, source, listing.files, reads)
+        files = sorted([*listing.files, *stored.values()], key=lambda e: e.path)
+
         def read(entry: TreeEntry) -> AsyncGenerator[bytes]:
-            """Stream one file of the folder from GitHub."""
+            """Stream one file of the folder from GitHub, or a pointed-to one from the
+            content store."""
+            if entry.path in stored:
+                return _pointed_chunks(storage, entry)
             return github.blob(token, source.full_name, entry.sha)
 
         reader = read if reads is None else bounded(read, reads)
         streamed = await store_streamed_bundle(
-            storage, packed(listing.files, reader), member_scan=member_scan(key_prefix)
+            storage, packed(files, reader), member_scan=member_scan(key_prefix)
         )
         # An import carries no `allow` globs, so any finding refuses the folder; it
         # reads the owner's own repository, so an archive a task holds is not one.

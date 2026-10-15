@@ -8,8 +8,11 @@ from pathlib import Path
 from unittest import mock
 from uuid import UUID
 
+import pytest
+import sqlalchemy as sa
+
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis
+from ge_api.db.tables import Analysis, DeletedAnalysisTree
 from ge_api.services.analyses import read_analysis_tree
 from ge_api.services.plugin_results import file_plugin_result
 from ge_core import plugin_exec
@@ -395,3 +398,98 @@ async def test_a_report_file_a_reader_cannot_open_fails_the_filing(
 
     assert analysis.status == AnalysisStatus.FAILED
     assert analysis.error == "analysis file results.csv is not UTF-8 text"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_unpublished_report_is_retained_for_manual_cleanup(
+    session, users, tmp_path: Path, api_app, deleted: bool
+) -> None:
+    """Cancelled or deleted runs keep their prepared report tree discoverable."""
+    from ge_api.services import plugin_results
+
+    analysis = await _queued(session)
+    analysis_id = analysis.analysis_id
+    digest = await _stored(api_app, tmp_path, REPORT)
+    from ge_core.layer_manifest import (
+        LayerEntry,
+        decode_layer_manifest,
+        encode_layer_manifest,
+        read_layer_manifest,
+    )
+
+    storage = api_app.state.services.storage
+    entries = decode_layer_manifest(await read_layer_manifest(storage, digest))
+    digest = (
+        await storage.put_bytes(
+            encode_layer_manifest(
+                [
+                    *entries,
+                    LayerEntry("empty", directory=True),
+                ]
+            )
+        )
+    ).digest
+    original = plugin_results._outcome
+    outcome_digest = None
+
+    async def prepare_then_remove(*args, **kwargs):
+        """Race cancellation/deletion between report preparation and the locked read."""
+        nonlocal outcome_digest
+        outcome = await original(*args, **kwargs)
+        outcome_digest = outcome.manifest_digest
+        if deleted:
+            await session.delete(analysis)
+        else:
+            analysis.status = AnalysisStatus.CANCELLED
+        await session.flush()
+        return outcome
+
+    with mock.patch.object(plugin_results, "_outcome", side_effect=prepare_then_remove):
+        await _file(
+            session,
+            api_app,
+            analysis_id,
+            result=PluginResult(exit_code=0, report=digest),
+        )
+    assert outcome_digest is not None
+    tombstone = await session.get(DeletedAnalysisTree, outcome_digest)
+    assert tombstone is not None
+    first_deleted_at = tombstone.deleted_at
+    await _file(
+        session,
+        api_app,
+        analysis_id,
+        result=PluginResult(exit_code=0, report=digest),
+    )
+    await session.refresh(tombstone)
+    assert tombstone.deleted_at > first_deleted_at
+    assert outcome_digest != digest
+    assert set(
+        await session.scalars(sa.select(DeletedAnalysisTree.manifest_digest))
+    ) == {
+        outcome_digest,
+        digest,
+    }
+
+
+@pytest.mark.parametrize(
+    "body,valid",
+    [
+        (b'{"exit_code":0}' + b" " * (65536 - len(b'{"exit_code":0}')), True),
+        (b'{"exit_code":0}' + b" " * 65536, False),
+        (b"{broken", False),
+    ],
+)
+async def test_shared_result_reader_enforces_cap_and_validation(tmp_path, body, valid):
+    """API deletion and worker finish share bounded result decoding."""
+    from uuid import uuid4
+
+    from ge_api.plugin_result_files import read_plugin_result
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+    from ge_core.plugin_exec import result_name
+
+    store = LocalNamedObjectStore(tmp_path / "results")
+    analysis_id = uuid4()
+    assert await read_plugin_result(store, analysis_id) is None
+    await store.write(result_name(analysis_id), body)
+    assert (await read_plugin_result(store, analysis_id) is not None) is valid

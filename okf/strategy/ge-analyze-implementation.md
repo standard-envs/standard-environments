@@ -381,6 +381,61 @@ grading. Turns count model steps in readable primary traces. Durations read as m
 under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour (`formatDuration` in
 `web/src/lib/utils.ts`); a bar's tooltip keeps the exact seconds beside the clock value.
 
+## Deleting an analysis
+
+An analysis's launcher or an admin deletes a finished one (ready, failed or
+cancelled; a queued one must be cancelled first) from the ⋯ menu on its page header or
+on a Saved comparisons row (`AnalysisDeleteMenu`). `POST /analyses/{id}/delete/preview`
+lists what goes and returns a token that digests that exact set. Deleting a saved
+comparison clears the selected `comparison` URL parameter when the API reports
+that ID removed, including dependent comparisons; unrelated selections remain.
+Deleting from the detail page returns without that comparison parameter; its normal
+breadcrumb still selects the report while it exists. After a failed confirmation,
+the menu re-previews: a 404 reconciles the full confirmed deletion set and refreshes
+analysis lists; other errors preserve the failure without removing rows. `POST
+/analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
+it changed. Confirmation admits at most two requests per API process before
+authentication or database access, reserving at least one configured pool slot
+for other traffic; excess requests receive 429 and may retry. Preview is unchanged.
+Deletion planning caps analyses plus follow-ups at 1,000 rows and dependency links at
+1,000, limiting database result expansion before materialization. Larger graphs refuse
+with 409; delete smaller groups first. Cycles refuse without deleting a partial graph.
+Topological depth calculation visits each edge once, then sorts by depth and UUID.
+Observed result roots are read in batches of at most eight downloads before deletion;
+a failed or cancelled batch drains its reads before propagating the error.
+Deletion rules:
+
+- Every comparison built on it, as a source or baseline, directly or through another
+  comparison, goes with it.
+- The delete is refused (403) when one of those comparisons is another user's,
+  unless the viewer is an admin. Preview and confirmation use a generic refusal
+  message so private comparison ownership and dependency metadata are not disclosed.
+- A follow-up that named it as `previous_analysis_id` keeps its report; only that
+  link is cleared, including across authors. Confirmation states that link loss;
+  follow-up ownership and report content remain unchanged. A queued follow-up refuses the delete (409 `running`) until it
+  finishes, since it reads its predecessor's recommendations when it starts
+  (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
+  instead (see "Follow-up references survive source deletion" below).
+- Deletion retains `deleted_analysis_runs`: the deleting actor, launcher, credential
+  UUID, agent, status and known token counts at deletion, plus deployment and
+  execution for shutdown recovery. The agent also identifies the sign-in format
+  when finish publishes a credential rotation before removing the run secret. These fields contain no credential values or report
+  content; unknown usage remains null, not a claim of zero spend. Audit fields are
+  immutable; a late launch may fill a previously absent execution handle once.
+- Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
+  immediately. Shared CAS report files remain until an operator runs
+  `ge-ingest content-store-sweep --delete --writers-stopped` after stopping all CAS
+  writers across deployments, as described in run-submission. Deleting an analysis
+  does not start a sweep. Each recorded root is expanded even when another tree
+  already names its digest as a leaf. A
+  cancelled run whose container is still stopping may upload traces after the delete; the
+  worker's `plugin_run_finish` verifies the execution has ended before removing
+  `plugin-runs/<id>/` when no row names it. A cancellation acknowledgment alone is
+  insufficient: the activity retries while the execution is running or its state
+  cannot be read. Retryable finish failures retain the secret until rotation hand-back
+  and filing/cleanup succeed. The benchmark run's
+  trajectories and trials are never part of an analysis (`ra_publish` leaves out `raw/`).
+
 ## Indexed and saved measurement parity
 
 Both projections classify explicit attempt failures and errored rewards as failed,
@@ -431,8 +486,8 @@ unchanged, and its temporary workspace is removed on exit.
 Saved configurations retain the API-projected reasoning effort even when original
 trial artifacts are unavailable. Reward scatter plots, trends and reward bars include
 negative values; other metric bars keep their nonnegative scales.
-Custom benchmark deletion refuses saved comparisons that pin its source reports in
-preview, confirmation and the final cascade; it does not silently remove comparisons.
+Custom benchmark deletion refuses while its groups have saved analyses, in preview,
+confirmation and the final cascade; analyses must go through explicit cleanup first.
 Comparison synthesis refuses more than 1,024 configuration pairs or 10,000 matched
 task rows before constructing the matrix, and bounds metrics/CSV output at the existing
 16 MiB/2 MiB publication limits. These are explicit failures, not truncated comparisons.
@@ -448,10 +503,9 @@ environment mode, with trial values taking precedence over job and target metada
 The group runner setting is not substituted for an unavailable Harbor environment type.
 Paired dashboard changes require one explicit configuration from each mixed run.
 Recommendation admission requires a suggestions list, matching the plugin reader.
-Follow-up references survive source deletion: benchmark and task deletion refuse
-references from analyses outside their actual cascade set before purging runs and
-recheck before final deletion. A deferred foreign key permits complete internal
-chains to be removed atomically while retaining every surviving predecessor link.
+Benchmark and task deletion refuse when their cascade would remove any analysis,
+including internal follow-up chains, before purging runs and again before final deletion.
+Task deletion preserves analyses on groups that survive removal of the task.
 
 Saved and indexed configuration identity now also retains the job API's frozen
 execution lane, agent/judge quantization and sampling, model load settings, and

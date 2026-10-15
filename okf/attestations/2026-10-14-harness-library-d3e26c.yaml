@@ -346,3 +346,10 @@
   status: pass
   method: "Read new quota model/migration, reservation accounting, shared ingestion and both HTTP save callers against the quota paragraph. Checked concurrent independent sessions, cancelled/failed write retry, existing-data preservation, configured HTTP limits and migration round trips; unrelated source browsing was not re-read."
   details: "Default to 10 retained versions and 1 GiB per owner; reserve capacity durably before CAS writes with no database transaction held during storage, retain failed-write charges and reuse exact retries."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T14:36:46Z"
+  kind: reread
+  status: pass
+  method: "Read separate directory-header and metadata-byte bounds, both nested-archive regressions and CLI traversal onerror behavior against the note. Confirmed 81 package tests, 8 CLI tests and 22 post-main quota/API/migration checks; inspected Ruff/mypy and OpenAPI output."
+  details: "Keep the existing decompressed-byte ceiling while deriving directory count independently from file count/path depth; refuse unreadable CLI subtrees; rechain harness migrations after main f928d610b154."

@@ -3,11 +3,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
+import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
 import { fetchRunGroups } from "@/data/run-groups-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
-import { fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison } from "@/data/analyses-client";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -37,6 +37,8 @@ vi.mock("@/data/analyses-client", () => ({
   fetchAnalysisLaunchOptions: vi.fn(async () => ({ refusal: null })),
   launchAnalysis: vi.fn(async (target) => ({ status: "queued", analysisId: target.groupId })),
   launchComparison: vi.fn(async () => ({ analysisId: "33333333-3333-4333-8333-333333333333", status: "queued" })),
+  previewAnalysisDeletion: vi.fn(),
+  deleteAnalysis: vi.fn(),
   fetchAnalysisFile: vi.fn(async (id) => ({ content: JSON.stringify({
     schema: 1, extractor_version: 1, scope: "benchmark executions; excludes analyst usage",
     executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? 0.5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: { weaknesses: ["Missed edge case"] } }],
@@ -289,6 +291,52 @@ it.each(["custom", "dataset"] as const)("describes the actual %s metrics scope",
   expect(screen.getByText(/trace behavior load automatically/)).toBeInTheDocument();
 });
 
+
+/** A ready analysis as the analyses list reads it, overridden by *fields*. */
+function savedAnalysis(fields: Partial<Analysis>): Analysis {
+  return {
+    analysisId: FIRST, targetKind: "run_group", roundId: null, roundRevision: null, currentRevision: null, stale: false,
+    groupId: null, jobIds: [], status: "ready", agent: "codex", error: null, canCancel: false, canDelete: false,
+    tokens: null, fileCount: 3, producer: "run-analysis@0.4.1", model: null, author: "Ada", createdAt: "2026-10-13T12:00:00Z",
+    ...fields,
+  };
+}
+
+// Review (PR 928), shown invalid: it() callbacks carry no docstring; the test name is its description, as in every web test.
+it.each([
+  ["33333333-3333-4333-8333-333333333333", true],
+  ["55555555-5555-4555-8555-555555555555", true],
+  ["66666666-6666-4666-8666-666666666666", false],
+])("deleting a saved comparison clears selection %s only when removed", async (selected, cleared) => {
+  window.history.replaceState(null, "", `${window.location.href}&comparison=${selected}#reports`);
+  const user = userEvent.setup();
+  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
+  let deleted = false;
+  vi.mocked(fetchAnalyses).mockImplementation(async (target) => {
+    if (target.kind !== "run_group") throw new Error(`unexpected analyses target ${target.kind}`);
+    return [
+      savedAnalysis({ analysisId: target.groupId, groupId: target.groupId }),
+      ...(deleted ? [] : [savedAnalysis({ analysisId: "33333333-3333-4333-8333-333333333333", targetKind: "comparison", canDelete: true })]),
+    ];
+  });
+  vi.mocked(previewAnalysisDeletion).mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 0, clearedFollowups: 0 });
+  vi.mocked(deleteAnalysis).mockImplementation(async () => { deleted = true; return ["33333333-3333-4333-8333-333333333333", "55555555-5555-4555-8555-555555555555"]; });
+  mount();
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByText("Saved comparisons (1)"));
+  await user.click(screen.getByRole("button", { name: "Actions for analysis 33333333" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
+
+  await waitFor(() => expect(screen.queryByText(/Saved comparisons/)).not.toBeInTheDocument());
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("comparison")).toBe(cleared ? null : selected);
+  expect(params.getAll("compare")).toEqual([FIRST, SECOND]);
+  expect(params.get("baseline")).toBe(FIRST);
+  expect(window.location.hash).toBe("#reports");
+  expect(Boolean(screen.queryByRole("link", { name: /Comparison synthesis/ }))).toBe(!cleared);
+});
 
 it("exports only the ticked runs of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });

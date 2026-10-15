@@ -104,6 +104,25 @@ resource "google_storage_bucket_iam_member" "cas_staging_delete" {
   }
 }
 
+# API confirmation deletes named plugin-run objects using the VM's ADC identity.
+resource "google_project_iam_custom_role" "plugin_run_api_cleanup" {
+  project     = var.project_id
+  role_id     = "gePluginRunApiCleanup"
+  title       = "GE API plugin run cleanup"
+  permissions = ["storage.objects.delete"]
+}
+
+resource "google_storage_bucket_iam_member" "main_vm_plugin_run_cleanup" {
+  for_each = local.main_vm
+  bucket   = "${var.project_id}-cas"
+  role     = google_project_iam_custom_role.plugin_run_api_cleanup.id
+  member   = local.runtime_sa_member
+  condition {
+    title      = "api-plugin-run-cleanup"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/plugin-runs/\")"
+  }
+}
+
 resource "google_service_account_iam_member" "main_vm_signs_urls" {
   for_each           = local.main_vm
   service_account_id = "projects/${var.project_id}/serviceAccounts/ge-poc-storage@${var.project_id}.iam.gserviceaccount.com"

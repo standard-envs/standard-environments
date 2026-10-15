@@ -1,0 +1,6 @@
+# Files ra_fetch leaves on the platform. Each one is listed in run.json with its path and size.
+# A name ending in any of these is a compressed archive and is never downloaded.
+archive_suffixes = [
+  ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst",
+  ".zip", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar",
+]

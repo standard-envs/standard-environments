@@ -17,6 +17,8 @@ from ge_api.db.tables.analyses import (
     Analysis,
     AnalysisJob,
     AnalysisSource,
+    DeletedAnalysisRun,
+    DeletedAnalysisTree,
     PluginSettings,
 )
 from ge_api.db.tables.authoring import (
@@ -195,6 +197,8 @@ __all__ = [
     "Analysis",
     "AnalysisJob",
     "AnalysisSource",
+    "DeletedAnalysisTree",
+    "DeletedAnalysisRun",
     "AnalysisTarget",
     "CompletedRound",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",

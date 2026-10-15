@@ -93,7 +93,7 @@ def test_directory_members_count_towards_archive_limit(monkeypatch, repository):
     """Metadata-only archives cannot bypass the member budget."""
     from ge_core import harness_package
 
-    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 2)
+    monkeypatch.setattr(harness_package, "MAX_DIRECTORY_HEADERS", 2)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
         for index in range(3):
@@ -118,7 +118,7 @@ def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
     """PAX headers cannot allocate unbounded decompressed metadata."""
     from ge_core import harness_package
 
-    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 1)
+    monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 1024)
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 10)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
@@ -157,7 +157,7 @@ def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
     """Individually small metadata fields cannot reset the cumulative tar budget."""
     from ge_core import harness_package
 
-    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 20)
+    monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 20 * 1024)
     monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1)
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
@@ -469,7 +469,6 @@ def test_directory_headers_do_not_spend_regular_file_budget(monkeypatch, reposit
     from ge_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_FILES", 3)
-    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 7, raising=False)
     files = {f"folder{index}/source.py": b"x" for index in range(3)}
     data = io.BytesIO()
     prefix = "repository-commit/" if repository else ""
@@ -496,7 +495,6 @@ def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, reposi
     from ge_core import harness_package
 
     monkeypatch.setattr(harness_package, "MAX_FILES", 2)
-    monkeypatch.setattr(harness_package, "MAX_MEMBERS", 5, raising=False)
     prefix = "repository-commit/" if repository else ""
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as archive:
@@ -507,3 +505,30 @@ def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, reposi
     read = harness_package.unpack_repository if repository else harness_package.unpack
     with pytest.raises(ValueError, match="file count"):
         read(data.getvalue())
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_many_nested_directory_headers_preserve_source_tree(repository):
+    """Explicit ancestors do not reject a small valid tree accepted by CLI packing."""
+    from ge_core.harness_package import unpack_repository
+
+    files = {f"tree{i}/" + "d/" * 200 + "source.py": b"x" for i in range(101)}
+    assert unpack(pack(files)) == files
+    data = io.BytesIO()
+    prefix = "repo/" if repository else ""
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.GNU_FORMAT) as archive:
+        if repository:
+            member = tarfile.TarInfo("repo")
+            member.type = tarfile.DIRTYPE
+            archive.addfile(member)
+        for path, content in files.items():
+            parts = path.split("/")
+            for depth in range(1, len(parts)):
+                member = tarfile.TarInfo(prefix + "/".join(parts[:depth]))
+                member.type = tarfile.DIRTYPE
+                archive.addfile(member)
+            member = tarfile.TarInfo(prefix + path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    read = unpack_repository if repository else unpack
+    assert read(data.getvalue()) == files

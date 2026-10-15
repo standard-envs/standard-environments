@@ -160,7 +160,9 @@ async def test_imported_snapshot_tombstone_blocks_reads_and_preserves_shared_cas
         public.digest,
         private.digest,
     }
-    report = await sweep_content_store(session, storage, delete=True)
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
     for digest in (public.digest, private.digest):
         assert (digest in report.deleted) is (not shared)
         assert await storage.exists(digest) is shared

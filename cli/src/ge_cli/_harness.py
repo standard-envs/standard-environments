@@ -84,7 +84,14 @@ def local_files(root: Path) -> SourceFiles:
     files = SourceFiles()
     total = 0
     ignored = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"}
-    for directory, directories, filenames in os.walk(root, followlinks=False):
+
+    def refuse_traversal_error(error: OSError) -> None:
+        """Never publish a partial tree when a source directory cannot be read."""
+        raise error
+
+    for directory, directories, filenames in os.walk(
+        root, followlinks=False, onerror=refuse_traversal_error
+    ):
         current = Path(directory)
         directories[:] = [
             name

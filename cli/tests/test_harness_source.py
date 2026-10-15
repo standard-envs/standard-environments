@@ -1,5 +1,7 @@
 """Harness CLI packaging preserves local source and immutable download identity."""
 
+import errno
+
 import httpx
 import pytest
 from typer.testing import CliRunner
@@ -483,3 +485,29 @@ def test_dotenv_template_with_real_credentials_is_still_refused(tmp_path):
     result = CliRunner().invoke(_harness.app, ["validate", str(tmp_path)])
     assert result.exit_code != 0
     assert "credentials" in result.output
+
+
+@pytest.mark.parametrize("error_code", [errno.EACCES, errno.EIO])
+def test_local_files_propagates_directory_traversal_errors(
+    tmp_path, monkeypatch, error_code
+):
+    """Unreadable or failing directories cannot silently produce partial uploads."""
+    import os
+
+    blocked = tmp_path / "nested"
+    blocked.mkdir()
+    (blocked / "helper.py").write_text("VALUE = 1\n")
+    (tmp_path / "main.py").write_text("from nested import helper\n")
+    failure = OSError(error_code, "source traversal failed", str(blocked))
+    scandir = os.scandir
+
+    def read_directory(path):
+        """Simulate a filesystem error while retaining real os.walk traversal."""
+        if os.fspath(path) == str(blocked):
+            raise failure
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", read_directory)
+    with pytest.raises(OSError) as refused:
+        _harness.local_files(tmp_path)
+    assert refused.value is failure

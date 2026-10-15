@@ -151,7 +151,9 @@ async def test_a_launch_queues_an_analysis_and_no_job(
         "codex",
         "openai/gpt-6-luna",
     )
-    assert body["file_count"] is None and body["producer"] == "run-analysis@0.4.2"
+    plugin = plugin_runs.load("run-analysis")
+    assert body["file_count"] is None
+    assert body["producer"] == f"run-analysis@{plugin.version}"
     assert "run_job_id" not in body
     row = await session.get(Analysis, UUID(body["analysis_id"]))
     assert row is not None and row.submitted_by == OWNER
@@ -1079,7 +1081,7 @@ async def test_a_private_round_report_never_hides_an_older_public_one(
 @pytest.fixture
 def run_files(api_app, tmp_path):  # noqa: ANN001, ANN201
     """The bucket's named objects as a local folder, for the run-files routes."""
-    from ge_api.routers.settings import plugin_run_files
+    from ge_api.plugin_run_files import plugin_run_files
     from ge_core.gcp_batch.objects import LocalNamedObjectStore
 
     store = LocalNamedObjectStore(tmp_path / "bucket")

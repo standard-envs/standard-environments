@@ -3,6 +3,7 @@ benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -29,6 +30,7 @@ from test_repo_sources_api import (
 )
 
 from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
+from ge_api.services import repo_imports
 from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
     MAX_EVIDENCE_BYTES,
@@ -42,6 +44,8 @@ from ge_api.services.repo_imports import (
     pending_paths,
 )
 from ge_api.testing import as_user, write_bundle
+from ge_core.bundle import bundle_entries
+from ge_core.github_app import GithubApp
 
 REPO = "/repos/davidbzyk/Ollama"
 ADMIN = "dev-admin"
@@ -818,6 +822,225 @@ async def test_a_folder_holding_a_code_snapshot_imports(
     [done] = await _imports(client, source_id)
     alpha, beta = done["tasks"]
     assert (alpha["state"], beta["state"]) == ("done", "done"), beta["reason"]
+
+
+async def test_a_pointer_file_imports_the_files_it_names_from_the_content_store(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """A committed `<name>.cas.toml` puts the manifest's files under its prefix at
+    `<name>/`, byte for byte, beside the git files; the rest stays out."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs" / "runs").mkdir(parents=True)
+    (staged / "skill" / "SKILL.md").write_text("not under the prefix")
+    (staged / "skill" / "inputs" / "run.json").write_text('{"run": 1}')
+    (staged / "skill" / "inputs" / "runs" / "a.log").write_bytes(b"x" * 70_000)
+    (staged / "skill" / "inputs" / "empty.txt").write_bytes(b"")
+    stored = await bundle_storage.put_dir_layered(staged)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert beta["state"] == "done", beta["reason"]
+    task = await session.get_one(Task, UUID(beta["task_id"]))
+    held = {
+        e.path: e.digest
+        for e in await bundle_entries(bundle_storage, task.archive_digest)
+    }
+    staged_files = {
+        e.path: e.digest for e in await bundle_entries(bundle_storage, stored.digest)
+    }
+    assert held["environment/inputs/run.json"] == staged_files["skill/inputs/run.json"]
+    assert (
+        held["environment/inputs/runs/a.log"] == staged_files["skill/inputs/runs/a.log"]
+    )
+    assert "environment/inputs.cas.toml" in held
+    # An empty staged file is kept, not dropped for having no bytes to read.
+    assert "environment/inputs/empty.txt" in held
+    assert not any(
+        path.endswith("SKILL.md")
+        for path in held
+        if path.startswith("environment/inputs")
+    )
+
+
+async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """A pointed-to file may not land on a path git already holds, so no bundle carries
+    two different files under one name."""
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / "task.toml").write_text("shadow")
+    stored = await bundle_storage.put_dir_layered(staged)
+    folder = repo.folders["evals/tasks/beta"]
+    (folder / "environment" / "task.toml").write_text("committed")
+    (folder / "environment.cas.toml").write_text(f'manifest = "{stored.digest}"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        "environment/task.toml is both committed and named by a pointer",
+    )
+
+
+async def test_a_pointer_over_the_manifest_size_cap_is_refused_unread(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (PR 950): a pointer blob past `MAX_MANIFEST_BYTES` fails its folder by
+    its declared size, before any byte of it is read from GitHub."""
+    body = f'manifest = "sha256:{"0" * 64}"\n'.encode()
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_bytes(body)
+    repo.install()
+    monkeypatch.setattr(repo_imports, "MAX_MANIFEST_BYTES", 16)
+    read: list[bytes] = []
+    blob = GithubApp.blob
+
+    async def recording_blob(self, *args, **kwargs):
+        """GitHub's blob stream, keeping each blob's bytes as it is read."""
+        held = bytearray()
+        async for chunk in blob(self, *args, **kwargs):
+            held += chunk
+            yield chunk
+        read.append(bytes(held))
+
+    monkeypatch.setattr(GithubApp, "blob", recording_blob)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        "environment/inputs.cas.toml is over 16 bytes",
+    )
+    assert read and body not in read
+
+
+async def test_a_pointer_blob_is_read_under_the_shared_github_read_bound(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (Codex, PR 950): pointer blobs hold a slot of the worker's GitHub read
+    bound like every packed blob, so many pointer folders stay within it."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "run.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(staged)
+    body = f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n'.encode()
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_bytes(body)
+    repo.install()
+
+    slots = asyncio.Semaphore(8)
+    monkeypatch.setitem(repo_imports.import_task.__kwdefaults__, "reads", slots)
+    bounded_reads: list[str] = []
+    bounded = repo_imports.bounded
+
+    def recording_bounded(read, given):
+        """`bounded`, noting each path read under the worker's shared slots."""
+        inner = bounded(read, given)
+
+        def held(entry):
+            """Note *entry*, then read it under a slot."""
+            if given is slots:
+                bounded_reads.append(entry.path)
+            return inner(entry)
+
+        return held
+
+    monkeypatch.setattr(repo_imports, "bounded", recording_bounded)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert beta["state"] == "done", beta["reason"]
+    # Once to parse it, once to pack it: the pointer stays in the bundle.
+    assert bounded_reads.count("environment/inputs.cas.toml") == 2
+
+
+async def test_pointers_past_the_bundle_entry_cap_refuse_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (Codex, PR 950): pointer expansion meets the bundle's entry cap as it
+    goes, so a huge manifest fails the folder before the stream is built."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    for n in range(30):
+        (staged / "skill" / "inputs" / f"{n}.json").write_text(str(n))
+    stored = await bundle_storage.put_dir_layered(staged)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    monkeypatch.setattr(repo_imports, "MAX_BUNDLE_ENTRIES", 20)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    alpha, beta = done["tasks"]
+    assert alpha["state"] == "done"
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        "bundle has more than 20 entries",
+    )
+
+
+async def test_a_pointed_file_the_store_lost_refuses_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """Review (gitar, PR 950): a manifest naming a file the store no longer holds
+    fails the folder with why, instead of a bare error the worker retries."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "run.json").write_text('{"lost": 1}')
+    stored = await bundle_storage.put_dir_layered(staged)
+    [lost] = [
+        e
+        for e in await bundle_entries(bundle_storage, stored.digest)
+        if e.path == "skill/inputs/run.json"
+    ]
+    assert await bundle_storage.delete(lost.digest)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        f"environment/inputs/run.json: {lost.digest} is not in the content store",
+    )
+
+
+async def test_a_pointer_to_a_digest_the_store_lacks_refuses_the_folder(
+    client, session, users, repo
+) -> None:
+    """A pointer naming nothing the content store holds fails its folder with why."""
+    missing = "sha256:" + "0" * 64
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{missing}"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    alpha, beta = done["tasks"]
+    assert alpha["state"] == "done"
+    assert beta["state"] == "failed"
+    assert (
+        beta["reason"]
+        == f"environment/inputs.cas.toml: {missing} is not in the content store"
+    )
 
 
 async def test_a_folder_holding_a_key_under_a_custom_prefix_is_refused(
