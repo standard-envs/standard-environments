@@ -751,7 +751,8 @@ The launcher mounts on the first task selection and then stays mounted, hidden
 while no task is selected, so unselecting every task keeps its harness, credential
 and model picks (keyed by benchmark and user).
 All expanded tasks on the visible page share one bounded `POST /runs/by-tasks`
-read and refresh, whether opened individually or through Show all. The server
+read and refresh, whether opened individually or through Show all. An expanded
+visible task remains in the batch if its graded count drops to zero. The server
 applies the same visibility and completed-grade predicate per requested task,
 reading the runs of every version sharing its `org/name` (2026-10-12),
 fetches one look-ahead row to report `has_more`, and caps both task count and
@@ -766,7 +767,8 @@ bottom automatically appends older runs through `POST /runs/by-tasks` with an
 `offset`; there are no Previous/Next controls. The query limits run IDs before
 hydrating rows and restricts dataset membership to task versions on that page.
 Continuation uses `has_more`, without an exact total-count query. Polling does not
-cancel a continuation already in flight. Loaded rows
+cancel a continuation already in flight. Continuation refreshes at matching offsets
+share requests of at most 125 tasks, drained serially within the expanded view. Loaded rows
 remain available when scrolling upward, and a failed continuation keeps those
 rows visible with a retry action. Refreshes retain the scroll viewport. Expansion changes presentation only; it does not select tasks, create
 runs, or combine grades across tasks. Each row renders its persisted evaluation

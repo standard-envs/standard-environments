@@ -20618,13 +20618,19 @@
       },
       "TaskRunBatchRequest": {
         "additionalProperties": false,
-        "description": "A bounded first page for several task result groups.\n\nThe product limit caps hydration independently of either input's own limit.",
+        "description": "A bounded page per task; the task-by-row product caps total hydration.",
         "properties": {
           "limit": {
             "default": 20,
             "maximum": 50.0,
             "minimum": 1.0,
             "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offset",
             "type": "integer"
           },
           "task_ids": {
@@ -32435,6 +32441,7 @@
     },
     "/runs/by-tasks": {
       "post": {
+        "description": "Read bounded graded-run pages with one deadline for queueing and hydration.",
         "operationId": "listGradedRunsByTasksRoute",
         "requestBody": {
           "content": {

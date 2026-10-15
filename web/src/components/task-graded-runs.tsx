@@ -8,17 +8,24 @@ import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table"
 import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
 import { fetchTaskRunBatch, type TaskRunBatchPage } from "@/data/runs-client";
 import { useTaskRunBatch } from "@/data/runs-hooks";
+import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
 
 const GRADED_RUN_PAGE_SIZE = 20;
 const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
 
 /** Batch the first pages of all expanded tasks, including individually opened rows.
  * `gradedTaskIds` are the page's tasks known to have runs for "Show all". */
-export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly string[]) {
+export function useGradedRunExpansion(
+  userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
+) {
   const [expansion, setExpansion] = useState<Set<string>>(() => new Set());
+  const [pageLoader, setPageLoader] = useState(() => ({ userId, load: createTaskRunPageLoader() }));
+  if (pageLoader.userId !== userId) {
+    setPageLoader({ userId, load: createTaskRunPageLoader() });
+  }
   const allExpanded =
     gradedTaskIds.length > 0 && gradedTaskIds.every((taskId) => expansion.has(taskId));
-  const batchTaskIds = gradedTaskIds.filter((taskId) => expansion.has(taskId)).sort();
+  const batchTaskIds = visibleTaskIds.filter((taskId) => expansion.has(taskId)).sort();
   const batchPageSize = Math.min(
     GRADED_RUN_PAGE_SIZE, Math.floor(MAX_BATCH_GRADED_RUN_ROWS / Math.max(1, batchTaskIds.length)),
   );
@@ -56,6 +63,7 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
         key={`${userId}:${taskId}`}
         taskId={taskId}
         devUserId={userId}
+        loadPage={pageLoader.load}
         batchResult={{
           page: batchRuns.data?.get(taskId),
           unavailable: batchRuns.data === null,
@@ -109,9 +117,11 @@ export function TaskRunExpansion({
   taskId,
   devUserId,
   batchResult,
+  loadPage,
 }: {
   taskId: string;
   devUserId: string;
+  loadPage?: TaskRunPageLoader;
   batchResult?: {
     page?: TaskRunBatchPage;
     unavailable: boolean;
@@ -129,9 +139,11 @@ export function TaskRunExpansion({
     /** Reuse the batch first page, then fetch older graded runs by offset. */
     queryFn: async ({ pageParam, signal }): Promise<TaskRunBatchPage | null> => {
       if (pageParam === 0 && batchResult) return batchResult.page ?? null;
-      const page = (await fetchTaskRunBatch(
-        [taskId], GRADED_RUN_PAGE_SIZE, signal, pageParam,
-      ))?.get(taskId);
+      const page = loadPage
+        ? await loadPage(taskId, GRADED_RUN_PAGE_SIZE, signal, pageParam)
+        : (await fetchTaskRunBatch(
+            [taskId], GRADED_RUN_PAGE_SIZE, signal, pageParam,
+          ))?.get(taskId);
       if (!page && pageParam > 0) throw new Error("Graded runs unavailable.");
       return page ?? null;
     },

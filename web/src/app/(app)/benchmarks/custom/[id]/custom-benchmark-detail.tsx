@@ -533,10 +533,9 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
-  const gradedTaskIds = order
-    .slice(pageStart, pageStart + MEMBER_PAGE_SIZE)
-    .filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
-  const graded = useGradedRunExpansion(devUserId, gradedTaskIds);
+  const visibleTaskIds = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE);
+  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
+  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds);
 
   /** Moves one member up or down in the local order. */
   function move(index: number, delta: -1 | 1) {
