@@ -366,7 +366,8 @@ same unpacked-byte and entry limits as uploaded overlays. Candidate output canno
 replace trusted checker code. The panel shows diffs, claims, counterexamples and
 retained source excerpts. Rejection records feedback; another attempt links to the
 rejected revision and carries that feedback forward. An insufficient-evidence result
-retains SUMMARY.md with `no_candidate` status; it produces no adoptable overlay.
+retains full SUMMARY.md with `no_candidate` status; history stores only its first
+4,096 characters and analysis/path reference. It produces no adoptable overlay.
 System summaries and validator errors use `outcome`; only reasons with an authenticated
 actor enter the next packet as human feedback, including when reading older history.
 Failed or cancelled induction marks the revision terminal. Relaunch refuses with
@@ -378,7 +379,10 @@ conversations offer plugin targets only. Discovery refuses archived sources and 
 Preparation shares the source benchmark lock before locking its conversation, and
 refuses archived sources and committed deletion before retaining a revision. Legacy
 archives still allow owned activation reset and rollback; admitted deletion retains
-its existing recovery fence. Idempotent preparation replays reauthorize the saved revision scope even after conversation evidence changes;
+its existing recovery fence. Benchmark deletion refuses while a linked induction is
+queued; cancel it or wait for completion first. Generic analysis deletion refuses
+executions still referenced by a refinement, preserving its retained history.
+Idempotent preparation replays reauthorize the saved revision scope even after conversation evidence changes;
 revoked sources return 404, while history retains redacted recovery metadata.
 New induction launches take the activation-target lock before the refinement row
 and require the frozen active baseline to remain current. Evaluation shares that

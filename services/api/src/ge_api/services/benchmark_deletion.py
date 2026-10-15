@@ -305,6 +305,20 @@ async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> No
     )
     if not ids:
         return
+    pending = await session.scalar(
+        sa.select(Analysis.analysis_id)
+        .join(SkillRefinement, SkillRefinement.analysis_id == Analysis.analysis_id)
+        .where(
+            SkillRefinement.refinement_id.in_([UUID(value) for value in ids]),
+            Analysis.status == "queued",
+        )
+        .limit(1)
+    )
+    if pending is not None:
+        raise CustomBenchmarkConflict(
+            "Cancel the running refinement or wait for it to finish "
+            "before deleting its source benchmark"
+        )
     for activation in await session.scalars(
         sa.select(SkillActivation).where(SkillActivation.refinement_id.is_not(None))
     ):

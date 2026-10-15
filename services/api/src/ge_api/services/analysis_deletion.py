@@ -21,7 +21,11 @@ from ge_api.db.tables import (
     DeletedAnalysisRun,
 )
 from ge_api.plugin_result_files import read_plugin_result
-from ge_api.services.analyses import may_cancel, may_delete
+from ge_api.services.analyses import (
+    may_cancel,
+    may_delete,
+    retained_refinement_analysis_ids,
+)
 from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.plugin_runs import PluginRunRefused
@@ -114,6 +118,12 @@ async def _plan(session: AsyncSession, root: Analysis, principal: Principal) -> 
             if row is root
             else "a comparison built on this analysis is still running",
             code="running",
+        )
+    if await retained_refinement_analysis_ids(session, list(found)):
+        raise PluginRunRefused(
+            "This analysis is retained by a Task QA refinement; "
+            "keep its execution history until the source conversation is removed",
+            code="refinement_retained",
         )
     followups = (
         await session.execute(

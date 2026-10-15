@@ -821,8 +821,9 @@ async def test_active_revision_survives_evidence_revocation(
     assert row.status == "rolled_back"
 
 
+@pytest.mark.parametrize("large", [False, True])
 async def test_summary_only_result_is_a_reviewable_no_candidate(
-    client, session, bundle_storage, refinement
+    client, session, bundle_storage, refinement, large
 ):
     """Insufficient evidence retains the explanation without producing an overlay."""
     base, record, _ = refinement
@@ -830,6 +831,8 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
     row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     analysis = await session.get(Analysis, row.analysis_id)
     text = b"Evidence does not support a reusable change."
+    if large:
+        text *= 45000
     blob = await bundle_storage.put_bytes(text)
     analysis.manifest_digest = (
         await bundle_storage.put_bytes(
@@ -837,10 +840,16 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
         )
     ).digest
     await session.commit()
+    from ge_api.services.analyses import read_analysis_file
+
+    assert (
+        await read_analysis_file(bundle_storage, analysis, "SUMMARY.md")
+    ).content == text.decode()
     response = await client.post(base + "/refresh", headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
-    assert response.json()[0]["status"] == "no_candidate"
-    assert response.json()[0]["feedback"][-1]["outcome"] == text.decode()
+    assert response.json()[0]["status"] == "no_candidate", response.text
+    assert response.json()[0]["feedback"][-1]["outcome"] == text.decode()[:4096]
+    assert await bundle_storage.get_bytes(blob.digest) == text
 
 
 def evaluation_group(*, scored=1):
@@ -3913,3 +3922,62 @@ async def test_legacy_archived_source_preserves_activation_recovery(
     await session.refresh(row)
     assert activation.refinement_id == (previous.refinement_id if previous else None)
     assert row.status == "rolled_back"
+
+
+@pytest.mark.parametrize("status", ["queued", "ready", "failed", "cancelled"])
+async def test_benchmark_deletion_refuses_inflight_refinement(
+    client, session, bundle_storage, refinement, status
+):
+    """Source deletion refuses live induction, while terminal history may go."""
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    base, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    analysis = await session.get(Analysis, row.analysis_id)
+    analysis.status = status
+    if status != "ready":
+        analysis.manifest_digest = None
+        analysis.file_count = None
+        analysis.unpacked_bytes = None
+    benchmark = await _create(client, user=ADMIN)
+    conversation = await session.get(TaskQaSession, row.session_id)
+    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
+    await session.commit()
+    response = await client.post(
+        f"/custom-benchmarks/{conversation.benchmark_id}/delete/preview",
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == (409 if status == "queued" else 200), response.text
+    if status == "queued":
+        assert "refinement" in response.text.lower()
+
+
+@pytest.mark.parametrize("status", ["ready", "failed", "cancelled"])
+async def test_refinement_execution_delete_preview_is_actionable(
+    client, session, bundle_storage, refinement, status
+):
+    """Retained revision executions refuse generic deletion before issuing a token."""
+    from ge_api.services.analyses import analysis_facts
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    analysis = await session.get(Analysis, row.analysis_id)
+    analysis.status = status
+    if status != "ready":
+        analysis.manifest_digest = None
+        analysis.file_count = None
+        analysis.unpacked_bytes = None
+    await session.commit()
+    response = await client.post(
+        f"/analyses/{analysis.analysis_id}/delete/preview", headers=as_user(ADMIN)
+    )
+    assert response.status_code == 409, response.text
+    assert "refinement" in response.text.lower()
+    facts = await analysis_facts(
+        session, [analysis], Principal(user_id=ADMIN, role=Role.ADMIN)
+    )
+    assert analysis.analysis_id not in facts.deletable

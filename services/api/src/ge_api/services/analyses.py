@@ -386,6 +386,25 @@ def may_read_analysis_file(analysis: Analysis, principal: Principal, path: str) 
     return may_read_analysis_metrics(analysis, principal) or narrative
 
 
+async def retained_refinement_analysis_ids(
+    session: AsyncSession, ids: Sequence[UUID]
+) -> set[UUID]:
+    """Return executions whose retained refinement revision still requires them."""
+    from ge_api.db.tables.skill_refinements import SkillRefinement
+
+    if not ids:
+        return set()
+    return {
+        analysis_id
+        for analysis_id in await session.scalars(
+            sa.select(SkillRefinement.analysis_id).where(
+                SkillRefinement.analysis_id.in_(ids)
+            )
+        )
+        if analysis_id is not None
+    }
+
+
 async def analysis_facts(
     session: AsyncSession, rows: Sequence[Analysis], principal: Principal
 ) -> AnalysisFacts:
@@ -585,6 +604,7 @@ async def analysis_facts(
             return True
         return bool(named) and all(owners.get(j) == principal.user_id for j in named)
 
+    retained_refinements = await retained_refinement_analysis_ids(session, ids)
     return AnalysisFacts(
         job_ids=job_ids,
         current_revisions=revisions,
@@ -615,7 +635,10 @@ async def analysis_facts(
             if row.status == AnalysisStatus.QUEUED and may_cancel(row, principal)
         ),
         deletable=frozenset(
-            row.analysis_id for row in rows if may_delete(row, principal)
+            row.analysis_id
+            for row in rows
+            if may_delete(row, principal)
+            and row.analysis_id not in retained_refinements
         ),
     )
 

@@ -443,6 +443,8 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 
 ## Deleting a benchmark
 
+Deletion refuses linked queued Task QA refinements before issuing a preview token
+or purging artifacts; cancel the induction or wait for completion first.
 Validated deletion admission persists `deletion_started_at` before artifact purging.
 Ordinary launch and membership-write admission reject this fence through
 `require_live`; locking reads refresh cached benchmark rows before checking it.

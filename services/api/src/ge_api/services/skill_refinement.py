@@ -762,7 +762,12 @@ async def collect_candidate(
         row.status = "no_candidate"
         row.feedback = [
             *row.feedback,
-            {"decision": "no_candidate", "outcome": summary.content},
+            {
+                "decision": "no_candidate",
+                "outcome": summary.content[:4096],
+                "analysis_id": str(analysis.analysis_id),
+                "path": "SUMMARY.md",
+            },
         ]
         return row
     document = await read_analysis_file(storage, analysis, "candidate.json")

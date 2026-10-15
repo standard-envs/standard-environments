@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T16:02:05Z"
+  kind: reread
+  status: pass
+  method: "Read changed summary retention and deletion-admission paragraphs against collect_candidate, benchmark lock/pins, analysis facts and shared delete planning; unrelated sections not re-verified."
+  details: "Bound history summary excerpts while retaining original reports, and refuse deletion across live or retained refinement references."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T16:02:05Z"
+  kind: reread
+  status: pass
+  method: "Read changed summary retention and deletion-admission paragraphs against collect_candidate, benchmark lock/pins, analysis facts and shared delete planning; unrelated sections not re-verified."
+  details: "Bound history summary excerpts while retaining original reports, and refuse deletion across live or retained refinement references."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T16:02:05Z"
+  kind: reread
+  status: pass
+  method: "Read changed summary retention and deletion-admission paragraphs against collect_candidate, benchmark lock/pins, analysis facts and shared delete planning; unrelated sections not re-verified."
+  details: "Bound history summary excerpts while retaining original reports, and refuse deletion across live or retained refinement references."
