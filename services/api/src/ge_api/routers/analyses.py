@@ -251,7 +251,7 @@ async def readable_analyses(
     session: DbSession,
     spec: AnalysisTargetSpec,
     principal: Principal,
-    limit: int,
+    limit: int | None,
     only: AnalysisStatus | None = None,
     *,
     comparisons: bool = False,
@@ -321,13 +321,12 @@ async def list_target_analyses(
     round_id: RoundQuery = None,
     group_id: GroupQuery = None,
     job_ids: JobQuery = None,
-    # No cursor past 200 (Codex, PR 814, shown edge-case): nothing caps a target's
-    # analyses, but each is a manual upload or launch, so reaching 200 is unlikely.
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    # Every analysis unless asked otherwise: the Analyze tab lists and deletes them all.
+    limit: Annotated[int | None, Query(ge=1)] = None,
     comparisons: bool = False,
 ) -> list[AnalysisRead]:
-    """The newest *limit* analyses of one target the caller may read; for jobs, every
-    analysis that read any of them, uncapped since a launch takes any number."""
+    """One target's analyses the caller may read, newest first (the newest *limit* when
+    given); for jobs, every analysis that read any of them."""
     spec = _spec(round_id, group_id, job_ids, max_jobs=None)
     return await readable_analyses(
         session, spec, principal, limit, comparisons=comparisons

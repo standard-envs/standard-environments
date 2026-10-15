@@ -653,6 +653,7 @@ it("shows recorded draft revisions and explicit missing task metadata", async ()
 /** Two ready analyses of one run, newest first, as `GET /analyses` lists them. */
 const NEWER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OLDER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+/** Mock `GET /analyses` with NEWER and OLDER, both ready and deletable. */
 function twoAnalyses() {
   vi.mocked(fetchAnalyses).mockImplementation(async () => [
     { analysisId: NEWER, targetKind: "run_group", status: "ready", agent: "codex", producer: "run-analysis@0.4.2", model: "gpt-6.1-sol", createdAt: "2026-10-15T17:10:00Z", canDelete: true, tokens: null } as unknown as Analysis,
@@ -708,4 +709,36 @@ it("drops a picked older analysis once GE Analyze is launched again, so the new 
   await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
   await waitFor(() => expect(vi.mocked(launchAnalysis)).toHaveBeenCalled());
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]));
+});
+
+it("keeps a picked analysis when its relaunch fails, since nothing newer exists", async () => {
+  twoAnalyses();
+  vi.mocked(launchAnalysis).mockRejectedValueOnce(new Error("quota"));
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
+  await user.click(screen.getByRole("button", { name: /Run GE Analyze/ }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 analysis launch(es) failed");
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([OLDER]);
+});
+
+it("deleting a run's analysis from the list clears the pick and the comparison it took with it", async () => {
+  twoAnalyses();
+  const comparison = "33333333-3333-4333-8333-333333333333";
+  vi.mocked(previewAnalysisDeletion).mockResolvedValue({ analysisIds: [], previewToken: "t", comparisons: 1, clearedFollowups: 0 });
+  vi.mocked(deleteAnalysis).mockResolvedValue([OLDER, comparison]);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}&comparison=${comparison}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByText(/All analyses of this run/));
+  await user.click(screen.getByRole("button", { name: `Actions for analysis ${OLDER.slice(0, 8)}` }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+  await user.click(await screen.findByRole("button", { name: "Delete analysis" }));
+
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("comparison")).toBeNull());
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([]);
 });

@@ -107,7 +107,7 @@ async def list_round_analyses(
     principal: CurrentUser,
     session: DbSession,
     round_id: UUID,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    limit: Annotated[int | None, Query(ge=1)] = None,
 ) -> list[AnalysisRead]:
     """Every signed-in member reads every round analysis, as the leaderboard; this route
     predates in-app runs, so it lists published reports only, each with its files."""

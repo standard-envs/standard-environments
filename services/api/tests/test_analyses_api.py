@@ -902,3 +902,30 @@ async def test_analysis_page_fills_after_private_source_authorization(
     assert [row["analysis_id"] for row in page.json()] == [
         uploaded.json()["analysis_id"]
     ]
+
+
+async def test_a_run_groups_analysis_list_has_every_analysis(
+    client, session, users, tmp_path: Path
+) -> None:
+    """With no limit asked, the list holds all of a run's analyses, past the old 50,
+    so the Analyze tab's picker can show and delete each one."""
+    group = await _custom_run_group(session, OWNER)
+    report = _report(tmp_path / "r")
+    for _ in range(51):
+        published = await client.post(
+            f"/analyses?group_id={group.group_id}&producer=run-analysis",
+            content=report,
+            headers={**as_user(OWNER), **GZIP},
+        )
+        assert published.status_code == 201, published.text
+
+    listed = await client.get(
+        f"/analyses?group_id={group.group_id}", headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()) == 51
+    limited = await client.get(
+        f"/analyses?group_id={group.group_id}&limit=3", headers=as_user(OWNER)
+    )
+    assert len(limited.json()) == 3

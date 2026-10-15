@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { z } from "zod";
 import { useState } from "react";
@@ -40,6 +40,14 @@ function patternTone(field: string): string {
 }
 
 /** One task's row: its outcome and cause at a glance, its full task report on demand. */
+/** One task's own report: loading, unreadable, or its Markdown with relative links sent to the full report. */
+function TaskReport({ report, reportHref }: { report: UseQueryResult<string>; reportHref: string }) {
+  if (report.isPending) return <p role="status" className="text-faint">Loading the task report…</p>;
+  if (report.error) return <p role="alert" className="text-err">The task report could not be read.</p>;
+  const markdown = report.data.replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((?!https?:|\/|#)([^)]+)\)/g, `](${reportHref})`);
+  return <div className="max-h-[min(28rem,55vh)] max-w-[80ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{markdown}</Markdown></div>;
+}
+
 function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row: Record<string, string>; reportHref: string }) {
   const { identity } = useIdentity();
   const [open, setOpen] = useState(false);
@@ -61,7 +69,7 @@ function TaskAnalysis({ analysisId, row, reportHref }: { analysisId: string; row
       {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
       {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
       {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
-      {path ? report.isPending ? <p role="status" className="text-faint">Loading the task report…</p> : report.error ? <p role="alert" className="text-err">The task report could not be read.</p> : <div className="max-h-[min(28rem,55vh)] max-w-[80ch] overflow-y-auto border-t border-border-soft pt-3 pr-2"><Markdown images={false}>{(report.data ?? "").replace(/<!--[\s\S]*?-->\s*/g, "").replace(/\]\((?!https?:|\/|#)([^)]+)\)/g, `](${reportHref})`)}</Markdown></div> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
+      {path ? <TaskReport report={report} reportHref={reportHref} /> : <Link href={reportHref} className="text-accent underline-offset-4 hover:underline">Read this task in the full report</Link>}
     </div> : null}
   </li>;
 }

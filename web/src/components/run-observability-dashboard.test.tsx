@@ -501,6 +501,6 @@ it("caps the criterion and tool panels' height and scrolls the rest, like the ru
   mount([{ dimension: "recall", criterion_id: "one", name: "Bug", score: 1 }]);
   for (const name of [/^Criterion performance/, /^Tool activity/]) {
     const panel = screen.getByRole("heading", { name }).closest("section")!;
-    expect(within(panel).getByTestId("panel-scroll")).toHaveClass("overflow-y-auto");
+    expect(within(panel).getByTestId("panel-scroll")).toHaveClass("max-h-[min(26rem,55vh)]", "overflow-y-auto");
   }
 });

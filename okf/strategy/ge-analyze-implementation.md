@@ -201,7 +201,11 @@ run-analysis report unless the URL's `analysis` parameter names another ready re
 of that run; a collapsed "All analyses of this run" list (date, plugin version, model,
 input tokens, status) picks one into the URL, opens it, or deletes it through the
 existing delete menu. Comparison syntheses are not analyses of the run and are left
-out of that list. The report itself opens with a header naming its date, plugin
+out of that list. The list holds every analysis: `GET /analyses` and
+`GET /rounds/{round_id}/analyses` return all of a target's analyses unless a `limit`
+is given (the old 50 default and 200 ceiling are gone). Deleting from the list also
+clears the pick and any comparison the delete removed, and a failed relaunch keeps the
+pick. The report itself opens with a header naming its date, plugin
 version and model; a "Task analyses" list above the master analysis gives one row per
 `results.csv` row and opens that task's own report from its `analysis_path`. The
 Analyze surfaces render on a neutral palette (`.surface-neutral` in `globals.css`):

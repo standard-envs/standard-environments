@@ -265,7 +265,7 @@ function tokensIn(a: Analysis): string {
 }
 
 /** Every analysis of one run: choose the one shown, open it, or delete it. */
-function AnalysisList({ analyses, shown, pick, open, setOpen }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (ids: readonly string[], id: string) => void; open: boolean; setOpen: (open: boolean) => void }) {
+function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { analyses: readonly Analysis[]; shown: string | undefined; pick: (ids: readonly string[], id: string) => void; open: boolean; setOpen: (open: boolean) => void; onDeleted: (ids: readonly string[]) => void }) {
   if (!analyses.length) return null;
   const ids = analyses.map((a) => a.analysisId);
   return <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="rounded-lg border border-border-soft p-3">
@@ -279,19 +279,20 @@ function AnalysisList({ analyses, shown, pick, open, setOpen }: { analyses: read
         <td className="pr-3">{displayModelName(a.model ?? a.agent ?? "")}</td>
         <td className="pr-3">{tokensIn(a)}</td>
         <td className={`pr-3 ${a.status === "failed" ? "text-err" : a.status === "ready" ? "" : "text-muted"}`}>{a.status}</td>
-        <td className="whitespace-nowrap"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link> <AnalysisDeleteMenu analysis={a} /></td>
+        <td className="whitespace-nowrap"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link> <AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></td>
       </tr>)}</tbody>
     </table></div>
   </details>;
 }
 
 /** Render completed GE Analyze findings alongside pending and failed report states. */
-function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen }: WorkspaceProps & {
+function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, pick, listsOpen, setListOpen, onDeleted }: WorkspaceProps & {
   hasPrompts: boolean;
   openRecommendations: (analysisId: string) => void;
   pick: (ids: readonly string[], id: string) => void;
   listsOpen: ReadonlySet<string>;
   setListOpen: (id: string, open: boolean) => void;
+  onDeleted: (ids: readonly string[]) => void;
 }) {
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
@@ -299,7 +300,7 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
       <h3 className="font-medium">{c.label}</h3>
       {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
       {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
-      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={pick} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} /> : null}
+      {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={pick} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
         <GEAnalysisResults analysisId={data.ready.analysisId} />
@@ -358,12 +359,12 @@ function subscribeSelection(listener: () => void) {
 /** Defer browser preferences until hydration. */
 function serverSelection(): null { return null; }
 
-/** Copy the shareable comparison fields into a URL or stored preference. */
+/** Copy the shareable selection (comparison fields and each run's analysis pick) into a URL or stored preference. */
 function copySelection(from: Pick<URLSearchParams, "getAll">, to: URLSearchParams) {
   for (const field of SELECTION_FIELDS) from.getAll(field).forEach((value) => to.append(field, value));
 }
 
-/** Keep only comparison selection fields in browser preferences. */
+/** Keep only the selection fields (comparison and analysis picks) in browser preferences. */
 function rememberSelection(key: string, params: URLSearchParams) {
   const saved = new URLSearchParams();
   copySelection(params, saved);
@@ -464,13 +465,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
       const results = await Promise.allSettled(chosen.map((c) => launchAnalysis(c.target,
         previous && c.target.kind === "run_group" && previous.groupId === c.target.groupId ? undefined : previousId ?? undefined)));
       const failed = results.filter((r) => r.status === "rejected");
-      // A new analysis is what the next look wants, so an earlier pick stops pinning an old one.
-      const url = new URL(window.location.href);
-      if (url.searchParams.has("analysis")) {
-        url.searchParams.delete("analysis");
-        router.replace(`${url.pathname}${url.search}`, { scroll: false });
-        rememberSelection(storageKey, url.searchParams);
-      }
+      // A run that launched a new analysis stops pinning its older pick; a failed launch keeps it.
+      const relaunched = new Set(results.flatMap((r, i) => r.status === "fulfilled" ? (reports[i]?.data?.analyses ?? []).map((a) => a.analysisId) : []));
+      dropPicks((id) => relaunched.has(id));
       await client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] });
       await client.invalidateQueries({ queryKey: ["analyses", identity.userId] });
       if (failed.length) throw new Error(`${failed.length} analysis launch(es) failed: ${failed.map((r) => String(r.reason)).join("; ")}`);
@@ -525,6 +522,23 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     router.replace(`${url.pathname}${url.search}`, { scroll: false });
   }
 
+  /** Remove the analysis picks *drop* matches from the URL and saved selection. */
+  function dropPicks(drop: (id: string) => boolean) {
+    const url = new URL(window.location.href);
+    const picks = url.searchParams.getAll("analysis");
+    if (!picks.some(drop)) return;
+    url.searchParams.delete("analysis");
+    picks.filter((id) => !drop(id)).forEach((id) => url.searchParams.append("analysis", id));
+    router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
+    rememberSelection(storageKey, url.searchParams);
+  }
+
+  /** Forget a deleted run analysis and any comparison its delete took with it. */
+  function dismissDeletedAnalyses(deletedIds: readonly string[]) {
+    dismissDeletedComparison(deletedIds);
+    dropPicks((id) => deletedIds.includes(id));
+  }
+
   /** Clear a selected report removed directly or through a dependent comparison. */
   function dismissDeletedComparison(deletedIds: readonly string[]) {
     const url = new URL(window.location.href);
@@ -566,6 +580,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer runs to load Metrics. Your {available.length} selected runs are kept below; remove runs to continue.</p> : null}
     <RunSelector items={list.data ?? []} selected={selected} selectedCount={available.length} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
     {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
-    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} /> : null}
+    {workspace === "analysis" ? <AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /> : null}
   </section>;
 }
