@@ -52,6 +52,7 @@ import {
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
+import { trialDetailQuery } from "./trial-detail-query";
 import type { RunLaunchRequest } from "./run-setup";
 import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
@@ -459,9 +460,15 @@ export function useTrialAssociation(
   devUserId: string,
   enabled: boolean,
 ) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: queryKeys.trialTask(trialId, devUserId),
-    queryFn: () => api.fetchTrialLinks(trialId, devUserId),
+    queryFn: async () => {
+      const detail = api.isApiTrialId(trialId)
+        ? await queryClient.fetchQuery(trialDetailQuery(trialId, devUserId))
+        : undefined;
+      return api.fetchTrialLinks(trialId, devUserId, detail);
+    },
     enabled,
   });
 }
@@ -1070,7 +1077,10 @@ export function useWorkspace(
   const transcript = useQuery({
     queryKey: queryKeys.transcript(recordedTrialId ?? "", devUserId),
     queryFn: async ({ signal }) => {
-      const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId);
+      const detail = devUserId && api.isApiTrialId(recordedTrialId as string)
+        ? await queryClient.fetchQuery(trialDetailQuery(recordedTrialId as string, devUserId))
+        : undefined;
+      const recorded = await api.fetchTranscript(recordedTrialId as string, devUserId, detail);
       // A queued trial has no transcript yet; that is absence, not an error.
       if (recorded === null) return null;
       // `fetchTranscript` returns authoritative run metadata with an empty
@@ -1085,7 +1095,7 @@ export function useWorkspace(
       ) {
         return recorded;
       }
-      const source = await fetchRecordedTrajectory(recordedTrialId as string, signal);
+      const source = await fetchRecordedTrajectory(recordedTrialId as string, signal, undefined, detail);
       if (source === null) return recorded;
       const projected = transcriptFromAtif(
         recorded.trialId,
@@ -1110,7 +1120,12 @@ export function useWorkspace(
   });
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
-    queryFn: () => api.fetchGrade(trialId as string, devUserId),
+    queryFn: async () => {
+      const detail = devUserId && api.isApiTrialId(trialId as string)
+        ? await queryClient.fetchQuery(trialDetailQuery(trialId as string, devUserId))
+        : undefined;
+      return api.fetchGrade(trialId as string, devUserId, detail);
+    },
     enabled: Boolean(trialId) && !liveReference,
   });
 

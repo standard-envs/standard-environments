@@ -17,6 +17,7 @@ import {
   type PlatformJobStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
+import { trialDetailQuery } from "@/data/trial-detail-query";
 import {
   judgeConfigurationRefusal,
   judgeSelectionEnvironment,
@@ -87,7 +88,10 @@ export function TrialGradingRetryControl({
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
-    queryFn: () => fetchTrialRetryState(trialId),
+    queryFn: async () => {
+      const detail = await queryClient.fetchQuery(trialDetailQuery(trialId, devUserId));
+      return fetchTrialRetryState(trialId, detail);
+    },
   });
   const replacementJobId = state.data?.replacementJobId ?? null;
   const stateStatus = state.data?.replacementStatus ?? null;
@@ -117,7 +121,7 @@ export function TrialGradingRetryControl({
       setPickingJudge(false);
       watched.current = jobId;
       await queryClient.invalidateQueries({
-        queryKey: ["trial", trialId, "grading-retry", devUserId],
+        queryKey: ["trial", trialId],
       });
     },
   });
