@@ -291,6 +291,11 @@ def is_sensitive_key(key: str) -> bool:
     )
 
 
+def credential_key_name(rank: int) -> str:
+    """The opaque name given to the *rank*-th colliding key in one object."""
+    return f"[redacted:credential-key-{rank}]"
+
+
 def scrub_structure(
     value: Any,
     scrubber: Callable[[str], str],
@@ -342,7 +347,7 @@ def scrub_structure(
         )
         for safe_key, raw_key in colliding_keys:
             while True:
-                candidate = f"[redacted:credential-key-{next_rank}]"
+                candidate = credential_key_name(next_rank)
                 next_rank += 1
                 if candidate not in occupied_keys:
                     break

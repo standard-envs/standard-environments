@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
@@ -92,7 +92,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
     read_visible_task_manifest,
 )
-from ge_api.services.transcript_projection import projected_transcript
+from ge_api.services.transcript_projection import projected_transcript, run_scrubber
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
@@ -109,7 +109,6 @@ from ge_api.services.trial_artifacts import (
     TrialFileContent,
     TrialFileListing,
     TrialOutputMemberContent,
-    bound_trajectory,
     list_artifacts,
     list_grading_reports,
     list_run_files,
@@ -117,7 +116,7 @@ from ge_api.services.trial_artifacts import (
     open_output_member_download,
     open_run_file_download,
     open_run_folder_archive,
-    project_oversized_transcript,
+    project_single_step_transcript,
     projection_eligible,
     read_artifact,
     read_output_member,
@@ -157,6 +156,7 @@ from ge_core.live_trajectory import (
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.secrets import SecretStore
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
@@ -185,10 +185,13 @@ async def _analysis_read(
 
 
 def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
-    """The sealed document bounded, or its structured re-fold (181) when it is one
-    oversized agent step."""
+    """The sealed document, or its structured re-fold (181) when it is one
+    agent step of any size."""
+    # Both inputs are already scrubbed: `publish_terminal` writes the `.ge-live`
+    # trajectory through `scrub_structure`, and `project_single_step_transcript` scrubs
+    # every folded step and field before it is stored or returned.
     if projected is None:
-        return bound_trajectory(trajectory)
+        return trajectory
     folded = projected.model_dump(mode="json")
     # Top-level metadata stays authoritative; empty sealed agent fields defer to fold
     agent = trajectory.get("agent")
@@ -197,18 +200,19 @@ def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
         for key, value in (agent if isinstance(agent, dict) else {}).items()
         if value not in (None, {}, "")
     }
-    return bound_trajectory(
-        {
-            **trajectory,
-            "schema_version": folded["schema_version"],
-            "agent": {**folded["agent"], **sealed_agent},
-            "steps": folded["steps"],
-        }
-    )
+    return {
+        **trajectory,
+        "schema_version": folded["schema_version"],
+        "agent": {**folded["agent"], **sealed_agent},
+        "steps": folded["steps"],
+    }
 
 
 async def _authoritative_or_projected_trajectory(
-    resolved: ResolvedTrialStream, trial_dir: Path, stream_sessionmaker: Any
+    resolved: ResolvedTrialStream,
+    trial_dir: Path,
+    stream_sessionmaker: Any,
+    secrets: SecretStore,
 ) -> tuple[dict[str, Any] | None, TrajectoryAvailability]:
     """The sealed trajectory or its re-fold (the stored row once the trial has
     one), plus whether a `None` result means absent (419) or refused."""
@@ -219,11 +223,16 @@ async def _authoritative_or_projected_trajectory(
         return None, availability
     agent_name = resolved.meta.agent_name
     async with stream_sessionmaker() as projection_session:
+        scrubber = await run_scrubber(projection_session, secrets, resolved.job_id)
+        if scrubber is None:
+            # No exact scrub, no fold: the sealed document alone is shown.
+            return trajectory, availability
         projected = await projected_transcript(
             projection_session,
             resolved.meta.trial_id,
             agent_name,
-            lambda: project_oversized_transcript(trial_dir, agent_name),
+            lambda: project_single_step_transcript(trial_dir, agent_name),
+            scrubber,
         )
         await projection_session.commit()
     return _fold_into(trajectory, projected), availability
@@ -560,7 +569,7 @@ async def stream_trial(
                             trajectory,
                             availability,
                         ) = await _authoritative_or_projected_trajectory(
-                            resolved, trial_dir, stream_sessionmaker
+                            resolved, trial_dir, stream_sessionmaker, services.secrets
                         )
                         failure = await _closing_failure(
                             meta, resolved, stream_sessionmaker
@@ -1259,6 +1268,7 @@ async def list_trial_artifacts(
 async def get_trial_projected_transcript(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1267,7 +1277,22 @@ async def get_trial_projected_transcript(
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step (181): its stored row (SN-U7b), else projected once and stored."""
     known, projected = await _stored_trial_projection(session, principal, trial_id)
-    if not known:
+    # Stored rows are masked on read too: a row an earlier first view kept had only
+    # the shape-based scrub.
+    job_id = await session.scalar(
+        sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
+    )
+    scrubber = await transcript_projection.run_scrubber(
+        session, services.secrets, job_id
+    )
+    if scrubber is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcript withheld: the run's credentials cannot be masked",
+        )
+    if known:
+        projected = await transcript_projection.masked_off_loop(projected, scrubber)
+    else:
         resolved = await _resolve_trial_artifacts(
             session,
             principal,
@@ -1281,12 +1306,16 @@ async def get_trial_projected_transcript(
                 status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
             )
         try:
-            # A wait cancelled before a slot frees still releases the bucket client.
+            # A wait cancelled before a slot frees still releases the bucket client;
+            # the mask runs in the same call, so the slot is held until it is done.
             async with transcript_projection.PROJECTION_SLOTS:
                 projected = await _run_reader(
                     resolved,
-                    lambda artifacts: project_oversized_transcript(
-                        artifacts.trial_dir, artifacts.agent_name, artifacts.tree
+                    lambda artifacts: transcript_projection.masked_projection(
+                        project_single_step_transcript(
+                            artifacts.trial_dir, artifacts.agent_name, artifacts.tree
+                        ),
+                        scrubber,
                     ),
                 )
         finally:
@@ -1426,7 +1455,7 @@ async def download_trial_artifact(
 @router.get(
     "/{trial_id}/artifacts/{name:path}",
     response_model=TrialArtifactContent,
-    summary="One trace, bounded and scrubbed",
+    summary="One trace, scrubbed: whole, or its tail with `truncated` set",
 )
 async def get_trial_artifact(
     principal: CurrentUser,
@@ -1437,13 +1466,12 @@ async def get_trial_artifact(
     trial_id: UUID,
     name: str,
 ) -> TrialArtifactContent:
-    """One named trace as scrubbed text.
+    """One named trace as scrubbed text, or its tail when it is larger than one read.
 
     `name` is matched against the closed catalog the listing route returns, so
-    a name we did not compute never reaches the filesystem. Oversized files
-    serve their **tail** with `truncated` set: the end of an agent transcript
-    is what a reader opened it for, and refusing would hide exactly the longest
-    runs.
+    a name we did not compute never reaches the filesystem. A larger trace
+    serves its tail with `truncated` set; readers fetch it whole from `/download`,
+    which streams, so no request holds a whole file in memory.
     """
     resolved = await _resolve_trial_artifacts(
         session,
@@ -1536,8 +1564,9 @@ async def _run_folder_of(
 _TRAJECTORY_DOWNLOAD_SECONDS = 60.0
 
 
-class _TrajectoryDownloadResponse(StreamingResponse):
-    """Keep download admission until completion, disconnect or the send deadline."""
+class _AttachmentResponse(StreamingResponse):
+    """A download that closes its chunks and the trial's bucket client however the
+    body ends; the combined trajectory download also has a send deadline."""
 
     def __init__(
         self, download: ArtifactDownload, resolved: ResolvedTrialArtifacts
@@ -1554,9 +1583,10 @@ class _TrajectoryDownloadResponse(StreamingResponse):
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Bound blocked sends as well as iteration, then release both resources."""
+        """Bound blocked sends when a deadline is set, then release both resources."""
+        deadline = _TRAJECTORY_DOWNLOAD_SECONDS if self.download.deadline else None
         try:
-            async with asyncio.timeout(_TRAJECTORY_DOWNLOAD_SECONDS):
+            async with asyncio.timeout(deadline):
                 await super().__call__(scope, receive, send)
         except TimeoutError:
             logger.info("Trajectory download exceeded its response deadline")
@@ -1573,25 +1603,9 @@ class _TrajectoryDownloadResponse(StreamingResponse):
 def _attachment(
     download: ArtifactDownload, resolved: ResolvedTrialArtifacts
 ) -> StreamingResponse:
-    """The download as an attachment; the trial's bucket client closes when the
-    body ends, fails or is abandoned."""
-
-    if download.kind == "agent-trajectory":
-        return _TrajectoryDownloadResponse(download, resolved)
-
-    async def body() -> AsyncIterator[str | bytes]:
-        """The chunks, read off the event loop, then the close."""
-        try:
-            async for chunk in iterate_in_threadpool(download.chunks):
-                yield chunk
-        finally:
-            await resolved.aclose()
-
-    return StreamingResponse(
-        body(),
-        media_type=download.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
-    )
+    """The download as an attachment; its file and the trial's bucket client close
+    when the body ends, fails or is abandoned."""
+    return _AttachmentResponse(download, resolved)
 
 
 @router.get(

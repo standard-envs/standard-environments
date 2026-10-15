@@ -106,6 +106,7 @@ The admin-audience "Dataset imports" section of Settings (`web/src/app/(app)/set
 Provides real-time tool telemetry for active evaluation trials on every lane:
 - **One stream contract**: the transcript viewer reads the trial stream (`/trials/{id}/stream`) whose steps were already folded into `.ge-live/` batches, by the worker on the docker lane and by the agent VM on the batch lanes, where the API reads them from the lane's bucket (ticket 445); the browser holds no projector of its own since 414 layer 4. Steps are merged and sorted by `step_id` (`mergeSteps`), so a late batch never lands above an earlier one, and the `state` event's `live_tier` says whether the rows are parsed or the raw floor. A `reset` event (448, a retried VM) clears the merged steps and cursor before the retry's own arrive (`hooks.ts`); ticket 450 adds a relay-only `restart` field to `LiveStepBatch` marking the boundary object a retry that dies before its own first step still gets, so the same `reset` still fires -- the console's `step`/`reset` contract and `hooks.ts` handling are unchanged.
 - **One row per thing that happened** (principal, 2026-09-16, from an approved prototype): every tool call is its own line marked by a wrench, with the tool's name, what it was given (the command, or the arguments as key=value) and the result's status and size, its input and result one click away and a failing result in the error tone; thinking is one line marked by a brain; the user's request carries a person, system context a document, the agent's narration a speech mark, rendered as markdown. Nothing collapses behind a count. Raw-floor output renders inline, in sequence, never as a pane apart.
+- **No agent message is cut** (live tail, recorded trial transcript, trial traces panel and the task page job tail, every lane): the browser holds every step's text whole and never replaces it with an "omitted", "not shown" or "tail only" note, caps the rows of a step or a transcript, or refuses a trajectory by size. A body mounts when its row is expanded, in a fixed-height scrolling box, so a collapsed row costs one line; prose over 64 KiB shows as plain text in that box instead of markdown, which measured 22 s at 500 KB on a dev build. Credential-shaped spans are masked when a body mounts (`redactSecrets`, applied in the viewer, not on collapsed rows): masking changes characters and never the length. Argument objects are masked as data when converted. Measured on a dev build: a 25 MB tool result expands in 1.7 s. Rows mount in segments of 200 (`segmentTimeline`, `LazySegment`) as they come within about two screens, and stay mounted once shown: mounting every row froze Chrome for 9.1 s at 20,000 steps and 25.8 s at 50,000 (1,000,000 DOM nodes, 891 MB heap), and segmented, 50,000 steps open in 0.3 s (2,574 nodes, 87 MB). Every step stays loaded and scrollable, nothing is capped, a long turn's later segments carry a "(continued)" header, and the browser's find-in-page only finds rows already mounted. The live-follow key hashes each field's length and its first and last 64 characters, so a collapsed result is never copied or scanned whole. Benchmark agents' own truncation (the `archipelago-loop-truncated-tools` variant) is upstream policy and is recorded as the model saw it. The worker's live tail follows the same rule: the codex, codex-exec, claude-code, goose, grok-build and universal projectors write every message, tool input and tool result whole (no `omitted_note`, per-field cap, pending-byte limit, line limit or 10,000-step budget), the publisher reads the opening instruction whole (one larger than the stream file pauses the view before it is read, since it could never be appended), and a step larger than a batch is appended in its own batch. A poll still reads at most 1 MiB and carries a longer line whole into the next poll (pacing, not a cut). The one remaining bound is the live stream file at 64 MiB (`MAX_LIVE_STREAM_BYTES`, measured in the threat model note); a source the tail cannot follow past it shows "live view paused; full text when the run ends" instead of "unavailable". Measured worker peak RSS while tailing one message: codex 5 MB +18 MiB and 25 MB +199 MiB, goose 25 MB +359 MiB, raw text 25 MB +1.1 GiB because every publish re-reads the stream file. The goose cost came from holding each streamed delta as its own string, so the goose, grok-build and universal (Kimi, Antigravity) projectors join every 4,096 deltas into one through the shared `join_loose_parts` (`PENDING_JOIN_PARTS`): 25 MB of 8-character deltas measured 172 MiB held separately and 24 MiB joined, and the turn stays one step. The universal projector joins text only once a short or space-ended piece shows the pieces are fragments, so whole paragraphs keep their blank-line breaks.
 - **Turns and following**: turn headers stick while scrolling and the active turn carries the live dot; the view follows the tail while the trial runs until the reader scrolls up, and a pill returns them and counts what arrived meanwhile.
 - **The strip**: status, lane, phase, parser tier, model, agent, wall time, tokens and cost (estimated while running) from data the stream and the job already carry; an error strip appears only when the trial carries an `attempt_failure` or the job a terminal error.
 - **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
@@ -132,17 +133,29 @@ rewritten steps, then enforces the 64 MiB encoded-document limit. Oversized
 combined aliases are unavailable; individual step artifacts remain downloadable.
 All trajectory downloads, including direct step and original-root paths, scrub
 complete JSON values before serialization, preserving
-credential and sensitive-key context across output chunks. Preview tails keep at
-most 4 MiB of UTF-8 bytes on both local and stored-artifact lanes. Before parsing,
+credential and sensitive-key context across output chunks. A direct step or
+original-root download streams the file token by token (`_scrubbed_json_file_chunks`),
+holding one value at a time, with no size limit and no download slot. A trace artifact
+(`GET /trials/{id}/artifacts/{name}`) is scrubbed on both local and stored-artifact
+lanes and returns at most its last 4 MiB with `truncated` set, so no request holds a whole
+file; `fetchTrialTrace` then reads an agent transcript or trajectory whole from the
+streaming `/download` route, so every view shows it uncut. A retained task
+output keeps its 4 MiB head as a preview. The terminal stream event carries the whole
+trajectory. Before parsing,
 retained combination caps containers and member separators at 100,000 across
 all sources and nesting at 64 levels. Two process-local admission slots bound
 concurrent retained parsing and combination. Encoded observations consume the
-same structural budget before nested parsing. Direct downloads also enforce the
-64 MiB source limit and structural/depth bounds; malformed, busy or oversized
-JSON reads are refused. Safe individual steps remain available when only their
+same structural budget before nested parsing. A direct download ends mid-stream
+when its JSON is malformed or has data after the document, when it nests deeper
+than 9,000 levels (`MAX_JSON_DEPTH`, under the about 10,000 `json.loads` read before
+streaming), when it is not valid UTF-8, or when its local file changed while it was read; a text trace instead serves
+the bytes it held when opened, since an appended log's head is still true. The
+fold's shape check refuses the same files, and reads a repeated key's last value as
+`json.loads` does. Every download closes its file and the trial's bucket client
+however the body ends, client disconnect included. Safe individual steps remain available when only their
 combined projection exceeds its limits. JSON whitespace can change on download.
-Two separate process-wide download slots remain held from before parsing until
-the trajectory iterator closes. HTTP downloads have a 60-second response deadline,
+Two separate process-wide download slots, for the combined multi-step download only,
+remain held from before parsing until the trajectory iterator closes. That combined download alone has a 60-second response deadline (a direct one streams to the end),
 including blocked sends; completion, disconnect and timeout release the document
 and bucket client. Closing waits for an in-flight chunk before releasing its slot.
 The shared client contract preserves cached-token subtotals and their coverage.

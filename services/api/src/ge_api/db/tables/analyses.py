@@ -239,3 +239,15 @@ class DeletedAnalysisRun(Base):
     deployment: Mapped[str | None] = mapped_column(sa.Text)
     execution: Mapped[str | None] = mapped_column(sa.Text)
     deleted_at: Mapped[datetime] = created_at()
+
+
+class AnalysisUsageFinalization(Base):
+    """First observed final usage, independent of live analysis and deletion rows."""
+
+    __tablename__ = "analysis_usage_finalizations"
+
+    analysis_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    recorded_at: Mapped[datetime] = created_at()

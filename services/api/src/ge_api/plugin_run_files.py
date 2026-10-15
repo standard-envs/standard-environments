@@ -19,7 +19,9 @@ async def plugin_run_files(services: CoreServices) -> AsyncIterator[RunFiles | N
     if not (storage.bucket and storage.project):
         yield None
         return
-    store = GcsNamedObjectStore(storage.bucket, project=storage.project)
+    store = GcsNamedObjectStore(
+        storage.bucket, project=storage.project, http_pool_size=storage.http_pool_size
+    )
     try:
         yield store
     finally:

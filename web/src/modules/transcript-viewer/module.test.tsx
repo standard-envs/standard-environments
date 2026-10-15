@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
@@ -10,6 +11,7 @@ import type { ModuleCapabilities } from "../types";
 import TranscriptViewer from "./module";
 import { transcriptViewerConfigSchema } from "./manifest";
 import type { TranscriptViewerConfig } from "./manifest";
+import { outlineTrajectory, segmentTimeline } from "./trajectory-turns";
 
 /**
  * The transcript viewer's own state.
@@ -801,5 +803,273 @@ describe("per-step metadata", () => {
       showTokens: true,
     });
     expect(screen.queryByText(/↓/)).not.toBeInTheDocument();
+  });
+});
+
+describe("long messages", () => {
+  const secret = `sk-ant-api03-${"Q".repeat(40)}`;
+
+  it("shows the whole user request, 121,527 bytes, when its context is expanded", async () => {
+    const request = `${"r".repeat(121_000)} tail-of-request`;
+    renderViewer(transcriptWith([
+      step({ id: "u", kind: "setup", name: "User request", detail: "Context collapsed", payload: request }),
+    ]));
+    expect(screen.queryByText(/tail-of-request/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "+ context" }));
+
+    expect(document.getElementById("tv-u-payload")?.textContent).toBe(request);
+    expect(screen.queryByText(/omitted/)).not.toBeInTheDocument();
+  });
+
+  it("shows the whole tool result when the row is expanded, masking only credentials", async () => {
+    const result = `${"o".repeat(95_521)} ${secret} end`;
+    renderViewer(transcriptWith([
+      step({ id: "t", kind: "tool", name: "shell", detail: "ls", input: "ls -la", result }),
+    ]));
+
+    await userEvent.click(screen.getByRole("button", { name: /shell/ }));
+
+    const shown = Array.from(document.querySelectorAll("pre")).at(-1)?.textContent ?? "";
+    expect(shown).toContain("end");
+    expect(shown).not.toContain(secret);
+    expect(shown).toContain("«redacted:anthropic-api-key»");
+    expect(shown.length).toBeGreaterThan(95_521);
+  });
+
+  it("masks a credential-shaped row name in every row kind, collapsed", () => {
+    renderViewer(transcriptWith([
+      step({ id: "s", kind: "setup", name: `setup ${secret}`, detail: "d" }),
+      step({ id: "t", kind: "tool", name: `tool ${secret}`, detail: "ls", input: "ls" }),
+      step({ id: "r", kind: "reasoning", name: `reason ${secret}`, detail: "why" }),
+      step({ id: "m", kind: "think", name: `say ${secret}`, detail: "hi" }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+  });
+
+  it("does not mask a collapsed row's body", () => {
+    const result = `x ${secret}`;
+    renderViewer(transcriptWith([
+      step({ id: "t", kind: "tool", name: "shell", detail: "ls", input: "ls", result }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).not.toContain("redacted:");
+  });
+
+  it("masks agent prose when it mounts", () => {
+    renderViewer(transcriptWith([
+      step({ id: "m", kind: "think", name: "Agent", detail: `used ${secret}` }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).toContain("redacted:anthropic-api-key");
+  });
+
+  it("masks raw agent output when it mounts", () => {
+    renderViewer(transcriptWith([
+      step({ id: "o", kind: "output", name: "agent", detail: `export KEY=${secret}`, payload: `export KEY=${secret}` }),
+    ]));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).toContain("redacted:anthropic-api-key");
+  });
+
+  it("masks an expanded setup payload, an opened reasoning row and a tool input", async () => {
+    renderViewer(transcriptWith([
+      step({ id: "u", kind: "setup", name: "User request", detail: "Context collapsed", payload: `key ${secret}` }),
+      step({ id: "r", kind: "reasoning", name: "thinking", detail: `try ${secret}` }),
+      step({ id: "t", kind: "tool", name: "shell", detail: "env", input: `KEY=${secret}`, result: "ok" }),
+    ]));
+    await userEvent.click(screen.getByRole("button", { name: "+ context" }));
+    await userEvent.click(screen.getByRole("button", { name: /thinking/ }));
+    await userEvent.click(screen.getByRole("button", { name: /shell/ }));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent?.match(/redacted:anthropic-api-key/g)).toHaveLength(3);
+  });
+
+  it("masks the promoted final answer", () => {
+    renderViewer(transcriptWith([step({ id: "t", kind: "tool", name: "read" })], { finalAnswer: `done ${secret}` }));
+    expect(document.body.textContent).not.toContain(secret);
+    expect(document.body.textContent).toContain("redacted:anthropic-api-key");
+  });
+
+  it("shows prose over 64 KiB whole and masked in a plain scrolling box", () => {
+    const detail = `${"p".repeat(70_000)} ${secret} tail`;
+    renderViewer(transcriptWith([step({ id: "m", kind: "think", name: "Agent", detail })]));
+    const box = Array.from(document.querySelectorAll("pre")).find((pre) => pre.textContent?.includes("tail"));
+    expect(box).toBeDefined();
+    expect(box!.textContent).not.toContain(secret);
+    expect(box!.textContent).toContain("«redacted:anthropic-api-key»");
+    expect(box!.textContent!.length).toBeGreaterThan(70_000);
+  });
+
+  it("counts a collapsed result's lines once, not again on every re-render", () => {
+    const transcript = transcriptWith([
+      step({ id: "big", kind: "tool", name: "shell", result: "line\n".repeat(10_000) }),
+    ]);
+    const view = renderViewer(transcript);
+    expect(screen.getByText("10001 lines")).toBeInTheDocument();
+    const indexOf = vi.spyOn(String.prototype, "indexOf");
+    try {
+      view.rerender(
+        <TranscriptViewer
+          instanceId="tv"
+          config={config()}
+          data={{ transcript: { ...transcript } }}
+          actions={{}}
+          capabilities={CAPS}
+        />,
+      );
+      expect(indexOf.mock.calls.length).toBeLessThan(1_000);
+    } finally {
+      indexOf.mockRestore();
+    }
+  });
+
+  it("draws a raw-output run split across segments as one panel", () => {
+    const chunks = Array.from({ length: 250 }, (_, i) =>
+      step({ id: `o${i}`, kind: "output", detail: `line ${i}\n`, durationMs: 10 }),
+    );
+    renderViewer(transcriptWith(chunks));
+    const slices = document.querySelectorAll("[data-output-slice]");
+    expect(slices).toHaveLength(2);
+    const markers = [...document.querySelectorAll("span")].filter((s) => s.textContent === "›");
+    expect(markers.filter((m) => !m.classList.contains("invisible"))).toHaveLength(1);
+    expect([...slices].filter((s) => s.classList.contains("border-b"))).toHaveLength(1);
+  });
+
+  it("server-renders the same first and last segments the browser starts with", () => {
+    const rows = Array.from({ length: 3_000 }, (_, i) =>
+      step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+    );
+    const html = renderToString(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(rows) }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+    );
+    expect(html.match(/aria-expanded/g)).toHaveLength(400);
+  });
+
+  it("mounts only the rows near the screen, and the rest as they come into view", () => {
+    const observers: { callback: IntersectionObserverCallback; targets: Element[] }[] = [];
+    /** An observer the test fires by hand: it records what it watches. */
+    class FakeObserver {
+      targets: Element[] = [];
+      /** Keep the callback and register this observer with the test. */
+      constructor(public callback: IntersectionObserverCallback) {
+        observers.push(this);
+      }
+      /** Record a watched element. */
+      observe(target: Element) {
+        this.targets.push(target);
+      }
+      /** Nothing to release. */
+      disconnect() {}
+      /** Nothing to release. */
+      unobserve() {}
+      /** No queued entries. */
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    try {
+      const rows = Array.from({ length: 3_000 }, (_, i) =>
+        step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+      );
+      renderViewer(transcriptWith(rows));
+      // The first and last segments mount at once; the 13 between wait as spacers.
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(400);
+      expect(screen.getByRole("button", { name: /\/2999/ })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /read\/1500ok/ })).toBeNull();
+      // Mounted segments are observed too; fire the one watching a placeholder.
+      const near = observers.find((o) => o.targets.some((t) => t.getAttribute("aria-hidden") === "true"))!;
+      act(() => {
+        near.callback(
+          [{ isIntersecting: true, target: near.targets[0]! } as IntersectionObserverEntry],
+          near as unknown as IntersectionObserver,
+        );
+      });
+      expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(600);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("counts each turn's header in an off-screen segment's placeholder", () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      /** Nothing to watch. */
+      observe() {}
+      /** Nothing to release. */
+      disconnect() {}
+    });
+    try {
+      const steps = Array.from({ length: 900 }, (_, i) => [
+        step({ id: `u${i}`, kind: "setup", name: "User request", detail: `ask ${i}` }),
+        step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+      ]).flat();
+      renderViewer(transcriptWith(steps));
+      const middle = segmentTimeline(outlineTrajectory(steps).turns)[1]!;
+      const placeholder = document.querySelector<HTMLElement>('div[aria-hidden="true"][style]')!;
+      expect(middle.parts.length).toBeGreaterThan(50);
+      expect(placeholder.style.height).toBe(`${(middle.lineCount + middle.parts.length) * 32}px`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets a former live tail fall back to a placeholder unless it was seen", () => {
+    /** An observer that never reports an intersection. */
+    class QuietObserver {
+      /** Nothing to watch. */
+      observe() {}
+      /** Nothing to release. */
+      disconnect() {}
+      /** Nothing to release. */
+      unobserve() {}
+      /** No queued entries. */
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", QuietObserver);
+    try {
+      const rows = (n: number) =>
+        Array.from({ length: n }, (_, i) =>
+          step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+        );
+      const view = renderViewer(transcriptWith(rows(600)));
+      expect(screen.getByRole("button", { name: /read\/500ok/ })).toBeInTheDocument();
+      view.rerender(
+        <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: transcriptWith(rows(1_000)) }} actions={{}} capabilities={CAPS} />,
+      );
+      // Rows 400-599 were the tail; now a middle segment nobody scrolled to.
+      expect(screen.queryByRole("button", { name: /read\/500ok/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /read\/999ok/ })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders 3,000 rows and every collapsed row mounts only its label", () => {
+    const rows = Array.from({ length: 3_000 }, (_, i) =>
+      step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, input: `{"p":${i}}`, result: "body ".repeat(1000) }),
+    );
+    renderViewer(transcriptWith(rows));
+    expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(3_000);
+    expect(document.querySelectorAll("pre")).toHaveLength(0);
+  });
+
+  it("never scans a collapsed result whole to key live updates", () => {
+    const result = "r".repeat(2_000_000);
+    const charCodeAt = vi.spyOn(String.prototype, "charCodeAt");
+    try {
+      renderViewer(transcriptWith([step({ id: "big", kind: "tool", name: "shell", result })]));
+      expect(charCodeAt.mock.calls.length).toBeLessThan(100_000);
+    } finally {
+      charCodeAt.mockRestore();
+    }
   });
 });

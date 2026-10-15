@@ -49,7 +49,6 @@ class IncrementalProjectorFactory(Protocol):
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> IncrementalProjector: ...
 
 
@@ -243,15 +242,10 @@ def incremental_projector_for(
     *,
     next_step_id: int = 1,
     estimate_cost: CostEstimator | None = None,
-    native_line_limit: int | None = None,
 ) -> IncrementalProjector | None:
     """The projector for `agent/<name>.txt`, the file every lane's tail reads."""
     profile = live_profile_for(agent_name)
     factory = profile.agent_txt_projector if profile is not None else None
     if factory is None:
         return None
-    return factory(
-        next_step_id=next_step_id,
-        estimate_cost=estimate_cost,
-        native_line_limit=native_line_limit,
-    )
+    return factory(next_step_id=next_step_id, estimate_cost=estimate_cost)

@@ -422,6 +422,10 @@ Deletion rules:
   when finish publishes a credential rotation before removing the run secret. These fields contain no credential values or report
   content; unknown usage remains null, not a claim of zero spend. Audit fields are
   immutable; a late launch may fill a previously absent execution handle once.
+  `analysis_usage_finalizations` separately retains the first nonempty observed final
+  input, cached-input and output token counts before result files are removed. Missing
+  counts stay null; retries cannot overwrite the snapshot. This adds no cost estimate
+  or historical backfill.
 - Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
   immediately. Shared CAS report files remain until an operator runs
   `ge-ingest content-store-sweep --delete --writers-stopped` after stopping all CAS

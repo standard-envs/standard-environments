@@ -1517,8 +1517,9 @@ async def test_copied_adapters_discard_the_shared_bundle_once(
     assert h.closed == ["stale", "fresh"]
 
 
+@pytest.mark.parametrize("pool_size", [100, 1000])
 async def test_factory_bundle_close_invokes_every_gcp_client(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pool_size: int
 ) -> None:
     """Closing the factory bundle closes every GCP client it built."""
     from ge_core.adapters import factory as factory_module
@@ -1538,6 +1539,12 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
     worker = object()
     impersonated: list[str] = []
     secret_kwargs: list[dict] = []
+    storage_kwargs: list[dict[str, object]] = []
+
+    def storage_client(**kwargs: object) -> object:
+        """Record each Batch storage client's transport configuration."""
+        storage_kwargs.append(kwargs)
+        return object()
 
     def impersonate(account: str) -> object:
         """Record which account the factory impersonates; return its credentials."""
@@ -1550,7 +1557,7 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
         return Closable("secrets")
 
     monkeypatch.setattr("ge_core.gcp_batch.credentials.worker_credentials", impersonate)
-    monkeypatch.setattr(factory_module.storage, "Client", lambda **_kwargs: object())
+    monkeypatch.setattr(factory_module, "gcs_client", storage_client)
     monkeypatch.setattr(
         client_module, "GoogleBatchClient", lambda **_kwargs: Closable("batch")
     )
@@ -1580,6 +1587,7 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
         storage=StorageSettings(
             backend=StorageBackend.GCS,
             bucket="task-cas",
+            http_pool_size=pool_size,
             project=PROJECT,
             signing_service_account="signer@proj.iam.gserviceaccount.com",
         ),
@@ -1606,6 +1614,12 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
     assert secret_kwargs == [
         {"project": PROJECT, "credentials": worker, "worker_email": account}
     ]
+
+    assert (
+        storage_kwargs
+        == [{"project": PROJECT, "credentials": worker, "http_pool_size": pool_size}]
+        * 3
+    )
 
 
 async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> None:

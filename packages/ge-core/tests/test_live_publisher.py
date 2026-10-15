@@ -7,7 +7,9 @@ import os
 import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 from unittest.mock import ANY
 from uuid import uuid4
 
@@ -15,7 +17,8 @@ import pytest
 
 import ge_core.live.native_tail as native_tail_module
 import ge_core.live.publisher as publisher_module
-from ge_core.live.native_tail import CodexNativeTailer
+import ge_core.live_trajectory as live_trajectory_module
+from ge_core.live.native_tail import CodexNativeTailer, TailLimitError
 from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -330,9 +333,10 @@ def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
     assert batch.steps[0]["message"] == "do not publish [redacted:openai-api-key]"
 
 
-def test_oversized_mcp_result_advances_fenced_cursor_and_keeps_later_steps(
+def test_a_huge_mcp_result_is_published_whole_and_advances_the_fenced_cursor(
     tmp_path: Path,
 ) -> None:
+    """A huge MCP result is published whole and the fenced cursor moves past it."""
     trial, native = _native_trial(tmp_path)
     call = _event(
         "response_item",
@@ -356,7 +360,7 @@ def test_oversized_mcp_result_advances_fenced_cursor_and_keeps_later_steps(
             "duration": {"secs": 0, "nanos": 3313167},
             "result": {
                 "Ok": {
-                    "content": [{"type": "text", "text": "x" * 345_483}],
+                    "content": [{"type": "text", "text": "x" * 3_145_728}],
                     "isError": False,
                 }
             },
@@ -365,63 +369,20 @@ def test_oversized_mcp_result_advances_fenced_cursor_and_keeps_later_steps(
     later = _message("user", "continue after omission", timestamp="t2")
     native.write_text(f"{call}\n{oversized}\n{later}\n")
 
-    meta = LiveTrialPublisher().publish(
-        trial,
-        job_id=uuid4(),
-        agent_name="codex",
-    )
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    for _ in range(8):  # one 1 MiB read per poll carries the line across polls
+        meta = publisher.publish(trial, job_id=job_id, agent_name="codex")
 
     assert meta.state is LiveStreamState.RUNNING
     assert meta.last_step_id == 2
     steps = read_steps(trial)
     assert steps[0]["tool_calls"][0]["function_name"] == "read_document"
-    assert (
-        "omitted from live preview" in steps[0]["observation"]["results"][0]["content"]
-    )
+    assert steps[0]["observation"]["results"][0]["content"] == "x" * 3_145_728
     assert steps[1]["message"] == "continue after omission"
     batch = read_latest_step_batch(trial)
     assert batch is not None
     assert batch.cursor.offset == native.stat().st_size
-
-
-def test_malformed_oversized_mcp_input_does_not_advance_fenced_cursor(
-    tmp_path: Path,
-) -> None:
-    trial, native = _native_trial(tmp_path)
-    initial = _message("user", "before malformed input", timestamp="t1")
-    native.write_text(f"{initial}\n")
-    publisher = LiveTrialPublisher()
-    job_id = uuid4()
-
-    assert publisher.publish(trial, job_id=job_id, agent_name="codex").state is (
-        LiveStreamState.RUNNING
-    )
-    batch = read_latest_step_batch(trial)
-    assert batch is not None
-    committed_offset = batch.cursor.offset
-
-    malformed = _event(
-        "event_msg",
-        {
-            "type": "mcp_tool_call_end",
-            "call_id": "unseen",
-            "invocation": {
-                "server": "files",
-                "tool": "read_document",
-                "arguments": {"padding": "x" * 345_483},
-            },
-            "duration": {"secs": 0, "nanos": 3313167},
-        },
-    )
-    with native.open("a") as stream:
-        stream.write(f"{malformed}\n")
-
-    degraded = publisher.publish(trial, job_id=job_id, agent_name="codex")
-
-    assert degraded.state is LiveStreamState.DEGRADED
-    unchanged = read_latest_step_batch(trial)
-    assert unchanged is not None
-    assert unchanged.cursor.offset == committed_offset
 
 
 def test_default_publisher_prices_known_model_usage(tmp_path: Path) -> None:
@@ -1193,6 +1154,7 @@ def test_identical_judge_components_retain_multiplicity_across_reordering(
 def test_raw_transcript_limit_degrades_exactly_like_the_codex_tail_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A raw log over its limit degrades the stream exactly as a Codex log does."""
     trial, transcript = _raw_trial(tmp_path)
     transcript.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
@@ -1206,7 +1168,7 @@ def test_raw_transcript_limit_degrades_exactly_like_the_codex_tail_limit(
     )
 
     assert meta.state is LiveStreamState.DEGRADED
-    assert meta.detail == "native source size limit exceeded"
+    assert meta.detail == "live view paused; full text when the run ends"
     assert meta.model_name == "claude-sonnet-5"
     assert meta.last_step_id == 0
     assert read_meta(trial) == meta
@@ -1346,6 +1308,36 @@ def test_claude_code_streams_folded_steps_from_its_real_stream(tmp_path: Path) -
     assert batch is not None
     assert batch.agent_version == "2.1.190"
     assert batch.cursor.source == "agent/claude-code.txt"
+
+
+def test_drain_reads_a_final_record_spanning_many_polls(tmp_path: Path) -> None:
+    """A final structured record longer than several polls still reaches the stream:
+    the drain keeps polling while the tail has not reached the end of its source."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    final = "F" * (6 * 256 * 1024)
+    event = {
+        "type": "message",
+        "message": {
+            "id": "g1",
+            "role": "assistant",
+            "created": 1,
+            "content": [{"type": "text", "text": final}],
+        },
+    }
+    closing = {
+        "type": "message",
+        "message": {
+            "id": "g2",
+            "role": "assistant",
+            "created": 2,
+            "content": [{"type": "text", "text": "next"}],
+        },
+    }
+    transcript.write_text(json.dumps(event) + "\n" + json.dumps(closing) + "\n")
+
+    LiveTrialPublisher().drain(trial, job_id=uuid4(), agent_name="goose")
+
+    assert final in [step["message"] for step in read_steps(trial)]
 
 
 def test_meta_reports_the_raw_tier_for_a_text_only_harness(tmp_path: Path) -> None:
@@ -1655,6 +1647,52 @@ def test_a_stream_opens_on_the_task_instruction_for_a_harness_that_never_echoes_
     assert [s["source"] for s in steps].count("agent") == 24
 
 
+def test_an_instruction_too_big_for_the_stream_pauses_without_being_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An opening request that could never fit the stream file pauses the view
+    before it is read, as appending it would; nothing is cut."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "x" * 4096)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+    monkeypatch.setattr(publisher_module, "MAX_LIVE_STREAM_BYTES", 1024, raising=False)
+    read_sizes: list[int] = []
+    real_read = os.read
+
+    def counting_read(descriptor: int, size: int) -> bytes:
+        """Record what the publisher reads, then read."""
+        chunk = real_read(descriptor, size)
+        read_sizes.append(len(chunk))
+        return chunk
+
+    monkeypatch.setattr(publisher_module.os, "read", counting_read)
+
+    meta = LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    assert meta.state is LiveStreamState.DEGRADED
+    assert meta.detail == "live view paused; full text when the run ends"
+    assert 4096 not in read_sizes
+
+
+def test_an_instruction_whose_json_outgrows_the_stream_pauses_while_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Characters JSON escapes count at their encoded size: 300 NULs are 1,800
+    bytes in the stream, so the read pauses before the text is held or decoded."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "\x00" * 300)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+    monkeypatch.setattr(publisher_module, "MAX_LIVE_STREAM_BYTES", 1024, raising=False)
+    with pytest.raises(TailLimitError):
+        publisher_module._read_unfollowed(task / "instruction.md")
+    assert (
+        publisher_module._json_string_bytes(b'a"\\\n\x00\x1f\xc3\xa9')
+        == len(json.dumps('a"\\\n\x00\x1fé', ensure_ascii=False).encode()) - 2
+    )
+
+
 def test_a_multi_step_task_opens_on_its_first_step_instruction(
     tmp_path: Path,
 ) -> None:
@@ -1748,13 +1786,11 @@ def test_an_instruction_the_publisher_must_not_follow_is_left_out(
     assert all("not for the preview" not in s["message"] for s in steps)
 
 
-def test_an_oversized_instruction_is_cut_and_says_so(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """446: the preview never carries an unbounded prompt, and never hides the cut."""
-    monkeypatch.setattr(publisher_module, "_MAX_INSTRUCTION_BYTES", 16)
+def test_a_huge_instruction_opens_the_stream_whole(tmp_path: Path) -> None:
+    """446: the opening request is read whole, never cut, whatever its size."""
     trial, transcript = _raw_trial(tmp_path, agent="claude-code")
-    task = _with_task(trial, "Fix the failing parser test, all of it.\n")
+    instruction = "Fix the failing parser test. " * 40_000
+    task = _with_task(trial, instruction)
     transcript.write_text(_CLAUDE_FIXTURE.read_text())
 
     LiveTrialPublisher().drain(
@@ -1763,9 +1799,102 @@ def test_an_oversized_instruction_is_cut_and_says_so(
 
     first = read_steps(trial)[0]
     assert first["source"] == "user"
-    assert first["message"] == (
-        "Fix the failing \n[instruction truncated for the live preview]"
+    assert first["message"] == instruction
+
+
+def test_a_full_live_stream_file_pauses_the_view_instead_of_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D1: the one remaining bound ends in the paused notice, never a cut message."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    assert publisher.publish(trial, job_id=job_id, agent_name="codex").state is (
+        LiveStreamState.RUNNING
     )
+    written = (trial / ".ge-live" / "steps.jsonl").stat().st_size
+    monkeypatch.setattr(live_trajectory_module, "_MAX_TRAJECTORY_BYTES", written + 100)
+
+    with native.open("a") as stream:
+        stream.write(_message("user", "y" * 500, timestamp="t2") + "\n")
+    paused = publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    assert paused.state is LiveStreamState.DEGRADED
+    assert paused.detail == "live view paused; full text when the run ends"
+    assert [s["message"] for s in read_steps(trial)] == ["first"]
+
+
+def test_a_full_live_stream_stays_paused_without_retailing_each_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full stream file can never take the waiting message, so later ticks keep the
+    paused notice instead of re-reading and re-projecting it."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    written = (trial / ".ge-live" / "steps.jsonl").stat().st_size
+    monkeypatch.setattr(live_trajectory_module, "_MAX_TRAJECTORY_BYTES", written + 100)
+    with native.open("a") as stream:
+        stream.write(_message("user", "y" * 500, timestamp="t2") + "\n")
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    tails: list[Path] = []
+    real_tail = publisher._tail
+
+    def counting_tail(trial: Path, **kwargs: Any) -> Any:
+        """Record each tail, then tail."""
+        tails.append(trial)
+        return real_tail(trial, **kwargs)
+
+    monkeypatch.setattr(publisher, "_tail", counting_tail)
+    again = publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    assert again.detail == "live view paused; full text when the run ends"
+    assert tails == []
+
+
+def test_a_full_stream_latch_is_released_when_the_trial_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Releasing the trial or publishing its terminal state drops the latch."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    written = (trial / ".ge-live" / "steps.jsonl").stat().st_size
+    monkeypatch.setattr(live_trajectory_module, "_MAX_TRAJECTORY_BYTES", written + 100)
+    with native.open("a") as stream:
+        stream.write(_message("user", "y" * 500, timestamp="t2") + "\n")
+
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    assert trial in publisher._full_trials
+    publisher.release(trial)
+    assert trial not in publisher._full_trials
+
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    assert trial in publisher._full_trials
+    with suppress(Exception):
+        publisher.publish_terminal(
+            trial, job_id=job_id, state=LiveStreamState.COMPLETE, trial_id=None
+        )
+    assert trial not in publisher._full_trials
+
+
+def test_a_three_mib_step_is_appended_and_read_back_whole(tmp_path: Path) -> None:
+    """S5: no step is dropped for its size; it is appended and returned whole."""
+    trial, native = _native_trial(tmp_path)
+    big = "z" * (3 * 1024 * 1024)
+    native.write_text(_message("user", big) + "\n")
+
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    for _ in range(6):  # one 1 MiB read per poll carries the line across polls
+        publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    assert [s["message"] for s in read_steps(trial)] == [big]
 
 
 def test_verifier_details_written_by_a_non_root_verifier_user_are_read(

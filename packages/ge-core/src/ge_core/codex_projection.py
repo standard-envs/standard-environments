@@ -13,13 +13,21 @@ from ge_core.live_trajectory import LiveStreamState
 
 logger = logging.getLogger(__name__)
 
-MAX_PREVIEW_STEPS = 10_000
-MAX_PENDING_MESSAGE_BYTES = 2 * 1024 * 1024
-MAX_NATIVE_LINE_BYTES = 256 * 1024
-MAX_SUPPORTED_OVERSIZED_LINE_BYTES = 2 * 1024 * 1024
-
 ProjectionState = LiveStreamState
 CostEstimator = Callable[[str | None, dict[str, Any]], float | None]
+
+#: Deltas joined into one string at a time: 25 MB of 8-character deltas measured
+#: 172 MiB held separately (worker RSS +359 MiB) and 24 MiB joined.
+PENDING_JOIN_PARTS = 4096
+
+
+def join_loose_parts(parts: list[str], loose: int, separator: str = "") -> int:
+    """Join the last *loose* pieces of *parts* with *separator* once PENDING_JOIN_PARTS
+    have arrived; returns how many pieces stay loose."""
+    if loose < PENDING_JOIN_PARTS:
+        return loose
+    parts[-loose:] = [separator.join(parts[-loose:])]
+    return 0
 
 
 @dataclass(slots=True)
@@ -52,16 +60,11 @@ class CodexProjector:
         )
 
 
+LIVE_PAUSED = "live view paused; full text when the run ends"
+
+
 class TailLimitError(ValueError):
-    """A native stream cannot be previewed safely within fixed bounds."""
-
-
-def omitted_note(what: str, size: int) -> str:
-    """The placeholder every projector substitutes for an oversized payload."""
-    return (
-        f"[{what} omitted from live preview: {size} bytes; "
-        "download raw agent output for full retained evidence.]"
-    )
+    """A native stream cannot be followed live; its full text appears at the end."""
 
 
 class IncrementalCodexProjector:
@@ -72,23 +75,22 @@ class IncrementalCodexProjector:
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
-        native_line_limit: int | None = None,
     ) -> None:
+        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
+        prices usage."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
         self._estimate_cost = estimate_cost
-        self._native_line_limit = (
-            MAX_NATIVE_LINE_BYTES if native_line_limit is None else native_line_limit
-        )
         self.model_name: str | None = None
         self.agent_version = "unknown"
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.pending_parts: list[str] = []
+        self.loose_parts = 0  # messages since `pending_parts` was last joined
         self.pending_timestamp: str | None = None
-        self.pending_bytes = 0
         self.pending_tool_calls: list[dict[str, Any]] = []
+        self.pending_call_by_id: dict[str, dict[str, Any]] = {}  # first call per id
         self.pending_tool_results: dict[str, str] = {}
         self.saw_model_output = False
 
@@ -106,17 +108,6 @@ class IncrementalCodexProjector:
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
         steps: list[dict[str, Any]] = []
-        line_bytes = len(line.encode())
-        if line_bytes > self._native_line_limit:
-            if line_bytes > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-                raise TailLimitError("native log line limit exceeded")
-            try:
-                oversized = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise TailLimitError("native log line limit exceeded") from exc
-            if not self._consume_oversized_mcp_result(oversized, line_bytes):
-                raise TailLimitError("native log line limit exceeded")
-            return steps
         try:
             event = json.loads(line)
         except json.JSONDecodeError as exc:
@@ -140,8 +131,6 @@ class IncrementalCodexProjector:
             self._consume_event_message(payload, steps)
         elif event_type == "response_item":
             self._consume_response(payload, timestamp, steps)
-        if self.next_step_id - 1 > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
@@ -258,6 +247,8 @@ class IncrementalCodexProjector:
             self.saw_model_output = True
 
     def _consume_tool_call(self, payload: dict[str, Any]) -> None:
+        """Hold a function call as pending, its arguments parsed when they arrive as
+        JSON text."""
         call_id = payload.get("call_id")
         name = payload.get("name")
         if not isinstance(call_id, str) or not isinstance(name, str):
@@ -272,45 +263,25 @@ class IncrementalCodexProjector:
                 arguments = parsed if isinstance(parsed, dict) else {}
         else:
             arguments = raw_arguments if isinstance(raw_arguments, dict) else {}
-        self.pending_tool_calls.append(
-            {
-                "tool_call_id": call_id,
-                "function_name": name,
-                "arguments": arguments,
-            }
-        )
+        call = {"tool_call_id": call_id, "function_name": name, "arguments": arguments}
+        self.pending_tool_calls.append(call)
+        self.pending_call_by_id.setdefault(call_id, call)
 
     def _consume_tool_result(self, payload: dict[str, Any]) -> None:
         call_id = payload.get("call_id")
         output = payload.get("output")
         if not isinstance(call_id, str):
             return
-        if self.pending_tool_results.get(call_id, "").startswith(
-            "[Tool result omitted from live preview:"
-        ):
-            return
         if isinstance(output, str):
             self.pending_tool_results[call_id] = output
         elif output is not None:
             self.pending_tool_results[call_id] = json.dumps(output, ensure_ascii=False)
 
-    def _consume_oversized_mcp_result(self, event: Any, line_bytes: int) -> bool:
-        if not isinstance(event, dict) or event.get("type") != "event_msg":
-            return False
-        payload = event.get("payload")
-        if not isinstance(payload, dict) or payload.get("type") != "mcp_tool_call_end":
-            return False
-        completed = self._matched_mcp_result(payload)
-        if completed is None:
-            return False
-        call_id, _content = completed
-        self.pending_tool_results[call_id] = omitted_note("Tool result", line_bytes)
-        self.saw_model_output = True
-        return True
-
     def _matched_mcp_result(
         self, payload: dict[str, Any]
     ) -> tuple[str, list[str]] | None:
+        """The call id and text blocks of a well-formed MCP result for a pending call
+        of the same tool, else None."""
         call_id = payload.get("call_id")
         invocation = payload.get("invocation")
         duration = payload.get("duration")
@@ -330,14 +301,7 @@ class IncrementalCodexProjector:
             or not self._is_captured_mcp_result(result)
         ):
             return None
-        pending_call = next(
-            (
-                call
-                for call in self.pending_tool_calls
-                if call["tool_call_id"] == call_id
-            ),
-            None,
-        )
+        pending_call = self.pending_call_by_id.get(call_id)
         if pending_call is None or pending_call["function_name"] != invocation["tool"]:
             return None
         assert isinstance(result, dict)
@@ -349,6 +313,8 @@ class IncrementalCodexProjector:
 
     @staticmethod
     def _is_captured_mcp_result(result: Any) -> bool:
+        """Whether *result* is an `Ok` MCP completion whose content is all text
+        blocks."""
         if not isinstance(result, dict) or set(result) != {"Ok"}:
             return False
         completed = result["Ok"]
@@ -365,14 +331,18 @@ class IncrementalCodexProjector:
         )
 
     def _add_pending(self, text: str, timestamp: Any) -> None:
-        self.pending_bytes += len(text.encode())
-        if self.pending_bytes > MAX_PENDING_MESSAGE_BYTES:
-            raise TailLimitError("native pending message limit exceeded")
-        self.pending_parts.append(text)
+        """Add one assistant message to the turn, joining batches with a blank line."""
+        if text:  # the step joins only non-empty messages
+            self.pending_parts.append(text)
+            self.loose_parts = join_loose_parts(
+                self.pending_parts, self.loose_parts + 1, "\n\n"
+            )
         if isinstance(timestamp, str):
             self.pending_timestamp = timestamp
 
     def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn as one agent step with its calls and results, then
+        reset."""
         if self.saw_model_output:
             observations = [
                 {
@@ -392,10 +362,11 @@ class IncrementalCodexProjector:
                 observation={"results": observations} if observations else None,
             )
         self.pending_parts.clear()
+        self.loose_parts = 0
         self.pending_tool_calls.clear()
+        self.pending_call_by_id.clear()
         self.pending_tool_results.clear()
         self.pending_timestamp = None
-        self.pending_bytes = 0
         self.saw_model_output = False
 
     def _emit(
@@ -408,8 +379,6 @@ class IncrementalCodexProjector:
         tool_calls: list[dict[str, Any]] | None = None,
         observation: dict[str, Any] | None = None,
     ) -> None:
-        if self.next_step_id > MAX_PREVIEW_STEPS:
-            raise TailLimitError("native preview step limit exceeded")
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": timestamp if isinstance(timestamp, str) else None,

@@ -27,6 +27,7 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_metrics.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_benchmark_snapshots.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
@@ -283,7 +284,8 @@ The no-op merge revision `e947d6a3f218` joins refinement revision `d912f46ac830`
 and metrics/evaluation revision `d6a3f2189b07`. The later no-op merge `e947f6b8a02d`
 joins that head with benchmark membership snapshot revision `f6b8a02d913c`.
 The no-op merge `e947b79d42e8` joins that history with harness quota head
-`b79d42e8a016`; runtime expects this single head with all histories retained.
+`b79d42e8a016`. The no-op merge `e947b955d610` joins that history with analysis
+usage head `b955d610a015`; runtime expects this single head with all histories retained.
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;

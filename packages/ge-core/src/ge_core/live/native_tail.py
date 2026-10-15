@@ -13,8 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ge_core.codex_projection import (
-    MAX_PREVIEW_STEPS,
-    MAX_SUPPORTED_OVERSIZED_LINE_BYTES,
+    LIVE_PAUSED,
     CostEstimator,
     IncrementalCodexProjector,
     Projection,
@@ -22,6 +21,7 @@ from ge_core.codex_projection import (
     TailLimitError,
 )
 from ge_core.live_trajectory import (
+    MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
     LiveTailCursor,
     read_latest_step_batch,
@@ -35,13 +35,15 @@ from ge_core.native_projection_registry import (
 )
 from ge_core.universal_projection import UniversalProjector
 
-MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
-MAX_LINE_BYTES, MAX_SOURCE_EVENTS, MAX_EVENTS_PER_POLL = 256 * 1024, 100_000, 10_000
+# A source past the live stream budget pauses the view (measured in live_trajectory).
+MAX_SOURCE_BYTES = MAX_LIVE_STREAM_BYTES
+# Pacing, never a cut: a poll takes this much of the source and a longer line or
+# message is carried whole to the next poll.
+MAX_READ_BYTES_PER_POLL, MAX_EVENTS_PER_POLL = 1024 * 1024, 10_000
 MAX_NATIVE_FILES, MAX_NATIVE_DIRECTORIES, MAX_NATIVE_ENTRIES = 256, 1_024, 4_096
 MAX_NATIVE_DEPTH, MAX_ACTIVE_TAILS = 16, 256
-# One raw poll becomes one step, so this also bounds a single step's JSON well
-# under live_trajectory's 2 MiB per-step limit even when every byte escapes.
-MAX_RAW_BYTES_PER_POLL = MAX_LINE_BYTES
+# One raw poll becomes one step; successive raw steps read inline as one stream.
+MAX_RAW_BYTES_PER_POLL = 256 * 1024
 # A truncated UTF-8 sequence is never longer than three trailing bytes.
 _MAX_PARTIAL_BYTES = 3
 _CHECKPOINT_BYTES = 64
@@ -58,11 +60,14 @@ class NativeTailResult:
 
 @dataclass(slots=True)
 class _TailState:
+    """A structured tailer's place in one native log, and the committed point it
+    restarts from."""
+
     source: Path
     identity: tuple[int, int]
     offset: int
     checkpoint: str
-    partial: bytes
+    partial: bytearray
     event_count: int
     committed_offset: int
     committed_event_count: int
@@ -73,11 +78,13 @@ class _TailState:
 
 @dataclass(slots=True)
 class _RawTailState:
+    """A raw tailer's place in one log, and the committed point it restarts from."""
+
     source: Path
     identity: tuple[int, int]
     offset: int
     checkpoint: str
-    partial: bytes
+    partial: bytearray
     committed_offset: int
     committed_event_count: int
     committed_checkpoint: str
@@ -147,8 +154,9 @@ class CodexNativeTailer:
         *,
         last_step_id: int,
     ) -> NativeTailResult:
+        """Project the complete records past this trial's offset in the open log."""
         if file_stat.st_size > MAX_SOURCE_BYTES:
-            raise TailLimitError("native source size limit exceeded")
+            raise TailLimitError(LIVE_PAUSED)
         identity = (file_stat.st_dev, file_stat.st_ino)
         state = self._tails.get(trial)
         if state is not None and state.projector.next_step_id != last_step_id + 1:
@@ -183,7 +191,7 @@ class CodexNativeTailer:
                 identity=identity,
                 offset=0,
                 checkpoint="",
-                partial=b"",
+                partial=bytearray(),
                 event_count=0,
                 committed_offset=0,
                 committed_event_count=0,
@@ -192,7 +200,6 @@ class CodexNativeTailer:
                 projector=IncrementalCodexProjector(
                     next_step_id=last_step_id + 1,
                     estimate_cost=self._estimate_cost,
-                    native_line_limit=MAX_LINE_BYTES,
                 ),
             )
             self._tails[trial] = state
@@ -208,16 +215,7 @@ class CodexNativeTailer:
         if chunk and not _read_suffix_matches(descriptor, chunk, state.offset):
             raise TailLimitError("native log changed while being read")
         state.checkpoint = _read_checkpoint(descriptor, state.offset)
-        complete = state.partial + chunk
-        lines = complete.split(b"\n")
-        state.partial = lines.pop()
-        if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-            raise TailLimitError("native line length limit exceeded")
-        nonempty = [line for line in lines if line]
-        if any(len(line) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES for line in nonempty):
-            raise TailLimitError("native line length limit exceeded")
-        if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
-            raise TailLimitError("native source event limit exceeded")
+        lines, state.partial = _complete_lines(state.partial, chunk)
 
         steps: list[dict] = []
         cost_inputs = _cost_inputs(state.projector)
@@ -231,14 +229,7 @@ class CodexNativeTailer:
                     decoded = line.decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
-                try:
-                    steps.extend(state.projector.feed_line(decoded, strict=True))
-                except TailLimitError as exc:
-                    if len(line) > MAX_LINE_BYTES:
-                        raise TailLimitError(
-                            "native line length limit exceeded"
-                        ) from exc
-                    raise
+                steps.extend(state.projector.feed_line(decoded, strict=True))
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
@@ -374,8 +365,10 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
     ) -> NativeTailResult:
+        """Project the lines past this trial's offset in the open log, raw or
+        structured."""
         if file_stat.st_size > MAX_SOURCE_BYTES:
-            raise TailLimitError("native source size limit exceeded")
+            raise TailLimitError(LIVE_PAUSED)
         identity = (file_stat.st_dev, file_stat.st_ino)
         state = self._tails.get(trial)
         if state is not None and state.next_step_id != last_step_id + 1:
@@ -407,11 +400,7 @@ class RawTextNativeTailer:
             raise TailLimitError("native log committed history changed")
         if not continued:
             projector = (
-                incremental_projector_for(
-                    agent_name,
-                    next_step_id=last_step_id + 1,
-                    native_line_limit=MAX_LINE_BYTES,
-                )
+                incremental_projector_for(agent_name, next_step_id=last_step_id + 1)
                 if structured
                 else None
             )
@@ -420,7 +409,7 @@ class RawTextNativeTailer:
                 identity=identity,
                 offset=0,
                 checkpoint=_read_checkpoint(descriptor, 0),
-                partial=b"",
+                partial=bytearray(),
                 committed_offset=0,
                 committed_event_count=0,
                 committed_checkpoint=_read_checkpoint(descriptor, 0),
@@ -486,22 +475,13 @@ class RawTextNativeTailer:
         """Fold complete lines through the registered projector (181); a flush
         commits before its line, which may also have opened the next turn."""
         assert state.projector is not None
-        complete = state.partial + chunk
-        lines = complete.split(b"\n")
-        state.partial = lines.pop()
+        lines, state.partial = _complete_lines(state.partial, chunk)
         unterminated = False
         if at_eof and state.partial and _final_record_complete(state.partial):
             # A final record with no trailing newline is complete once the file is.
             lines.append(state.partial)
-            state.partial = b""
+            state.partial = bytearray()
             unterminated = True
-        if len(state.partial) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES:
-            raise TailLimitError("native line length limit exceeded")
-        nonempty = [line for line in lines if line]
-        if any(len(line) > MAX_SUPPORTED_OVERSIZED_LINE_BYTES for line in nonempty):
-            raise TailLimitError("native line length limit exceeded")
-        if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
-            raise TailLimitError("native source event limit exceeded")
         steps: list[dict] = []
         line_start = buffer_start
         committed = False
@@ -517,13 +497,8 @@ class RawTextNativeTailer:
                 except UnicodeDecodeError as exc:
                     raise TailLimitError("native log is not valid UTF-8") from exc
             before = len(steps)
-            try:
-                # An empty line reaches the projector too: it is a paragraph break.
-                steps.extend(state.projector.feed_line(decoded, strict=True))
-            except TailLimitError as exc:
-                if len(line) > MAX_LINE_BYTES:
-                    raise TailLimitError("native line length limit exceeded") from exc
-                raise
+            # An empty line reaches the projector too: it is a paragraph break.
+            steps.extend(state.projector.feed_line(decoded, strict=True))
             _stamp_arrival(steps[before:])
             produced = len(steps) > before
             if state.projector.has_pending:
@@ -570,7 +545,10 @@ class RawTextNativeTailer:
         step_extra: dict[str, str] | None,
         announce_phase: bool,
     ) -> list[dict]:
-        message, state.partial = _decode_to_boundary(state.partial + chunk)
+        """Turn one chunk of a raw log into output steps, carrying an unfinished UTF-8
+        sequence to the next poll."""
+        message, rest = _decode_to_boundary(bytes(state.partial) + chunk)
+        state.partial = bytearray(rest)
         published = read_latest_step_batch(trial)
         current_source = str(source.relative_to(trial))
         should_announce = announce_phase and (
@@ -578,8 +556,6 @@ class RawTextNativeTailer:
         )
         steps: list[dict] = []
         if should_announce:
-            if last_step_id >= MAX_PREVIEW_STEPS:
-                raise TailLimitError("native preview step limit exceeded")
             steps.append(
                 {
                     "step_id": state.next_step_id,
@@ -595,8 +571,6 @@ class RawTextNativeTailer:
             )
             state.next_step_id += 1
         if message:
-            if last_step_id + len(steps) >= MAX_PREVIEW_STEPS:
-                raise TailLimitError("native preview step limit exceeded")
             step: dict[str, object] = {
                 "step_id": state.next_step_id,
                 "timestamp": None,
@@ -951,7 +925,6 @@ def _verify_native_file(
     if (
         (verified.st_dev, verified.st_ino) != identity
         or verified.st_size < offset
-        or verified.st_size > MAX_SOURCE_BYTES
         or _read_checkpoint(descriptor, offset) != checkpoint
     ):
         raise TailLimitError("native log identity changed while being read")
@@ -985,6 +958,8 @@ def _restore_tail_state(
     last_step_id: int,
     estimate_cost: CostEstimator | None,
 ) -> _TailState | None:
+    """Rebuild a structured tail from the last published batch's cursor, or None when
+    it no longer matches the file."""
     published = _resume_batch(trial)
     if published is None:
         return None
@@ -998,9 +973,7 @@ def _restore_tail_state(
     )
     checkpoint = cursor.checkpoint_sha256
     projector = IncrementalCodexProjector(
-        next_step_id=last_step_id + 1,
-        estimate_cost=estimate_cost,
-        native_line_limit=MAX_LINE_BYTES,
+        next_step_id=last_step_id + 1, estimate_cost=estimate_cost
     )
     projector.model_name = published.model_name
     projector.agent_version = published.agent_version or "unknown"
@@ -1012,7 +985,7 @@ def _restore_tail_state(
         identity=identity,
         offset=cursor.offset,
         checkpoint=checkpoint,
-        partial=b"",
+        partial=bytearray(),
         event_count=cursor.event_count,
         committed_offset=cursor.offset,
         committed_event_count=cursor.event_count,
@@ -1043,6 +1016,8 @@ def _restore_raw_state(
     agent_name: str,
     structured: bool,
 ) -> _RawTailState | None:
+    """Rebuild a raw tail from the last published batch's cursor, or None when it no
+    longer matches the file."""
     published = _resume_batch(trial)
     if published is None:
         return None
@@ -1055,9 +1030,7 @@ def _restore_raw_state(
         last_step_id=last_step_id,
     )
     projector = (
-        incremental_projector_for(
-            agent_name, next_step_id=last_step_id + 1, native_line_limit=MAX_LINE_BYTES
-        )
+        incremental_projector_for(agent_name, next_step_id=last_step_id + 1)
         if structured
         else None
     )
@@ -1075,7 +1048,7 @@ def _restore_raw_state(
         identity=identity,
         offset=cursor.offset,
         checkpoint=cursor.checkpoint_sha256,
-        partial=b"",
+        partial=bytearray(),
         committed_offset=cursor.offset,
         committed_event_count=cursor.event_count,
         committed_checkpoint=cursor.checkpoint_sha256,
@@ -1113,7 +1086,6 @@ def _resume_cursor(
         or ".." in cursor_source.parts
         or cursor.offset < 0
         or cursor.event_count < 0
-        or cursor.event_count > MAX_SOURCE_EVENTS
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", cursor.checkpoint_sha256)
     ):
         raise TailLimitError("durable native cursor is invalid")
@@ -1143,11 +1115,29 @@ def _read_checkpoint(descriptor: int, offset: int) -> str:
 
 
 def _final_record_complete(tail: bytes) -> bool:
-    """Complete JSON, or text that can never be a JSON record in flight (a banner)."""
-    return not tail.lstrip().startswith(b"{") or _is_complete_json(tail)
+    """Complete JSON, or text that can never be a JSON record in flight (a banner).
+    A record without its closing brace yet is not parsed, so growth costs no reparse."""
+    # A string whose every poll ends on a `}` would still parse each time; agents
+    # write whole records, so a write landing on a quoted `}` every poll is not a case
+    # here, and incremental string state would add a lexer to the tail for it.
+    first = _edge_byte(tail, range(len(tail)))
+    if first != ord("{"):
+        return True
+    return _edge_byte(tail, range(len(tail) - 1, -1, -1)) == ord("}") and (
+        _is_complete_json(tail)
+    )
+
+
+def _edge_byte(data: bytes | bytearray, positions: range) -> int | None:
+    """The first non-whitespace byte along *positions*, without copying *data*."""
+    for index in positions:
+        if data[index] not in b" \t\r\n":
+            return data[index]
+    return None
 
 
 def _is_complete_json(record: bytes) -> bool:
+    """Whether *record* parses as JSON."""
     try:
         json.loads(record)
     except (ValueError, UnicodeDecodeError, RecursionError):
@@ -1155,18 +1145,29 @@ def _is_complete_json(record: bytes) -> bool:
     return True
 
 
-def _bounded_event_chunk(partial: bytes, chunk: bytes) -> bytes:
-    """Stop at the event budget and leave the remaining bytes for the next poll."""
-    combined = partial + chunk
+def _complete_lines(
+    partial: bytearray, chunk: bytes
+) -> tuple[list[bytearray], bytearray]:
+    """The complete lines of the carried line plus *chunk*, and the new carry; a chunk
+    with no newline only grows the carry in place, so a long line is copied once."""
+    partial += chunk
+    if b"\n" not in chunk:
+        return [], partial
+    lines = partial.split(b"\n")
+    return lines[:-1], lines[-1]
+
+
+def _bounded_event_chunk(partial: bytes | bytearray, chunk: bytes) -> bytes:
+    """Stop at the event budget and leave the remaining bytes for the next poll; the
+    carried line holds no newline, so only *chunk* is scanned."""
     start = 0
     events = 0
     while True:
-        newline = combined.find(b"\n", start)
+        newline = chunk.find(b"\n", start)
         if newline < 0:
             return chunk
-        if newline > start:
+        if newline > start or (start == 0 and len(partial) > 0):
             events += 1
             if events == MAX_EVENTS_PER_POLL:
-                consumed = newline + 1 - len(partial)
-                return chunk[: max(0, consumed)]
+                return chunk[: newline + 1]
         start = newline + 1

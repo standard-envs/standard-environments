@@ -3,11 +3,17 @@
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { Markdown } from "@/components/ui/markdown";
-import { groupRows, outlineTrajectory, type TranscriptTurn } from "./trajectory-turns";
+import { redactSecrets } from "@/lib/atif";
+import {
+  PROSE_MARKDOWN_MAX_CHARS,
+  outlineTrajectory,
+  segmentTimeline,
+  type SegmentPart,
+} from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { cn, formatDuration } from "@/lib/utils";
 
@@ -115,13 +121,59 @@ function SpeechIcon() {
   );
 }
 
-/** A content key for the visible rows: a redelivered step that changed without
- * changing length (an empty result becoming `ok`) still counts as an update. */
+/** The text a mounted row shows, credential-shaped spans masked.
+ * Masking keeps the length and runs only when a body mounts. */
+function useRedacted(text: string): string {
+  // Synchronous on purpose: it runs once when a reader opens a row (1.7 s measured
+  // for a 25 MB result), and chunking it would mount unmasked text or need a second
+  // render path; collapsed rows never pay it.
+  return useMemo(() => redactSecrets(text), [text]);
+}
+
+/** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long. */
+const ProseText = memo(function ProseText({ text }: { text: string }) {
+  const shown = useRedacted(text);
+  if (shown.length <= PROSE_MARKDOWN_MAX_CHARS) return <Markdown>{shown}</Markdown>;
+  return (
+    <pre className="max-h-[40em] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.6]">
+      {shown}
+    </pre>
+  );
+});
+
+/** Lines in *text* without allocating a line array. */
+function countLines(text: string): number {
+  let lines = 1;
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) lines += 1;
+  return lines;
+}
+
+/** Characters sampled from each end of a field, so a long collapsed result is never scanned whole. */
+const FINGERPRINT_EDGE = 64;
+
+// A redelivery that changes only the middle at the same length keeps this key, which
+// is accepted: a live step is redelivered when a result or field arrives, which changes
+// its length, and a same-length rewrite keeps the row's height, so the tail is unmoved.
+/** *hash* mixed with *text*'s length and its first and last FINGERPRINT_EDGE characters. */
+function mix(hash: number, text: string): number {
+  let next = ((hash * 33) ^ text.length) >>> 0;
+  const head = Math.min(text.length, FINGERPRINT_EDGE);
+  for (let i = 0; i < head; i += 1) next = ((next * 33) ^ text.charCodeAt(i)) >>> 0;
+  for (let i = Math.max(head, text.length - FINGERPRINT_EDGE); i < text.length; i += 1) {
+    next = ((next * 33) ^ text.charCodeAt(i)) >>> 0;
+  }
+  return next;
+}
+
+/** A content key for the visible rows: a redelivered step whose fields grew or whose
+ * ends changed (an empty result becoming `ok`) still counts as an update. */
 function fingerprint(steps: readonly TranscriptStep[]): number {
   let hash = 5381;
   for (const step of steps) {
-    const text = `${step.id}\u0000${step.detail}\u0000${step.result ?? ""}\u0000${step.payload ?? ""}\u0000${step.failed ? 1 : 0}`;
-    for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+    for (const field of [step.id, step.detail, step.result ?? "", step.payload ?? ""]) {
+      hash = mix(hash, field);
+    }
+    hash = ((hash * 33) ^ (step.failed ? 1 : 0)) >>> 0;
   }
   return hash;
 }
@@ -171,6 +223,10 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             rows: turn.rows.filter((row) => row.kind !== "reasoning"),
           })),
     [outline.turns, config.showThinking],
+  );
+  const segments = useMemo(
+    () => segmentTimeline(turns, undefined, config.expandPayloads),
+    [turns, config.expandPayloads],
   );
   const needsFinalAnswerFallback =
     transcript.finalAnswer !== undefined &&
@@ -367,15 +423,24 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         </div>
       ) : null}
 
-      {turns.map((turn, index) => (
-        <Turn
-          key={turn.id}
-          instanceId={instanceId}
-          turn={turn}
-          chrome={outline.multiTurn || running}
-          live={running && index === turns.length - 1}
-          config={config}
-        />
+      {segments.map((segment, index) => (
+        <LazySegment
+          key={segment.id}
+          // Each part draws a turn header when the chrome shows.
+          rows={segment.lineCount + (outline.multiTurn || running ? segment.parts.length : 0)}
+          eager={index === 0 || index === segments.length - 1}
+        >
+          {segment.parts.map((part) => (
+            <Turn
+              key={`${part.turn.id}:${part.continued ? "more" : "start"}`}
+              instanceId={instanceId}
+              part={part}
+              chrome={outline.multiTurn || running}
+              live={running && part.turn === turns[turns.length - 1]}
+              config={config}
+            />
+          ))}
+        </LazySegment>
       ))}
 
       {needsFinalAnswerFallback ? (
@@ -385,7 +450,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             <span className="font-mono text-[12px]">Final answer</span>
           </div>
           <div className="mt-1 pl-[23px] text-muted">
-            <Markdown>{transcript.finalAnswer!}</Markdown>
+            <ProseText text={transcript.finalAnswer!} />
           </div>
         </div>
       ) : null}
@@ -413,20 +478,71 @@ function Sep() {
   return <span className="text-faint">·</span>;
 }
 
-/** A turn: a sticky header, its prelude, then every row on its own line. */
+/** A row's height before its segment mounts; a mounted segment takes its real height. */
+const ESTIMATED_ROW_PX = 32;
+/** How far beyond the visible area a segment starts mounting. */
+const MOUNT_MARGIN = "1500px 0px";
+
+/** Whether this environment can watch segments come into view. */
+function hasObserver(): boolean {
+  return typeof IntersectionObserver !== "undefined";
+}
+
+/** Observer support never changes, so there is nothing to subscribe to. */
+function noSubscription(): () => void {
+  return () => {};
+}
+
+/**
+ * A segment of rows that mounts once it nears the screen, then stays mounted so
+ * expanded rows keep their state. Every step is loaded; only unseen rows wait.
+ */
+function LazySegment({
+  rows,
+  eager,
+  children,
+}: {
+  rows: number;
+  eager: boolean;
+  children: React.ReactNode;
+}) {
+  // Reached only once seen: an eager segment (the first, or the current tail) is
+  // mounted but not reached, so a former tail nobody scrolled to becomes a placeholder.
+  const [reached, setReached] = useState(false);
+  // The server answers "can observe", so its HTML matches the browser's first render.
+  const canObserve = useSyncExternalStore(noSubscription, hasObserver, () => true);
+  const shown = eager || reached || !canObserve;
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reached || !canObserve || !box.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setReached(true);
+      },
+      { rootMargin: MOUNT_MARGIN },
+    );
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [reached, canObserve, shown]);
+  if (shown) return <div ref={box}>{children}</div>;
+  return <div ref={box} aria-hidden="true" style={{ height: rows * ESTIMATED_ROW_PX }} />;
+}
+
+/** A turn's part: a sticky header, its prelude, then every row on its own line. */
 function Turn({
   instanceId,
-  turn,
+  part,
   chrome,
   live,
   config,
 }: {
   instanceId: string;
-  turn: TranscriptTurn;
+  part: SegmentPart;
   chrome: boolean;
   live: boolean;
   config: TranscriptViewerConfig;
 }) {
+  const turn = part.turn;
   return (
     <section>
       {chrome ? (
@@ -434,23 +550,26 @@ function Turn({
           <span
             className={cn("h-1.5 w-1.5 rounded-full", live ? "pulse-dot bg-accent" : "bg-border")}
           />
-          <span>turn {turn.index}</span>
+          <span>turn {turn.index}{part.continued ? " (continued)" : ""}</span>
           <span className="ml-auto normal-case tracking-normal tabular-nums">
             {turn.rows.length} step{turn.rows.length === 1 ? "" : "s"} · {turn.toolCalls} tool call
             {turn.toolCalls === 1 ? "" : "s"}
           </span>
         </div>
       ) : null}
-      {turn.prelude.map((step) => (
+      {part.prelude.map((step) => (
         <SetupRow key={step.id} instanceId={instanceId} step={step} config={config} />
       ))}
-      {groupRows(turn.rows).map((group) =>
+      {part.groups.map((group) =>
         group.kind === "output" ? (
           <OutputBlock
             key={group.steps[0]!.id}
             instanceId={instanceId}
             steps={group.steps}
             config={config}
+            joinedBefore={group.joinedBefore}
+            joinedAfter={group.joinedAfter}
+            runDurationMs={group.runDurationMs}
           />
         ) : (
           <Row key={group.step.id} instanceId={instanceId} step={group.step} config={config} />
@@ -494,6 +613,7 @@ function SetupRow({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const user = /user/i.test(step.name);
   const dense = config.density === "dense";
   return (
@@ -502,7 +622,7 @@ function SetupRow({
         <span className={cn("w-[13px] shrink-0", user ? "text-model" : "text-faint")}>
           {user ? <PersonIcon /> : <DocumentIcon />}
         </span>
-        <span className="min-w-0 flex-1 font-mono text-[12px] text-muted">{step.name}</span>
+        <span className="min-w-0 flex-1 font-mono text-[12px] text-muted">{name}</span>
         <Meta step={step} config={config} />
       </div>
       {step.detail ? (
@@ -536,6 +656,7 @@ function Prose({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const dense = config.density === "dense";
   const final = step.kind === "final";
   const error = step.kind === "error";
@@ -551,12 +672,12 @@ function Prose({
         >
           {final ? "✓" : error ? "✗" : <SpeechIcon />}
         </span>
-        <span className="min-w-0 flex-1 font-mono text-[12px]">{step.name}</span>
+        <span className="min-w-0 flex-1 font-mono text-[12px]">{name}</span>
         <Meta step={step} config={config} />
       </div>
       {step.detail ? (
         <div className="mt-1 max-w-[74ch] pl-[23px] text-muted">
-          <Markdown>{step.detail}</Markdown>
+          <ProseText text={step.detail} />
         </div>
       ) : null}
       {step.payload ? (
@@ -587,6 +708,7 @@ function ReasoningRow({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const dense = config.density === "dense";
   return (
     <div className={cn("border-b border-border-soft px-3", dense ? "py-1" : "py-1.5")}>
@@ -601,7 +723,7 @@ function ReasoningRow({
           <BrainIcon />
         </span>
         <span className="flex min-w-0 flex-1 gap-2 font-mono text-[11.5px] text-faint">
-          <span>{step.name}</span>
+          <span>{name}</span>
           <span>· {step.detail.length.toLocaleString()} chars</span>
         </span>
         <Meta step={step} config={config} />
@@ -611,7 +733,7 @@ function ReasoningRow({
           id={`${instanceId}-${step.id}-payload`}
           className="mt-1 max-w-[74ch] border-l-2 border-border pl-2.5 text-[12.5px] text-muted"
         >
-          <Markdown>{step.detail}</Markdown>
+          <ProseText text={step.detail} />
         </div>
       ) : null}
     </div>
@@ -632,10 +754,13 @@ function ToolRow({
   config: TranscriptViewerConfig;
 }) {
   const [open, setOpen] = useState(config.expandPayloads);
+  const name = useRedacted(step.name);
   const expandable = Boolean(step.input || step.result || step.payload);
   const dense = config.density === "dense";
   const payloadId = `${instanceId}-${step.id}-payload`;
-  const resultLines = step.result ? step.result.split("\n").length : 0;
+  // One newline scan per result, once: the browser already parsed every byte of it as
+  // JSON before this row mounts, so the exact count costs less than that parse did.
+  const resultLines = useMemo(() => (step.result ? countLines(step.result) : 0), [step.result]);
   const status =
     step.result === undefined
       ? step.input === undefined && step.payload
@@ -652,7 +777,7 @@ function ToolRow({
         <WrenchIcon />
       </span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2 font-mono text-[11.5px]">
-        <span className="shrink-0 text-[12px]">{step.name}</span>
+        <span className="shrink-0 text-[12px]">{name}</span>
         <span className={cn("min-w-0 flex-1 text-muted", !open && "truncate")}>{step.detail}</span>
         {status ? (
           <span className={cn("shrink-0 text-[10.5px] tabular-nums", step.failed ? "text-err" : "text-faint")}>
@@ -687,31 +812,71 @@ function ToolRow({
       {open && expandable ? (
         <div id={payloadId} className="pl-[38px] pr-3 pb-2">
           {step.input ? (
-            <pre className="mb-1.5 max-h-[12.5em] overflow-auto whitespace-pre-wrap break-words rounded-[6px] border border-border-soft bg-panel px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.5] text-muted">
-              {step.input}
-            </pre>
+            <ToolText
+              text={step.input}
+              className="mb-1.5 max-h-[12.5em] rounded-[6px] border border-border-soft bg-panel px-2.5 py-1.5 leading-[1.5] text-muted"
+            />
           ) : null}
           {step.result !== undefined ? (
-            <pre
+            <ToolText
+              text={step.result}
               className={cn(
-                "whitespace-pre-wrap break-words border-l-2 px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.5]",
+                "max-h-[40em] border-l-2 px-2.5 py-1.5 leading-[1.5]",
                 step.failed ? "border-err bg-err-dim text-text" : "border-border text-muted",
               )}
-            >
-              <span className={cn("block font-mono text-[10.5px] uppercase tracking-wide", step.failed ? "text-err" : "text-faint")}>
-                {step.failed ? "result · failed" : "result"}
-              </span>
-              {step.result}
-            </pre>
+              label={
+                <span className={cn("block font-mono text-[10.5px] uppercase tracking-wide", step.failed ? "text-err" : "text-faint")}>
+                  {step.failed ? "result · failed" : "result"}
+                </span>
+              }
+            />
           ) : null}
           {!step.input && step.result === undefined && step.payload ? (
-            <pre className="whitespace-pre-wrap break-words rounded-[6px] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted">
-              {step.payload}
-            </pre>
+            <ToolText
+              text={step.payload}
+              className="max-h-[40em] rounded-[6px] border border-border bg-panel px-3 py-2.5 leading-[1.7] text-muted"
+            />
           ) : null}
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** One expanded tool body in a fixed-height scrolling box, masked on mount. */
+function ToolText({
+  text,
+  className,
+  label,
+}: {
+  text: string;
+  className: string;
+  label?: React.ReactNode;
+}) {
+  const shown = useRedacted(text);
+  return (
+    <pre
+      className={cn(
+        "overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px]",
+        className,
+      )}
+    >
+      {label}
+      {shown}
+    </pre>
+  );
+}
+
+/** A raw output chunk, masked when it mounts. */
+function RawChunk({ id, label, text }: { id: string; label: string; text: string }) {
+  return (
+    <pre
+      id={id}
+      aria-label={label}
+      className="inline whitespace-pre-wrap break-words font-mono"
+    >
+      {useRedacted(text)}
+    </pre>
   );
 }
 
@@ -724,31 +889,50 @@ function OutputBlock({
   instanceId,
   steps,
   config,
+  joinedBefore = false,
+  joinedAfter = false,
+  runDurationMs,
 }: {
   instanceId: string;
   steps: readonly TranscriptStep[];
   config: TranscriptViewerConfig;
+  /** A slice of a longer run: drawn as one panel with the slices beside it. */
+  // Segments mount apart, so a slice cannot share a line box across one. A run splits
+  // at a line end when one comes within a budget; only 400+ chunks with none wrap at
+  // the boundary, and the text itself is unchanged.
+  joinedBefore?: boolean;
+  joinedAfter?: boolean;
+  runDurationMs?: number;
 }) {
   const last = steps[steps.length - 1]!;
-  const durationMs = steps.reduce((sum, step) => sum + step.durationMs, 0);
+  const durationMs = runDurationMs ?? steps.reduce((sum, step) => sum + step.durationMs, 0);
   return (
-    <div className="border-b border-border-soft px-3 py-1.5">
+    <div
+      data-output-slice
+      className={cn(
+        "px-3",
+        joinedBefore ? "pt-0" : "pt-1.5",
+        joinedAfter ? "pb-0" : "border-b border-border-soft pb-1.5",
+      )}
+    >
       <div className="flex gap-2.5">
-        <span className="w-[13px] shrink-0 text-center font-mono text-faint">›</span>
+        <span
+          className={cn("w-[13px] shrink-0 text-center font-mono text-faint", joinedBefore && "invisible")}
+        >
+          ›
+        </span>
         <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.55] text-muted">
           {steps.map((step) => (
             // Inline, so a chunk cut mid-word by a poll continues on the same line.
-            <pre
+            <RawChunk
               key={step.id}
               id={`${instanceId}-${step.id}-output`}
-              aria-label="raw agent output"
-              className="inline whitespace-pre-wrap break-words font-mono"
-            >
-              {step.payload ?? step.detail}
-            </pre>
+              label="raw agent output"
+              text={step.payload ?? step.detail}
+            />
           ))}
         </div>
-        <Meta step={{ ...last, durationMs }} config={config} />
+        {joinedAfter ? null : <Meta step={{ ...last, durationMs }} config={config} />}
       </div>
     </div>
   );
@@ -781,9 +965,9 @@ function Payload({ instanceId, step }: { instanceId: string; step: TranscriptSte
   return (
     <pre
       id={`${instanceId}-${step.id}-payload`}
-      className="mt-1 overflow-x-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
+      className="mt-1 max-h-[40em] overflow-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
     >
-      {step.payload}
+      {useRedacted(step.payload ?? "")}
     </pre>
   );
 }

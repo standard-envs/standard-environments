@@ -220,6 +220,8 @@ export function TrialOutputs({
           )
         : fetchTrialTrace(trialId, open!.member.name),
     enabled: open !== null,
+    // A whole output leaves memory once it is closed; reopening reads it again.
+    gcTime: 0,
   });
   if (items.length === 0) return null;
   const visibleItems = expanded ? items : open ? [open] : [];

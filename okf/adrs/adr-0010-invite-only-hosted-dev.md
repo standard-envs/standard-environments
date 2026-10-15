@@ -99,6 +99,9 @@ an operator-level friend must not be able to spend them.
    name and LinkedIn before entering the app. API requests enforce the same rule,
    including API keys and authenticated optional-user reads. Identity lookup and
    Profile stay available for completion; local development fixtures are exempt.
+   **Amended 2026-10-15:** the principal found that too strict for an invite-only
+   site. Reads need no profile, writes need a first and last name only, and LinkedIn
+   is optional (`okf/runbooks/workos-auth-foundation.md`).
 4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
    host networking runs the API, worker, orchestrator, Temporal dev server, the
    Cloud SQL Auth Proxy and a deletion-sync loop; Caddy from Debian's packages

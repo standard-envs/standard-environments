@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, DeletedAnalysisTree
+from ge_api.db.tables import Analysis, AnalysisUsageFinalization, DeletedAnalysisTree
 from ge_api.services.analyses import read_analysis_tree
 from ge_api.services.plugin_results import file_plugin_result
 from ge_core import plugin_exec
@@ -221,13 +221,21 @@ async def test_a_filed_or_cancelled_analysis_is_left_as_it_is(
         session,
         api_app,
         cancelled.analysis_id,
-        result=PluginResult(exit_code=0, report=digest),
+        result=PluginResult(exit_code=0, report=digest, usage=USAGE),
     )
 
     assert (analysis.status, analysis.manifest_digest) == (AnalysisStatus.READY, digest)
     assert (cancelled.status, cancelled.manifest_digest) == (
         AnalysisStatus.CANCELLED,
         None,
+    )
+
+    final = await session.get(AnalysisUsageFinalization, cancelled.analysis_id)
+    assert final is not None
+    assert (final.input_tokens, final.cached_input_tokens, final.output_tokens) == (
+        1200,
+        800,
+        90,
     )
 
 

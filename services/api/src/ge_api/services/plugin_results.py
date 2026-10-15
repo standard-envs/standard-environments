@@ -19,8 +19,9 @@ from ge_api.services.analyses import (
     MAX_ANALYSIS_UNPACKED_BYTES,
     check_report_readable,
 )
-from ge_api.services.analysis_deletion import remember_deleted_analysis_trees
+from ge_api.services.analysis_usage import TOKEN_COLUMNS, retain_final_usage
 from ge_api.services.authoring import MAX_MANIFEST_BYTES
+from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.task_tree import TaskFileUnsupported
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -36,9 +37,6 @@ from ge_core.layer_manifest import (
 from ge_core.plugin_exec import PluginResult, report_file_limit
 from ge_core.ports.storage import ObjectStorage
 from ge_core.secret_scan import LeakScan, platform_key
-
-#: The token counts an analysis keeps, by the name the CLI reports them under.
-TOKEN_COLUMNS = ("input_tokens", "cached_input_tokens", "output_tokens")
 
 
 class ReportRefused(ValueError):
@@ -66,6 +64,8 @@ async def file_plugin_result(
         if result is not None and result.report:
             discarded.add(result.report)
         await remember_deleted_analysis_trees(session, discarded)
+        if result is not None:
+            await retain_final_usage(session, analysis_id, result.usage)
         return analysis
     analysis.ended_at = datetime.now(UTC)
     usage = (result.usage if result else None) or {}

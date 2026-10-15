@@ -204,7 +204,7 @@ def test_malformed_steps_do_not_break_native_projection_guard(
         ),
     )
     project = Mock()
-    monkeypatch.setattr(trace_metrics, "project_oversized_transcript", project)
+    monkeypatch.setattr(trace_metrics, "project_single_step_transcript", project)
     result = extract_metrics(
         ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
     )
@@ -243,7 +243,7 @@ def test_missing_or_single_step_trace_keeps_native_projection(
         ]
     )
     project = Mock(return_value=projected)
-    monkeypatch.setattr(trace_metrics, "project_oversized_transcript", project)
+    monkeypatch.setattr(trace_metrics, "project_single_step_transcript", project)
     extracted = trace_metrics.extract_metrics_result(
         ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
     )
@@ -347,6 +347,37 @@ async def test_cancelled_extraction_keeps_worker_alive_until_it_finishes(monkeyp
     with pytest.raises(asyncio.CancelledError):
         await task
     assert finished.is_set()
+
+
+async def test_metrics_extraction_waits_for_a_projection_slot(monkeypatch):
+    """It can re-fold a transcript, so it shares the projection folds' admission."""
+    import asyncio
+    import threading
+
+    from ge_api.services import trace_metrics
+    from ge_api.services.transcript_projection import PROJECTION_SLOTS
+
+    entered = threading.Event()
+
+    def extract(*args):
+        """Record that extraction started."""
+        entered.set()
+        return None
+
+    monkeypatch.setattr(trace_metrics, "extract_metrics_result", extract)
+    held = 0
+    while not PROJECTION_SLOTS.locked():
+        await PROJECTION_SLOTS.acquire()
+        held += 1
+    try:
+        task = asyncio.create_task(trace_metrics.extract_async(None, []))
+        await asyncio.sleep(0.2)
+        assert not entered.is_set()
+    finally:
+        for _ in range(held):
+            PROJECTION_SLOTS.release()
+    await task
+    assert entered.is_set()
 
 
 def test_multistep_aggregate_overflow_is_unavailable(tmp_path):

@@ -15,6 +15,7 @@ from uuid import UUID
 
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.live_trajectory import (
+    MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
     LiveStreamMeta,
     LiveTailCursor,
@@ -35,12 +36,16 @@ _BOUNDARY_SUFFIX = ".restart.jsonl"
 #: 450: one object per trial naming the newest boundary's sequence, so a reader
 #: finds a boundary past a full page with one read, whatever the listing caps.
 RESTART_POINTER_NAME = "restart.json"
-_MAX_BATCH_OBJECT_BYTES = 8 * 1024 * 1024
+# A batch is a slice of the live stream file, so it can be as large as that file.
+# A batch past a smaller limit stalls the stream there, cutting the message; a read
+# loads at most one batch past MAX_READ_BYTES, and no viewer memory was measured.
+_MAX_BATCH_OBJECT_BYTES = MAX_LIVE_STREAM_BYTES
 _MAX_META_OBJECT_BYTES = 64 * 1024
 _MAX_INDEX_OBJECT_BYTES = 64 * 1024
 #: One read's aggregate work, whatever the index or a VM's key set says (418 r4):
 #: a VM minting keys without end never fills the reader's memory.
 MAX_BATCHES_PER_READ = 64
+#: Pacing: a read stops after the batch that crosses it, so no batch is skipped.
 MAX_READ_BYTES = 32 * 1024 * 1024
 MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"

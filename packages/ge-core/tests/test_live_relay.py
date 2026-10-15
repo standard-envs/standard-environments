@@ -169,6 +169,23 @@ async def test_push_then_read_reproduces_the_stream(tmp_path: Path) -> None:
     assert (await reader.meta("task__trial")).last_step_id == 3
 
 
+async def test_a_batch_past_the_old_8_mib_object_bound_reads_whole(
+    tmp_path: Path,
+) -> None:
+    """A batch is a slice of the live stream file, so one 9 MiB message crosses the
+    relay whole; the object bound is the stream budget, not 8 MiB."""
+    source_out = tmp_path / "vm" / "jobs" / str(JOB_ID)
+    trial = _trial(source_out)
+    message = "x" * (9 * 1024 * 1024)
+    _publish_step(trial, 1, message=message)
+    store = _CountingStore(tmp_path / "bucket")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(source_out)
+
+    reader = LiveRelayReader(store, job_id=JOB_ID, phase=PHASE)
+    steps, sequence = await reader.steps("task__trial", after_sequence=0, after_step=0)
+    assert [s["message"] for s in steps] == [message] and sequence == 1
+
+
 async def test_push_ships_a_bounded_log_tail_only_when_it_changes(
     tmp_path: Path,
 ) -> None:

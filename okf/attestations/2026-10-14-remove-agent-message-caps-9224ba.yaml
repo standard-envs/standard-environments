@@ -1,0 +1,119 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_artifact, projected-transcript, MAX_ARTIFACT_BYTES, 4 MiB, trajectory.json, transcript-viewer, hooks.ts, trial-stream, redactSecrets and fetchRecordedTrajectory; the passages found concern grading reports, step playback and the WorkOS bridge, which this change does not alter. The rest of each note was not read."
+  details: "No agent message is cut (2026-10-14): trace reads are whole, the console masks on mount, no row or step caps."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs (stored-file tail sentence, console section 4, transcript download paragraph, threat-model console row and TM-15) against trial_artifacts.read_artifact, routers/trials.py, hooks.ts and transcript-viewer/module.tsx. The rest of each note was not re-read."
+  details: "No agent message is cut (2026-10-14): trace reads whole; console masks on mount; row, step and size caps removed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs (stored-file tail sentence, console section 4, transcript download paragraph, threat-model console row and TM-15) against trial_artifacts.read_artifact, routers/trials.py, hooks.ts and transcript-viewer/module.tsx. The rest of each note was not re-read."
+  details: "No agent message is cut (2026-10-14): trace reads whole; console masks on mount; row, step and size caps removed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs (stored-file tail sentence, console section 4, transcript download paragraph, threat-model console row and TM-15) against trial_artifacts.read_artifact, routers/trials.py, hooks.ts and transcript-viewer/module.tsx. The rest of each note was not re-read."
+  details: "No agent message is cut (2026-10-14): trace reads whole; console masks on mount; row, step and size caps removed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T04:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for artifacts/, read_artifact, MAX_ARTIFACT_BYTES, tail and projected-transcript; the note describes Temporal workflows, none of it trace reads. The rest was not read."
+  details: "Named only because dataset-loading-pipeline.md changed (trace reads whole)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: reread
+  status: pass
+  method: "Read the edited live-stream bound row (threat model) and the No-agent-message-is-cut paragraph (console note) against live_trajectory.py, live_relay.py, native_tail.py, publisher.py and the six projectors. The rest of each note was not re-read."
+  details: "Live tail (S1-S8): projectors write whole messages, no step, line or pending caps; the publisher reads the instruction whole; one live stream file bound at 64 MiB with a named measurement and a paused notice."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: reread
+  status: pass
+  method: "Read the edited live-stream bound row (threat model) and the No-agent-message-is-cut paragraph (console note) against live_trajectory.py, live_relay.py, native_tail.py, publisher.py and the six projectors. The rest of each note was not re-read."
+  details: "Live tail (S1-S8): projectors write whole messages, no step, line or pending caps; the publisher reads the instruction whole; one live stream file bound at 64 MiB with a named measurement and a paused notice."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for MAX_READ_BYTES, live_relay, 256 KiB, 64 MiB and batch object; the relay paragraph describes MAX_READ_BYTES as per-read pacing, which still holds. The rest was not read."
+  details: "Live tail carries messages whole (S1-S8); relay batch object bound now equals the 64 MiB stream bound."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/lane-noslice-build"
+  at: "2026-10-14T05:17:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for MAX_READ_BYTES, live_relay, 256 KiB, 64 MiB and batch object; the relay paragraph describes MAX_READ_BYTES as per-read pacing, which still holds. The rest was not read."
+  details: "Live tail carries messages whole (S1-S8); relay batch object bound now equals the 64 MiB stream bound."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T05:24:13Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (stored-file tail sentence; trace artifact paragraph) against trial_artifacts.read_artifact (MAX_ARTIFACT_BYTES tail restored), routers/trials.py download_trial_artifact (StreamingResponse) and web trial-stream.ts fetchTrialTrace (agent kinds read whole from /download). The rest of each note was not re-read."
+  details: "Controller fix (2026-10-14): JSON trace reads keep the 4 MiB tail so no request holds a whole file; the web reads a cut agent trace whole through the streaming download."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-14T05:24:13Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (stored-file tail sentence; trace artifact paragraph) against trial_artifacts.read_artifact (MAX_ARTIFACT_BYTES tail restored), routers/trials.py download_trial_artifact (StreamingResponse) and web trial-stream.ts fetchTrialTrace (agent kinds read whole from /download). The rest of each note was not re-read."
+  details: "Controller fix (2026-10-14): JSON trace reads keep the 4 MiB tail so no request holds a whole file; the web reads a cut agent trace whole through the streaming download."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/remove-agent-message-caps"
+  at: "2026-10-14T15:30:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory download paragraph and the No agent message is cut bullet against open_artifact_download, _scrubbed_json_file_chunks, _open_trajectory_download and goose_projection.PENDING_FLUSH_CHARS, with test_direct_trajectory_download_streams_past_parse_limits and test_a_long_turn_is_written_out_in_steps_with_nothing_cut (both red before, green after)."
+  details: "Direct step and original-root downloads stream with no size limit or slot; the two download slots cover the combined multi-step download only; a goose turn past 4 MiB of pending text is written out as consecutive steps."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/remove-agent-message-caps"
+  at: "2026-10-14T15:52:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory download paragraph and the goose sentence of the No agent message is cut bullet against _scrubbed_json_tokens (JSON grammar, credential_key_name), _sealed_metadata and goose_projection.PENDING_JOIN_PARTS, with the grammar, collision, sealed-metadata, fold-batch and goose join tests (red before, green after)."
+  details: "The goose projector joins deltas instead of writing a long turn out as steps; the streamed download ends on malformed JSON; the fold's shape check streams the sealed trajectory instead of reading it whole."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/remove-agent-message-caps"
+  at: "2026-10-14T16:03:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory download paragraph against routers/trials.py _attachment (ArtifactDownload.deadline set only by _open_trajectory_download) and the recorded-trajectory reads in web/src/data/hooks.ts, with test_direct_trajectory_download_is_never_cut_by_the_deadline and the two hook signal tests (red before, green after)."
+  details: "Only the combined multi-step download keeps the 60-second response deadline; direct downloads stream to the end."

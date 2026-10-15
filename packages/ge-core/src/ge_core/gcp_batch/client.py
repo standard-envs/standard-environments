@@ -13,12 +13,14 @@ import hmac
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Protocol, runtime_checkable
 
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
 
 from ge_core.gcp_batch.gpus import attached_shape, gpu_of, machine_of
+from ge_core.gcp_batch.transport import compute_rest_transport
 
 #: The runner's working root, identical on the VM host and in its container.
 WORK_DIR = "/work"
@@ -596,7 +598,10 @@ class GoogleReservationClient:
 
         self._project = project
         self._compute = compute_v1
-        self._client = compute_v1.ReservationsClient(credentials=credentials)
+        self._client = compute_v1.ReservationsClient(
+            credentials=credentials,
+            transport=partial(compute_rest_transport, compute_v1.ReservationsClient),
+        )
 
     async def close(self) -> None:
         await asyncio.to_thread(self._client.transport.close)
