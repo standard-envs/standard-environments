@@ -406,3 +406,16 @@ resource "google_project_iam_member" "worker_reserver" {
   role    = google_project_iam_custom_role.reserver.id
   member  = "serviceAccount:${google_service_account.worker.email}"
 }
+
+resource "google_artifact_registry_repository" "source_mirror" {
+  location      = var.region
+  repository_id = "ge-source-mirror"
+  description   = "Digest-preserving Docker Hub source image cache for task builders"
+  format        = "DOCKER"
+  mode          = "REMOTE_REPOSITORY"
+  labels        = local.labels
+  remote_repository_config {
+    docker_repository { public_repository = "DOCKER_HUB" }
+  }
+  depends_on = [google_project_service.apis]
+}

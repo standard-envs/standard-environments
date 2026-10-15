@@ -230,9 +230,11 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     )
 
 
-def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CTE:
-    """Every trial counting toward a round of `scope`, numbered into its round, or with
-    `ungraded` the scope's errored trials, which hold no position."""
+def eligible_round_trials(
+    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
+) -> sa.CTE:
+    """Number scope trials into rounds; `ungraded` selects unpositioned errors.
+    `rank_samples` additionally projects a cross-launch `sample_rank` column."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = scope.restrict_lineage(
         sa.select(
@@ -455,6 +457,12 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
     # designed: a retry keeps its root's position and rounds are recomputed from
     # currently eligible trials (okf run-outcome-classification, community
     # leaderboard), so pooling only widens who shares that recomputation.
+    sample_order = (
+        sa.func.coalesce(agent_root_order.c.finished_at, root_trial.finished_at),
+        root_agent_job.job_id,
+        root_trial.finished_at,
+        root_trial.trial_id,
+    )
     ordinal = sa.func.row_number().over(
         partition_by=(
             Trial.evaluation_config_digest,
@@ -462,12 +470,7 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
             scope.slot_task_id,
             scope.task_version,
         ),
-        order_by=(
-            sa.func.coalesce(agent_root_order.c.finished_at, root_trial.finished_at),
-            root_agent_job.job_id,
-            root_trial.finished_at,
-            root_trial.trial_id,
-        ),
+        order_by=sample_order,
     )
     outcome_filters: tuple[sa.ColumnElement[bool], ...]
     if ungraded:
@@ -492,6 +495,11 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
         sa.select(
             Trial.trial_id,
             roots.c.root_trial_id,
+            *(
+                [sa.func.row_number().over(order_by=sample_order).label("sample_rank")]
+                if rank_samples
+                else []
+            ),
             Trial.evaluation_config_digest.label("config_digest"),
             # The model half is the same for every trial of a digest; the judge may
             # differ per task, so it travels beside it.
@@ -554,6 +562,8 @@ def eligible_round_trials(scope: RoundScope, *, ungraded: bool = False) -> sa.CT
     statement = (
         sa.select(
             numbered.c.trial_id,
+            numbered.c.root_trial_id,
+            *([numbered.c.sample_rank] if rank_samples else []),
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.judge,

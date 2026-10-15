@@ -9,7 +9,7 @@ import {
   frozenSuffix,
   judgesText,
   optionsText,
-} from "@/app/(app)/benchmarks/leaderboard-cells";
+} from "@/lib/leaderboard-format";
 import type { CustomBenchmarkRound } from "@/data/custom-benchmark-rounds-client";
 import { useCustomBenchmarkRounds } from "@/data/custom-benchmarks-hooks";
 import { cn, formatSeconds, formatViewerDate } from "@/lib/utils";

@@ -3,14 +3,16 @@ Members arrive through forks or exact owned versions, on create or append."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
+from ge_api import leaderboard_admission, leaderboard_budget
 from ge_api.db.tables import CustomBenchmark
 from ge_api.deps import (
     ApiConfig,
@@ -20,7 +22,9 @@ from ge_api.deps import (
     DbSession,
     LiveRelays,
 )
+from ge_api.leaderboard_budget import LeaderboardCapacityExceeded, capacity_error
 from ge_api.schemas import (
+    BenchmarkLeaderboardPage,
     CustomBenchmarkOrder,
     CustomBenchmarkRead,
     CustomBenchmarkRoundsPage,
@@ -35,6 +39,10 @@ from ge_api.schemas import (
 from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
+)
+from ge_api.services.custom_benchmark_leaderboard import (
+    BenchmarkRevisionNotFound,
+    benchmark_leaderboard,
 )
 from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
 from ge_api.services.custom_benchmarks import (
@@ -492,3 +500,53 @@ async def append_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     return benchmark_read(row.benchmark, row.task_count)
+
+
+@router.get(
+    "/{benchmark_id}/leaderboard",
+    response_model=BenchmarkLeaderboardPage,
+    responses={
+        **_ERRORS,
+        503: {"description": "Leaderboard query deadline or capacity exceeded"},
+    },
+)
+async def read_benchmark_leaderboard(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    revision: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Response:
+    """Compare complete rounds within one exact private benchmark revision."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                row = await owned_detail(session, principal, benchmark_id)
+                page = await benchmark_leaderboard(
+                    session,
+                    row.benchmark,
+                    revision=revision,
+                    limit=min(limit, settings.max_page_size),
+                    offset=offset,
+                )
+                content = page.model_dump_json().encode()
+                if len(content) > leaderboard_budget.MAX_RESPONSE_BYTES:
+                    raise capacity_error()
+                return Response(content=content, media_type="application/json")
+    except LeaderboardCapacityExceeded as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except BenchmarkRevisionNotFound as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="leaderboard query exceeded its deadline",
+            headers={"Retry-After": "1"},
+        ) from exc

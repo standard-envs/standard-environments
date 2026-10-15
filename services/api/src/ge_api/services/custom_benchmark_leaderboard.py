@@ -1,0 +1,317 @@
+"""Pool private benchmark attempts only across identical membership snapshots."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from math import fsum
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+
+# Harbor is commit-pinned; the adapter test imports and exercises these helpers.
+# A broken upgrade fails that test before deployment; no local estimator fallback.
+from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api import leaderboard_budget
+from ge_api.db.tables import (
+    BenchmarkMembershipSnapshot,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    RunGroup,
+    RunGroupTask,
+    RunGroupTaskRevision,
+    Trial,
+)
+from ge_api.leaderboard_budget import ReadBudget, capacity_error
+from ge_api.schemas import (
+    BenchmarkLeaderboardEvidence,
+    BenchmarkLeaderboardPage,
+    BenchmarkLeaderboardRevision,
+    BenchmarkLeaderboardRow,
+)
+from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.dataset_leaderboard import (
+    _public_configuration,
+    eligible_round_trials,
+)
+from ge_api.services.run_groups import (
+    canonical_run_group_digest,
+    custom_benchmark_membership_digest,
+)
+from ge_api.services.run_groups import (
+    snapshot_digest as snapshot_digest,
+)
+
+
+class BenchmarkRevisionNotFound(LookupError):
+    """The requested revision has no proven full benchmark membership."""
+
+
+async def _snapshot_evidence(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    groups: Sequence[RunGroup],
+    budget: ReadBudget,
+) -> tuple[
+    dict[str, dict[str, str]],
+    dict[UUID, dict[str, str]],
+    dict[str, list[dict[str, str]]],
+]:
+    """Load proven legacy membership, executed overrides and retained snapshots."""
+    known: dict[str, dict[str, str]] = {}
+    slots: dict[UUID, list[RunGroupTask]] = defaultdict(list)
+    overrides: dict[UUID, dict[str, str]] = defaultdict(dict)
+    if groups:
+        ids = [g.group_id for g in groups]
+        for record in await budget.read(
+            session,
+            sa.select(RunGroupTask)
+            .where(RunGroupTask.group_id.in_(ids))
+            .order_by(RunGroupTask.ordinal),
+        ):
+            slot: RunGroupTask = record[0]
+            slots[slot.group_id].append(slot)
+        for record in await budget.read(
+            session,
+            sa.select(RunGroupTaskRevision).where(
+                RunGroupTaskRevision.group_id.in_(ids)
+            ),
+        ):
+            revision: RunGroupTaskRevision = record[0]
+            overrides[revision.group_id][str(revision.task_id)] = (
+                revision.revision_digest
+            )
+    for group in groups:
+        selected = slots[group.group_id]
+        base = {str(s.task_id): s.task_digest for s in selected}
+        proof = custom_benchmark_membership_digest(
+            benchmark_id,
+            [(s.ordinal, str(s.task_id), s.task_digest) for s in selected],
+        )
+        if proof == group.dataset_manifest_digest:
+            known[proof] = base
+    retained: dict[str, list[dict[str, str]]] = {
+        record[0].digest: record[0].members
+        for record in await budget.read(
+            session,
+            sa.select(BenchmarkMembershipSnapshot).where(
+                BenchmarkMembershipSnapshot.benchmark_id == benchmark_id,
+                BenchmarkMembershipSnapshot.digest.in_(
+                    {
+                        g.benchmark_snapshot_digest
+                        for g in groups
+                        if g.benchmark_snapshot_digest
+                    }
+                ),
+            ),
+        )
+    }
+    return known, overrides, retained
+
+
+async def leaderboard_snapshots(
+    session: AsyncSession, benchmark: CustomBenchmark, budget: ReadBudget
+) -> tuple[str, dict[str, dict[str, str]], dict[str, str], list[UUID]]:
+    """Resolve full membership using snapshots or matching historical digests."""
+    members: list[CustomBenchmarkTask] = [
+        record[0]
+        for record in await budget.read(
+            session,
+            sa.select(CustomBenchmarkTask)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal),
+        )
+    ]
+    current = {str(m.task_id): m.task_digest for m in members}
+    current_id = snapshot_digest(current)
+    snapshots = {current_id: current}
+    source = custom_benchmark_membership_digest(
+        benchmark.benchmark_id,
+        [(m.ordinal, str(m.task_id), m.task_digest) for m in members],
+    )
+    known = {source: current}
+    groups: list[RunGroup] = [
+        record[0]
+        for record in await budget.read(
+            session,
+            sa.select(RunGroup)
+            .where(
+                RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+                RunGroup.submitted_by == benchmark.owner_id,
+            )
+            .order_by(RunGroup.created_at, RunGroup.group_id),
+        )
+    ]
+    proven, overrides, retained = await _snapshot_evidence(
+        session, benchmark.benchmark_id, groups, budget
+    )
+    known.update(proven)
+    pools: dict[str, str] = {}
+    unresolved = []
+    cells = 0
+    for group in groups:
+        if group.benchmark_snapshot_digest in retained:
+            full = {
+                m["task_id"]: m["task_digest"]
+                for m in retained[group.benchmark_snapshot_digest]
+            }
+        elif group.dataset_manifest_digest in known:
+            full = {**known[group.dataset_manifest_digest], **overrides[group.group_id]}
+        else:
+            unresolved.append(group.group_id)
+            continue
+        cells += len(full)
+        if cells > leaderboard_budget.MAX_AGGREGATION_CELLS:
+            raise capacity_error()
+        identity = snapshot_digest(full)
+        snapshots[identity] = full
+        pools[str(group.group_id)] = identity
+    return current_id, snapshots, pools, unresolved
+
+
+def binary_pass_at_k(samples: list[list[bool]]) -> dict[str, float]:
+    """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation."""
+    rounds = min(map(len, samples), default=0)
+    return {
+        str(k): fsum(
+            _pass_at_k_for_task(rounds, sum(task[:rounds]), k) for task in samples
+        )
+        / len(samples)
+        for k in _eligible_k_values(rounds)
+    }
+
+
+def aggregate_configuration(
+    rows: list[dict[str, Any]], members: dict[str, str]
+) -> BenchmarkLeaderboardRow:
+    """Select balanced complete rounds and delegate binary pass@k to Harbor."""
+    samples: dict[str, list[dict[str, Any]]] = {task: [] for task in members}
+    ordered = sorted(rows, key=lambda row: row["sample_rank"])
+    seen: set[UUID] = set()
+    for row in ordered:
+        if row["root_trial_id"] not in seen:
+            samples[str(row["task_id"])].append(row)
+            seen.add(row["root_trial_id"])
+    rounds = min((len(task) for task in samples.values()), default=0)
+    selected = [r for task in samples.values() for r in task[:rounds]]
+    judges = Counter(
+        canonical_run_group_digest(r["judge"]) for r in selected or ordered
+    )
+    documents = {
+        canonical_run_group_digest(r["judge"]): r["judge"] for r in selected or ordered
+    }
+    configuration = _public_configuration(
+        rows[0]["config"],
+        [
+            {"judge": documents[key], "trial_count": count}
+            for key, count in sorted(judges.items())
+        ],
+    )
+    evidence = [
+        BenchmarkLeaderboardEvidence(
+            task_id=UUID(task_id),
+            task_name=row["task_name"],
+            trial_id=row["trial_id"],
+            job_id=row["job_id"],
+            group_id=UUID(row["round_pool"]),
+            round_number=index + 1,
+            score=float(row["reward"]),
+            included=index < rounds,
+        )
+        for task_id, task in samples.items()
+        for index, row in enumerate(task)
+    ]
+    return BenchmarkLeaderboardRow(
+        configuration_id=rows[0]["config_digest"],
+        configuration=configuration,
+        mean_score=fsum(float(row["reward"]) for row in selected) / len(selected)
+        if selected
+        else None,
+        completed_rounds=rounds,
+        covered_tasks=sum(bool(task) for task in samples.values()),
+        task_count=len(members),
+        next_round_covered_tasks=sum(len(task) > rounds for task in samples.values()),
+        pass_at_k=binary_pass_at_k(
+            [
+                [float(r["reward"]) >= 1 for r in task[:rounds]]
+                for task in samples.values()
+            ]
+        ),
+        evidence=evidence,
+    )
+
+
+async def benchmark_leaderboard(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    *,
+    revision: str | None,
+    limit: int,
+    offset: int,
+) -> BenchmarkLeaderboardPage:
+    """Rank complete rounds within one revision for the benchmark owner."""
+    budget = ReadBudget()
+    current, snapshots, pools, unresolved = await leaderboard_snapshots(
+        session, benchmark, budget
+    )
+    chosen = current if revision is None else revision
+    if chosen not in snapshots:
+        raise BenchmarkRevisionNotFound("unknown benchmark revision")
+    members = snapshots[chosen]
+    eligible = eligible_round_trials(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id),
+        rank_samples=True,
+    )
+    selected_pools = [pool for pool, identity in pools.items() if identity == chosen]
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    if selected_pools and members:
+        statement = (
+            sa.select(eligible, Trial.task_digest, Trial.job_id, Trial.task_name)
+            .join(Trial, Trial.trial_id == eligible.c.trial_id)
+            .where(eligible.c.round_pool.in_(selected_pools))
+        )
+        for result in await budget.read(session, statement):
+            record = result._mapping
+            if members.get(str(record["task_id"])) == record["task_digest"]:
+                grouped[record["config_digest"]].append(dict(record))
+    if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
+        raise capacity_error()
+    rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
+    ranked = sorted(
+        (row for row in rows if row.mean_score is not None),
+        key=lambda row: (
+            -round(row.mean_score if row.mean_score is not None else 0.0, 12),
+            row.configuration_id,
+        ),
+    )
+    previous = None
+    rank = 0
+    for index, row in enumerate(ranked, 1):
+        mean_key = round(row.mean_score, 12) if row.mean_score is not None else None
+        if mean_key != previous:
+            rank = index
+        row.rank = rank
+        previous = mean_key
+    progress = sorted(
+        (row for row in rows if row.mean_score is None),
+        key=lambda row: (-row.covered_tasks, row.configuration_id),
+    )
+    return BenchmarkLeaderboardPage(
+        items=ranked[offset : offset + limit],
+        total=len(ranked),
+        limit=limit,
+        offset=offset,
+        benchmark_id=benchmark.benchmark_id,
+        revision=chosen,
+        revisions=[
+            BenchmarkLeaderboardRevision(
+                digest=key, task_count=len(value), current=key == current
+            )
+            for key, value in snapshots.items()
+        ],
+        incomplete=progress,
+        unresolved_group_ids=unresolved,
+    )

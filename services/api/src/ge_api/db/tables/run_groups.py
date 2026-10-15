@@ -16,11 +16,38 @@ from ge_api.db.job_env_sql import render_exact_selector_check
 from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS, SystemErrorKind
 
 
+class BenchmarkMembershipSnapshot(Base):
+    """One immutable full membership document per benchmark and content digest."""
+
+    __tablename__ = "benchmark_membership_snapshots"
+    __table_args__ = (digest_check("digest"),)
+
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    members: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(
+        sa.Integer, sa.Computed("octet_length(members::text)", persisted=True)
+    )
+
+
 class RunGroup(Base):
     """One immutable benchmark selection and launch intent."""
 
     __tablename__ = "run_groups"
     __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["custom_benchmark_id", "benchmark_snapshot_digest"],
+            [
+                "benchmark_membership_snapshots.benchmark_id",
+                "benchmark_membership_snapshots.digest",
+            ],
+            name="fk_run_groups_benchmark_snapshot",
+            ondelete="RESTRICT",
+        ),
         sa.UniqueConstraint("submitted_by", "idempotency_key"),
         sa.UniqueConstraint("group_id", "n_attempts"),
         digest_check("dataset_manifest_digest"),
@@ -88,6 +115,7 @@ class RunGroup(Base):
         sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="RESTRICT"),
         index=True,
     )
+    benchmark_snapshot_digest: Mapped[str | None] = mapped_column(sa.Text)
     dataset_manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     submitted_by: Mapped[str] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False

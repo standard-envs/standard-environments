@@ -1,0 +1,203 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new overall leaderboard and snapshot paragraphs against the snapshot capture, eligible-trial pooling, Harbor metric calls, endpoint, and UI; ran the focused backend tests. Earlier unrelated sections were not reverified."
+  details: "Added private benchmark overall leaderboard and full membership capture for partial launches."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new overall leaderboard and snapshot paragraphs against the snapshot capture, eligible-trial pooling, Harbor metric calls, endpoint, and UI; ran the focused backend tests. Earlier unrelated sections were not reverified."
+  details: "Added private benchmark overall leaderboard and full membership capture for partial launches."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T14:23:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched headings and references to snapshots, complete rounds, pass@k and eligible_round_trials. These notes were named through shared schemas, run submission or the eligible-trial projection; their full bodies and unrelated implementation were not re-read."
+  details: "Dependency-only record for the additive private leaderboard and membership snapshot fields."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T17:49:43Z"
+  kind: reread
+  status: pass
+  method: "Reread only the overall leaderboard and new snapshot paragraphs against the revised selection result, shared SQL ordering, Harbor adapter, rank comparison and UI recovery. Other sections were not reverified."
+  details: "Selection now captures the full snapshot in its original query; mean ties use twelve decimal places."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T17:49:43Z"
+  kind: reread
+  status: pass
+  method: "Reread only the overall leaderboard and new snapshot paragraphs against the revised selection result, shared SQL ordering, Harbor adapter, rank comparison and UI recovery. Other sections were not reverified."
+  details: "Selection now captures the full snapshot in its original query; mean ties use twelve decimal places."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:26:22Z"
+  kind: reread
+  status: pass
+  method: "Read the overall leaderboard paragraph against BenchmarkRevisionNotFound and the route catch; the regression test proves unrelated ValueError is not converted to 404. Other sections were not reread."
+  details: "Narrowed the missing-revision error mapping after PR feedback."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:29:02Z"
+  kind: reread
+  status: pass
+  method: "Read the final leaderboard refresh sentence against customBenchmarkKeys.leaderboard, the component query key, the detail membership refresh and settlement invalidation. Other sections were not reread."
+  details: "Repository membership changes now invalidate the active leaderboard query."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:33:36Z"
+  kind: reread
+  status: pass
+  method: "Read the revision-error sentence against the explicit None default and empty-revision regression. Other sections were not reread."
+  details: "An explicitly empty revision is not treated as an omitted revision."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:43:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new admission paragraph against the shared limiter, both leaderboard routes, opt-in sample rank projection, and regression tests. Public query/deadline/timing tests exercise the extracted guard. Other note sections were not reread."
+  details: "Private leaderboard reads share the public admission budget; public and Run scores queries omit private sample ordering."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T18:53:32Z"
+  kind: reread
+  status: pass
+  method: "Read the shared formatter paragraph against leaderboard-format and its four consumers; other note sections were not reread."
+  details: "Shared leaderboard formatting no longer imports route components."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:01:01Z"
+  kind: reread
+  status: pass
+  method: "Read historical snapshot proof against the typed RunGroupTask slot collection; other note sections were not reread."
+  details: "Preserve static field checking during historical snapshot reconstruction."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:05:43Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot paragraphs against BenchmarkMembershipSnapshot, retain_benchmark_snapshot, group foreign key and leaderboard snapshot reads. Other note sections were not reread."
+  details: "Deduplicate full membership per benchmark and content digest instead of copying it on every launch."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:05:43Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot paragraphs against BenchmarkMembershipSnapshot, retain_benchmark_snapshot, group foreign key and leaderboard snapshot reads. Other note sections were not reread."
+  details: "Deduplicate full membership per benchmark and content digest instead of copying it on every launch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:11:03Z"
+  kind: reread
+  status: pass
+  method: "Read Current selection, empty-page navigation and initial-settlement statements against the component and shared refresh hook; all three new regressions failed before the fixes. Other note sections were not reread."
+  details: "Keep current membership live and refresh initial settled observations."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:13:50Z"
+  kind: reread
+  status: pass
+  method: "Read shared snapshot identity sentence against retain_benchmark_snapshot and leaderboard_snapshots using run_groups.snapshot_digest. Other note sections were not reread."
+  details: "One helper defines snapshot identity for both retention and reads."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:23:28Z"
+  kind: reread
+  status: pass
+  method: "Read the historical snapshot sentence against _snapshot_evidence and leaderboard_snapshots after extraction; retained and legacy proof rules are unchanged. Other note sections were not reread."
+  details: "Separate snapshot evidence collection from pool resolution."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:30:16Z"
+  kind: reread
+  status: pass
+  method: "Read private capacity limits against ReadBudget SQL preflight and guarded reads, snapshot/scoring cell checks and response serialization within admission. Regression tests exercise each limit and concurrent growth. Other note sections were not reread."
+  details: "Bound private leaderboard CPU, decoded input and output before allowing complete rankings."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:36:13Z"
+  kind: reread
+  status: pass
+  method: "Read snapshot schema against the merged eval-set migration: f6b8a02d913c follows 5e7a1c2d9b40 and remains the runtime head. Other note sections were not reread."
+  details: "Preserve one migration chain after the main-branch eval-set change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:45:37Z"
+  kind: reread
+  status: pass
+  method: "Read empty-probe behavior against ReadBudget.read and the concurrent-insert regression, which failed before the early return. Other note sections were not reread."
+  details: "An empty probe finishes the read without a second database snapshot."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:54:27Z"
+  kind: reread
+  status: pass
+  method: "Read TaskSelection and mean precision statements against run_groups and the leaderboard component. Historical cell regression detects removing the cumulative guard. Other note sections were not reread."
+  details: "Name task selection fields and explain distinct ranks when rounded labels collide."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T19:59:02Z"
+  kind: reread
+  status: pass
+  method: "Read leaderboard polling and pagination statements against the mounted tab, interval fallback and data.limit navigation. Both regressions failed before the changes. Member polling remains unchanged."
+  details: "Refresh for active groups outside the watched page and honor clamped page sizes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T20:14:54Z"
+  kind: reread
+  status: pass
+  method: "Read overall leaderboard and launch snapshot paragraphs against retention writer and workload guards; other sections not reread."
+  details: "Atomic per-owner snapshot retention quota and actual historical membership accounting."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-14T20:14:54Z"
+  kind: reread
+  status: pass
+  method: "Read overall leaderboard and launch snapshot paragraphs against retention writer and workload guards; other sections not reread."
+  details: "Atomic per-owner snapshot retention quota and actual historical membership accounting."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-15T11:21:53Z"
+  kind: reread
+  status: pass
+  method: "Read the merged final deletion and private snapshot paragraphs against the two migration heads and runtime schema revision; other sections not reread."
+  details: "Preserved main deletion documentation and leaderboard snapshot documentation; reparented snapshot migration to main merge head d6a3f2189b07."

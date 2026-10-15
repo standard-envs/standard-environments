@@ -14,17 +14,15 @@ there is no partial write here that a route could usefully expose.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
-from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 
+from ge_api import leaderboard_admission
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -34,7 +32,6 @@ from ge_api.db.tables import (
     TaskTaxonomyRegistryTerm,
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
-from ge_api.performance import measure_stage
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
@@ -73,22 +70,6 @@ from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
-
-_LEADERBOARD_PROCESS_SLOTS = asyncio.Semaphore(4)
-_LEADERBOARD_PRINCIPAL_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
-    WeakValueDictionary()
-)
-_LEADERBOARD_DEADLINE_SECONDS = 10.0
-
-
-@asynccontextmanager
-async def _leaderboard_admission(slot: asyncio.Semaphore) -> AsyncIterator[None]:
-    """Time admission independently of the query, releasing slots on cancellation."""
-    async with AsyncExitStack() as stack:
-        with measure_stage("queue_ms"):
-            await stack.enter_async_context(slot)
-            await stack.enter_async_context(_LEADERBOARD_PROCESS_SLOTS)
-        yield
 
 
 def _summary(row: PublicationRow) -> DatasetRead:
@@ -393,13 +374,13 @@ async def get_dataset_leaderboard(
 ) -> DatasetLeaderboardPage:
     """Public complete rounds plus the nearest communal round this viewer can open."""
     # Visitors share one slot: they are one anonymous caller to this limiter.
-    principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
+    principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS):
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
             # Queue before the first read so waiting requests hold no DB connection.
-            async with _leaderboard_admission(principal_slot):
+            async with leaderboard_admission.admission(principal_slot):
                 if not await publication_exists(session, dataset_id):
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -455,12 +436,12 @@ async def get_round_completion(
     """The round at this panel position replayed on the caller's credentials,
     under another judge when `judge` is given; 409 says why it cannot match."""
     override = _judge_override(judge, judge_credential_id)
-    principal_slot = _LEADERBOARD_PRINCIPAL_SLOTS.setdefault(
+    principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(_LEADERBOARD_DEADLINE_SECONDS * 3):
-            async with _leaderboard_admission(principal_slot):
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS * 3):
+            async with leaderboard_admission.admission(principal_slot):
                 if not await publication_exists(session, dataset_id):
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,

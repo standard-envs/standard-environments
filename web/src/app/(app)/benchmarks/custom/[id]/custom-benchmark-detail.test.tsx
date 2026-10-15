@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
@@ -1698,4 +1699,66 @@ it("says the delete failed for runs whose cleanup failed", async () => {
 
   expect(await screen.findByText(/1 run failed to delete; Delete again to retry/)).toBeInTheDocument();
   expect(screen.queryByText(/held back/)).toBeNull();
+});
+
+
+// Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
+it("loads Leaderboard lazily after Task QA and mirrors its tab in the URL", async () => {
+  serve([member(1)]);
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const fetchLeaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+  });
+  renderDetail();
+  const tab = await screen.findByRole("tab", { name: "Leaderboard" });
+  const tabs = screen.getAllByRole("tab").map((item) => item.textContent);
+  expect(tabs.indexOf("Leaderboard")).toBe(tabs.indexOf("Task QA") + 1);
+  expect(fetchLeaderboard).not.toHaveBeenCalled();
+  await userEvent.setup().click(tab);
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(routerReplace).toHaveBeenCalledWith("/?view=leaderboard", { scroll: false });
+});
+
+it("opens the Leaderboard deep link for a benchmark owner", async () => {
+  serve([member(1)]);
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+  });
+  renderDetail("leaderboard");
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("refreshes an open leaderboard when its watched run settles", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([member(1)]);
+    const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([runGroupWith(1)]));
+    const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+      items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+    });
+    renderDetail("leaderboard");
+    await screen.findByText(/No configuration has completed/);
+    await waitFor(() => expect(groups).toHaveBeenCalled());
+    const before = leaderboard.mock.calls.length;
+    groups.mockResolvedValue(groupPage([runGroupWith(0)]));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(before + 1));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("refreshes an in-flight leaderboard when the first group read is already settled", async () => {
+  serve([member(1)]);
+  let finishGroups!: (value: ReturnType<typeof groupPage>) => void;
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockImplementationOnce(() => new Promise((resolve) => { finishGroups = resolve; }));
+  const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard")
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [] });
+  renderDetail("leaderboard");
+  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
+  await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
+  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
 });

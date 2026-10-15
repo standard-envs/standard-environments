@@ -19,12 +19,15 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import custom_benchmark_limits
 from ge_api.db.tables import (
+    BenchmarkMembershipSnapshot,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    CustomBenchmark,
     Dataset,
     DraftRevision,
     EnvironmentImage,
@@ -182,6 +185,16 @@ class SelectedTask:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskSelection:
+    """Frozen task-source identity, selected slots and complete private membership."""
+
+    source_digest: str
+    tasks: tuple[SelectedTask, ...]
+    total_task_count: int
+    benchmark_snapshot: tuple[tuple[str, str], ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PreparedRunGroup:
     group_id: UUID
     tasks: tuple[SelectedTask, ...]
@@ -190,6 +203,7 @@ class PreparedRunGroup:
     request_digest: str
     replayed: bool
     total_task_count: int
+    benchmark_snapshot: tuple[tuple[str, str], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,12 +619,18 @@ def custom_benchmark_digest(
     benchmark_id: UUID, members: Sequence[tuple[int, Task]]
 ) -> str:
     """A custom benchmark's frozen identity: its id and exact ordered membership."""
+    return custom_benchmark_membership_digest(
+        benchmark_id,
+        [(ordinal, str(task.task_id), task.digest) for ordinal, task in members],
+    )
+
+
+def custom_benchmark_membership_digest(
+    benchmark_id: UUID, members: Sequence[tuple[int, str, str]]
+) -> str:
+    """Hash an ordered membership record using the launch source identity contract."""
     return canonical_run_group_digest(
-        [
-            "ge.custom-benchmark/v1",
-            str(benchmark_id),
-            [[ordinal, str(task.task_id), task.digest] for ordinal, task in members],
-        ]
+        ["ge.custom-benchmark/v1", str(benchmark_id), members]
     )
 
 
@@ -619,9 +639,9 @@ async def _select_custom_tasks(
     principal: Principal,
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
-) -> tuple[str, tuple[SelectedTask, ...], int]:
+) -> TaskSelection:
     """The live benchmark's whole-membership digest, the selected members, and the
-    member count; a selection naming a non-member is refused."""
+    member count and full snapshot; a selection naming a non-member is refused."""
     try:
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
@@ -651,15 +671,86 @@ async def _select_custom_tasks(
     digest = custom_benchmark_digest(
         benchmark_id, [(row.ordinal, row.task) for row in members]
     )
-    return digest, rows, len(members)
+    return TaskSelection(
+        source_digest=digest,
+        tasks=rows,
+        total_task_count=len(members),
+        benchmark_snapshot=tuple(
+            (str(row.task.task_id), row.task.digest) for row in members
+        ),
+    )
+
+
+def snapshot_digest(members: Mapping[str, str]) -> str:
+    """Identity of exact membership, independent of presentation order."""
+    return canonical_run_group_digest(
+        ["ge.private-leaderboard/v1", sorted(members.items())]
+    )
+
+
+async def retain_benchmark_snapshot(
+    session: AsyncSession, benchmark_id: UUID, members: Mapping[str, str]
+) -> str:
+    """Retain exact membership once, independent of launch keys and display order."""
+    digest = snapshot_digest(members)
+    owner = await session.scalar(
+        sa.select(CustomBenchmark.owner_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtextextended(f"benchmark-snapshots:{owner}", 0)
+            )
+        )
+    )
+    if await session.get(BenchmarkMembershipSnapshot, (benchmark_id, digest)):
+        return digest
+    document = [
+        {"task_id": task, "task_digest": content}
+        for task, content in sorted(members.items())
+    ]
+    used_bytes, count = (
+        await session.execute(
+            sa.select(
+                sa.func.coalesce(
+                    sa.func.sum(BenchmarkMembershipSnapshot.size_bytes), 0
+                ),
+                sa.func.count(),
+            )
+            .select_from(BenchmarkMembershipSnapshot)
+            .join(CustomBenchmark)
+            .where(CustomBenchmark.owner_id == owner)
+        )
+    ).one()
+    incoming = await session.scalar(
+        sa.select(
+            sa.func.octet_length(sa.cast(sa.literal(document, type_=JSONB), sa.Text))
+        )
+    )
+    if (
+        count >= custom_benchmark_limits.BENCHMARK_SNAPSHOT_COUNT_LIMIT
+        or used_bytes + incoming > custom_benchmark_limits.BENCHMARK_SNAPSHOT_BYTE_LIMIT
+    ):
+        raise RunGroupRefused(
+            "benchmark snapshot retention limit exceeded; reuse an existing revision "
+            "or remove an obsolete benchmark"
+        )
+    await session.execute(
+        insert(BenchmarkMembershipSnapshot)
+        .values(benchmark_id=benchmark_id, digest=digest, members=document)
+        .on_conflict_do_nothing()
+    )
+    return digest
 
 
 async def select_tasks(
     session: AsyncSession,
     principal: Principal,
     body: RunGroupSubmitRequest,
-) -> tuple[str, tuple[SelectedTask, ...], int]:
-    """The frozen source digest, the selected tasks in order, and the source total."""
+) -> TaskSelection:
+    """The source digest, selected tasks, total and private membership snapshot."""
     selected_ids = (
         set(body.selection.task_ids)
         if isinstance(body.selection, RunGroupSubsetSelection)
@@ -701,7 +792,11 @@ async def select_tasks(
     expected = len(selected_ids) if selected_ids is not None else dataset.task_count
     if not rows or len(rows) != expected:
         raise RunGroupRefused("the exact task selection is not runnable")
-    return publication.manifest_digest, rows, dataset.task_count
+    return TaskSelection(
+        source_digest=publication.manifest_digest,
+        tasks=rows,
+        total_task_count=dataset.task_count,
+    )
 
 
 _INSTRUCTION = re.compile(r"(steps/[^/]+/)?instruction\.md")
@@ -841,11 +936,15 @@ async def prepare_run_group(
             existing.group_id, (), None, existing.request_digest, True, 0
         )
 
-    source_digest, tasks, total_task_count = await select_tasks(
-        session, principal, body
-    )
+    selection = await select_tasks(session, principal, body)
     return PreparedRunGroup(
-        uuid4(), tasks, source_digest, digest, False, total_task_count
+        group_id=uuid4(),
+        tasks=selection.tasks,
+        source_digest=selection.source_digest,
+        request_digest=digest,
+        replayed=False,
+        total_task_count=selection.total_task_count,
+        benchmark_snapshot=selection.benchmark_snapshot,
     )
 
 
@@ -956,10 +1055,24 @@ async def finalize_run_group(
         task_images,
         dataset_images,
     )
+    executed_digests = {str(row.task.task_id): row.ran.digest for row in prepared.tasks}
     group = RunGroup(
         group_id=prepared.group_id,
         dataset_id=body.dataset_id,
         custom_benchmark_id=body.custom_benchmark_id,
+        benchmark_snapshot_digest=(
+            await retain_benchmark_snapshot(
+                session,
+                body.custom_benchmark_id,
+                {
+                    task: executed_digests.get(task, digest)
+                    for task, digest in prepared.benchmark_snapshot
+                },
+            )
+            if prepared.benchmark_snapshot is not None
+            and body.custom_benchmark_id is not None
+            else None
+        ),
         dataset_manifest_digest=prepared.source_digest,
         submitted_by=principal.user_id,
         idempotency_key=body.idempotency_key,
