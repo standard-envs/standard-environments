@@ -1,0 +1,28 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/perf-request-stages"
+  at: "2026-10-15T20:35:38Z"
+  kind: reread
+  status: pass
+  method: "Read the task-history and benchmark-view sections against both detail pages, task-graded-runs.tsx, hooks.ts and runs-hooks.ts. Verified real APEX browser requests and retained selection and round settings. Other sections were not reverified."
+  details: "Gate dataset task reads by the Tasks view and pause hidden task-history reads on both benchmark kinds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/perf-request-stages"
+  at: "2026-10-15T20:35:38Z"
+  kind: reread
+  status: pass
+  method: "Read the task-history and benchmark-view sections against both detail pages, task-graded-runs.tsx, hooks.ts and runs-hooks.ts. Verified real APEX browser requests and retained selection and round settings. Other sections were not reverified."
+  details: "Gate dataset task reads by the Tasks view and pause hidden task-history reads on both benchmark kinds."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/perf-request-stages"
+  at: "2026-10-15T20:35:38Z"
+  kind: reread
+  status: pass
+  method: "Read the task-history and benchmark-view sections against both detail pages, task-graded-runs.tsx, hooks.ts and runs-hooks.ts. Verified real APEX browser requests and retained selection and round settings. Other sections were not reverified."
+  details: "Gate dataset task reads by the Tasks view and pause hidden task-history reads on both benchmark kinds."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/perf-request-stages"
+  at: "2026-10-15T20:35:54Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark Tasks polling paragraph against useGradedRunExpansion, TaskRunExpansion and both benchmark detail callers. Other outcome and scoring sections were not reverified."
+  details: "Document hidden-view polling and continuation pause."

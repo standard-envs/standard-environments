@@ -647,13 +647,16 @@ export function useTaxonomyFacets(
   });
 }
 
+/** Read a benchmark's filter counts while its Tasks view is active. */
 export function useBenchmarkTaxonomyFacets(
   datasetId: string,
   field: datasetApi.TaxonomyField,
   devUserId: string,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId),
+    enabled,
     queryFn: ({ signal }) =>
       datasetApi.fetchBenchmarkTaxonomyFacets(
         datasetId,

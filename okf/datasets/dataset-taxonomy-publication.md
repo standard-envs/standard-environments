@@ -564,6 +564,10 @@ the round's judge route causes (the caller holds no credential of its provider a
 answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
 confirm opens with the model locked, that reason shown and "Choose another judge" picked.
 
+The dataset Tasks view alone enables its task page, taxonomy facets and membership
+count queries. Runs and Analyze keep the dataset header read without those task reads.
+Hidden task histories pause polling and continuation reads, then resume when Tasks opens.
+
 Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. Individually opened
 rows join the same batch and refresh as the other visible expanded rows. The response groups

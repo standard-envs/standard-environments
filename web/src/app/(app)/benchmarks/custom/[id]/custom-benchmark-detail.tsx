@@ -429,6 +429,7 @@ function CustomBenchmarkDetailView({
                   <MemberTable
                     benchmark={data}
                     members={members.data}
+                    active={view === "tasks"}
                     editable={editable}
                     devUserId={identity.userId}
                     onSaved={refresh}
@@ -472,6 +473,7 @@ function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
 
 /** The ordered members; reorders and removals stay local until Save order. */
 function MemberTable({
+  active,
   benchmark,
   members,
   editable,
@@ -481,6 +483,7 @@ function MemberTable({
   onPendingChange,
   onDirtyChange,
 }: {
+  active: boolean;
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
   editable: boolean;
@@ -537,7 +540,7 @@ function MemberTable({
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE);
   const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
-  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds);
+  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
 
   /** Moves one member up or down in the local order. */
   function move(index: number, delta: -1 | 1) {

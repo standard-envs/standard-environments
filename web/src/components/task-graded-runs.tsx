@@ -18,6 +18,7 @@ const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
  * `gradedTaskIds` are the page's tasks known to have runs for "Show all". */
 export function useGradedRunExpansion(
   userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
+  active = true,
 ) {
   const [expansion, setExpansion] = useState<Set<string>>(() => new Set());
   const [pageLoader, setPageLoader] = useState(() => ({ userId, load: createTaskRunPageLoader() }));
@@ -32,6 +33,7 @@ export function useGradedRunExpansion(
   );
   const batchRuns = useTaskRunBatch(userId, batchTaskIds, batchPageSize, {
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
+    enabled: active,
   });
 
   /** Opens every graded task's runs in one batch, or closes every visible expansion. */
@@ -64,6 +66,7 @@ export function useGradedRunExpansion(
         key={`${userId}:${taskId}`}
         taskId={taskId}
         devUserId={userId}
+        active={active}
         loadPage={pageLoader.load}
         batchResult={{
           page: batchRuns.data?.get(taskId),
@@ -119,10 +122,12 @@ export function TaskRunExpansion({
   devUserId,
   batchResult,
   loadPage,
+  active = true,
 }: {
   taskId: string;
   devUserId: string;
   loadPage?: TaskRunPageLoader;
+  active?: boolean;
   batchResult?: {
     page?: TaskRunBatchPage;
     unavailable: boolean;
@@ -154,7 +159,7 @@ export function TaskRunExpansion({
       if (!page || page.items.length === 0) return undefined;
       return page.hasMore ? page.offset + page.limit : undefined;
     },
-    enabled: !batchResult || batchResult.page !== undefined,
+    enabled: active && (!batchResult || batchResult.page !== undefined),
     // Refresh every loaded page so older rows stay current in both expansion modes.
     // Disabling polls after scrolling or retaining only the first page would break that contract.
     refetchInterval: batchResult ? false : GRADED_RESULTS_POLL_INTERVAL_MS,
@@ -162,15 +167,15 @@ export function TaskRunExpansion({
   const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
 
   useEffect(() => {
-    if (batchResult?.page && (previousBatch.current.page !== batchResult.page
+    if (active && batchResult?.page && (previousBatch.current.page !== batchResult.page
       || previousBatch.current.updatedAt !== batchResult.updatedAt)) {
       previousBatch.current = { page: batchResult.page, updatedAt: batchResult.updatedAt };
       void refetch({ cancelRefetch: false });
     }
-  }, [batchResult?.page, batchResult?.updatedAt, refetch]);
+  }, [active, batchResult?.page, batchResult?.updatedAt, refetch]);
 
   useEffect(() => {
-    if (!viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
+    if (!active || !viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
     if (typeof IntersectionObserver === "undefined") {
       if (viewport.current.clientHeight > 0
         && viewport.current.scrollHeight <= viewport.current.clientHeight) {
@@ -183,14 +188,14 @@ export function TaskRunExpansion({
     }, { root: viewport.current, rootMargin: "0px 0px 100px 0px" });
     observer.observe(sentinel.current);
     return () => observer.disconnect();
-  }, [fetchNextPage, hasNextPage, isFetching, isError]);
+  }, [active, fetchNextPage, hasNextPage, isFetching, isError]);
 
   /** Drain older history serially after Show all rounds, stopping on an error. */
   useEffect(() => {
-    if (loadAllRounds && hasNextPage && !isFetching && !isError) {
+    if (active && loadAllRounds && hasNextPage && !isFetching && !isError) {
       void fetchNextPage({ cancelRefetch: false });
     }
-  }, [loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
+  }, [active, loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
 
   const pages = runs.data?.pages;
   const error = batchResult?.error ?? runs.error;
@@ -211,7 +216,7 @@ export function TaskRunExpansion({
         onScroll={(event) => {
           const element = event.currentTarget;
           if (element.scrollHeight - element.scrollTop - element.clientHeight <= 100
-            && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+            && active && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
         }}
       >
         {items.length === 0 ? (

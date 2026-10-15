@@ -122,6 +122,7 @@ function BenchmarkDetailForDataset({
 }) {
   const { identity, capabilities } = useIdentity();
   const [view, selectView] = useUrlView(initialView);
+  const tasksVisible = view === "tasks";
   const [forking, setForking] = useState<{
     count: number;
     resolve: (signal: AbortSignal) => Promise<readonly ForkCandidate[]>;
@@ -151,11 +152,12 @@ function BenchmarkDetailForDataset({
 
   const source = datasetSource(datasetId);
   const dataset = useDataset(datasetId, identity.userId);
-  const domains = useBenchmarkTaxonomyFacets(datasetId, "domain", identity.userId);
+  const domains = useBenchmarkTaxonomyFacets(datasetId, "domain", identity.userId, tasksVisible);
   const categories = useBenchmarkTaxonomyFacets(
     datasetId,
     "category",
     identity.userId,
+    tasksVisible,
   );
   const tasks = useCorpusTasks(identity.userId, {
     ...(search ? { q: search } : {}),
@@ -164,13 +166,13 @@ function BenchmarkDetailForDataset({
     ...(datasetId !== DERIVED_CORPUS_ID ? { datasetId } : {}),
     offset,
     limit: pageSize,
-  });
+  }, tasksVisible);
   const hasDomains = (domains.data?.items.length ?? 0) > 0;
   const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
   /** Full membership feeds per-task run counts; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped, {
+  const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped && tasksVisible, {
     refetchInterval: view === "tasks" ? GRADED_RESULTS_POLL_INTERVAL_MS : false,
   });
 
@@ -255,7 +257,7 @@ function BenchmarkDetailForDataset({
     })
     .map((task) => task.id) ?? [];
   const graded = useGradedRunExpansion(
-    identity.userId, pageGradedTaskIds, rows.map(({ task }) => task.id),
+    identity.userId, pageGradedTaskIds, rows.map(({ task }) => task.id), tasksVisible,
   );
   const pageUnselectedIds = pageTaskIds.filter((id) => !selectedTaskIds.has(id));
   const pageSelectedCount = pageTaskIds.length - pageUnselectedIds.length;
