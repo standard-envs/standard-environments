@@ -88,7 +88,7 @@ def kind(path: str, text: str = "") -> str | None:
     shell = name.endswith(".sh") or ("." not in name and text.startswith("#!"))
     if path.startswith((*APP_ROOTS, WEB_SOURCE)) or _is_test_data(path):
         return None
-    if path.startswith(ATTESTATIONS) and name.endswith(".yaml"):
+    if f"{Path(path).parent}/" == ATTESTATIONS and name.endswith(".yaml"):
         # Prose records of what a reviewer read; YAML here is never run, so naming a
         # path such as /tmp in a finding is not a use of the temp folder.
         return None
@@ -485,6 +485,7 @@ def test_the_guard_reads_commands_and_not_prose(
         ("okf/attestations/2026-10-15-shared-step-regrade-99ad3d.yaml", None),
         ("okf/attestations/hook.sh", "code"),
         ("okf/attestations/notes.md", "doc"),
+        ("okf/attestations/archive/hook.yaml", "code"),
     ],
 )
 def test_the_guard_reads_tools_and_docs_and_leaves_the_app_and_tests(
