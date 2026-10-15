@@ -1492,7 +1492,9 @@ work retained in private Ticket 174.
 `POST /runs/by-tasks` is a bounded result read for the benchmark Tasks view, not
 a submission surface. It accepts unique visible task ids, caps the requested
 task-by-row product, and returns completed graded runs under the existing
-principal visibility rule. Expanding all visible tasks therefore creates no
+principal visibility rule. An optional `offset` continues each requested task
+through the same bounded query; dataset membership is read only for task versions
+on that page. Expanding all visible tasks therefore creates no
 jobs, changes no frozen selections, and has no effect on retry or regrade
 lineage. The response includes each run's persisted evaluation configuration so
 reasoning effort and judge identity come from retained evidence rather than a
