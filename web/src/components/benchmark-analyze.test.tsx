@@ -649,3 +649,39 @@ it("shows recorded draft revisions and explicit missing task metadata", async ()
   expect(screen.getByText("code-review/ge-d02 · v4 · draft r2")).toBeVisible();
   expect(screen.getByText("Task name unavailable · version unavailable")).toBeVisible();
 });
+
+/** Two ready analyses of one run, newest first, as `GET /analyses` lists them. */
+const NEWER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const OLDER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+function twoAnalyses() {
+  vi.mocked(fetchAnalyses).mockImplementation(async () => [
+    { analysisId: NEWER, targetKind: "run_group", status: "ready", agent: "codex", producer: "run-analysis@0.4.2", model: "gpt-6.1-sol", createdAt: "2026-10-15T17:10:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+    { analysisId: OLDER, targetKind: "run_group", status: "ready", agent: "claude-code", producer: "run-analysis@0.4.1", model: "claude-sonnet-5-5", createdAt: "2026-10-14T15:25:00Z", canDelete: true, tokens: null } as unknown as Analysis,
+  ]);
+}
+
+it("shows the newest ready analysis unless the URL picks another of the run's analyses", async () => {
+  twoAnalyses();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}&analysis=${OLDER}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  const older = await screen.findByRole("radio", { name: /Show the analysis from/, checked: true });
+  expect(older).toHaveAttribute("aria-label", expect.stringContaining(new Date("2026-10-14T15:25:00Z").toLocaleString()));
+  await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
+  expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === NEWER)).toBe(false);
+});
+
+it("picking another analysis puts it in the URL and shows it", async () => {
+  twoAnalyses();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await user.click(await screen.findByText(/All analyses of this run/));
+  const radios = await screen.findAllByRole("radio", { name: /Show the analysis from/ });
+  expect(radios[0]).toBeChecked();
+  await user.click(radios[1]);
+  expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual([OLDER]);
+  await waitFor(() => expect(vi.mocked(fetchAnalysis).mock.calls.some(([id]) => id === OLDER)).toBe(true));
+});

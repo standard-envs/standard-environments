@@ -6,6 +6,8 @@ import { useState, type ReactNode } from "react";
 import { fiveNumber, type ExecutionMetrics } from "@/data/observability";
 
 export const COLORS = ["var(--accent)", "var(--warn)", "#b69cef", "#62c5a0", "#ed8cac"];
+/** A bar with no color of its own is neutral, so color on a chart always means something. */
+const BAR_NEUTRAL = "color-mix(in oklab, var(--muted) 70%, transparent)";
 
 /** Compact labels retain the exact measurement in chart tooltips and tables. */
 export function format(n: number | null, money = false): string {
@@ -18,9 +20,10 @@ export function Method({ text }: { text: string }) {
   return <span className="group relative ml-2 inline-flex"><button type="button" aria-label={`Calculation: ${text}`} className="rounded-full border border-border-soft px-1.5 text-xs font-normal text-muted">i</button><span role="tooltip" className="pointer-events-none absolute left-0 top-6 z-30 hidden w-72 rounded-lg border border-border-soft bg-panel p-3 text-left text-xs font-normal leading-relaxed shadow-xl group-hover:block group-focus-within:block">{text}</span></span>;
 }
 
-/** One dashboard panel with consistent chart headings and denominators. */
-export function Panel({ title, detail, method, children }: { title: string; detail: string; method?: string; children: ReactNode }) {
-  return <section className="min-w-0 rounded-xl border border-border-soft bg-panel p-5"><h3 className="text-sm font-semibold">{title}<Method text={method ?? detail} /></h3><p className="mb-5 mt-1 text-xs text-muted">{detail}</p>{children}</section>;
+/** One dashboard panel with consistent chart headings and denominators; a *scroll*
+    panel caps its body's height like the run tables and scrolls the rest. */
+export function Panel({ title, detail, method, scroll = false, children }: { title: string; detail: string; method?: string; scroll?: boolean; children: ReactNode }) {
+  return <section className="min-w-0 rounded-xl border border-border-soft bg-panel p-5"><h3 className="text-sm font-semibold">{title}<Method text={method ?? detail} /></h3><p className="mb-5 mt-1 text-xs text-muted">{detail}</p>{scroll ? <div data-testid="panel-scroll" className="-mr-2 max-h-[min(26rem,55vh)] overflow-y-auto overflow-x-hidden pr-2">{children}</div> : children}</section>;
 }
 
 export interface BarRow { id?: string; label: string; value: number; color?: string; detail?: string; display?: string }
@@ -36,7 +39,7 @@ export function Bars({ rows, maximum, onSelect, money = false, signed = false }:
     const Row = onSelect ? "button" : "div";
     return <Row key={r.id ?? r.label} type={onSelect ? "button" : undefined} role={onSelect ? undefined : "group"} aria-label={`${r.label} ${r.display ?? format(r.value, money)}`} onClick={onSelect ? () => onSelect(r.label) : undefined} className="group block w-full text-left" title={r.detail ?? `${r.label}: ${r.value}`}>
     <span className="mb-1 flex justify-between gap-3 text-xs"><ObservabilityLabel label={r.label} focusable={!onSelect} /><span className="shrink-0 font-mono tabular-nums">{r.display ?? format(r.value, money)}</span></span>
-    <span className="relative block h-2.5 overflow-hidden rounded-sm bg-background">{signed ? <span aria-hidden="true" className="absolute inset-y-0 w-px bg-border" style={{ left: `${zero}%` }} /> : null}<span className="block h-full rounded-sm transition-all" style={{ ...(signed ? { position: "absolute", left: `${Math.min(zero, (r.value - min) / span * 100)}%`, width: `${Math.abs(r.value) / span * 100}%` } : { width: `${max ? Math.max(0, r.value / max * 100) : 0}%` }), background: r.color ?? COLORS[0] }} /></span>
+    <span className="relative block h-2.5 overflow-hidden rounded-sm bg-background">{signed ? <span aria-hidden="true" className="absolute inset-y-0 w-px bg-border" style={{ left: `${zero}%` }} /> : null}<span className="block h-full rounded-sm transition-all" style={{ ...(signed ? { position: "absolute", left: `${Math.min(zero, (r.value - min) / span * 100)}%`, width: `${Math.abs(r.value) / span * 100}%` } : { width: `${max ? Math.max(0, r.value / max * 100) : 0}%` }), background: r.color ?? BAR_NEUTRAL }} /></span>
   </Row>; })}</div>;
 }
 
