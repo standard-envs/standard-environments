@@ -33,11 +33,11 @@ export function useGradedRunExpansion(
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
   });
 
-  /** Opens every graded task's runs in one batch, or closes them all. */
+  /** Opens every graded task's runs in one batch, or closes every visible expansion. */
   function toggleAll() {
     setExpansion((current) => {
       const next = new Set(current);
-      for (const taskId of gradedTaskIds) {
+      for (const taskId of allExpanded ? visibleTaskIds : gradedTaskIds) {
         if (allExpanded) next.delete(taskId);
         else next.add(taskId);
       }
