@@ -171,8 +171,8 @@ function hasConfigurationNote(run: Run): boolean {
 }
 
 /** Trial scores stay paired with their retained IDs; missing grades are never zero. */
-function RoundDetails({ run, onToggle, expanded, grouped = false }: { run: Run; onToggle: () => void; expanded: boolean; grouped?: boolean }) {
-  const items = run.trialIds.length > 1 ? [{ label: expanded ? "Hide rounds" : "Show all rounds", onSelect: onToggle }] : [];
+function RoundDetails({ run, onToggle, expanded, grouped = false, moreRoundsAvailable = false }: { run: Run; onToggle: () => void; expanded: boolean; grouped?: boolean; moreRoundsAvailable?: boolean }) {
+  const items = run.trialIds.length > 1 || moreRoundsAvailable || expanded ? [{ label: expanded ? "Hide rounds" : "Show all rounds", onSelect: onToggle }] : [];
   return <div className="flex flex-col items-start gap-1">
     <div className="max-h-[4lh] overflow-auto">
       {run.trialIds.map((trialId, index) => <div key={trialId}>
@@ -321,10 +321,10 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2">{run.trialIds.length}</td>
                 <td className="px-3 py-2">{grouped ? <span>See rounds</span> : <RunTokens metrics={run.retainedMetrics} />}</td>
                 <td className="px-3 py-2">
-                  <span title={[retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}{grouped && moreRoundsAvailable ? " · partial history" : ""}</span>
+                  <span title={grouped ? undefined : [retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}{grouped && moreRoundsAvailable ? " · partial history" : ""}</span>
                 </td>
                 <td className="px-3 py-2">
-                  <RoundDetails run={run} grouped={grouped} expanded={expanded.has(groupKey)} onToggle={() => {
+                  <RoundDetails run={run} grouped={grouped} moreRoundsAvailable={groupRounds && groupKey !== first.jobId && moreRoundsAvailable} expanded={expanded.has(groupKey)} onToggle={() => {
                     if (!expanded.has(groupKey)) onShowAllRounds?.();
                     setExpanded((current) => {
                     const next = new Set(current);

@@ -518,3 +518,18 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
   rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
   expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(5);
 });
+
+/** A singleton can request older matching rounds before their page has loaded. */
+it("offers all rounds for a paginated singleton and omits first-job aggregate tooltips", async () => {
+  const user = userEvent.setup();
+  const load = vi.fn();
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 1, jobId: "one", trialIds: ["one-trial"], costUsd: 1, evaluationConfigurations: [config] });
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="History" groupRounds moreRoundsAvailable onShowAllRounds={load} runs={[first]} />);
+  await user.click(screen.getByRole("button", { name: /Actions for run/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  expect(load).toHaveBeenCalledOnce();
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2 }]} /></QueryClientProvider>);
+  expect(screen.getByRole("table", { name: "Individual rounds" })).toBeInTheDocument();
+  expect(screen.getByText("$3.00")).not.toHaveAttribute("title");
+});
