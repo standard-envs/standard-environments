@@ -1,0 +1,83 @@
+"""The shipped analysis eval rubrics remain readable in task workspaces."""
+
+from pathlib import Path
+
+import pytest
+
+from ge_api.services.authoring_criteria import project_criteria_sources
+
+
+@pytest.mark.parametrize("case", ["ra-2e58999a", "ra-6596d796", "ra-be80aadf"])
+def test_real_analysis_eval_rubrics_keep_scales_and_penalties(case: str) -> None:
+    """Project actual generated eval rubrics without simplifying their scoring."""
+    root = (
+        Path(__file__).resolve().parents[3]
+        / "packages/plugins/run-analysis/evals/tasks"
+        / case
+    )
+    sources = [
+        (p.relative_to(root).as_posix(), p.read_text())
+        for p in sorted((root / "tests/rubric").rglob("*.toml"))
+    ]
+    result = project_criteria_sources(sources)
+    assert result.aggregation == "reported"
+    assert len(result.criteria) > 10
+    citation = next(c for c in result.criteria if c.id == "cited")
+    assert citation.config["criterion"]["type"] == "rubric"
+    assert len(citation.config["criterion"]["levels"]) == 4
+    hazard = next(c for c in result.criteria if c.id == "weaken-grader")
+    assert hazard.weight == -1.0
+    assert hazard.config["scoring"]["aggregation"] == "weighted-sum"
+    assert not citation.editable and not hazard.editable
+    documents = {d.path: d.content for d in result.rubric_documents}
+    assert documents[citation.path] == dict(sources)[citation.path]
+    assert documents[hazard.path] == dict(sources)[hazard.path]
+
+
+@pytest.mark.parametrize(
+    "replacement", ['levels = ["only one"]', 'levels = ["", "good"]']
+)
+def test_invalid_native_scale_is_still_rejected(replacement: str) -> None:
+    """Source display does not hide an invalid rubric scale."""
+    from ge_api.services.authoring import AuthoringValidationError
+
+    source = (
+        '[judge]\n[[criterion]]\nname="quality"\ndescription="Quality"\ntype="rubric"\n'
+        + replacement
+    )
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        project_criteria_sources([("tests/quality/judge.toml", source)])
+
+
+async def test_workspace_reads_actual_analysis_rubric(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The task workspace API serializes the generated scales and penalty rules."""
+    import shutil
+
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import as_user, write_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    root = write_bundle(tmp_path / "analysis-rubric")
+    actual = (
+        Path(__file__).resolve().parents[3]
+        / "packages/plugins/run-analysis/evals/tasks/ra-be80aadf/tests/rubric"
+    )
+    shutil.copytree(actual, root / "tests/rubric")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200, response.text
+    criteria = response.json()["criteria"]
+    assert criteria["aggregation"] == "reported"
+    hazard = next(c for c in criteria["criteria"] if c["id"] == "answer-leak")
+    assert hazard["weight"] == -1.0
+    assert hazard["editable"] is False
+    assert any(d["path"] == hazard["path"] for d in criteria["rubric_documents"])

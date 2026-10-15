@@ -8,7 +8,7 @@ import tomllib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -333,6 +333,47 @@ def _programmatic_records(source: str, path: str) -> tuple[_ProgrammaticRecord, 
     return tuple(records)
 
 
+def _source_judge_criteria(
+    raw: dict[str, Any], path: str
+) -> tuple[CriterionProjection, ...]:
+    """Preserve valid RewardKit scoring that the structured editor cannot express."""
+    from rewardkit.models import Rubric
+
+    result = []
+    for item in raw["criterion"]:
+        identifier = item.get("id") or item.get("name")
+        weight = item.get("weight", 1.0)
+        if (
+            not isinstance(identifier, str)
+            or not identifier
+            or isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(weight)
+            or abs(weight) > 10_000
+        ):
+            raise ValueError("judge rubric is invalid")
+        if item.get("type") == "rubric":
+            Rubric(levels=item.get("levels", ()))
+        result.append(
+            CriterionProjection(
+                id=identifier,
+                statement=item["description"],
+                kind="judge",
+                path=path,
+                dimension=_dimension(path, PurePosixPath(path).parent.name),
+                function="rk.llm_judge",
+                config={
+                    "criterion": item,
+                    "judge": raw["judge"],
+                    "scoring": raw.get("scoring", {}),
+                },
+                weight=float(weight),
+                editable=False,
+            )
+        )
+    return tuple(result)
+
+
 def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     raw = tomllib.loads(source)
     judge_table = raw.get("judge")
@@ -344,7 +385,11 @@ def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
     # The pinned RewardKit refuses unknown keys at discovery; refuse them here first.
     from rewardkit.models import JudgeTomlConfig
 
-    JudgeTomlConfig.model_validate(raw)
+    validated = JudgeTomlConfig.model_validate(raw)
+    if validated.scoring.aggregation.replace("-", "_") not in _AGGREGATIONS or any(
+        item.type == "rubric" or item.weight < 0 for item in validated.criterion
+    ):
+        return _source_judge_criteria(raw, path)
     judge = judge_table.get("judge", "anthropic/claude-sonnet-4-6")
     model = judge_table.get("model", judge)
     mode = judge_table.get("mode", "batched")
@@ -647,13 +692,16 @@ def project_criteria_sources(
         ValueError,
     ):
         raise AuthoringValidationError("criteria projection is invalid") from None
+    source_paths = {item.path for item in criteria if not item.editable}
     return CriteriaProjection(
         aggregation=aggregation,
         criteria=tuple(criteria),
         rubric_documents=tuple(
             RubricDocument(path, source)
             for path, source in sources
-            if _is_rubric_document(PurePosixPath(path).name)
+            if path in source_paths
+            or (source_paths and PurePosixPath(path).name == "reward.toml")
+            or _is_rubric_document(PurePosixPath(path).name)
             or (tests_root(path) or ("", PurePosixPath("")))[1].as_posix()
             in NATIVE_RUBRIC_READERS
         ),
