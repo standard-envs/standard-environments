@@ -573,7 +573,10 @@ async def read_benchmark_leaderboard(
     },
 )
 async def read_leaderboard_settings(
-    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    source_group_id: UUID | None = None,
 ) -> Response:
     """Read the saved task selection and current selectable membership."""
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
@@ -586,7 +589,9 @@ async def read_leaderboard_settings(
                     session, principal, benchmark_id, for_share=True
                 )
                 return leaderboard_response(
-                    await read_settings(session, benchmark, principal)
+                    await read_settings(
+                        session, benchmark, principal, source_group_id=source_group_id
+                    )
                 )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc

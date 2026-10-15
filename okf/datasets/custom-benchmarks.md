@@ -14,6 +14,8 @@ sources:
   - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/src/ge_api/services/leaderboard_sources.py"
+  - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
@@ -182,6 +184,8 @@ related:
   - "okf/architectures/ui-lab-consoles.md"
 covers:
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/src/ge_api/services/leaderboard_sources.py"
+  - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "web/src/data/custom-benchmark-leaderboard.ts"
@@ -688,8 +692,10 @@ explicit selection includes only its remaining members. Current-membership setti
 omit removed IDs while the version token covers the stored selection. Removing members recalculates scores;
 adding members expands only all-current mode. An empty intersection stays empty.
 The owner or an admin can edit live benchmarks; archived settings are read-only.
-The save token covers current membership, visible group task choices, source, version
-matching mode and saved selection, so stale writes return
+The save token covers current membership, saved-source task versions, source,
+matching mode and saved selection. A separate source token protects the chosen
+group between preview and save. Unrelated new launches do not invalidate edits;
+changed source versions or saved settings return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
 runs or changing benchmark membership. Saving updates the benchmark modification
@@ -707,7 +713,11 @@ Comparison snapshots also retain their source group IDs, so saving a subset or
 Any version selection cannot expose a hidden group through revision metadata.
 Settings hide an unreadable saved source ID and require choosing a replacement.
 Settings reads/writes share leaderboard admission, deadline and response limits;
-task choices use the same bounded SQL reads. Capacity or deadline refusal is documented
+task choices use the same bounded SQL reads. Settings list group headers and counts,
+loading tasks only for the saved source and the group requested with
+`source_group_id`. PUT rechecks that group against `source_version`. A deleted or
+unreadable saved source refuses the current leaderboard with 404 and directs the
+user to choose a replacement; historical selections remain readable when authorized. Capacity or deadline refusal is documented
 as 503; deadline responses include Retry-After: 1.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.

@@ -43,6 +43,7 @@ async def read_settings(
     benchmark: CustomBenchmark,
     principal: Principal,
     budget: ReadBudget | None = None,
+    source_group_id: UUID | None = None,
 ) -> BenchmarkLeaderboardSettings:
     """Return bounded task choices and a membership/selection concurrency token."""
     budget = budget or ReadBudget()
@@ -60,6 +61,14 @@ async def read_settings(
         for r in records
     ]
     groups = await task_sources(session, benchmark, principal, budget)
+    requested = {source_group_id, benchmark.leaderboard_source_group_id} - {None}
+    for group in groups:
+        if group.group_id in requested:
+            loaded = await task_sources(
+                session, benchmark, principal, budget, group.group_id
+            )
+            group.tasks = loaded[0].tasks if loaded else []
+            group.version = loaded[0].version if loaded else None
     return settings_document(benchmark, tasks, groups)
 
 
@@ -89,13 +98,9 @@ def settings_document(
                 "members": sorted((str(t.task_id), t.task_digest) for t in tasks),
                 "source": str(benchmark.leaderboard_source_group_id),
                 "ignore_versions": benchmark.leaderboard_ignore_task_versions,
-                "groups": [
-                    (
-                        str(g.group_id),
-                        [(str(t.task_id), t.task_digest) for t in g.tasks],
-                    )
-                    for g in groups
-                ],
+                "source_members": sorted(
+                    (str(t.task_id), t.task_digest) for t in source
+                ),
                 "selection": None
                 if benchmark.leaderboard_task_ids is None
                 else sorted(map(str, benchmark.leaderboard_task_ids)),
@@ -123,7 +128,9 @@ async def write_settings(
 ) -> BenchmarkLeaderboardSettings:
     """Save under the caller's benchmark lock, preserving prior exact selections."""
     budget = ReadBudget()
-    current = await read_settings(session, benchmark, principal, budget)
+    current = await read_settings(
+        session, benchmark, principal, budget, body.source_group_id
+    )
     if current.version != body.version:
         raise CustomBenchmarkConflict(
             "benchmark tasks or leaderboard settings changed; "
@@ -132,6 +139,14 @@ async def write_settings(
     sources = {g.group_id: g.tasks for g in current.run_groups}
     if body.source_group_id is not None and body.source_group_id not in sources:
         raise CustomBenchmarkInvalid("select a visible run group from this benchmark")
+    if body.source_group_id is not None:
+        source = next(
+            g for g in current.run_groups if g.group_id == body.source_group_id
+        )
+        if not source.tasks or source.version != body.source_version:
+            raise CustomBenchmarkConflict(
+                "run-group tasks changed; reload settings and try again"
+            )
     tasks = (
         current.tasks if body.source_group_id is None else sources[body.source_group_id]
     )
@@ -156,7 +171,7 @@ async def write_settings(
         benchmark.leaderboard_task_ids,
     )
     chosen = selected_members(members, body.task_ids)
-    for selection, ignore, source in (
+    for selection, ignore, source_group_id in (
         (prior, current.ignore_task_versions, current.source_group_id),
         (chosen, body.ignore_task_versions, body.source_group_id),
     ):
@@ -165,7 +180,7 @@ async def write_settings(
                 session,
                 benchmark.benchmark_id,
                 await comparison_members(session, selection, ignore, budget),
-                source_group_id=source,
+                source_group_id=source_group_id,
             )
     benchmark.leaderboard_task_ids = body.task_ids
     benchmark.leaderboard_source_group_id = body.source_group_id

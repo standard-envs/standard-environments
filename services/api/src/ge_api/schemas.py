@@ -3538,6 +3538,7 @@ class BenchmarkLeaderboardSettingsWrite(BaseModel):
     version: str
     task_ids: list[UUID] | None = Field(max_length=100_000)
     source_group_id: UUID | None = None
+    source_version: str | None = None
     ignore_task_versions: bool = False
 
 
@@ -3554,6 +3555,8 @@ class BenchmarkLeaderboardTaskSource(BaseModel):
 
     group_id: UUID
     created_at: datetime
+    task_count: int = 0
+    version: str | None = None
     tasks: list[BenchmarkLeaderboardTask]
 
 

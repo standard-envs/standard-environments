@@ -13,7 +13,9 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
   const [settings] = useState(initialSettings);
   const [sourceGroup, setSourceGroup] = useState(settings.source_group_id);
   const [ignoreVersions, setIgnoreVersions] = useState(settings.ignore_task_versions);
-  const tasks = sourceGroup ? settings.run_groups.find(/** Find the chosen run group. */ (group) => group.group_id === sourceGroup)?.tasks ?? [] : settings.tasks;
+  const [groupTasks, setGroupTasks] = useState(settings.run_groups.find(/** Find the saved source. */ (group) => group.group_id === sourceGroup)?.tasks ?? []);
+  const [sourceVersion, setSourceVersion] = useState(settings.run_groups.find(/** Read the saved source token. */ (group) => group.group_id === sourceGroup)?.version ?? null);
+  const tasks = sourceGroup ? groupTasks : settings.tasks;
   const [all, setAll] = useState(settings.task_ids === null);
   const [selected, setSelected] = useState(/** Seed the saved selection once. */ () => new Set(settings.task_ids ?? tasks.map(/** Read a task identity. */ (task) => task.task_id)));
   const [filter, setFilter] = useState("");
@@ -22,11 +24,25 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
   const chosen = tasks.filter(/** Include only the chosen tasks. */ (task) => all || selected.has(task.task_id));
   const visible = tasks.filter(/** Match names or IDs against the search text. */ (task) => `${task.task_name} ${task.task_id}`.toLowerCase().includes(filter.toLowerCase()));
 
+  /** Load one group without replacing the original save token or pending edits on failure. */
+  async function chooseSource(id: string | null) {
+    setBusy(true); setError(undefined);
+    try {
+      const result = id ? await fetchLeaderboardSettings(benchmarkId, undefined, id) : settings;
+      const nextTasks = id ? result.run_groups.find(/** Find the requested task list. */ (group) => group.group_id === id)?.tasks ?? [] : result.tasks;
+      if (id && nextTasks.length === 0) throw new Error("This run group is unavailable. Reload settings to choose another source.");
+      setGroupTasks(nextTasks); setSourceGroup(id); setAll(true);
+      setSourceVersion(id ? result.run_groups.find(/** Read the selected source token. */ (group) => group.group_id === id)?.version ?? null : null);
+      setSelected(new Set(nextTasks.map(/** Read a task identity. */ (task) => task.task_id)));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  }
+
   /** Save and refresh current scores before dismissing the settings panel. */
   async function save() {
     setBusy(true); setError(undefined);
     try {
-      await saveLeaderboardSettings(benchmarkId, settings.version, all ? null : chosen.map(/** Read a task identity. */ (task) => task.task_id), sourceGroup, ignoreVersions);
+      await saveLeaderboardSettings(benchmarkId, settings.version, all ? null : chosen.map(/** Read a task identity. */ (task) => task.task_id), sourceGroup, ignoreVersions, sourceVersion);
       // The parent closes before refreshing; TanStack cancellation and default invalidation absorb query errors.
       await onSaved();
     } catch (cause) {
@@ -40,13 +56,9 @@ function SelectionForm({ benchmarkId, settings: initialSettings, onSaved, onCanc
     <p className="text-sm text-muted">Choose a task source, then include all its tasks or a subset. Scores use matching attempts across benchmark runs; selecting a source does not limit evidence to that run group.</p>
     <fieldset disabled={busy || settings.archived} className="space-y-2">
       <legend className="sr-only">Task selection</legend>
-      <label className="block">Task source <select aria-label="Leaderboard task source" value={sourceGroup ?? ""} onChange={/** Reset the checklist when its source changes. */ (event) => {
-        const id = event.target.value || null;
-        setSourceGroup(id); setAll(true);
-        setSelected(new Set((id ? settings.run_groups.find(/** Find the chosen run group. */ (group) => group.group_id === id)?.tasks ?? [] : settings.tasks).map(/** Read a task identity. */ (task) => task.task_id)));
-      }}>
+      <label className="block">Task source <select aria-label="Leaderboard task source" value={sourceGroup ?? ""} onChange={/** Load the selected source's task choices. */ (event) => void chooseSource(event.target.value || null)}>
         <option value="">Current benchmark tasks</option>
-        {settings.run_groups.map(/** Label a run group by date, ID and size. */ (group) => <option key={group.group_id} value={group.group_id}>Run {group.group_id.slice(0, 8)} · {new Date(group.created_at).toLocaleString()} · {group.tasks.length} tasks</option>)}
+        {settings.run_groups.map(/** Label a run group by date, ID and size. */ (group) => <option key={group.group_id} value={group.group_id}>Run {group.group_id.slice(0, 8)} · {new Date(group.created_at).toLocaleString()} · {group.task_count ?? group.tasks.length} tasks</option>)}
       </select></label>
       <label className="block">Task versions <select aria-label="Task version matching" value={ignoreVersions ? "any" : "exact"} onChange={/** Choose whether task versions must match. */ (event) => setIgnoreVersions(event.target.value === "any")}>
         <option value="exact">Exact versions from task source</option>

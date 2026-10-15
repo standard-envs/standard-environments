@@ -41,7 +41,11 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
 from ge_api.services.leaderboard_settings import selected_members
-from ge_api.services.leaderboard_sources import comparison_members, task_sources
+from ge_api.services.leaderboard_sources import (
+    ANY_TASK_VERSION,
+    comparison_members,
+    task_sources,
+)
 from ge_api.services.run_groups import (
     canonical_run_group_digest,
     custom_benchmark_membership_digest,
@@ -175,6 +179,11 @@ async def leaderboard_snapshots(
         sources = await task_sources(
             session, benchmark, principal, budget, benchmark.leaderboard_source_group_id
         )
+        if not sources and revision is None:
+            raise BenchmarkRevisionNotFound(
+                "saved task source is unavailable; "
+                "choose another in Leaderboard settings"
+            )
         selected_source = {
             str(t.task_id): t.task_digest for g in sources for t in g.tasks
         }
@@ -216,6 +225,12 @@ async def leaderboard_snapshots(
     known.update(proven)
     pools: dict[str, str] = {}
     unresolved = []
+    explicit_comparison = bool(
+        benchmark.leaderboard_source_group_id
+        or benchmark.leaderboard_ignore_task_versions
+        or benchmark.leaderboard_task_ids is not None
+        or revision in retained
+    )
     cells = 0
     for group in groups:
         if group.benchmark_snapshot_digest in retained:
@@ -226,12 +241,7 @@ async def leaderboard_snapshots(
         elif group.dataset_manifest_digest in known:
             full = {**known[group.dataset_manifest_digest], **overrides[group.group_id]}
         else:
-            if (
-                benchmark.leaderboard_source_group_id
-                or benchmark.leaderboard_ignore_task_versions
-                or benchmark.leaderboard_task_ids is not None
-                or revision in retained
-            ):
+            if explicit_comparison:
                 pools[str(group.group_id)] = current_id
                 continue
             unresolved.append(group.group_id)
@@ -358,6 +368,8 @@ async def benchmark_leaderboard(
         selected_membership = sa.func.jsonb_each_text(
             sa.literal(members, type_=JSONB)
         ).table_valued("key", "value")
+        # Published versions have distinct UUIDs; Harbor uses org/name for the family.
+        # Exact matching still requires the selected UUID and content digest.
         executed_task = aliased(Task)
         selected_task = aliased(Task)
         statement = (
@@ -383,7 +395,7 @@ async def benchmark_leaderboard(
                     selected_task.task_id
                     == sa.cast(selected_membership.c.key, sa.Uuid),
                     sa.or_(
-                        selected_membership.c.value == "*",
+                        selected_membership.c.value == ANY_TASK_VERSION,
                         sa.and_(
                             Trial.task_id == selected_task.task_id,
                             Trial.task_digest == selected_membership.c.value,
@@ -436,5 +448,5 @@ async def benchmark_leaderboard(
         incomplete=progress,
         unresolved_group_ids=unresolved,
         ignore_task_versions=bool(members)
-        and all(value == "*" for value in members.values()),
+        and all(value == ANY_TASK_VERSION for value in members.values()),
     )

@@ -42,18 +42,19 @@ const settingsSchema = z.object({
   source_group_id: z.string().uuid().nullable().default(null),
   source_unavailable: z.boolean().default(false),
   ignore_task_versions: z.boolean().default(false),
-  run_groups: z.array(z.object({ group_id: z.string().uuid(), created_at: z.string(), tasks: z.array(taskSchema) })).default([]),
+  run_groups: z.array(z.object({ group_id: z.string().uuid(), created_at: z.string(), task_count: z.number().optional(), version: z.string().nullable().optional(), tasks: z.array(taskSchema) })).default([]),
 });
 export type LeaderboardSettings = z.infer<typeof settingsSchema>;
 
 /** Load selectable tasks and a token that detects concurrent membership changes. */
-export async function fetchLeaderboardSettings(benchmarkId: string, signal?: AbortSignal) {
-  return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, { signal }));
+export async function fetchLeaderboardSettings(benchmarkId: string, signal?: AbortSignal, sourceGroupId?: string) {
+  const params = sourceGroupId ? `?source_group_id=${encodeURIComponent(sourceGroupId)}` : "";
+  return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings${params}`, { signal }));
 }
 
 /** Save all-current or an explicit task subset without starting another run. */
-export async function saveLeaderboardSettings(benchmarkId: string, version: string, taskIds: string[] | null, sourceGroupId: string | null = null, ignoreTaskVersions = false) {
+export async function saveLeaderboardSettings(benchmarkId: string, version: string, taskIds: string[] | null, sourceGroupId: string | null = null, ignoreTaskVersions = false, sourceVersion: string | null = null) {
   return settingsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/settings`, {
-    method: "PUT", body: JSON.stringify({ version, task_ids: taskIds, source_group_id: sourceGroupId, ignore_task_versions: ignoreTaskVersions }),
+    method: "PUT", body: JSON.stringify({ version, task_ids: taskIds, source_group_id: sourceGroupId, ignore_task_versions: ignoreTaskVersions, source_version: sourceVersion }),
   }));
 }

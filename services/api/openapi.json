@@ -2981,6 +2981,17 @@
             ],
             "title": "Source Group Id"
           },
+          "source_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version"
+          },
           "task_ids": {
             "anyOf": [
               {
@@ -3047,12 +3058,28 @@
             "title": "Group Id",
             "type": "string"
           },
+          "task_count": {
+            "default": 0,
+            "title": "Task Count",
+            "type": "integer"
+          },
           "tasks": {
             "items": {
               "$ref": "#/components/schemas/BenchmarkLeaderboardTask"
             },
             "title": "Tasks",
             "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -26872,6 +26899,23 @@
               "format": "uuid",
               "title": "Benchmark Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Group Id"
             }
           }
         ],

@@ -361,16 +361,7 @@ async def test_run_group_tasks_complete_subset_rounds(client, session, users):
     for task in tasks[:9]:
         await _trial(session, group, task, reward=0.4)
     assert not (await _read(client, benchmark)).json()["items"]
-    settings = (await _settings(client, benchmark)).json()
-    response = await client.put(
-        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
-        headers=as_user(OWNER),
-        json={
-            "version": settings["version"],
-            "task_ids": None,
-            "source_group_id": str(group.group_id),
-        },
-    )
+    response = await _save_source(client, benchmark, group)
     assert response.status_code == 200
     page = (await _read(client, benchmark)).json()
     assert len(page["items"]) == 1
@@ -382,7 +373,16 @@ async def _save_source(
     client, benchmark, group, *, ignore_versions=False, task_ids=None, user=OWNER
 ):
     """Choose a source and matching mode using the current concurrency token."""
-    settings = (await _settings(client, benchmark, user)).json()
+    settings = (
+        await client.get(
+            f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+            headers=as_user(user),
+            params={"source_group_id": str(group.group_id)},
+        )
+    ).json()
+    source = next(
+        (g for g in settings["run_groups"] if g["group_id"] == str(group.group_id)), {}
+    )
     return await client.put(
         f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
         headers=as_user(user),
@@ -390,6 +390,7 @@ async def _save_source(
             "version": settings["version"],
             "task_ids": task_ids,
             "source_group_id": str(group.group_id),
+            "source_version": source.get("version"),
             "ignore_task_versions": ignore_versions,
         },
     )
@@ -491,6 +492,14 @@ async def test_any_version_matches_published_versions_in_same_namespace(
         str(old.task_id),
         str(new.task_id),
     }
+    combined = await _launch(session, benchmark, [old, new], [old, new])
+    assert (
+        await _save_source(client, benchmark, combined, ignore_versions=True)
+    ).status_code == 200
+    collapsed = (await _read(client, benchmark)).json()["items"][0]
+    assert collapsed["task_count"] == 1
+    assert collapsed["completed_rounds"] == 2
+    assert collapsed["mean_score"] == pytest.approx(0.6)
 
 
 async def test_group_sources_enforce_benchmark_and_private_evidence_access(
@@ -511,7 +520,7 @@ async def test_group_sources_enforce_benchmark_and_private_evidence_access(
     other = await _launch(session, outside, other_tasks, other_tasks)
     assert (await _save_source(client, benchmark, other)).status_code == 422
     assert (await _save_source(client, benchmark, private)).status_code == 200
-    assert (await _read(client, benchmark, user=ADMIN)).json()["items"] == []
+    assert (await _read(client, benchmark, user=ADMIN)).status_code == 404
 
 
 async def test_private_group_selection_does_not_publish_snapshot_metadata(
@@ -535,8 +544,119 @@ async def test_private_group_selection_does_not_publish_snapshot_metadata(
     revision = owner_page["revision"]
     admin_settings = (await _settings(client, benchmark, ADMIN)).json()
     assert admin_settings["source_group_id"] is None
+    assert (await _read(client, benchmark, user=ADMIN)).status_code == 404
+    await _save(client, benchmark, None)
     peer = (await _read(client, benchmark, user=ADMIN)).json()
     assert revision not in {r["digest"] for r in peer["revisions"]}
     assert (
         await _read(client, benchmark, user=ADMIN, revision=revision)
     ).status_code == 404
+
+
+async def test_settings_load_only_requested_group_tasks(
+    client, session, users, monkeypatch
+):
+    """Repeated launches cannot exhaust settings by duplicating every task list."""
+    from ge_api import leaderboard_budget
+
+    benchmark, tasks = await _benchmark(session, 3)
+    groups = [await _launch(session, benchmark, tasks, tasks) for _ in range(6)]
+    monkeypatch.setattr(leaderboard_budget, "MAX_READ_ROWS", 18)
+    response = await _settings(client, benchmark)
+    assert response.status_code == 200
+    assert len(response.json()["run_groups"]) == 6
+    assert sum(len(g["tasks"]) for g in response.json()["run_groups"]) == 0
+    assert (await _save_source(client, benchmark, groups[0])).status_code == 200
+    settings = (await _settings(client, benchmark)).json()
+    assert sum(len(g["tasks"]) for g in settings["run_groups"]) == 3
+
+
+async def test_deleted_source_requires_replacement_instead_of_empty_scores(
+    client, session, users
+):
+    """Deleting a source refuses the current comparison without broadening its tasks."""
+    from ge_api.db.tables import RunGroup, RunGroupTask
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks[:1], tasks)
+    await _save_source(client, benchmark, group)
+    await session.execute(
+        sa.delete(RunGroupTask).where(RunGroupTask.group_id == group.group_id)
+    )
+    await session.execute(
+        sa.delete(RunGroup).where(RunGroup.group_id == group.group_id)
+    )
+    response = await _read(client, benchmark)
+    assert response.status_code == 404
+    assert "saved task source is unavailable" in response.json()["detail"]
+    assert (await _settings(client, benchmark)).json()["source_unavailable"]
+    assert (await _save(client, benchmark, None)).status_code == 200
+    assert (await _read(client, benchmark)).status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["subset", "group", "any"])
+async def test_explicit_task_sets_pool_proven_slots_without_full_snapshot(
+    client, session, users, mode
+):
+    """Legacy slots fill selected tasks without inventing full membership."""
+    from test_custom_benchmark_rounds_api import _group
+
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _group(session, benchmark, tasks[:2])
+    for task in tasks[:2]:
+        await _trial(session, group, task, reward=0.4)
+    initial = (await _read(client, benchmark)).json()
+    assert not initial["items"]
+    assert initial["unresolved_group_ids"] == [str(group.group_id)]
+    if mode == "subset":
+        await _save(client, benchmark, [str(tasks[0].task_id)])
+    else:
+        await _save_source(
+            client,
+            benchmark,
+            group,
+            ignore_versions=mode == "any",
+            task_ids=[str(tasks[0].task_id)],
+        )
+    selected = (await _read(client, benchmark)).json()
+    assert selected["unresolved_group_ids"] == []
+    assert selected["items"][0]["task_count"] == 1
+    assert selected["items"][0]["mean_score"] == 0.4
+    assert {e["task_id"] for e in selected["items"][0]["evidence"]} == {
+        str(tasks[0].task_id)
+    }
+    await _save(client, benchmark, None)
+    history = (await _read(client, benchmark, revision=selected["revision"])).json()
+    assert history["items"][0]["mean_score"] == 0.4
+
+
+async def test_new_source_versions_cannot_change_between_preview_and_save(
+    client, session, users
+):
+    """A selected group's draft override cannot change unnoticed before saving."""
+    from test_custom_benchmark_rounds_api import _slot_revision
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    preview = (
+        await client.get(
+            f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+            headers=as_user(OWNER),
+            params={"source_group_id": str(group.group_id)},
+        )
+    ).json()
+    source = next(
+        g for g in preview["run_groups"] if g["group_id"] == str(group.group_id)
+    )
+    await _slot_revision(session, group, tasks[0])
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings",
+        headers=as_user(OWNER),
+        json={
+            "version": preview["version"],
+            "task_ids": None,
+            "source_group_id": str(group.group_id),
+            "source_version": source.get("version"),
+        },
+    )
+    assert response.status_code == 409
