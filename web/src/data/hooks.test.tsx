@@ -2310,6 +2310,41 @@ describe("useWorkspace with a live trial", () => {
     ).not.toContain("stale-private-content");
   });
 
+  it("merges a burst of live steps once, not once per frame", async () => {
+    const frames = 2_000;
+    const original = Array.prototype.sort;
+    const originalEvery = Array.prototype.every;
+    let sorts = 0;
+    let merges = 0;
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      // A counting wrapper: vi.spyOn on sort recurses through the spy's own arrays.
+      Array.prototype.sort = function (this: unknown[], compare?: (a: unknown, b: unknown) => number) {
+        sorts += 1;
+        return original.call(this, compare);
+      };
+      // Each merge checks its run with one `every`, so this counts merges.
+      Array.prototype.every = function (this: unknown[], ...args: Parameters<unknown[]["every"]>) {
+        merges += 1;
+        return originalEvery.apply(this, args);
+      } as typeof originalEvery;
+      try {
+        for (let id = 1; id <= frames; id += 1) {
+          await onEvent({ type: "step", id, data: { step_id: id, source: "agent", message: `m${id}` } });
+        }
+      } finally {
+        Array.prototype.sort = original;
+        Array.prototype.every = originalEvery;
+      }
+      await new Promise(() => undefined);
+    });
+    const { Wrapper } = wrapper();
+    const live = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
+
+    await waitFor(() => expect(live.result.current.transcript?.steps.length).toBe(frames));
+    expect(sorts).toBeLessThan(10);
+    expect(merges).toBeLessThan(10);
+  });
+
   it("stops after a non-retryable hidden stream without fixture fallback", async () => {
     const stream = vi.spyOn(streamApi, "streamTrial").mockRejectedValue(
       new streamApi.TrialStreamError("hidden", 404, false),

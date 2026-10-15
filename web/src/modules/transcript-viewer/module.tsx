@@ -498,24 +498,26 @@ function LazySegment({
   eager: boolean;
   children: React.ReactNode;
 }) {
-  const [reached, setReached] = useState(eager);
+  // Reached only once seen: an eager segment (the first, or the current tail) is
+  // mounted but not reached, so a former tail nobody scrolled to becomes a placeholder.
+  const [reached, setReached] = useState(false);
   // The server answers "can observe", so its HTML matches the browser's first render.
   const canObserve = useSyncExternalStore(noSubscription, hasObserver, () => true);
-  const shown = reached || !canObserve;
-  const placeholder = useRef<HTMLDivElement>(null);
+  const shown = eager || reached || !canObserve;
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (shown || !placeholder.current) return;
+    if (reached || !canObserve || !box.current) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) setReached(true);
       },
       { rootMargin: MOUNT_MARGIN },
     );
-    observer.observe(placeholder.current);
+    observer.observe(box.current);
     return () => observer.disconnect();
-  }, [shown]);
-  if (shown) return <>{children}</>;
-  return <div ref={placeholder} aria-hidden="true" style={{ height: rows * ESTIMATED_ROW_PX }} />;
+  }, [reached, canObserve, shown]);
+  if (shown) return <div ref={box}>{children}</div>;
+  return <div ref={box} aria-hidden="true" style={{ height: rows * ESTIMATED_ROW_PX }} />;
 }
 
 /** A turn's part: a sticky header, its prelude, then every row on its own line. */

@@ -972,8 +972,9 @@ describe("long messages", () => {
       // The first and last segments mount at once; the 13 between wait as spacers.
       expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(400);
       expect(screen.getByRole("button", { name: /\/2999/ })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /\/1500\b/ })).toBeNull();
-      const near = observers.find((o) => o.targets.length > 0)!;
+      expect(screen.queryByRole("button", { name: /read\/1500ok/ })).toBeNull();
+      // Mounted segments are observed too; fire the one watching a placeholder.
+      const near = observers.find((o) => o.targets.some((t) => t.getAttribute("aria-hidden") === "true"))!;
       act(() => {
         near.callback(
           [{ isIntersecting: true, target: near.targets[0]! } as IntersectionObserverEntry],
@@ -981,6 +982,39 @@ describe("long messages", () => {
         );
       });
       expect(document.querySelectorAll("button[aria-expanded]")).toHaveLength(600);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets a former live tail fall back to a placeholder unless it was seen", () => {
+    /** An observer that never reports an intersection. */
+    class QuietObserver {
+      /** Nothing to watch. */
+      observe() {}
+      /** Nothing to release. */
+      disconnect() {}
+      /** Nothing to release. */
+      unobserve() {}
+      /** No queued entries. */
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", QuietObserver);
+    try {
+      const rows = (n: number) =>
+        Array.from({ length: n }, (_, i) =>
+          step({ id: `t${i}`, kind: "tool", name: "read", detail: `/${i}`, result: "ok" }),
+        );
+      const view = renderViewer(transcriptWith(rows(600)));
+      expect(screen.getByRole("button", { name: /read\/500ok/ })).toBeInTheDocument();
+      view.rerender(
+        <TranscriptViewer instanceId="tv" config={config()} data={{ transcript: transcriptWith(rows(1_000)) }} actions={{}} capabilities={CAPS} />,
+      );
+      // Rows 400-599 were the tail; now a middle segment nobody scrolled to.
+      expect(screen.queryByRole("button", { name: /read\/500ok/ })).toBeNull();
+      expect(screen.getByRole("button", { name: /read\/999ok/ })).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

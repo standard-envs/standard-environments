@@ -1413,6 +1413,13 @@ export function useLiveTranscript(
     let terminal = false;
     let cursor: number | undefined;
     let steps: readonly AtifStep[] = [];
+    // Frames since the last merge: a burst merges once, not once per frame.
+    let pending: AtifStep[] = [];
+    const flushSteps = () => {
+      if (pending.length === 0) return;
+      steps = mergeSteps(steps, pending);
+      pending = [];
+    };
     let state: LiveTrialState | undefined;
     let latest: Transcript | undefined;
     let retry = 0;
@@ -1428,6 +1435,7 @@ export function useLiveTranscript(
     const publishPreview = () => {
       previewTimer = undefined;
       if (!active || terminal) return;
+      flushSteps();
       publish(transcriptFromPreview(trialId, state, steps, "running"));
     };
     const schedulePreview = () => {
@@ -1435,6 +1443,7 @@ export function useLiveTranscript(
     };
     const onEvent = (event: TrialStreamEvent) => {
       if (!active) return;
+      if (event.type !== "step") flushSteps();
       if (event.type === "state") {
         state = event.data;
         publish(transcriptFromPreview(trialId, state, steps, "running"));
@@ -1443,7 +1452,7 @@ export function useLiveTranscript(
       if (event.type === "step") {
         retry = 0;
         cursor = event.id;
-        steps = mergeSteps(steps, [event.data]);
+        pending.push(event.data);
         schedulePreview();
         return;
       }
