@@ -161,7 +161,9 @@ async def dataset_facets(
     session: DbSession,
     filters: Filters,
 ) -> DatasetFacets:
+    """Count facets from shared visible members and their pinned legacy labels."""
     queries = []
+    members_by_filter: dict[PublicationFilters, sa.CTE] = {}
     for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):
         scoped = replace(
             filters,
@@ -170,17 +172,25 @@ async def dataset_facets(
             if axis is TaxonomyAxis.CAPABILITY
             else filters.capabilities,
         )
-        members = (
-            matching_members(principal, scoped)
-            .join(
-                CanonicalDatasetPublication,
-                CanonicalDatasetPublication.dataset_id
-                == CanonicalDatasetTask.dataset_id,
+        if scoped not in members_by_filter:
+            members_by_filter[scoped] = (
+                matching_members(principal, scoped)
+                .add_columns(Task.domain, Task.category)
+                .join(
+                    CanonicalDatasetPublication,
+                    CanonicalDatasetPublication.dataset_id
+                    == CanonicalDatasetTask.dataset_id,
+                )
+                .join(
+                    Dataset,
+                    Dataset.dataset_id == CanonicalDatasetPublication.dataset_id,
+                )
+                .where(
+                    *publication_conditions(principal, scoped, membership_joined=True)
+                )
+                .cte(f"visible_{axis.value}_benchmark_members")
             )
-            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
-            .where(*publication_conditions(principal, scoped, membership_joined=True))
-            .cte(f"visible_{axis.value}_benchmark_members")
-        )
+        members = members_by_filter[scoped]
         controlled_rows = sa.select(
             sa.literal(axis.value).label("axis"),
             TaskTaxonomyRegistryTerm.term_key,
@@ -204,7 +214,9 @@ async def dataset_facets(
             TaskTaxonomyAssignment.axis == axis.value,
         )
         terms = TAXONOMY_REGISTRY.terms_for(axis)
-        legacy_value = Task.domain if axis is TaxonomyAxis.DOMAIN else Task.category
+        legacy_value = (
+            members.c.domain if axis is TaxonomyAxis.DOMAIN else members.c.category
+        )
         legacy_key = sa.case(
             *(
                 (sa.or_(legacy_value == term.key, legacy_value == term.label), term.key)
@@ -230,12 +242,11 @@ async def dataset_facets(
                 members.c.dataset_id,
             )
             .select_from(members)
-            .join(Task, Task.task_id == members.c.task_id)
             .where(
                 legacy_value.is_not(None),
                 sa.func.btrim(legacy_value) != "",
                 ~sa.exists().where(
-                    TaskTaxonomyAssignment.task_id == Task.task_id,
+                    TaskTaxonomyAssignment.task_id == members.c.task_id,
                     TaskTaxonomyAssignment.taxonomy_version
                     == TAXONOMY_REGISTRY.version,
                     TaskTaxonomyAssignment.axis == axis.value,

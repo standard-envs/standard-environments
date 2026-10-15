@@ -75,16 +75,16 @@ def _legacy_values(axis: TaxonomyAxis, keys: tuple[str, ...]) -> tuple[str, ...]
 
 
 def current_publication_ids() -> sa.Select[tuple[UUID]]:
-    ranked = sa.select(
-        Publication.dataset_id,
-        sa.func.row_number()
-        .over(
-            partition_by=Publication.name,
-            order_by=(Publication.created_at.desc(), Publication.dataset_id.desc()),
+    """Select the newest publication per name with stable UUID tie-breaking."""
+    return (
+        sa.select(Publication.dataset_id)
+        .distinct(Publication.name)
+        .order_by(
+            Publication.name,
+            Publication.created_at.desc(),
+            Publication.dataset_id.desc(),
         )
-        .label("position"),
-    ).subquery()
-    return sa.select(ranked.c.dataset_id).where(ranked.c.position == 1)
+    )
 
 
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
