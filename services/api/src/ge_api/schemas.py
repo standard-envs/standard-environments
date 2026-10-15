@@ -1288,7 +1288,8 @@ class RunGroupChildRead(BaseModel):
     """One task and the immutable version or draft revision the group ran."""
 
     task_id: UUID
-    #: Qualified org/name, matching Harbor trial task_name; this is a display label, not a bare Task.name.
+    #: Qualified org/name, matching Harbor trial task_name; a display label,
+    #: not a bare Task.name.
     task_name: str | None = None
     task_version: int | None = None
     draft_revision_sequence: int | None = None
