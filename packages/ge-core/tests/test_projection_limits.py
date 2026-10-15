@@ -339,6 +339,17 @@ def test_universal_whole_blocks_append_without_rejoining_the_turn() -> None:
     assert peak < 100_000
 
 
+def test_codex_message_parts_are_joined_as_they_arrive(monkeypatch) -> None:
+    """Many messages in one turn join in batches; the step's text is unchanged."""
+    monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)
+    projector = codex_projection.IncrementalCodexProjector()
+    texts = ["one", "", "two", "three", "four", "five", "six", "seven"]
+    for text in texts:
+        projector._add_pending(text, None)
+    assert len(projector.pending_parts) < len(texts)
+    assert "\n\n".join(projector.pending_parts) == "\n\n".join(t for t in texts if t)
+
+
 def test_codex_mcp_results_find_their_call_without_scanning_the_turn() -> None:
     """A result finds its pending call by id, so a call-heavy turn stays linear."""
 

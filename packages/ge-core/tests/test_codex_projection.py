@@ -327,4 +327,4 @@ def test_codex_has_no_step_count_limit() -> None:
     projector = IncrementalCodexProjector()
     line = _message("user", "hi", timestamp="t1")
     produced = sum(len(projector.feed_line(line)) for _ in range(10_050))
-    assert produced + len(projector.feed([], finalize=True).steps) >= 10_050
+    assert produced + len(projector.feed([], finalize=True).steps) == 10_050

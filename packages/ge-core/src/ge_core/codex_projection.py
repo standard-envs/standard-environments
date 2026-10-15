@@ -85,6 +85,7 @@ class IncrementalCodexProjector:
         self.agent_extra: dict[str, Any] = {}
         self.total_usage: dict[str, Any] | None = None
         self.pending_parts: list[str] = []
+        self.loose_parts = 0  # messages since `pending_parts` was last joined
         self.pending_timestamp: str | None = None
         self.pending_tool_calls: list[dict[str, Any]] = []
         self.pending_call_by_id: dict[str, dict[str, Any]] = {}  # first call per id
@@ -322,7 +323,11 @@ class IncrementalCodexProjector:
         )
 
     def _add_pending(self, text: str, timestamp: Any) -> None:
-        self.pending_parts.append(text)
+        if text:  # the step joins only non-empty messages
+            self.pending_parts.append(text)
+            self.loose_parts = join_loose_parts(
+                self.pending_parts, self.loose_parts + 1, "\n\n"
+            )
         if isinstance(timestamp, str):
             self.pending_timestamp = timestamp
 
@@ -346,6 +351,7 @@ class IncrementalCodexProjector:
                 observation={"results": observations} if observations else None,
             )
         self.pending_parts.clear()
+        self.loose_parts = 0
         self.pending_tool_calls.clear()
         self.pending_call_by_id.clear()
         self.pending_tool_results.clear()

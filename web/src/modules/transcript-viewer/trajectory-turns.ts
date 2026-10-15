@@ -152,7 +152,7 @@ export function segmentTimeline(
             runDurationMs,
           });
           count += steps.length;
-          lines += Math.max(1, steps.filter(endsLine).length);
+          lines += shownLines(steps);
           start = end;
           if (count >= size && start < group.steps.length) {
             closePart();
@@ -169,6 +169,16 @@ export function segmentTimeline(
   }
   closeSegment();
   return segments;
+}
+
+/** Lines an inline output slice shows: every newline inside its chunks, plus an open last line. */
+function shownLines(steps: readonly TranscriptStep[]): number {
+  let breaks = 0;
+  for (const step of steps) {
+    const text = step.payload ?? step.detail;
+    for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) breaks += 1;
+  }
+  return endsLine(steps[steps.length - 1]!) ? Math.max(1, breaks) : breaks + 1;
 }
 
 /** Whether a raw chunk's shown text ends its line. */

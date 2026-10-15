@@ -193,6 +193,15 @@ describe("segmentTimeline", () => {
     expect(segments.map((s) => s.lineCount)).toEqual([2, 2, 2, 2, 2]);
   });
 
+  it("counts every newline inside an output chunk for its placeholder", () => {
+    const steps = [
+      step({ id: "o0", kind: "output", detail: "a\nb\nc\n" }),
+      step({ id: "o1", kind: "output", detail: "d\ne" }),
+    ];
+    const [segment] = segmentTimeline(outlineTrajectory(steps).turns, 200);
+    expect(segment!.lineCount).toBe(5);
+  });
+
   it("splits a long setup prelude across segments too", () => {
     const steps = [
       ...Array.from({ length: 10 }, (_, i) => step({ id: `u${i}`, kind: "setup" })),

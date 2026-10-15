@@ -52,6 +52,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -174,7 +175,10 @@ from ge_api.services.retained_metrics import (
     estimate_retained_cost,
 )
 from ge_api.services.run_outputs import StoredTree
-from ge_api.services.transcript_projection import record_projection
+from ge_api.services.transcript_projection import (
+    PROJECTION_SLOTS,
+    record_projection,
+)
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
     project_single_step_transcript,
@@ -416,6 +420,8 @@ class _TrialEvidence:
     #: SN-U7b: the transcript re-fold, decided from the tree ingest holds.
     transcript_projection: ProjectedTranscriptRead | None = None
     transcript_projection_decided: bool = False
+    #: How to fold it, run as the trial is recorded so a job holds one fold at a time.
+    transcript_fold: Callable[[], ProjectedTranscriptRead | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -597,7 +603,7 @@ def _read_trial_results(
         agent_model_calls = None
         agent_model_calls_digest = None
         verifier_stdout = None
-        transcript_projection = None
+        transcript_fold = None
         projection_decided = False
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
@@ -630,10 +636,10 @@ def _read_trial_results(
             agent_info = payload.get("agent_info")
             harness = agent_info.get("name") if isinstance(agent_info, dict) else None
             if isinstance(harness, str) and projection_eligible(harness):
-                # Parsed once here so no page view of this trial parses it again.
+                # Folded as the trial is recorded, so no page view parses it again.
                 source, stored = _projection_source(result_path.parent)
-                transcript_projection = project_single_step_transcript(
-                    source, harness, stored
+                transcript_fold = partial(
+                    project_single_step_transcript, source, harness, stored
                 )
                 projection_decided = True
         elif evidence.reason == "batch_grader_incomplete":
@@ -682,7 +688,7 @@ def _read_trial_results(
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
-                    transcript_projection=transcript_projection,
+                    transcript_fold=transcript_fold,
                     transcript_projection_decided=projection_decided,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
@@ -2428,10 +2434,12 @@ async def ingest_trial_result(
             scrub=scrub,
         )
         if sidecars_allowed and evidence.transcript_projection_decided:
+            projected = evidence.transcript_projection
+            if evidence.transcript_fold is not None:
+                async with PROJECTION_SLOTS:
+                    projected = await asyncio.to_thread(evidence.transcript_fold)
             await record_projection(
-                session,
-                trial_id,
-                _run_scrubbed_projection(evidence.transcript_projection, scrub),
+                session, trial_id, _run_scrubbed_projection(projected, scrub)
             )
 
     costed = False

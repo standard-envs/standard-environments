@@ -743,6 +743,8 @@ function ToolRow({
   const expandable = Boolean(step.input || step.result || step.payload);
   const dense = config.density === "dense";
   const payloadId = `${instanceId}-${step.id}-payload`;
+  // One newline scan per result, once: the browser already parsed every byte of it as
+  // JSON before this row mounts, so the exact count costs less than that parse did.
   const resultLines = useMemo(() => (step.result ? countLines(step.result) : 0), [step.result]);
   const status =
     step.result === undefined
