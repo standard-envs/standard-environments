@@ -1,0 +1,168 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze, CSV, retained metrics and storage sections against the changed readers, projection cache, ingestion and chart code; historical billing amounts were not re-audited."
+  details: "Batched indexed snapshots and compact authorized trace caches replace chart transcript downloads; public and private charts share configuration labels and full-label disclosures."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched result, artifact, router, observability and Analyze references in these dependent notes. Did not reread their complete workflows; this diff adds numeric chart projection and route registration without changing lane execution, grading authority, Task QA or Skill2Env."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/analyze-comparisons"
+  at: "2026-10-14T16:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read changed Analyze and retained-metric sections against snapshot, cache and frontend code. Historical billing was not re-audited."
+  details: "Cold authorized reads fill the cache; ingestion has no added artifact I/O. Missing and temporarily unreadable traces remain retryable, with explicit final-cost coverage preserved."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T17:38:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the runtime-schema and derived-cache notes against schema_revision.py and both existing migrations plus their merge revision; earlier architecture review remains recorded in this PR."
+  details: "Join metric cache and identity recovery migrations under c3e8b2f49016."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T17:46:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the batched-read and compact-transport sections against the snapshot loader and trace extractor; removed dates from current-state headings without changing the recorded metric contract."
+  details: "Keep comparison transport documentation in timeless headings."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T17:46:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the batched-read and compact-transport sections against the snapshot loader and trace extractor; removed dates from current-state headings without changing the recorded metric contract."
+  details: "Keep comparison transport documentation in timeless headings."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T17:52:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the indexed/trace route contract against main._apply_private_cache_boundary and response-header API regressions."
+  details: "Document private no-store cache boundaries for user-scoped comparison responses."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T18:00:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read compact transport against TraceProjectionRead, both response models, and current_projection cache validation; explicit null and absent-field semantics are covered by router tests."
+  details: "Document typed compact responses and malformed-cache cold recovery."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:48:03Z"
+  kind: reread
+  status: pass
+  method: "Read the compact trace cost paragraph against trial_artifacts.py TrajectoryMetricsSource/read_trajectory_metrics_source and trace_metrics.py extract_metrics; verified 71 focused artifact/metrics tests and mypy. No deployment or live latency verification."
+  details: "Replace mutable cost output with an explicit source result; keep cost extraction in metrics."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:59:46Z"
+  kind: reread
+  status: pass
+  method: "Read trace_metrics.py aggregate guards and readable-source counts, trial_artifacts.py source names, and TokenComparison marker visibility against these paragraphs; backend regression run passed 90 tests. No live benchmark latency check."
+  details: "Preserve readable zero-turn sources, reject aggregate overflow, and display isolated chart points."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T20:59:46Z"
+  kind: reread
+  status: pass
+  method: "Read trace_metrics.py aggregate guards and readable-source counts, trial_artifacts.py source names, and TokenComparison marker visibility against these paragraphs; backend regression run passed 90 tests. No live benchmark latency check."
+  details: "Preserve readable zero-turn sources, reject aggregate overflow, and display isolated chart points."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T21:06:27Z"
+  kind: reread
+  status: pass
+  method: "Read bounded reader refusal classification, typed extraction metadata and cache admission in trial_artifacts.py and trace_metrics.py against these paragraphs; 155 focused reader/cache/API tests passed. No deployment or live latency validation."
+  details: "Cache deterministic reader refusals and stable partial projections while retaining transient retries and sibling coverage."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-comparisons"
+  at: "2026-10-14T21:06:27Z"
+  kind: reread
+  status: pass
+  method: "Read bounded reader refusal classification, typed extraction metadata and cache admission in trial_artifacts.py and trace_metrics.py against these paragraphs; 155 focused reader/cache/API tests passed. No deployment or live latency validation."
+  details: "Cache deterministic reader refusals and stable partial projections while retaining transient retries and sibling coverage."

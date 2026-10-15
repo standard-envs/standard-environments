@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -1411,7 +1411,7 @@ it("keeps asking for every version on later pages", async () => {
 
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "25 graded runs" }));
-  await user.click(await screen.findByRole("button", { name: "Next graded runs" }));
+  fireEvent.scroll(await screen.findByRole("region", { name: /Graded runs for task/ }));
 
   await waitFor(() =>
     expect(fetchRuns).toHaveBeenCalledWith(

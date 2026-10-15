@@ -194,3 +194,10 @@
   status: pass
   method: "Read overall leaderboard and launch snapshot paragraphs against retention writer and workload guards; other sections not reread."
   details: "Atomic per-owner snapshot retention quota and actual historical membership accounting."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/private-overall-leaderboard"
+  at: "2026-10-15T11:21:53Z"
+  kind: reread
+  status: pass
+  method: "Read the merged final deletion and private snapshot paragraphs against the two migration heads and runtime schema revision; other sections not reread."
+  details: "Preserved main deletion documentation and leaderboard snapshot documentation; reparented snapshot migration to main merge head d6a3f2189b07."

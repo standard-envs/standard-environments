@@ -1,0 +1,288 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { loadRunTraces, fetchRunObservability, ObservabilitySizeError } from "./run-observability";
+import { metricsReportSchema } from "./observability";
+
+/** Restore fetch and clock state so each trace-loading case starts independently. */
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+/** Indexed rows remain authoritative while compact trace data arrives. */
+function report(count = 1) {
+  return metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "indexed", executions: Array.from({ length: count }, (_, i) => ({
+    execution_id: `trial-${i}`, trial_id: `trial-${i}`, task_id: "task", task_name: "org/task", capability: null, harness: "codex", model: "model",
+    outcome: "scored", reward: .5, trace_status: "unavailable", tools: {}, findings: {}, metrics: { cost_usd: { value: .5, covered: 1, eligible: 1, source: "indexed" } },
+  })) });
+}
+const projection = { trace_status: "available", trace_steps: [{ turn: 1, input_tokens: 100, output_tokens: 0, cached_tokens: null, cost_usd: null }],
+  metrics: { trace_cost_usd: { value: .4, covered: 1, eligible: 1, source: "primary ATIF final_metrics.total_cost_usd" } }, tools: { exec: 4 }, inner_tools: { exec_command: 3, apply_patch: 1, exec: 1 }, commands: { cat: 1, git: 1, rg: 1 } };
+
+/** Trace enrichment must preserve indexed spend and consume only compact responses. */
+it("requests compact metrics only and preserves indexed cost and extracted tool counts", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "available", projection }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = (await loadRunTraces(report())).executions[0];
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/observability/trials/trial-0/trace-metrics"), { signal: undefined });
+  expect(result.metrics.cost_usd.value).toBe(.5);
+  expect(result.metrics.trace_cost_usd.value).toBe(.4);
+  expect(result.trace_steps).toEqual(projection.trace_steps);
+  expect(result.inner_tools).toEqual(projection.inner_tools);
+});
+
+/** A slow request must not hold back already available chart measurements. */
+it("publishes ready trials without waiting for a slow trial", async () => {
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("trial-0") ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(Response.json({ state: "available", projection }))));
+  const progress = vi.fn();
+  const loading = loadRunTraces(report(2), undefined, progress);
+  await vi.waitFor(() => expect(progress).toHaveBeenCalled());
+  expect(progress.mock.calls[0][0].executions.map((e: { trace_status: string }) => e.trace_status)).toEqual(["unavailable", "available"]);
+  resolve(Response.json({ state: "available", projection }));
+  await loading;
+});
+
+/** Cancellation must stop queued reads as well as reject active requests. */
+it("cancels active work and never starts queued requests after cancellation", async () => {
+  const controller = new AbortController();
+  const fetcher = vi.fn((_url: string, { signal }: { signal: AbortSignal }) => new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })));
+  vi.stubGlobal("fetch", fetcher);
+  const loading = loadRunTraces(report(8), controller.signal).catch((error) => error);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+  controller.abort();
+  expect(await loading).toBe(controller.signal.reason);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+/** A trace outage must leave authoritative indexed measurements intact. */
+it("retains indexed metrics and exposes a trace failure", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("outage", { status: 503 })));
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.metrics.cost_usd.value).toBe(.5);
+  expect(row.trace_error).toBe("Trace metrics could not be loaded");
+  expect(row.trace_steps).toBeUndefined();
+});
+
+/** Round membership must work with or without jobs and reuse cached projections. */
+it.each([true, false])("loads public round records in one request, job linked: %s", async (linked) => {
+  const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], projections: linked ? { "11111111-1111-4111-8111-111111111111": projection } : {}, jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
+    trials: { "11111111-1111-4111-8111-111111111111": { trial_id: "11111111-1111-4111-8111-111111111111", task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null, cost_usd: null, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [] } }, tasks: {} }));
+  vi.stubGlobal("fetch", fetcher);
+  const result = await fetchRunObservability("round", new AbortController().signal, "round");
+  expect(result.executions).toHaveLength(1);
+  expect(result.executions[0].task_name).toBe("org/name");
+  expect(result.executions[0].lineage).toBeUndefined();
+  expect(result.executions[0].trace_steps).toEqual(linked ? projection.trace_steps : undefined);
+  expect(result.executions[0].trace_status).toBe(linked ? "available" : "unavailable");
+  await loadRunTraces(result);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+/** Transient missing or changing evidence must produce an actionable trace state. */
+it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (state) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state })));
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.trace_error).toContain("retry");
+  expect(row.metrics.cost_usd.value).toBe(.5);
+});
+
+/** Chart progress must not replace the complete report shared with exports. */
+it("keeps exports waiting for the complete report while chart progress is published", async () => {
+  const { QueryClient } = await import("@tanstack/react-query");
+  const { runTracesQuery } = await import("./run-traces-query");
+  const client = new QueryClient();
+  let resolve!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("trial-0") ? new Promise<Response>((done) => { resolve = done; }) : Promise.resolve(Response.json({ state: "available", projection }))));
+  const indexed = report(2);
+  const query = runTracesQuery("owner", "run", "revision", indexed, client);
+  const loading = client.fetchQuery(query);
+  await vi.waitFor(() => expect(client.getQueryData(query.progressKey)).toBeDefined());
+  let exported = false;
+  const exporting = client.fetchQuery(runTracesQuery("owner", "run", "revision", indexed)).then((value) => { exported = true; return value; });
+  await Promise.resolve();
+  expect(exported).toBe(false);
+  resolve(Response.json({ state: "available", projection }));
+  const result = await exporting;
+  expect(result.executions.every((row) => row.trace_status === "available")).toBe(true);
+  await loading;
+  client.clear();
+});
+
+/** One invalid cached row must not discard valid peers or indexed measurements. */
+it.each([
+  { trace_metadata: { schema_version: "ATIF-v1.7", agent: "codex", version: 42, model: null } },
+  { trace_metadata: { schema_version: "ATIF-v1.7", agent: "codex", version: null, model: { name: "model" } } },
+  { step_metrics: { root: { turns: "invalid", tool_calls: 0 } } },
+])("isolates a malformed warm projection and retries only its indexed trial: %j", async (malformed) => {
+  const validId = "11111111-1111-4111-8111-111111111111";
+  const invalidId = "22222222-2222-4222-8222-222222222222";
+  const snapshot = { group: null, lineage: [], jobs: { job: { status: "succeeded", trial_ids: [validId, invalidId] } }, tasks: {},
+    projections: { [validId]: projection, [invalidId]: { ...projection, ...malformed } },
+    trials: Object.fromEntries([validId, invalidId].map((trial_id) => [trial_id, {
+      trial_id, task_id: "33333333-3333-4333-8333-333333333333", exception_type: null, started_at: null, finished_at: null,
+      cost_usd: .5, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [],
+    }])),
+  };
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith("/trace-metrics") ? { state: "available", projection } : snapshot));
+  vi.stubGlobal("fetch", fetcher);
+  const indexed = await fetchRunObservability("round", new AbortController().signal, "round");
+  expect(metricsReportSchema.safeParse(indexed).success).toBe(true);
+  expect(indexed.executions).toHaveLength(2);
+  const valid = indexed.executions.find((entry) => entry.trial_id === validId)!;
+  const invalid = indexed.executions.find((entry) => entry.trial_id === invalidId)!;
+  expect(valid.trace_status).toBe("available");
+  expect(valid.trace_steps).toEqual(projection.trace_steps);
+  expect(invalid.trace_status).toBe("unavailable");
+  expect(invalid.trace_error).toContain("retry");
+  expect(invalid.metrics.cost_usd.value).toBe(.5);
+  expect(invalid.trace_metadata).toBeUndefined();
+  expect(invalid.trace_steps).toBeUndefined();
+  const recovered = (await loadRunTraces(indexed)).executions.find((entry) => entry.trial_id === invalidId)!;
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining(`/observability/trials/${invalidId}/trace-metrics`), { signal: undefined });
+  expect(recovered.trace_status).toBe("available");
+  expect(recovered.trace_error).toBeUndefined();
+  expect(recovered.trace_steps).toEqual(projection.trace_steps);
+  expect(recovered.metrics.cost_usd.value).toBe(.5);
+});
+
+
+/** A burst must allocate one partial report and finish without a stale timer update. */
+it("coalesces burst completions before publishing and flushes the complete report immediately", async () => {
+  vi.useFakeTimers();
+  let resolveSlow!: (response: Response) => void;
+  const fetcher = vi.fn((url: string) => url.includes("/trial-0/")
+    ? new Promise<Response>((resolve) => { resolveSlow = resolve; })
+    : Promise.resolve(Response.json({ state: "available", projection })));
+  vi.stubGlobal("fetch", fetcher);
+  const progress = vi.fn();
+  const loading = loadRunTraces(report(200), undefined, progress);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(200);
+  expect(progress).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(progress).toHaveBeenCalledTimes(1);
+  const partial = progress.mock.calls[0][0];
+  expect(partial.executions.filter((row: { trace_status: string }) => row.trace_status === "available")).toHaveLength(199);
+  resolveSlow(Response.json({ state: "available", projection }));
+  const complete = await loading;
+  expect(complete.executions.every((row) => row.trace_status === "available")).toBe(true);
+  expect(progress).toHaveBeenCalledTimes(2);
+  expect(progress).toHaveBeenLastCalledWith(complete);
+  expect(partial.executions[0].trace_status).toBe("unavailable");
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(progress).toHaveBeenCalledTimes(2);
+});
+
+/** An aborted load must never publish queued updates or late responses. */
+it("clears queued progress on abort and ignores late responses from an aborted load", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  let resolveSlow!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/trial-0/")
+    ? new Promise<Response>((resolve) => { resolveSlow = resolve; })
+    : Promise.resolve(Response.json({ state: "available", projection }))));
+  const progress = vi.fn();
+  const loading = loadRunTraces(report(2), controller.signal, progress).catch((error) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+  controller.abort();
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(progress).not.toHaveBeenCalled();
+  resolveSlow(Response.json({ state: "available", projection }));
+  expect(await loading).toBe(controller.signal.reason);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(progress).not.toHaveBeenCalled();
+});
+
+/** A permanent chart-size refusal must not masquerade as evidence still loading. */
+it("retains indexed metrics and explains a projection size refusal without suggesting evidence is pending", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "unavailable", reason: "projection_limit" })));
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.trace_error).toBe("Some traces are malformed or exceed chart limits. Raw evidence remains available.");
+  expect(row.metrics.cost_usd.value).toBe(.5);
+  expect(row.trace_steps).toBeUndefined();
+});
+
+/** Snapshot admission errors must retain their specific type and evidence guidance. */
+it("explains snapshot size refusals without hiding raw evidence access", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("bounded snapshot", { status: 413 })));
+  const loading = fetchRunObservability("round", new AbortController().signal, "round");
+  await expect(loading).rejects.toBeInstanceOf(ObservabilitySizeError);
+  await expect(loading).rejects.toThrow(
+    "This run is too large for interactive charts. Raw trial evidence remains available.",
+  );
+});
+
+/** Step counts follow recorded names, with root fallback only for one declared step. */
+it.each([
+  {
+    name: "matches reordered named metrics and leaves a missing step unchanged",
+    names: ["review", "edit", "verify"],
+    stepMetrics: { verify: { turns: 5, tool_calls: 6 }, review: { turns: 1, tool_calls: 2 }, root: { turns: 40, tool_calls: 50 } },
+    counts: [[1, 2], [7, 9], [5, 6]],
+  },
+  {
+    name: "uses root metrics for one declared step",
+    names: ["review"],
+    stepMetrics: { root: { turns: 3, tool_calls: 4 } },
+    counts: [[3, 4]],
+  },
+  {
+    name: "prefers named metrics over the single-step root fallback",
+    names: ["review"],
+    stepMetrics: { root: { turns: 40, tool_calls: 50 }, review: { turns: 0, tool_calls: 0 } },
+    counts: [[0, 0]],
+  },
+])("enriches indexed steps: $name", async ({ names, stepMetrics, counts }) => {
+  const indexed = report();
+  const steps = names.map((step_name) => ({
+    step_name, status: "succeeded", exception_type: null,
+    input_tokens: 100, output_tokens: 10, cached_tokens: 80, cost_usd: 0.2,
+    agent_seconds: 5, verifier_seconds: 2, rewards: { reward: 1 }, turns: 7, tool_calls: 9,
+  }));
+  indexed.executions[0].steps = steps;
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    state: "available", projection: { ...projection, step_metrics: stepMetrics },
+  })));
+
+  const enriched = await loadRunTraces(indexed);
+
+  expect(enriched.executions[0].steps).toEqual(steps.map((step, index) => ({
+    ...step, turns: counts[index][0], tool_calls: counts[index][1],
+  })));
+  expect(indexed.executions[0].steps).toEqual(steps);
+  expect(enriched.executions[0].trace_status).toBe("available");
+  expect(metricsReportSchema.safeParse(enriched).success).toBe(true);
+});
+
+/** Jobless round members retain measurements without requests to an unreadable trace route. */
+it("loads linked round traces while leaving jobless members unavailable without retry errors", async () => {
+  const linked = "11111111-1111-4111-8111-111111111111";
+  const jobless = "22222222-2222-4222-8222-222222222222";
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.includes(`/trials/${linked}/`)) return Response.json({ state: "available", projection });
+    if (url.includes("/trace-metrics")) return new Response("No readable job", { status: 404 });
+    return Response.json({ group: null, lineage: [], projections: {}, tasks: {},
+      jobs: { job: { status: "succeeded", trial_ids: [linked] } },
+      trials: Object.fromEntries([linked, jobless].map((trial_id) => [trial_id, {
+        trial_id, task_id: "33333333-3333-4333-8333-333333333333", task_name: "org/task",
+        agent_name: "codex", model_name: "model", exception_type: null, started_at: null, finished_at: null,
+        cost_usd: .5, n_input_tokens: 100, reward: .75,
+        rewards: [{ dimension: "reward", value: .75, status: "scored", error: null }], criterion_results: [],
+      }])),
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const indexed = metricsReportSchema.parse(await fetchRunObservability("round", new AbortController().signal, "round"));
+
+  const enriched = await loadRunTraces(indexed);
+
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenLastCalledWith(expect.stringContaining(`/trials/${linked}/trace-metrics`), { signal: undefined });
+  expect(enriched.executions.find((entry) => entry.trial_id === linked)?.trace_status).toBe("available");
+  const retained = enriched.executions.find((entry) => entry.trial_id === jobless)!;
+  expect(retained).toMatchObject({ trial_id: jobless, task_name: "org/task", outcome: "scored", reward: .75,
+    trace_readable: false, trace_status: "unavailable", metrics: { cost_usd: { value: .5 }, input_tokens: { value: 100 } } });
+  expect(retained.trace_error).toBeUndefined();
+});

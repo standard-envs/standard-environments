@@ -758,8 +758,12 @@ total requested rows. Completion eligibility is materialized once across the
 requested tasks before their per-task limits are applied. The route serializes
 reads per principal, admits at most four process-wide, and applies one ten-second
 deadline to slot wait plus query and hydration; expiry returns `503` with a
-one-second retry hint. Later pages keep using the ordinary task-filtered runs
-read, with `all_versions=true`. Expansion changes presentation only; it does not select tasks, create
+one-second retry hint. Each expanded task has its own keyboard-accessible scroll
+region, capped at 32rem or 60vh, with sticky column headers. Scrolling near the
+bottom automatically appends older runs through the ordinary task-filtered runs
+read with `all_versions=true`; there are no Previous/Next controls. Loaded rows
+remain available when scrolling upward, and a failed continuation keeps those
+rows visible with a retry action. Refreshes retain the scroll viewport. Expansion changes presentation only; it does not select tasks, create
 runs, or combine grades across tasks. Each row renders its persisted evaluation
 configuration, including reasoning effort, and labels unresolved historical
 identity rather than inferring it from the current catalog. Run and leaderboard

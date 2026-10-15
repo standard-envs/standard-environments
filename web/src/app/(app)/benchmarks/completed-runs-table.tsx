@@ -171,12 +171,15 @@ export function CompletedRunsTable({
   ariaLabel,
   showTask = false,
   showVersion = false,
+  scrollContained = false,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
   showTask?: boolean;
   /** Set for one task's runs across its versions: each row names the version it ran. */
   showVersion?: boolean;
+  /** The caller supplies scrolling; keep headers visible inside that viewport. */
+  scrollContained?: boolean;
 }) {
   // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
   const showConfiguration = runs.some(hasConfigurationNote);
@@ -196,9 +199,9 @@ export function CompletedRunsTable({
     "Details",
   ];
   return (
-    <div className="overflow-x-auto">
+    <div className={scrollContained ? undefined : "overflow-x-auto"}>
       <table aria-label={ariaLabel} className="w-full text-left">
-        <thead>
+        <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
           <tr className="border-b border-border-soft text-faint">
             {headings.map((heading) => (
               <th key={heading} scope="col" className="px-3 py-2 font-normal">
