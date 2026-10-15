@@ -359,7 +359,9 @@ Evaluation uses the existing comparison launcher with two frozen skill overlays.
 Overlay discovery and preparation require a private benchmark; public and unscoped
 conversations offer plugin targets only. Discovery refuses a source marked for deletion.
 Preparation shares the source benchmark lock before locking its conversation, and
-refuses committed deletion before retaining a revision.
+refuses committed deletion before retaining a revision. Idempotent preparation
+replays reauthorize the saved revision scope even after conversation evidence changes;
+revoked sources return 404, while history retains redacted recovery metadata.
 The evaluation picker fetches 100 tasks per page and retains at most 200 selections
 across pages. The picker offers private benchmarks only; a benchmark-overlay revision is restricted
 to its target benchmark, while plugin revisions can select another private benchmark.

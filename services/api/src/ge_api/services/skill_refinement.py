@@ -294,7 +294,7 @@ async def create_refinement(
     if prior:
         if prior.target.get("request") != request.model_dump(mode="json"):
             raise HTTPException(409, "Request ID already identifies another refinement")
-        return prior
+        return await authorized_refinement(db, principal, prior.refinement_id)
     if conversation.context_revision != request.expected_context_revision:
         raise HTTPException(
             409, "Evidence changed; refresh before preparing refinement"

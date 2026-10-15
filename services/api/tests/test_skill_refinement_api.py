@@ -119,6 +119,52 @@ async def test_prepare_is_private_idempotent_and_does_not_launch(
     assert early.status_code == 409
 
 
+@pytest.mark.parametrize("revoke_source", [False, True])
+async def test_preparation_replay_reauthorizes_its_frozen_evidence(
+    client, session, refinement, bundle_storage, revoke_source
+):
+    """Idempotent replay authorizes the original scope after conversation edits."""
+    from ge_api.db.tables import JobSubmission
+
+    base, record, body = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    assert refreshed.status_code == 200, refreshed.text
+    rejected = await client.post(
+        base + f"/{record['refinement_id']}/decision",
+        headers=as_user(ADMIN),
+        json={"decision": "reject", "reason": "Private source-derived feedback"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    await session.refresh(row)
+    assert row.candidate and row.feedback
+    changed = await client.put(
+        base.removesuffix("/refinements") + "/context",
+        headers=as_user(ADMIN),
+        json={"expected_revision": body["expected_context_revision"], "context": {}},
+    )
+    assert changed.status_code == 200, changed.text
+    if revoke_source:
+        job = await session.get(JobSubmission, UUID(row.context["job_ids"][0]))
+        job.task_id = None
+        await session.commit()
+    response = await client.post(base, headers=as_user(ADMIN), json=body)
+    if revoke_source:
+        assert response.status_code == 404, response.text
+        assert "Private source-derived" not in response.text
+        history = await client.get(base, headers=as_user(ADMIN))
+        assert history.status_code == 200
+        assert history.json()[0]["evidence_unavailable"]
+        assert history.json()[0]["candidate"] == {}
+        assert history.json()[0]["feedback"] == []
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["refinement_id"] == record["refinement_id"]
+        assert response.json()["candidate"] == row.candidate
+        assert response.json()["feedback"] == row.feedback
+
+
 async def install_candidate(session, storage, row_id):
     """Provide a retained plugin result for the API validator to assemble."""
     row = await session.get(SkillRefinement, UUID(row_id), populate_existing=True)
