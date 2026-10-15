@@ -48,7 +48,9 @@ it("offers a retry when the retry state itself fails to load", async () => {
   await screen.findByText(/upstream unavailable|503/);
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
 });
 
 it("keeps the retry action beside a finished replacement", async () => {
@@ -67,7 +69,9 @@ it("keeps the retry action beside a finished replacement", async () => {
   );
   mount();
 
-  expect(await screen.findByRole("link", { name: "grading retry failed" })).toBeInTheDocument();
+  expect(
+    await screen.findByRole("link", { name: "grading retry failed" }),
+  ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Change judge" })).toBeEnabled();
 });
@@ -87,6 +91,7 @@ function retryState(versions: object[]) {
 }
 
 it("grades against the chosen version of the task", async () => {
+  /** Picking v5 in the select sends its task_id with the retry. */
   // Nemotron 9936ea3f ran on v4; v5 and v6 can both grade its recorded run.
   const posts: unknown[] = [];
   vi.stubGlobal(
@@ -100,18 +105,24 @@ it("grades against the chosen version of the task", async () => {
         retryState([
           { task_id: V6, version: 6, refusal: null, default: true },
           { task_id: V5, version: 5, refusal: null, default: false },
-          { task_id: V4, version: 4, refusal: "shared-mode verifier step(s)", default: false },
+          {
+            task_id: V4,
+            version: 4,
+            refusal: "shared-mode verifier step(s)",
+            default: false,
+          },
         ]),
       );
     }),
   );
   mount();
 
-  const select = await screen.findByRole("combobox", { name: "Task version to grade against" });
-  expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
-    "task v6 (default)",
-    "task v5",
-  ]);
+  const select = await screen.findByRole("combobox", {
+    name: "Task version to grade against",
+  });
+  expect(
+    [...select.querySelectorAll("option")].map((o) => o.textContent),
+  ).toEqual(["task v6 (default)", "task v5"]);
   await userEvent.selectOptions(select, V5);
   await userEvent.click(screen.getByRole("button", { name: "Retry grading" }));
 
@@ -119,34 +130,47 @@ it("grades against the chosen version of the task", async () => {
 });
 
 it("names the grading version even when only one of several can grade", async () => {
+  /** The select shows the one regradable version so the target is never hidden. */
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
       Response.json(
         retryState([
           { task_id: V5, version: 5, refusal: null, default: true },
-          { task_id: V4, version: 4, refusal: "shared-mode verifier step(s)", default: false },
+          {
+            task_id: V4,
+            version: 4,
+            refusal: "shared-mode verifier step(s)",
+            default: false,
+          },
         ]),
       ),
     ),
   );
   mount();
 
-  const select = await screen.findByRole("combobox", { name: "Task version to grade against" });
-  expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
-    "task v5 (default)",
-  ]);
+  const select = await screen.findByRole("combobox", {
+    name: "Task version to grade against",
+  });
+  expect(
+    [...select.querySelectorAll("option")].map((o) => o.textContent),
+  ).toEqual(["task v5 (default)"]);
 });
 
 it("shows no version choice for a task with one version", async () => {
+  /** A single-version task keeps the plain Retry grading button. */
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
-      Response.json(retryState([{ task_id: V5, version: 5, refusal: null, default: true }])),
+      Response.json(
+        retryState([{ task_id: V5, version: 5, refusal: null, default: true }]),
+      ),
     ),
   );
   mount();
 
-  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
   expect(screen.queryByRole("combobox")).toBeNull();
 });

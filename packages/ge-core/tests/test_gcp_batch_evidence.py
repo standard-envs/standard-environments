@@ -283,6 +283,20 @@ def test_a_grader_task_the_job_did_not_configure_is_refused(tmp_path: Path) -> N
     )
 
 
+def test_a_malformed_grader_digest_is_refused_not_raised(tmp_path: Path) -> None:
+    """Review: a list digest in a corrupt lock.json is unhashable; set membership
+    must classify the trial, not abort the whole job's ingest."""
+    tree = _other_version_tree(tmp_path)
+    trial = next(tree.grader_out.glob("trial-*"))
+    lock = json.loads((trial / "lock.json").read_text())
+    lock["task"]["digest"] = ["sha256:" + "3" * 64]
+    (trial / "lock.json").write_text(json.dumps(lock))
+    tree.write_handle()
+    assert tree.inspect(frozenset({"sha256:" + "3" * 64})) == FilesystemEvidence(
+        "invalid", "batch_task_digest_mismatch", False
+    )
+
+
 def test_without_the_jobs_task_versions_the_grader_must_match_the_agent(
     tmp_path: Path,
 ) -> None:

@@ -173,6 +173,7 @@ def test_every_step_grades_from_collected_files_so_harbor_can_regrade(made):
         check = (task / "steps" / r / "tests" / "test.sh").read_text()
         assert f"/logs/artifacts/findings.{r}.json" in check
         assert (task / "steps" / r / "tests" / "Dockerfile").is_file()
+        assert step["verifier"]["environment"]["network_mode"] == "no-network"
 
 
 def test_no_golden_text_reaches_any_agent_step(made):

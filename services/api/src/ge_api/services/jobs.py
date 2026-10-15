@@ -211,6 +211,7 @@ from ge_core.ports.model_gateway import (
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import ManifestTree
 
 logger = logging.getLogger(__name__)
 
@@ -1947,6 +1948,11 @@ async def _shipped_trial_digest(
         or sum(entry.size or 0 for entry in subtree) > REGRADE_EVIDENCE_MAX_BYTES
     ):
         raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE)
+    tree = ManifestTree(entries=tuple(subtree), files={})
+    if not recorded_trial_complete(
+        tree.root, recorded_step_names(trial.harbor_payload)
+    ):
+        raise JobSubmissionRefused("retained agent outputs are incomplete")
     return digest_bytes(encode_layer_manifest(subtree))
 
 

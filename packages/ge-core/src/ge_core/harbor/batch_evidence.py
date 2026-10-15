@@ -370,6 +370,8 @@ def _trial_reason[P: TaskPath](
     source_digest = (source.get("task") or {}).get("digest")
     # The grader may run another version the job configured (2026-10-15); without
     # those versions it must run the agent's. Its source is always the agent's run.
+    if not isinstance(grader_digest, str):
+        return "batch_task_digest_mismatch"
     grader_bound = (
         grader_digest in expected_task_digests
         if expected_task_digests is not None

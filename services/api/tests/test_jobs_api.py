@@ -5414,6 +5414,31 @@ async def test_a_shipped_trial_without_a_retained_digest_regrades_from_its_manif
     assert (link.resolve() / "agent" / "trajectory.json").is_file()
 
 
+async def test_a_shipped_trial_missing_a_recorded_unit_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review: a shipped tree without the trial's artifacts manifest cannot be
+    replayed, so submit refuses it instead of queueing a regrade that fails."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ship-partial"
+    )
+    trial_dir = job_dir / "jobs" / str(source.job_id) / trial.trial_name
+    (trial_dir / "artifacts" / "manifest.json").unlink()
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    record_shipped(source, shipped)
+    await session.flush()
+    shutil.rmtree(job_dir)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert "incomplete" in response.json()["detail"]
+
+
 async def test_a_half_built_tree_from_a_crashed_rebuild_is_rebuilt_not_trusted(
     client, api_app, session, users, task, tmp_path
 ) -> None:
