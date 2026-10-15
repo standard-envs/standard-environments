@@ -158,22 +158,19 @@ def test_the_team_runs_as_seven_reviewer_steps_then_the_graded_validator(made):
     assert baked.read_text() == (GEN.SKILLS / "review-orchestrator" / "SKILL.md").read_text()
 
 
-def test_every_step_grades_from_collected_files_so_harbor_can_regrade(made):
-    """Harbor's regrade needs every step verifier separate; reviewers read a collected copy."""
-    from ge_core.harbor.regrade_policy import harbor_regrade_refusal
-
+def test_reviewer_steps_check_in_the_agent_container_and_only_the_grader_is_separate(made):
+    """Reviewer checks run shared, no container per step; only the grader is separate."""
     task, _, _ = made
-    text = (task / "task.toml").read_text()
-    assert harbor_regrade_refusal(text) is None
-    steps = tomllib.loads(text)["steps"]
-    for step in steps[:-1]:
+    data = tomllib.loads((task / "task.toml").read_text())
+    assert data["verifier"]["environment_mode"] == "shared"
+    *reviewers, validator = data["steps"]
+    for step in reviewers:
         r = step["name"]
-        (hook,) = step["verifier"]["collect"]
-        assert f"findings.{r}.json /logs/artifacts/" in hook["command"]
+        assert "verifier" not in step
+        assert not (task / "steps" / r / "tests" / "Dockerfile").exists()
         check = (task / "steps" / r / "tests" / "test.sh").read_text()
-        assert f"/logs/artifacts/findings.{r}.json" in check
-        assert (task / "steps" / r / "tests" / "Dockerfile").is_file()
-        assert step["verifier"]["environment"]["network_mode"] == "no-network"
+        assert f"/findings.{r}.json" in check and "/logs/artifacts/" not in check
+    assert validator["verifier"]["environment_mode"] == "separate"
 
 
 def test_no_golden_text_reaches_any_agent_step(made):
