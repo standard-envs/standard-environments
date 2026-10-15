@@ -437,6 +437,7 @@ it.each([
   expect(chart.querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(values.length === 1 ? 1 : 3);
 });
 
+/** Verify partial token subtotals do not enter complete-execution outcome shares. */
 it("uses complete token counts for outcome shares and labels means per execution", async () => {
   const original = vi.mocked(loadRunTraces).getMockImplementation()!;
   vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
@@ -457,6 +458,7 @@ it("uses complete token counts for outcome shares and labels means per execution
   expect(within(panel).getByText("2/3 attempts")).toBeInTheDocument();
 });
 
+/** Verify task-local criterion identities and signed score rendering. */
 it("keeps task-local criterion IDs separate and plots negative recorded scores", () => {
   const run = teamRun();
   run.report.executions = [
@@ -471,6 +473,7 @@ it("keeps task-local criterion IDs separate and plots negative recorded scores",
   expect(parseFloat(fill.style.width)).toBeGreaterThan(0);
 });
 
+/** Verify empty execution sets remain unknown instead of reporting zero coverage. */
 it("does not turn absent execution coverage into zero percent", () => {
   const run = teamRun();
   run.report.executions = [];
