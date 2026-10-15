@@ -810,20 +810,27 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
     async (pick: CardPick, credentialId: string) => {
       const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
       // A row offering several sign-ins carries each one's list on its choice.
-      const listedAt = () => {
+      const catalog = () => {
         const row = queryClient.getQueryData<AgentRosterEntry>(queryKey);
         const choice = row?.credentialChoices?.find((c) => c.credentialId === credentialId);
-        return (choice?.modelCatalog ?? row?.modelCatalog)?.observedAt;
+        return choice?.modelCatalog ?? row?.modelCatalog;
       };
+      const listedAt = () => catalog()?.observedAt;
       const before = listedAt();
-      await api.refreshCredentialModels(credentialId);
+      const release = catalog()?.listedRelease;
+      const queued = await api.refreshCredentialModels(credentialId);
+      // The sign-in's newest release is listed again; a card reading another one waits on nothing.
+      const relisted = queued.some(
+        (listing) =>
+          listing.harness === pick.harness && (release === undefined || listing.version === release),
+      );
       queryClient.setQueryData<AgentRosterEntry>(queryKey, (row) =>
         row ? withoutListingWait(row) : row,
       );
       await queryClient.refetchQueries({ queryKey, exact: true });
       // A good list keeps serving until the new one lands: re-read until it does.
       const deadline = Date.now() + LISTING_DEADLINE_MS;
-      while (before !== undefined && listedAt() === before && Date.now() < deadline) {
+      while (relisted && before !== undefined && listedAt() === before && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, LISTING_POLL_MS));
         await queryClient.refetchQueries({ queryKey, exact: true });
       }

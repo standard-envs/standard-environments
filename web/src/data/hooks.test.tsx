@@ -4250,6 +4250,7 @@ describe("usePickerRoster", () => {
         freshness: "fresh" as const,
         observedAt,
         userListed: true,
+        listedRelease: "1.3.6",
       },
     });
     const before = listed("2026-10-15T19:42:39Z", ["antigravity/gemini-3.8-flash"]);
@@ -4263,7 +4264,7 @@ describe("usePickerRoster", () => {
       .mockResolvedValueOnce(before as never)
       .mockResolvedValueOnce(before as never)
       .mockResolvedValue(after as never);
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([{ harness: "antigravity-cli", version: "1.3.6" }]);
     const pick = { harness: "antigravity-cli" };
     const { Wrapper } = wrapper({ gcTime: 60_000 });
     const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
@@ -4305,6 +4306,7 @@ describe("usePickerRoster", () => {
       freshness: "fresh" as const,
       observedAt,
       userListed: true,
+      listedRelease: "1.3.6",
     });
     // Two sign-ins: the row's own catalog is empty and each choice carries its list
     // (dev-admin's AGY 1 and AGY 2, 2026-10-15).
@@ -4325,7 +4327,7 @@ describe("usePickerRoster", () => {
       .mockResolvedValueOnce(before as never)
       .mockResolvedValueOnce(before as never)
       .mockResolvedValue(after as never);
-    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([]);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([{ harness: "antigravity-cli", version: "1.3.6" }]);
     const pick = { harness: "antigravity-cli" };
     const { Wrapper } = wrapper({ gcTime: 60_000 });
     const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
@@ -4343,7 +4345,43 @@ describe("usePickerRoster", () => {
     vi.useRealTimers();
   });
 
-  const listingRow = () => ({
+    it("does not wait on a card pinned to a release the refresh did not list again", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("antigravity-cli")],
+      unreadable: [],
+    });
+    const pinned = {
+      ...row("antigravity-cli"),
+      listedVersion: "1.3.4",
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: ["antigravity/gemini-3.8-flash"],
+        freshness: "fresh" as const,
+        observedAt: "2026-10-14T02:30:36Z",
+        userListed: true,
+        listedRelease: "1.3.4",
+      },
+    };
+    const models = vi.spyOn(api, "fetchAgentModels").mockResolvedValue(pinned as never);
+    // `request_relisting` lists the sign-in's newest release again, not the pick's.
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
+      { harness: "antigravity-cli", version: "1.3.6" },
+    ]);
+    const pick = { harness: "antigravity-cli", harnessVersion: "1.3.4" };
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+    await act(async () => {
+      await mounted.result.current.relist(pick, "cred-1");
+    });
+
+    expect(models).toHaveBeenCalledTimes(2);
+  });
+
+const listingRow = () => ({
     ...row("codex"),
     modelCatalog: {
       state: "credential_derived" as const,
