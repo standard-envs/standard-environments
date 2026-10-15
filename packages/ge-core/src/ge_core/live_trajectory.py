@@ -512,6 +512,8 @@ def _write_all(descriptor: int, payload: bytes) -> None:
 def _append_record(
     trial_dir: Path, data: bytes, *, batch: LiveStepBatch | None = None
 ) -> None:
+    """Append *data* to the trial's steps.jsonl and sync it; LiveStreamFull past the
+    stream budget."""
     directory_fd = _open_live_directory(trial_dir, create=True)
     try:
         descriptor = _open_control_file(

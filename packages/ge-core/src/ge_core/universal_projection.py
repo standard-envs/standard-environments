@@ -411,6 +411,8 @@ class UniversalProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
+        """Start an empty turn for *shape* (or the heuristic lift); the first step takes
+        *next_step_id*."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.shape = shape
@@ -452,6 +454,8 @@ class UniversalProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
+        """Project one log line into the steps it completes; JSON events and prose both
+        count."""
         steps: list[dict[str, Any]] = []
         if not line:
             self._flush_prose(steps)
@@ -519,6 +523,8 @@ class UniversalProjector:
         return heuristic_lift(obj)
 
     def _consume_prose(self, line: str, steps: list[dict[str, Any]]) -> None:
+        """Collect a prose line for the next agent step; a blank or decoration line
+        ends it."""
         if self.shape is not None and self.shape.prose == "drop":
             return
         text = line.strip()
@@ -529,6 +535,7 @@ class UniversalProjector:
         self.loose_prose = join_loose_parts(self.prose, self.loose_prose + 1, "\n")
 
     def _flush_prose(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the collected prose lines as one agent step, after the pending turn."""
         if not self.prose:
             return
         self._flush(steps)
@@ -539,6 +546,8 @@ class UniversalProjector:
     # -- events -----------------------------------------------------------------
 
     def _apply(self, event: _Event, steps: list[dict[str, Any]]) -> None:
+        """Fold one parsed event into the turn: model, version, usage, text, calls and
+        results."""
         if event.model:
             self.model_name = event.model
         if event.version:
@@ -577,6 +586,8 @@ class UniversalProjector:
             self._flush(steps)
 
     def _append(self, parts: list[str], text: str, delta: bool) -> None:
+        """Add a delta or whole block to *parts*; a whole block replaces pieces that
+        held only blank text."""
         if not delta and parts and parts[-1] == text:
             return  # the same block reported twice (message_end after message_start)
         if delta:
@@ -604,6 +615,8 @@ class UniversalProjector:
         self.saw_content = True
 
     def _add_usage(self, usage: dict[str, Any]) -> None:
+        """Keep an event's usage for its step and add its numeric fields to the run's
+        totals."""
         self.pending_usage = usage
         total = self.total_usage or {}
         # Every numeric field is summed as the agent CLI reported it, for the cost
@@ -618,6 +631,8 @@ class UniversalProjector:
             self.total_tokens = (self.total_tokens or 0) + counted
 
     def _flush(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn as one agent step with its calls, results and usage,
+        then reset."""
         if self.saw_content:
             observations = None
             if self.pending_calls:

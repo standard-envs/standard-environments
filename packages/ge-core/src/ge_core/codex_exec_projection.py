@@ -60,6 +60,8 @@ class IncrementalCodexExecProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
+        """Project one `codex exec --json` line into the steps it completes; plain text
+        is skipped."""
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
@@ -81,6 +83,7 @@ class IncrementalCodexExecProjector:
         return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
+        """*steps* as a supported projection, with the run's tokens totalled so far."""
         usage = self.total_usage or {}
         total = (
             _count(usage.get("input_tokens")) + _count(usage.get("output_tokens"))

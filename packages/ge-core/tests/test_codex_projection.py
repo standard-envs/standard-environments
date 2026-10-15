@@ -215,6 +215,7 @@ def test_normal_mcp_result_is_rendered_for_its_pending_call() -> None:
 def test_normal_mcp_result_ignores_unmatched_or_malformed_completion(
     call_id, result
 ) -> None:
+    """A malformed or unmatched MCP completion adds no result to the call."""
     projector = IncrementalCodexProjector()
     projector.feed_line(
         _event(
@@ -271,6 +272,7 @@ def test_projector_registry_is_explicit() -> None:
     ],
 )
 def test_cost_estimation_is_best_effort(estimate) -> None:
+    """An estimator that cannot price the run leaves the estimated cost unset."""
     projected = CodexProjector(estimate_cost=estimate).project(
         [
             _event("turn_context", {"model": "gpt-5-mini"}),

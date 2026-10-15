@@ -35,12 +35,16 @@ class GrokBuildProjector:
 
 
 class IncrementalGrokBuildProjector:
+    """Projects Grok Build's JSON stream into ATIF steps, one line at a time."""
+
     def __init__(
         self,
         *,
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
+        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
+        prices usage."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
@@ -69,6 +73,8 @@ class IncrementalGrokBuildProjector:
         return self.snapshot(steps)
 
     def feed_line(self, line: str, *, strict: bool = False) -> list[dict[str, Any]]:
+        """Project one Grok Build line into the steps it completes; plain text becomes a
+        system step."""
         steps: list[dict[str, Any]] = []
         if not line:
             return steps
@@ -126,6 +132,8 @@ class IncrementalGrokBuildProjector:
         )
 
     def _consume_plain(self, line: str, steps: list[dict[str, Any]]) -> None:
+        """Close the turn and show a plain-text line as a system step (tracing as
+        Status)."""
         self._flush_text(steps)
         self._flush_calls(steps)
         plain = _ANSI.sub("", line)
@@ -155,6 +163,7 @@ class IncrementalGrokBuildProjector:
         )
 
     def _flush_text(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the joined text deltas as one agent step, if any, and reset them."""
         if not self.pending_text:
             return
         message = "".join(self.pending_text)
@@ -196,6 +205,8 @@ class IncrementalGrokBuildProjector:
         tool_calls: list[dict[str, Any]] | None = None,
         observation: dict[str, Any] | None = None,
     ) -> None:
+        """Append one ATIF step with the next step id, and its calls and observation if
+        given."""
         step: dict[str, Any] = {
             "step_id": self.next_step_id,
             "timestamp": None,

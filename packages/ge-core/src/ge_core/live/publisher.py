@@ -74,6 +74,7 @@ class LiveTrialPublisher:
         raw_tailer: RawTextNativeTailer | None = None,
         verifier_tailer: RawTextNativeTailer | None = None,
     ) -> None:
+        """Use the given tailers, or default ones for native, raw and verifier logs."""
         self._tailer = tailer or CodexNativeTailer(estimate_cost=estimate_live_cost)
         self._raw_tailer = raw_tailer or RawTextNativeTailer()
         self._verifier_tailer = verifier_tailer or RawTextNativeTailer()

@@ -43,6 +43,8 @@ class IncrementalClaudeCodeProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
+        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
+        prices usage."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
@@ -152,6 +154,7 @@ class IncrementalClaudeCodeProjector:
                 self._consume_tool_use(block)
 
     def _consume_tool_use(self, block: dict[str, Any]) -> None:
+        """Hold a tool_use block as a pending call, indexed by its id."""
         call_id = block.get("id")
         name = block.get("name")
         if not isinstance(call_id, str) or not isinstance(name, str):
@@ -200,6 +203,8 @@ class IncrementalClaudeCodeProjector:
         )
 
     def _consume_tool_result(self, block: dict[str, Any], native: Any) -> None:
+        """Keep a tool_result's text for its pending call; one for no pending call is
+        dropped."""
         call_id = block.get("tool_use_id")
         if not isinstance(call_id, str):
             return
@@ -216,6 +221,7 @@ class IncrementalClaudeCodeProjector:
             self.total_cost_usd = float(cost)
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
+        """Add one non-empty block to *parts*, joining batches with a blank line."""
         if not isinstance(value, str) or not value:
             return
         parts.append(value)
@@ -226,6 +232,8 @@ class IncrementalClaudeCodeProjector:
         self.saw_content = True
 
     def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn as one agent step with its calls and results, then
+        reset."""
         if self.saw_content:
             observations = [
                 {

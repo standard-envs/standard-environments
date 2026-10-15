@@ -42,6 +42,8 @@ class IncrementalGooseProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
+        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
+        prices usage."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
@@ -135,6 +137,7 @@ class IncrementalGooseProjector:
                     self._consume_tool_response(block)
 
     def _consume_tool_request(self, block: dict[str, Any]) -> None:
+        """Hold a toolRequest block as a pending call, indexed by its id."""
         call_id = block.get("id")
         tool_call = block.get("toolCall")
         if not isinstance(call_id, str) or not isinstance(tool_call, dict):
@@ -152,6 +155,8 @@ class IncrementalGooseProjector:
         self.saw_content = True
 
     def _consume_tool_response(self, block: dict[str, Any]) -> None:
+        """Keep a toolResponse's text for its pending call; one for no pending call is
+        dropped."""
         call_id = block.get("id")
         result = block.get("toolResult")
         if not isinstance(call_id, str) or not isinstance(result, dict):
@@ -164,6 +169,7 @@ class IncrementalGooseProjector:
         self.pending_tool_results[call_id] = text
 
     def _append_pending(self, parts: list[str], value: Any) -> None:
+        """Add one non-empty fragment to *parts*, joining batches with no separator."""
         if not isinstance(value, str) or not value:
             return
         parts.append(value)
@@ -192,6 +198,8 @@ class IncrementalGooseProjector:
             self.model_name = candidate
 
     def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn, reasoning then text, as one agent step with its
+        calls, then reset."""
         if self.saw_content:
             reasoning = "".join(self.pending_thinking)
             text = "".join(self.pending_text)

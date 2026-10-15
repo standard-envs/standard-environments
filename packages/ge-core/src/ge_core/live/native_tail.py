@@ -60,6 +60,9 @@ class NativeTailResult:
 
 @dataclass(slots=True)
 class _TailState:
+    """A structured tailer's place in one native log, and the committed point it
+    restarts from."""
+
     source: Path
     identity: tuple[int, int]
     offset: int
@@ -75,6 +78,8 @@ class _TailState:
 
 @dataclass(slots=True)
 class _RawTailState:
+    """A raw tailer's place in one log, and the committed point it restarts from."""
+
     source: Path
     identity: tuple[int, int]
     offset: int
@@ -149,6 +154,7 @@ class CodexNativeTailer:
         *,
         last_step_id: int,
     ) -> NativeTailResult:
+        """Project the complete records past this trial's offset in the open log."""
         if file_stat.st_size > MAX_SOURCE_BYTES:
             raise TailLimitError(LIVE_PAUSED)
         identity = (file_stat.st_dev, file_stat.st_ino)
@@ -359,6 +365,8 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
     ) -> NativeTailResult:
+        """Project the lines past this trial's offset in the open log, raw or
+        structured."""
         if file_stat.st_size > MAX_SOURCE_BYTES:
             raise TailLimitError(LIVE_PAUSED)
         identity = (file_stat.st_dev, file_stat.st_ino)
@@ -537,6 +545,8 @@ class RawTextNativeTailer:
         step_extra: dict[str, str] | None,
         announce_phase: bool,
     ) -> list[dict]:
+        """Turn one chunk of a raw log into output steps, carrying an unfinished UTF-8
+        sequence to the next poll."""
         message, rest = _decode_to_boundary(bytes(state.partial) + chunk)
         state.partial = bytearray(rest)
         published = read_latest_step_batch(trial)
@@ -948,6 +958,8 @@ def _restore_tail_state(
     last_step_id: int,
     estimate_cost: CostEstimator | None,
 ) -> _TailState | None:
+    """Rebuild a structured tail from the last published batch's cursor, or None when
+    it no longer matches the file."""
     published = _resume_batch(trial)
     if published is None:
         return None
@@ -1004,6 +1016,8 @@ def _restore_raw_state(
     agent_name: str,
     structured: bool,
 ) -> _RawTailState | None:
+    """Rebuild a raw tail from the last published batch's cursor, or None when it no
+    longer matches the file."""
     published = _resume_batch(trial)
     if published is None:
         return None
@@ -1123,6 +1137,7 @@ def _edge_byte(data: bytes | bytearray, positions: range) -> int | None:
 
 
 def _is_complete_json(record: bytes) -> bool:
+    """Whether *record* parses as JSON."""
     try:
         json.loads(record)
     except (ValueError, UnicodeDecodeError, RecursionError):

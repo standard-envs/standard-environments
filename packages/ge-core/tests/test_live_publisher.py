@@ -1153,6 +1153,7 @@ def test_identical_judge_components_retain_multiplicity_across_reordering(
 def test_raw_transcript_limit_degrades_exactly_like_the_codex_tail_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A raw log over its limit degrades the stream exactly as a Codex log does."""
     trial, transcript = _raw_trial(tmp_path)
     transcript.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)

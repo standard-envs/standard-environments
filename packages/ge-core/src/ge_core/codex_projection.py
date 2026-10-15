@@ -76,6 +76,8 @@ class IncrementalCodexProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
+        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
+        prices usage."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
@@ -245,6 +247,8 @@ class IncrementalCodexProjector:
             self.saw_model_output = True
 
     def _consume_tool_call(self, payload: dict[str, Any]) -> None:
+        """Hold a function call as pending, its arguments parsed when they arrive as
+        JSON text."""
         call_id = payload.get("call_id")
         name = payload.get("name")
         if not isinstance(call_id, str) or not isinstance(name, str):
@@ -276,6 +280,8 @@ class IncrementalCodexProjector:
     def _matched_mcp_result(
         self, payload: dict[str, Any]
     ) -> tuple[str, list[str]] | None:
+        """The call id and text blocks of a well-formed MCP result for a pending call
+        of the same tool, else None."""
         call_id = payload.get("call_id")
         invocation = payload.get("invocation")
         duration = payload.get("duration")
@@ -307,6 +313,8 @@ class IncrementalCodexProjector:
 
     @staticmethod
     def _is_captured_mcp_result(result: Any) -> bool:
+        """Whether *result* is an `Ok` MCP completion whose content is all text
+        blocks."""
         if not isinstance(result, dict) or set(result) != {"Ok"}:
             return False
         completed = result["Ok"]
@@ -323,6 +331,7 @@ class IncrementalCodexProjector:
         )
 
     def _add_pending(self, text: str, timestamp: Any) -> None:
+        """Add one assistant message to the turn, joining batches with a blank line."""
         if text:  # the step joins only non-empty messages
             self.pending_parts.append(text)
             self.loose_parts = join_loose_parts(
@@ -332,6 +341,8 @@ class IncrementalCodexProjector:
             self.pending_timestamp = timestamp
 
     def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn as one agent step with its calls and results, then
+        reset."""
         if self.saw_model_output:
             observations = [
                 {

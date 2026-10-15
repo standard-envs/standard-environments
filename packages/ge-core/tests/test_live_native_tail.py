@@ -1155,6 +1155,8 @@ def test_raw_transcript_advances_in_byte_bounded_polls(
 def test_raw_transcript_enforces_source_size_and_active_tail_bounds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A raw log past the source budget pauses the view, and active tails stay
+    bounded."""
     first_trial, first_transcript = _raw_trial(tmp_path, "first__trial")
     first_transcript.write_bytes(b"x" * 11)
     monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
