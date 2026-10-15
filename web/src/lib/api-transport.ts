@@ -2,7 +2,7 @@
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
-const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
+const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
 
 /**
  * Forwards a browser request with one server-attached identity header (403);
@@ -90,6 +90,16 @@ async function forwardIdentifiedRequest(
     clearTimeout(headerTimer);
     if (upstream.status >= 300 && upstream.status < 400 && upstream.status !== 304) {
       await upstream.body?.cancel();
+      const location = upstream.headers.get("location") ?? "";
+      if (
+        upstream.status === 303 && ["GET", "HEAD"].includes(request.method) &&
+        path.length === 3 && path[0] === "harnesses" && path[2] === "archive" &&
+        /^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\/archive\/[a-f0-9]{40}\.tar\.gz$/.test(location)
+      ) {
+        return new Response(null, { status: 303, headers: {
+          Location: location, "Cache-Control": "no-store", Vary: "Cookie",
+        } });
+      }
       return error(502, "Unexpected API redirect");
     }
     const outgoing = new Headers({ "Cache-Control": "no-store", Vary: "Cookie" });
@@ -141,8 +151,8 @@ export function presentedApiKey(request: Request): string | null {
 }
 
 /** Routes whose POST streams a large body into one of the API's eight `store_streamed_bundle`
- *  readers (task bundles, skill overlays, every analysis upload), and Skill2Env sources. */
-const UPLOAD_ROUTES = [/^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
+ *  readers (task bundles, skill overlays, every analysis upload), Skill2Env sources and harness archives. */
+const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
@@ -179,6 +189,7 @@ const MAX_SESSION_LIST_BYTES = 1024 * 1024;
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
+  if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }

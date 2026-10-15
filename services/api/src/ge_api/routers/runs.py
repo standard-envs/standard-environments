@@ -216,6 +216,7 @@ async def list_graded_runs_by_tasks_route(
     principal: CurrentUser,
     session: DbSession,
 ) -> TaskRunBatchRead:
+    """Read bounded graded-run pages with one deadline for queueing and hydration."""
     principal_slot = _GRADED_RUN_BATCH_PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
@@ -228,6 +229,7 @@ async def list_graded_runs_by_tasks_route(
                     principal,
                     task_ids=body.task_ids,
                     limit=body.limit,
+                    offset=body.offset,
                 )
     except TimeoutError as exc:
         raise HTTPException(
@@ -242,6 +244,7 @@ async def list_graded_runs_by_tasks_route(
                 items=[run_read(row, principal) for row in pages[task_id][0]],
                 has_more=pages[task_id][1],
                 limit=body.limit,
+                offset=body.offset,
             )
             for task_id in body.task_ids
         ]

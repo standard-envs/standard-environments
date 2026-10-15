@@ -50,14 +50,14 @@ function setup(props: Partial<ComponentProps<typeof TaskRunExpansion>> = {}) {
 /** Return identifiable rows in a production-shaped page. */
 function page(offset: number, count: number, total: number) {
   return { items: Array.from({ length: count }, (_, index) => run({ jobId: `run-${offset + index}`, trialIds: [`trial-${offset + index}`] })),
-    offset, limit: 20, total };
+    offset, limit: 20, hasMore: offset + count < total };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 it("keeps all ten batch-started runs accessible without paging controls", async () => {
   const first = page(0, 5, 10);
-  const load = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(5, 5, 10));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 5, 10)]]));
   setup({ batchResult: { page: { ...first, limit: 5, hasMore: true }, unavailable: false, error: null } });
   const region = await screen.findByRole("region");
   expect(region).toHaveAttribute("tabindex", "0");
@@ -71,14 +71,15 @@ it("keeps all ten batch-started runs accessible without paging controls", async 
   expect(load).not.toHaveBeenCalled();
   fireEvent.scroll(region, { target: { scrollTop: 400 } });
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(11));
-  expect(load).toHaveBeenCalledWith(expect.objectContaining({ offset: 5, allVersions: true, gradedOnly: true }), expect.anything());
+  expect(load).toHaveBeenCalledWith(["task"], 20, expect.anything(), 5);
   fireEvent.scroll(region);
   expect(load).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button", { name: /Next|Previous/ })).not.toBeInTheDocument();
 });
 
 it("appends beyond twenty rows and retains them when scrolling back up", async () => {
-  const load = vi.spyOn(api, "fetchRuns").mockImplementation(async (query) => query?.offset ? page(20, 5, 25) : page(0, 20, 25));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
+    new Map(taskIds.map((taskId) => [taskId, offset ? page(20, 5, 25) : page(0, 20, 25)])));
   setup();
   const region = await screen.findByRole("region");
   fireEvent.scroll(region);
@@ -89,13 +90,13 @@ it("appends beyond twenty rows and retains them when scrolling back up", async (
 });
 
 it("retains rows on continuation failure and retries without duplicates", async () => {
-  const load = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(0, 20, 21)).mockRejectedValueOnce(new Error("Temporary failure"));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValueOnce(new Map([["task", page(0, 20, 21)]])).mockRejectedValueOnce(new Error("Temporary failure"));
   setup();
   const region = await screen.findByRole("region");
   fireEvent.scroll(region);
   expect(await screen.findByRole("alert")).toHaveTextContent("Temporary failure");
   expect(screen.getAllByRole("row")).toHaveLength(21);
-  load.mockResolvedValue({ ...page(20, 1, 21), items: [run({ jobId: "run-19" }), run({ jobId: "run-20" })] });
+  load.mockResolvedValue(new Map([["task", { ...page(20, 1, 21), items: [run({ jobId: "run-19" }), run({ jobId: "run-20" })] }]]));
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(22));
 });
@@ -114,20 +115,21 @@ it("uses the expansion as the observer root and avoids concurrent loads", async 
     /** No native observer survives this mock. */
     disconnect() {}
   });
-  let resolvePage: ((value: ReturnType<typeof page>) => void) | undefined;
-  const load = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(0, 20, 21))
+  let resolvePage: ((value: Map<string, ReturnType<typeof page>>) => void) | undefined;
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValueOnce(new Map([["task", page(0, 20, 21)]]))
     .mockImplementationOnce(() => new Promise((resolve) => { resolvePage = resolve; }));
   setup();
   const region = await screen.findByRole("region");
   expect(root).toBe(region);
   act(() => { intersect?.(); intersect?.(); });
   await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
-  await act(async () => resolvePage?.(page(20, 1, 21)));
+  await act(async () => resolvePage?.(new Map([["task", page(20, 1, 21)]])));
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(22));
 });
 
 it("refreshes loaded pages without replacing the scroll viewport", async () => {
-  const load = vi.spyOn(api, "fetchRuns").mockImplementation(async (query) => query?.offset ? page(20, 1, 21) : page(0, 20, 21));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
+    new Map(taskIds.map((taskId) => [taskId, offset ? page(20, 1, 21) : page(0, 20, 21)])));
   const { client } = setup();
   const region = await screen.findByRole("region");
   fireEvent.scroll(region);
@@ -142,12 +144,12 @@ it("refreshes loaded pages without replacing the scroll viewport", async () => {
 it("refreshes older batch-loaded rows even when the first page is unchanged", async () => {
   const firstPage = { ...page(0, 5, 6), limit: 5, hasMore: true };
   const batch = { page: firstPage, unavailable: false, error: null, updatedAt: 1 };
-  const load = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(5, 1, 6));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 1, 6)]]));
   const { client, rerender } = setup({ batchResult: batch });
   const region = await screen.findByRole("region");
   fireEvent.scroll(region);
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(7));
-  load.mockResolvedValue({ ...page(5, 1, 6), items: [run({ jobId: "run-5", model: "Updated model" })] });
+  load.mockResolvedValue(new Map([["task", { ...page(5, 1, 6), items: [run({ jobId: "run-5", model: "Updated model" })] }]]));
   rerender(<QueryClientProvider client={client}>
     <TaskRunExpansion taskId="task" devUserId="viewer" batchResult={{ ...batch, updatedAt: 2 }} />
   </QueryClientProvider>);
@@ -158,8 +160,8 @@ it("refreshes older batch-loaded rows even when the first page is unchanged", as
 
 
 it("loads older runs only for the task being scrolled", async () => {
-  const load = vi.spyOn(api, "fetchRuns").mockImplementation(async (query) =>
-    query?.offset ? page(20, 1, 21) : page(0, 20, 21));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
+    new Map(taskIds.map((taskId) => [taskId, offset ? page(20, 1, 21) : page(0, 20, 21)])));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>
     <TaskRunExpansion taskId="first" devUserId="viewer" />
@@ -170,12 +172,12 @@ it("loads older runs only for the task being scrolled", async () => {
   fireEvent.scroll(first);
   await waitFor(() => expect(within(first).getAllByRole("row")).toHaveLength(22));
   expect(within(second).getAllByRole("row")).toHaveLength(21);
-  expect(load).not.toHaveBeenCalledWith(expect.objectContaining({ taskId: "second", offset: 20 }), expect.anything());
+  expect(load).not.toHaveBeenCalledWith(["second"], 20, expect.anything(), 20);
 });
 
 it("can collapse and reopen after loading older runs", async () => {
-  vi.spyOn(api, "fetchRuns").mockImplementation(async (query) =>
-    query?.offset ? page(20, 1, 21) : page(0, 20, 21));
+  vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset) =>
+    new Map(taskIds.map((taskId) => [taskId, offset ? page(20, 1, 21) : page(0, 20, 21)])));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** Toggle the expansion without replacing the page's query cache. */
   function Toggle() {
@@ -199,9 +201,9 @@ it("fills short viewports without IntersectionObserver before waiting for scroll
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
     return this.querySelectorAll("tbody tr").length > 5 ? 800 : 400;
   });
-  const load = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(5, 20, 30));
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", page(5, 20, 30)]]));
   setup({ batchResult: { page: { ...page(0, 5, 30), limit: 5, hasMore: true }, unavailable: false, error: null } });
   await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(26));
   expect(load).toHaveBeenCalledTimes(1);
-  expect(load).toHaveBeenCalledWith(expect.objectContaining({ offset: 5 }), expect.anything());
+  expect(load).toHaveBeenCalledWith(["task"], 20, expect.anything(), 5);
 });

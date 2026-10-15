@@ -1,0 +1,355 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T14:00:29Z"
+  kind: reread
+  status: pass
+  method: "Read the new note against package validation, source routes, version ingestion, CLI commands and browser components; verified focused package/API/CLI tests and live original/adapter browsing. Custom execution is explicitly unimplemented."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T14:26:49Z"
+  kind: reread
+  status: pass
+  method: "Read source browsing code and regression tests after replacing anonymous private-fork requests with installed Harbor package reads. Checked all 45 Harbor-native adapter trees and file contents; verified Terminus in browser."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T16:29:58Z"
+  kind: reread
+  status: pass
+  method: "Read download route, revision-bound archive links and Python/shell rendering against the note. Five API tests and five focused web tests pass; browser shows original Archipelago Python source and its upstream commit archive link."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:32:36Z"
+  kind: reread
+  status: pass
+  method: "Read harness-library note against source registry, source service, catalog descriptions and tests; verified 45 installed adapter trees and 25 public repository URLs, 18 API tests, 6 web tests, scoped mypy, tsc and eslint. Browser confirms 71 entries."
+  details: "Aligned Harbor to main pin 59a06495; added Pi and Eve originals and explicit source decisions for every factory entry, with upgrade coverage regression."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for harness, catalog, transport, proxy, router, source and dependency references; inspected the shared registration, lockfile and upload-route diff. These notes were not fully re-read. The diff adds source storage and browsing, not execution, credentials or existing upload semantics."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:30Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant file-tree, catalog inventory and connected-repository passages against the library, catalog, source ownership and import implementation. Added current source-library behavior; historical execution qualifications unchanged. Unrelated console sections were not re-verified."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:30Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant file-tree, catalog inventory and connected-repository passages against the library, catalog, source ownership and import implementation. Added current source-library behavior; historical execution qualifications unchanged. Unrelated console sections were not re-verified."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T17:51:30Z"
+  kind: reread
+  status: pass
+  method: "Read the relevant file-tree, catalog inventory and connected-repository passages against the library, catalog, source ownership and import implementation. Added current source-library behavior; historical execution qualifications unchanged. Unrelated console sections were not re-verified."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:17:18Z"
+  kind: reread
+  status: pass
+  method: "Read review fixes against archive budgets, temporary metadata spool, request admission, Git ref and raw source transport, one-archive GitHub import, explicit source kinds and shared entrypoint handling. Focused Python and browser cases pass; four real original repositories read through the new transport."
+  details: "Closed confirmed review issues; custom execution remains outside this source-library release."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:17:18Z"
+  kind: reread
+  status: pass
+  method: "Read review fixes against archive budgets, temporary metadata spool, request admission, Git ref and raw source transport, one-archive GitHub import, explicit source kinds and shared entrypoint handling. Focused Python and browser cases pass; four real original repositories read through the new transport."
+  details: "Closed confirmed review issues; custom execution remains outside this source-library release."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read final source transport and package limits against notes; checked public archive fallback, bounded metadata cache, GitHub archive redirects, and shared entrypoint/kind handling. Regression tests cover worktree uploads, archive limits, private source authorization and UI source states."
+  details: "Public file clicks avoid REST quota; oversized public archives use cached recursive metadata. Private import uses one bounded archive."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T18:19:59Z"
+  kind: reread
+  status: pass
+  method: "Read final source transport and package limits against notes; checked public archive fallback, bounded metadata cache, GitHub archive redirects, and shared entrypoint/kind handling. Regression tests cover worktree uploads, archive limits, private source authorization and UI source states."
+  details: "Public file clicks avoid REST quota; oversized public archives use cached recursive metadata. Private import uses one bounded archive."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T19:46:40Z"
+  kind: reread
+  status: pass
+  method: "Read the source-library note against streaming archive parsing, public metadata limits, route-specific admission and source-link resolution. Verified 53 related Python tests and 9 source UI tests, including red-before/green-after regressions."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T19:50:26Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI adapter download and extraction paths against the note. Verified refusal of preexisting symlink destinations, complete source and executable modes; 30 CLI/package tests passed including cumulative metadata limits."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:06:53Z"
+  kind: reread
+  status: pass
+  method: "Read source location handling and source UI against the source-library note; verified both Hugging Face catalog entries are refused with actionable upstream locations and external HTTPS provider UI omits GitHub-only actions. Red-before and green-after: 19 source service tests and 6 source UI tests pass."
+  details: "Non-GitHub originals remain externally browsable, with explicit in-app limitation and separate adapter views."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:08:20Z"
+  kind: reread
+  status: pass
+  method: "Read the source-library archive download description against the API bridge allowlist and its authentication and unsafe-redirect regressions; 55 transport tests passed after a red-before and green-after regression."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:12:06Z"
+  kind: reread
+  status: pass
+  method: "Read source API coverage and worker-thread boundaries against the note: 18 public route tests and 21 source/ingest tests passed, including two thread-boundary regressions failing before their fixes. Archive parsing, scanning and packing already use worker threads; metadata cache mutation remains on the event loop."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:25:28Z"
+  kind: reread
+  status: pass
+  method: "Read canonical adapter source closure, stale-revision checks and all tree/file/archive worker boundaries against the note. Five regressions failed before fixes and 118 source/registry-integrity tests passed afterward. API imported-source test proves detail/tree/file/archive refusal after GitHub permission revocation. Read image-keyed registry refresh and existing proof matching policy; source digest changes rebuild the image registry without changing qualification policy."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:37:43Z"
+  kind: reread
+  status: pass
+  method: "Read browser runtime tree/version schemas and every harnessRequest call against the API response models and the note. Five malformed-response regressions failed before validation; 25 client/source/library tests pass afterward. Source tests pass 25 cases, now comparing actual adapter archive paths, bytes and sizes with the displayed canonical closure."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:46:36Z"
+  kind: reread
+  status: pass
+  method: "Read source preview, CLI adapter errors, archive metadata and path bounds, shared credential inspection, upload ingress and source admission against the note. Security validation: 46 package/ingest/CLI tests, 6 admission tests, 27 existing API tests, custom-prefix upload/import integration, 5 source preview tests; touched Ruff, mypy, TypeScript and ESLint passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T20:49:39Z"
+  kind: reread
+  status: pass
+  method: "Read owner metadata route opt-out and default live permission checks on all source-content routes against the note; 15 versions/admission tests passed after two regression failures, 8 source UI tests and targeted ESLint passed including adapter switching."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:03:21Z"
+  kind: reread
+  status: pass
+  method: "Read paginated source-browser construction and deep-link selection, server-filtered owner version pagination, binary raw authorization/attachment behavior and upload OpenAPI declaration against note. Validated 20 API tests plus five filename cases, 28 source/client tests, ten library tests and 56 transport tests; reproduced regressions before fixes, touched Ruff/mypy/tsc/ESLint passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:07:46Z"
+  kind: reread
+  status: pass
+  method: "Read configuration limits and sanitized parser errors against the note; nine regressions failed before fix and 56 package/ingest/CLI tests passed after, including valid pinned requirements, hashes and LF/CRLF continuations. Ruff and mypy passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:12:06Z"
+  kind: reread
+  status: pass
+  method: "Read public raw binary handling, browser query AbortSignal wiring and shared version-save lifecycle against the note. Public API 21 tests, source UI 14 tests and library UI 11 tests pass after reproduced raw/cancellation failures; touched Ruff/mypy/tsc/ESLint passed. Browser showed highlighted Aider Python and searchable 500-of-685 file page."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:26:24Z"
+  kind: reread
+  status: pass
+  method: "Read pack/unpack ancestor collision refusal and shared corrupt-stream normalization against the note. Seven regressions failed before fixes; 86 package/source/CLI tests and an API regression passed, proving both malformed streams and colliding paths return 422. Ruff and mypy passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read owned transaction release/metadata commit, catalog retry/private isolation and closed public source views with private response compatibility against the note. Regressions failed before fixes; 11 versions API, 28 client/source and 15 library tests passed; touched Ruff/mypy/TypeScript/ESLint passed."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:44:52Z"
+  kind: reread
+  status: pass
+  method: "Read the full note against archive HEAD routing, shared repository unpacking and CLI lstat filtering; reviewed focused regression output and mypy results."
+  details: "HEAD header parity; repository-root removal before source path limits; reject nonregular local files before reads."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:47:30Z"
+  kind: reread
+  status: pass
+  method: "Read archive_tree and tree_sizes against the note and six new budget/fallback/cache tests; inspected 31 passing tests and two isolated guard-removal failures."
+  details: "Added evidence for independent archive metadata limits and cache refusal."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T21:54:34Z"
+  kind: reread
+  status: pass
+  method: "Read root app registration and new CLI invocation test; inspected 14 passing CLI tests and the isolated registration-removal regression failure."
+  details: "Root ge harness commands and starter creation have entry-point coverage."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:00:28Z"
+  kind: reread
+  status: pass
+  method: "Read initialize and both root no-adapter cases; inspected 16 passing CLI tests and two failures when the write guard was removed in memory."
+  details: "Native init preservation and no-adapter-creation coverage."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:08:17Z"
+  kind: reread
+  status: pass
+  method: "Read the shared worker wrapper, existing shield/drain helper and all 19 worker call sites; inspected real-thread repeated-cancellation tests and 76 passing focused tests plus mypy."
+  details: "Retain archive admission until cancelled synchronous work finishes; add callback documentation."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:11:40Z"
+  kind: reread
+  status: pass
+  method: "Read public file admission dependency and all new route tests; verified 47 admission/public/versions tests and failure-before-fix evidence."
+  details: "Bound public file reads separately from archive work with cancellation-safe admission."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:22:12Z"
+  kind: reread
+  status: pass
+  method: "Read global hash substitution and bounded logical-line parsing; verified three multi-hash formats and exact-pin refusals in 61 passing package tests. AST inspection found docstrings in all 15 functions of the version API test file."
+  details: "Clarify existing multi-hash support; document test callbacks without behavioral changes."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:30:13Z"
+  kind: reread
+  status: pass
+  method: "Read CAS draining, portable collision preflight and retained integration fields against the note. Verified 27 admission/ingest/API, 91 package/CLI and 15 source UI tests; inspected mypy and browser Aider metadata/source rendering."
+  details: "Retain CAS capacity on cancellation; reject portable path aliases before extraction; preserve integration metadata in collapsed source details."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:36:45Z"
+  kind: reread
+  status: pass
+  method: "Read the source-library note against the shared commit predicate, three route errors, actual CLI revision query and non-UTF-8 import regression; inspected 76 backend and 17 CLI passing tests, isolated CLI mutation failure, mypy and comment-free TypeScript AST/ESLint evidence."
+  details: "Centralize commit validation; prove existing malformed filename 422 handling and requested CLI revision; document remaining PR-added callbacks."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:44:54Z"
+  kind: reread
+  status: pass
+  method: "Read the source location record and all tree/file/archive consumers against the note; inspected three-lane identity assertions, preserved response metadata, 68 passing source/public API tests, Ruff and scoped mypy."
+  details: "Replace positional URL/package discriminators with a typed source location; preserve wire metadata and revision behavior."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:53:08Z"
+  kind: reread
+  status: pass
+  method: "Read the extracted cancellation algorithm and all three consumers against the note; verified the algorithm is unchanged and inspected 16 passing focused cancellation/admission tests plus Ruff and mypy."
+  details: "Move shared task draining out of task_workspace into ge_api.async_tasks."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cancellation, task_workspace and job_logs references and read the helper extraction diff. These notes were not fully reread; this is an unchanged algorithm relocated with its three callers, not a policy or storage change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T22:53:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched cancellation, task_workspace and job_logs references and read the helper extraction diff. These notes were not fully reread; this is an unchanged algorithm relocated with its three callers, not a policy or storage change."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:02:39Z"
+  kind: reread
+  status: pass
+  method: "Read the shared revision predicate, CLI pre-subprocess check, cache records and eviction against the note; inspected nine CLI failures before the fix and 67 passing CLI/source cases, plus the cache rescan failure and 45 passing cache/source tests. Ruff and scoped mypy pass."
+  details: "Validate API-provided CLI commits before Git; cache each tree estimate off-loop and evict using bounded integer totals."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:09:12Z"
+  kind: reread
+  status: pass
+  method: "Read private archive HEAD, shared dotenv filename policy and pre-highlighting character bounds against the note. Verified red/green evidence for 11 API, 102 CLI/package and 23 web tests plus touched static checks; browser Aider preview shows truncation and full raw/archive links."
+  details: "Private HEAD parity, retained safe dotenv templates and 10,000-character preview bound with complete copy/download actions."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:18:57Z"
+  kind: reread
+  status: pass
+  method: "Read the SourceTree response Literal, supported/unknown view regressions and regenerated OpenAPI enum against the note; inspected four failures before and 83 passing source/public/private API tests after, plus Ruff and mypy."
+  details: "Close the API response view type at original, adapter and private to match the browser."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-14T23:37:27Z"
+  kind: reread
+  status: pass
+  method: "Read shared file/member limits, metadata expansion bound, both archive forms and library search predicate against the note. Inspected four pre-fix archive failures, 123 package/source and final 79 package passes; two pre-fix search failures and 17 library passes. Ruff, mypy, TypeScript and ESLint pass."
+  details: "Preserve file-budget parity with explicit directory headers; restore benchmark/catalog ID discovery."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T13:50:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the three merge conflict regions and migration graph; preserved both UI paragraphs and model exports. Verified 15 focused migration/API tests; the rest of both architecture notes was not re-read."
+  details: "Reconcile main without dropping harness or metrics documentation; chain the unmerged harness migration after f6b8a02d913c and preserve f36b7a91c204 as the runtime head."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T13:50:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the three merge conflict regions and migration graph; preserved both UI paragraphs and model exports. Verified 15 focused migration/API tests; the rest of both architecture notes was not re-read."
+  details: "Reconcile main without dropping harness or metrics documentation; chain the unmerged harness migration after f6b8a02d913c and preserve f36b7a91c204 as the runtime head."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T14:29:56Z"
+  kind: reread
+  status: pass
+  method: "Read new quota model/migration, reservation accounting, shared ingestion and both HTTP save callers against the quota paragraph. Checked concurrent independent sessions, cancelled/failed write retry, existing-data preservation, configured HTTP limits and migration round trips; unrelated source browsing was not re-read."
+  details: "Default to 10 retained versions and 1 GiB per owner; reserve capacity durably before CAS writes with no database transaction held during storage, retain failed-write charges and reuse exact retries."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/harness-library"
+  at: "2026-10-15T14:36:46Z"
+  kind: reread
+  status: pass
+  method: "Read separate directory-header and metadata-byte bounds, both nested-archive regressions and CLI traversal onerror behavior against the note. Confirmed 81 package tests, 8 CLI tests and 22 post-main quota/API/migration checks; inspected Ruff/mypy and OpenAPI output."
+  details: "Keep the existing decompressed-byte ceiling while deriving directory count independently from file count/path depth; refuse unreadable CLI subtrees; rechain harness migrations after main f928d610b154."
