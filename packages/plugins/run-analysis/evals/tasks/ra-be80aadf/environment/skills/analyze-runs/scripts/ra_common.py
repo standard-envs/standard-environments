@@ -107,6 +107,11 @@ def one_line(text: Any) -> str:
     return " ".join(re.sub(r"[`#]", "", str(text)).split())
 
 
+def habit_id(number: int) -> str:
+    """The id the master brief's habits table gives its row *number* (from 1), and a suggestion cites."""
+    return f"H{number}"
+
+
 def display_name(name: Any) -> str:
     """A task name as a brief's table cell shows it, and as the master copies it back."""
     return one_line(name).replace("|", "/")

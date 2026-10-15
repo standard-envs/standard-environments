@@ -14,7 +14,6 @@ import ra_previous
 import ra_report
 from ra_test_support import (
     EARLY,
-    TASK_FAILED_THEN_PASSED,
     TASK_NEVER_PASSED,
     TASK_PASSED_ONCE,
     WORLD,
@@ -128,33 +127,51 @@ def test_the_master_brief_lists_each_recorded_habit_with_its_task(analyzed, out,
 
     habits = brief.split("## Habits the task analyses recorded", 1)[1]
     assert f"| {analyzed['tasks'][TASK_PASSED_ONCE]['name']} | examined_not_tested | {HABIT} |" in habits
+    assert "| H1 | " in habits and "| H2 | " in habits
     assert "Read every file the change deletes before judging it." in habits
 
 
-def test_a_run_suggestion_must_cite_two_tasks_that_recorded_its_habit(analyzed, out, capsys):
-    """One task's habit is a hint, not a pattern; a task that recorded no habit cannot be cited."""
-    names = {t: analyzed["tasks"][t]["name"] for t in analyzed["tasks"]}
+def _ids(out) -> dict[str, str]:
+    """Habit id by task name, as the master brief's table numbers them."""
+    return {name: ra_common.habit_id(n) for n, (name, _, _) in enumerate(ra_report.Run(out).habits(), start=1)}
+
+
+def test_a_run_suggestion_must_merge_habits_from_two_tasks(analyzed, out, capsys):
+    """One task's habit is a hint, not a pattern; an id the table never gave is refused."""
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     _with_habit(out, analyzed, TASK_NEVER_PASSED)
+    one = _ids(out)[analyzed["tasks"][TASK_PASSED_ONCE]["name"]]
 
-    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "tasks": [names[TASK_PASSED_ONCE]]}], "verdicts": []})
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one]}], "verdicts": []})
     code, problems = _finish(out, capsys)
-    assert code == 1 and "SUMMARY.md: suggestion 1: cite at least 2 tasks whose analyses recorded the habit" in problems
+    assert code == 1 and "SUMMARY.md: suggestion 1: the habits it merges come from fewer than 2 tasks" in problems
 
-    cited = [names[TASK_PASSED_ONCE], names[TASK_FAILED_THEN_PASSED]]
-    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "tasks": cited}], "verdicts": []})
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one, "H9"]}], "verdicts": []})
     code, problems = _finish(out, capsys)
+    assert code == 1 and "SUMMARY.md: suggestion 1: no recorded habit has the id H9" in problems
+
+
+def test_a_run_suggestion_names_its_habits_so_two_unrelated_tasks_cannot_pass_by_name(analyzed, out, capsys):
+    """Review (Codex P1): citing task names let any two tasks with any habit pass. A suggestion now
+    cites habit rows, and naming tasks instead is refused."""
+    names = [analyzed["tasks"][t]["name"] for t in (TASK_NEVER_PASSED, TASK_PASSED_ONCE)]
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+    _with_habit(out, analyzed, TASK_NEVER_PASSED, "Read every file the change deletes before judging it.")
+
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "tasks": names}], "verdicts": []})
+    code, problems = _finish(out, capsys)
+
     assert code == 1
-    stranger = names[TASK_FAILED_THEN_PASSED]
-    assert f"SUMMARY.md: suggestion 1: no task analysis named {stranger} recorded a habit" in problems
+    assert "SUMMARY.md: suggestion 1: habits must list the ids (H1, H2...) of the habits it merges" in problems
 
 
 def test_finish_writes_the_masters_run_suggestions_to_recommendations(analyzed, out, capsys):
-    """A run suggestion is listed under the tasks it cites and carries no task id or version."""
+    """A run suggestion is listed under the tasks of the habits it merges, which it publishes too."""
     names = [analyzed["tasks"][t]["name"] for t in (TASK_NEVER_PASSED, TASK_PASSED_ONCE)]
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     _with_habit(out, analyzed, TASK_NEVER_PASSED)
-    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "tasks": names}], "verdicts": []})
+    ids = _ids(out)
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [ids[n] for n in names]}], "verdicts": []})
 
     code, problems = _finish(out, capsys)
 
@@ -168,6 +185,7 @@ def test_finish_writes_the_masters_run_suggestions_to_recommendations(analyzed, 
             "draft_revisions": [],
             "task": ", ".join(names),
             "tasks": names,
+            "habits": [HABIT, HABIT],
             **AGENT_CHANGE,
         }
     ]
@@ -232,19 +250,57 @@ def test_a_miss_whose_cause_is_not_a_string_marks_the_task_invalid_instead_of_cr
     assert any(p.startswith("miss 1: cause must be one of") for p in _problems(out)[TASK_PASSED_ONCE])
 
 
-def test_a_task_name_the_table_cleans_is_matched_as_the_master_copies_it(analyzed, out, capsys):
-    """Review (2026-10-15): the table shows `C# a|b` as `C a/b`; the master cites that and must pass."""
-    first, second = TASK_PASSED_ONCE, TASK_NEVER_PASSED
-    analyzed["tasks"][first]["name"] = "acme/C# a|b"
+def test_a_task_name_the_table_cleans_reaches_recommendations_as_written(analyzed, out, capsys):
+    """Review (2026-10-15): the table shows `C# a|b` cleaned; the master cites the row id, so the
+    recommendation still names the task as the run does."""
+    analyzed["tasks"][TASK_PASSED_ONCE]["name"] = "acme/C# a|b"
     (out / "run.json").write_text(json.dumps(analyzed))
-    _with_habit(out, analyzed, first)
-    _with_habit(out, analyzed, second)
-    cited = [ra_common.display_name("acme/C# a|b"), analyzed["tasks"][second]["name"]]
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+    _with_habit(out, analyzed, TASK_NEVER_PASSED)
 
-    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "tasks": cited}], "verdicts": []})
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": ["H1", "H2"]}], "verdicts": []})
     code, problems = _finish(out, capsys)
 
     assert code == 0, problems
+    assert "acme/C# a|b" in json.loads((out / "recommendations.json").read_text())["suggestions"][0]["tasks"]
+
+
+def test_a_master_block_field_that_is_not_a_string_is_refused(analyzed, out, capsys):
+    """Review (Codex P2): a list `change` passed `str(value).strip()`, then broke the web views' z.string()."""
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+    _with_habit(out, analyzed, TASK_NEVER_PASSED)
+
+    bad = {**AGENT_CHANGE, "change": ["two", "lines"], "habits": ["H1", "H2"]}
+    _reports(out, capsys, {"suggestions": [bad], "verdicts": []})
+    code, problems = _finish(out, capsys)
+
+    assert code == 1 and "SUMMARY.md: suggestion 1: change must be one sentence" in problems
+
+
+def test_the_minimum_counts_tasks_with_a_valid_analysis(analyzed, out, capsys):
+    """Review (Gitar): an invalid analysis records no habit, so it cannot raise the number of tasks
+    a run suggestion must merge from; otherwise the master step would be briefed again forever."""
+    for task_id in analyzed["tasks"]:
+        if task_id != TASK_PASSED_ONCE:
+            write_analysis(out, analyzed, task_id, text="no block")
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+
+    run = ra_report.Run(out)
+    suggestion = json.dumps({**AGENT_CHANGE, "habits": ["H1"]})
+    run_block = f'```json\n{{"suggestions": [{suggestion}], "verdicts": []}}\n```'
+
+    assert ra_check.check_run_block(run_block, run.habits(), len(run.blocks), []) == []
+
+
+def test_an_unreachable_miss_without_a_habit_key_is_valid_and_lists_no_habit(analyzed, out):
+    """Review (shown invalid): the comprehension's filter runs before its tuple, so no KeyError."""
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["misses"] = [{"cause": "unreachable"}]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+
+    run = ra_report.Run(out)
+
+    assert TASK_PASSED_ONCE in run.blocks and run.habits() == [] and "| Id |" not in run.habits_table()
 
 
 def test_a_master_summary_without_its_json_block_fails_finish_and_is_briefed_again(analyzed, out, capsys):

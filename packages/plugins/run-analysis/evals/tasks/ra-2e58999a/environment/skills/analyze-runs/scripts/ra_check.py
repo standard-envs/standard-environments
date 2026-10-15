@@ -68,7 +68,8 @@ def check_loop(
         if suggestion.get("where") not in wheres:
             problems.append(f"suggestion {number}: where must be one of: {', '.join(wheres)}{moved}")
         for name in ("change", "expect"):
-            if not str(suggestion.get(name) or "").strip():
+            value = suggestion.get(name)
+            if not isinstance(value, str) or not value.strip():
                 problems.append(f"suggestion {number}: {name} must be one sentence")
     verdicts = block.get("verdicts", [])
     if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
@@ -86,7 +87,7 @@ def check_loop(
     for verdict in verdicts:
         if verdict.get("verdict") not in ra_common.VERDICTS:
             problems.append(f"verdict on {verdict.get('id')} must be one of: {', '.join(ra_common.VERDICTS)}")
-        elif not str(verdict.get("evidence") or "").strip():
+        elif not isinstance(verdict.get("evidence"), str) or not verdict["evidence"].strip():
             problems.append(f"verdict on {verdict.get('id')} needs evidence from this run")
     return problems
 
@@ -108,27 +109,28 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
     return problems
 
 
-def check_run_block(text: str, recorded: set[str], task_count: int, prior: list[dict[str, Any]]) -> list[str]:
-    """Problems with the master summary's block: run suggestions citing tasks that recorded the
-    habit, and a verdict on each earlier run suggestion. *recorded* holds those tasks' display names."""
+def check_run_block(
+    text: str, habits: list[tuple[str, str, str]], task_count: int, prior: list[dict[str, Any]]
+) -> list[str]:
+    """Problems with the master summary's block: each run suggestion cites the recorded habits it
+    merges by id, from enough tasks, and each earlier run suggestion gets a verdict."""
     try:
         block = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
     problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None)
     need = min(ra_common.RUN_SUGGESTION_TASKS, task_count)
+    rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
     for number, suggestion in enumerate(_suggestions(block) or [], start=1):
-        cited = suggestion.get("tasks")
-        if not isinstance(cited, list) or not _strings(cited):
-            problems.append(f"suggestion {number}: tasks must list the task names that recorded the habit")
+        cited = suggestion.get("habits")
+        if not isinstance(cited, list) or not cited or not _strings(cited):
+            problems.append(f"suggestion {number}: habits must list the ids (H1, H2...) of the habits it merges")
             continue
-        tasks: list[str] = cited
-        # The master copies names from the habits table, which shows them through display_name.
-        strangers = [name for name in tasks if ra_common.display_name(name) not in recorded]
-        if strangers:
-            problems.append(f"suggestion {number}: no task analysis named {', '.join(strangers)} recorded a habit")
-        elif len({ra_common.display_name(name) for name in tasks}) < need:
-            problems.append(f"suggestion {number}: cite at least {need} tasks whose analyses recorded the habit")
+        unknown = [habit for habit in cited if habit not in rows]
+        if unknown:
+            problems.append(f"suggestion {number}: no recorded habit has the id {', '.join(unknown)}")
+        elif len({rows[habit][0] for habit in cited}) < need:
+            problems.append(f"suggestion {number}: the habits it merges come from fewer than {need} tasks")
     return problems
 
 

@@ -241,6 +241,7 @@ class Run:
         """Each habit a valid task analysis recorded for a miss whose cause carries one:
         (task name, cause, habit), by task."""
         causes = ra_common.load_config("miss-causes.toml")
+        # The filter runs before the tuple, so a habit-free cause never reaches miss["habit"].
         found = [
             (self.index["tasks"][task_id]["name"], miss["cause"], miss["habit"].strip())
             for task_id, block in self.blocks.items()
@@ -251,10 +252,13 @@ class Run:
 
     def habits_table(self) -> str:
         """The recorded habits as the master brief lists them."""
-        rows = ["| " + " | ".join(ra_common.display_name(cell) for cell in habit) + " |" for habit in self.habits()]
+        rows = [
+            f"| {ra_common.habit_id(number)} | " + " | ".join(ra_common.display_name(cell) for cell in habit) + " |"
+            for number, habit in enumerate(self.habits(), start=1)
+        ]
         if not rows:
             return "(none: no task analysis recorded a habit)"
-        return "\n".join(["| Task | Cause | Habit |", "|---|---|---|", *rows])
+        return "\n".join(["| Id | Task | Cause | Habit |", "|---|---|---|---|", *rows])
 
     def run_prior(self) -> str:
         """The previous analysis's run suggestions, each to be judged once by the master summary."""
@@ -273,10 +277,9 @@ class Run:
         path = self.out / "SUMMARY.md"
         if not path.is_file():
             return ["no SUMMARY.md yet"]
-        task_count = len([t for t in self.index["tasks"] if self.by_task[t]])
-        recorded = {ra_common.display_name(name) for name, _, _ in self.habits()}
+        # Only a valid task analysis can record a habit, so only those count toward the minimum.
         prior = ra_common.prior_run_suggestions(self.out)
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), recorded, task_count, prior)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), len(self.blocks), prior)
 
     def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
@@ -284,16 +287,21 @@ class Run:
             return [], []
         block = ra_check.parse_block((self.out / "SUMMARY.md").read_text(encoding="utf-8"))
         whole: dict[str, Any] = {"task_id": None, "task_version": None, "draft_revisions": []}
-        suggestions = [
-            {
-                "id": f"run:{number}",
-                **whole,
-                "task": ", ".join(s["tasks"]),
-                "tasks": s["tasks"],
-                **{k: s[k] for k in ("where", "change", "expect")},
-            }
-            for number, s in enumerate(block.get("suggestions", []), start=1)
-        ]
+        rows = {ra_common.habit_id(number): row for number, row in enumerate(self.habits(), start=1)}
+        suggestions = []
+        for number, s in enumerate(block.get("suggestions", []), start=1):
+            merged = [rows[habit] for habit in s["habits"]]
+            tasks = list(dict.fromkeys(name for name, _, _ in merged))
+            suggestions.append(
+                {
+                    "id": f"run:{number}",
+                    **whole,
+                    "task": ", ".join(tasks),
+                    "tasks": tasks,
+                    "habits": [habit for _, _, habit in merged],
+                    **{k: s[k] for k in ("where", "change", "expect")},
+                }
+            )
         verdicts = [
             {"id": v["id"], **whole, "task": ra_common.WHOLE_RUN, "verdict": v["verdict"], "evidence": v["evidence"]}
             for v in block.get("verdicts", [])

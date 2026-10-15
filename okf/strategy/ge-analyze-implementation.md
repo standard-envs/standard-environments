@@ -245,9 +245,10 @@ general habit line. In a run of several tasks a task analysis may suggest only
 `grader` and `environment` changes (`ra_common.TASK_SUGGESTION_WHERE`); one job, which
 has no master, keeps all four kinds. The master brief lists every recorded habit by
 task and ends `SUMMARY.md` with a json block of run suggestions (`agent_setup` or
-`task_prompt`), each citing two or more tasks that recorded the habit
-(`ra_check.check_run_block`), plus verdicts on earlier run suggestions. `finish`
-writes them to `recommendations.json` as `run:N`, listed under the tasks they cite.
+`task_prompt`), each citing by id (H1, H2...) the habit rows it merges, which must come
+from two or more tasks with a valid analysis (`ra_check.check_run_block`), plus verdicts
+on earlier run suggestions. `finish` writes them to `recommendations.json` as `run:N`,
+with the merged habit texts and the tasks the script derives from them.
 A master summary whose block fails the check is briefed again. Cause: in the six
 0.4.1 analyses of the GE code-review runs (2026-10-14), 93 of 150 suggestions were
 `agent_setup` and most restated one task's missed defect; the per-task analyst sees

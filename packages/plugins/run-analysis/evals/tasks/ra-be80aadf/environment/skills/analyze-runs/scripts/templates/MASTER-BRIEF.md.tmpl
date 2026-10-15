@@ -36,7 +36,7 @@ Then:
 ```json
 {
  "suggestions": [
-  {"where": "agent_setup", "change": "one imperative line, ready to paste into the instruction it names", "expect": "one sentence: what the next run should show", "tasks": ["<task name from the habits table>", "<another>"]}
+  {"where": "agent_setup", "change": "one imperative line, ready to paste into the instruction it names", "expect": "one sentence: what the next run should show", "habits": ["H1", "H4"]}
  ],
  "verdicts": [
   {"id": "<earlier run suggestion id>", "verdict": "improved", "evidence": "one sentence citing this run"}
@@ -46,16 +46,17 @@ Then:
 
 Rules for the block, which a script checks:
 
-- `suggestions` are the changes to how the agent works, for the whole run. Each comes from a
-  habit that two or more tasks recorded in "Habits the task analyses recorded" below (every
-  task, in a run of fewer). A habit only one task recorded is a hint for that task, not a
-  pattern: leave it out. Merge habits that say the same thing in different words.
+- `suggestions` are the changes to how the agent works, for the whole run. Each merges rows of
+  "Habits the task analyses recorded" below that say the same thing, recorded by two or more
+  tasks (every task, in a run of fewer). A habit only one task recorded is a hint for that
+  task, not a pattern: leave it out. Never merge habits that say different things to reach two
+  tasks; the merged habit texts are published with the suggestion.
 - `where` is `agent_setup` (the agent's own instructions, skills or tools) or `task_prompt`
   (the instruction every named task gives). `change` is one imperative line that names where it
   goes and can be pasted there as is, for example "In the reviewer's instructions: before
-  writing an empty result, try each new input empty, blank and equal to another." `tasks` lists
-  every task whose habit it merges, by the name the table gives. Order by how many tasks each
-  cites, most first. The list may be empty, and empty is right when no habit recurs.
+  writing an empty result, try each new input empty, blank and equal to another." `habits` lists
+  the ids of every row it merges; the script names the tasks from them. Order by how many tasks
+  each merges, most first. The list may be empty, and empty is right when no habit recurs.
 - `verdicts` judges each earlier run suggestion under "Earlier run suggestions", one entry per
   id, and is empty when none are listed. `verdict` is `improved`, `no_change`, `worse` or
   `cant_tell`: compare this run with what the suggestion expected, and say in `evidence` what
