@@ -247,7 +247,7 @@ def test_each_mutated_predicate_names_its_reason(
 
 
 def test_a_regrade_against_another_task_version_is_attested(tmp_path: Path) -> None:
-    """The grader may run a newer version of the task; its source must be the agent's."""
+    """The grader may run a newer task version; its source must be the agent's run."""
     tree = Tree(tmp_path)
     shutil.rmtree(tree.grader_out)
     _trial(

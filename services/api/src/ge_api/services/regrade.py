@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,22 +15,13 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import read_bundle_files
-from ge_core.harbor.regrade_policy import harbor_regrade_refusal
+from ge_core.harbor.regrade_policy import harbor_regrade_refusal, recorded_step_names
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 
 class RegradeEligibilityUnavailable(RuntimeError):
     """Stored task eligibility could not be determined right now."""
-
-
-def task_regrade_reasons(task_toml: str) -> list[str]:
-    """Why Harbor cannot regrade recorded artifacts for this task."""
-    try:
-        config = tomllib.loads(task_toml)
-    except tomllib.TOMLDecodeError as exc:
-        return [f"task.toml is not valid TOML: {exc}"]
-    return config_regrade_reasons(config)
 
 
 def config_regrade_reasons(config: Mapping[str, Any]) -> list[str]:
@@ -49,9 +39,7 @@ def regrade_reasons(
     grading retries use Harbor's own rule (`stored_task_regrade_reasons`)."""
     reasons: list[str] = []
     if has_explicit_steps:
-        reasons.append(
-            "task has [[steps]]; Harbor regrade does not support multi-step tasks"
-        )
+        reasons.append("task has [[steps]]; a launch grades each step in place")
     if verifier_environment_mode != "separate":
         reasons.append(
             "task verifier resolves to shared mode; the grader phase needs "
@@ -62,9 +50,10 @@ def regrade_reasons(
 
 
 async def stored_task_regrade_reasons(
-    task: Task, *, storage: ObjectStorage
+    task: Task, *, storage: ObjectStorage, recorded_steps: Sequence[str] | None = None
 ) -> list[str]:
-    """Read the immutable task's task.toml and apply Harbor's regrade rule."""
+    """Read the immutable task's task.toml and apply Harbor's regrade rule, matching
+    *recorded_steps* (a trial's step names) when given."""
     if task.archive_digest is None:
         return ["task has no stored bundle"]
     try:
@@ -72,7 +61,9 @@ async def stored_task_regrade_reasons(
             files = await read_bundle_files(storage, task.archive_digest, ["task.toml"])
         if "task.toml" not in files:
             return ["task bundle has no task.toml"]
-        refusal = harbor_regrade_refusal(files["task.toml"].decode("utf-8"))
+        refusal = harbor_regrade_refusal(
+            files["task.toml"].decode("utf-8"), recorded_steps
+        )
         return [refusal] if refusal is not None else []
     except TaskStorageUnreachable:
         # An outage, not an ineligible task: a submit answers 503 to retry.
@@ -115,15 +106,21 @@ async def regrade_task_choices(
         .where(Task.org == own.org, Task.name == own.name, visible_to(principal))
         .order_by(Task.version.desc())
     )
-    return [
-        RegradeTaskChoice(
-            task=task,
-            refusal=task_regrade_refusal_reason(
-                await stored_task_regrade_reasons(task, storage=storage)
-            ),
-        )
-        for task in versions
-    ]
+    steps = recorded_step_names(trial.harbor_payload)
+    choices: list[RegradeTaskChoice] = []
+    for task in versions:
+        try:
+            reasons = await stored_task_regrade_reasons(
+                task, storage=storage, recorded_steps=steps
+            )
+        except RegradeEligibilityUnavailable:
+            # The trial's own version answers as before; an unreadable sibling is
+            # listed as such so the others still answer (review, PR regrade).
+            if task.task_id == trial.task_id:
+                raise
+            reasons = ["eligibility is temporarily unavailable"]
+        choices.append(RegradeTaskChoice(task, task_regrade_refusal_reason(reasons)))
+    return choices
 
 
 def default_regrade_choice(

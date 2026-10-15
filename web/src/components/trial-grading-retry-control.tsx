@@ -198,7 +198,9 @@ export function TrialGradingRetryControl({
         // judge-graded task finishes unscored again, so say which risk applies.
         <HeaderNote tone="faint" text={NO_JUDGE_HINT} />
       ) : null}
-      {regradable.length > 1 ? (
+      {/* Shown whenever the task has other versions, so the version that will
+          grade the trial is never picked out of sight (security review). */}
+      {state.data.taskVersions.length > 1 && regradable.length > 0 ? (
         <select
           className="input h-7 font-mono text-[10.5px]"
           aria-label="Task version to grade against"

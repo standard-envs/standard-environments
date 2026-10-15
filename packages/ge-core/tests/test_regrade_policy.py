@@ -142,3 +142,17 @@ def test_a_single_step_tree_keeps_its_top_level_layout(tmp_path) -> None:
     trial = tmp_path / "trial"
     assert recorded_trial_complete(_recorded(trial, [trial]))
     assert not recorded_trial_complete(tmp_path / "missing")
+
+
+def test_a_version_whose_steps_differ_from_the_record_is_refused() -> None:
+    """Harbor replays recorded steps by name and order; another list cannot grade."""
+    assert harbor_regrade_refusal(_ALL_SEPARATE, ("security", "validator")) is None
+    refusal = harbor_regrade_refusal(_ALL_SEPARATE, ("security", "tests", "validator"))
+    assert refusal is not None
+    assert "steps" in refusal
+
+
+def test_a_single_step_record_needs_a_single_step_task() -> None:
+    """A trial recorded without steps cannot be regraded by a multi-step version."""
+    assert harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), ()) is None
+    assert harbor_regrade_refusal(_ALL_SEPARATE, ()) is not None

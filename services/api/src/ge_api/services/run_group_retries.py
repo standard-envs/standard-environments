@@ -1276,6 +1276,7 @@ async def _trial_regrade_job(
             meter=regrade.meter,
             principal=owner,
             storage=regrade.storage,
+            other_versions=False,
             gateway_route_lifecycle=gateway_route_lifecycle,
             image_liveness=image_liveness,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,

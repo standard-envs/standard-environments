@@ -87,3 +87,10 @@
   status: pass
   method: "Re-read the two added passages against regrade_policy.recorded_units/recorded_trial_complete, jobs._shipped_trial_digest and _local_regrade_evidence_digest, and batch_evidence._trial_reason; their tests fail before and pass after. The rest of each note was not re-read."
   details: "Added: recorded evidence is complete per step for multi-step trials, submit digests a shipped trial from its manifest when none was retained, and the Batch grader evidence check accepts another task version and compares every step manifest."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-any-version"
+  at: "2026-10-15T15:28:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added sentences against regrade_policy.harbor_regrade_refusal(recorded_steps), regrade.regrade_task_choices, jobs._admit_other_version and retry_grading_job(other_versions), run_group_retries' call and the retry control; each has a test that fails before and passes after. The rest of the note was not re-read."
+  details: "Added: same-steps refusal, lane admission for another version, run-group slots stay on their version, the page names the grading version."

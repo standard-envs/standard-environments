@@ -785,6 +785,7 @@ async def retry_trial_grading(
             judge_credential_id=request.judge_credential_id,
             env=request.env,
             task_id=request.task_id,
+            runner_settings=services.settings,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             image_liveness=image_liveness,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,

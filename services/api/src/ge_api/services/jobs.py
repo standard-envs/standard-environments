@@ -123,6 +123,7 @@ from ge_core.bundle import (
     task_reference,
     task_reference_digest,
 )
+from ge_core.config import Settings as CoreSettings
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
@@ -1576,6 +1577,8 @@ async def retry_grading_job(
     judge_credential_id: UUID | None = None,
     env: Mapping[str, str] | None = None,
     task_id: UUID | None = None,
+    other_versions: bool = True,
+    runner_settings: CoreSettings | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
@@ -1587,6 +1590,8 @@ async def retry_grading_job(
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* another version of the trial's task."""
+    # A run-group slot is one round's version of the task: `other_versions=False`
+    # keeps its regrade there; another version is admitted on the lane like a run.
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
     submitted_by = principal.user_id
     if trial is None or trial.submitted_by != submitted_by:
@@ -1650,6 +1655,8 @@ async def retry_grading_job(
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
+    if not other_versions:
+        choices = [c for c in choices if c.task.task_id == trial.task_id]
     choice = (
         next((c for c in choices if c.task.task_id == task_id), None)
         if task_id is not None
@@ -1672,6 +1679,29 @@ async def retry_grading_job(
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
+    sandbox_images = [
+        JobSandboxImage(
+            reference=row.reference, registry_reference=row.registry_reference
+        )
+        for row in grading.sandbox_images
+    ]
+    if task.task_id != trial.task_id:
+        admitted = await _admit_other_version(
+            session,
+            task,
+            source,
+            grading,
+            settings=runner_settings,
+            storage=storage,
+            image_liveness=image_liveness,
+        )
+        sandbox_images = sandbox_columns(admitted)["sandbox_images"]
+        config.pop("environment", None)
+        if (images := admitted.get("source_build_images")) is not None:
+            config["environment"] = {
+                "type": "docker",
+                "kwargs": {"source_build_images": images},
+            }
     evidence_digest: str | None
     if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         evidence_digest = await _local_regrade_evidence_digest(source, trial, storage)
@@ -1825,16 +1855,50 @@ async def retry_grading_job(
         # See agent retry: retained evidence is reusable; plaintext proxy keys are not.
         credentials=credentials,
         env=env_rows,
-        sandbox_images=[
-            JobSandboxImage(
-                reference=row.reference, registry_reference=row.registry_reference
-            )
-            for row in grading.sandbox_images
-        ],
+        sandbox_images=sandbox_images,
     )
     session.add(replacement)
     await session.flush()
     return replacement
+
+
+async def _admit_other_version(
+    session: AsyncSession,
+    task: Task,
+    source: JobSubmission,
+    grading: JobSubmission,
+    *,
+    settings: CoreSettings | None,
+    storage: ObjectStorage,
+    image_liveness: ImageLiveness | None,
+) -> dict[str, Any]:
+    """Admit another task version on the source's lane exactly as a fresh run would
+    (its images and approved bases), since the source's admission was for its own."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_sandbox  # sandbox imports jobs
+
+    if settings is None:
+        raise JobSubmissionRefused(
+            "a regrade against another task version needs lane admission"
+        )
+    _, kwargs = await resolve_sandbox(
+        SandboxSelection.model_validate(
+            {
+                "provider": source.environment,
+                "project_id": grading.sandbox_project_id,
+                "region": grading.sandbox_region,
+                "machine_type": grading.sandbox_machine_type,
+                "provisioning_model": grading.sandbox_provisioning_model,
+                "disk_gb": grading.sandbox_disk_gib,
+            }
+        ),
+        settings=settings,
+        storage=storage,
+        task=task,
+        session=session,
+        image_liveness=image_liveness,
+    )
+    return kwargs
 
 
 def bounded_tree_digest(trial_dir: Path) -> str:

@@ -792,7 +792,13 @@ do not become retryable. This adds no credential substitution or budget authorit
   Since 2026-10-15 the request may name `task_id`, any version of the trial's task
   (same org and name) the user can see, and the job grades against that archive;
   without it the trial's own version is used when Harbor can regrade it, else the
-  newest that can (`regrade.default_regrade_choice`). The digest no longer has to
+  newest that can (`regrade.default_regrade_choice`). A version whose ordered step
+  names differ from the recorded trial's is refused, since Harbor replays the same
+  steps. Another version is admitted on the source's lane exactly as a fresh run
+  of it would be (`jobs._admit_other_version` calls `resolve_sandbox`), so its own
+  images and approved bases apply. A run-group slot's regrade stays on the trial's
+  own version (`other_versions=False`), because a slot is one round's version. The
+  trial page names the grading version whenever the task has several. The digest no longer has to
   match: Harbor matches a recorded trial to a task by name, steps and artifact
   coverage. Ingest files the regraded trial under the version it was graded
   against. The trial page lists the versions (`grading_task_versions`) and shows

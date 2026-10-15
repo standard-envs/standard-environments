@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_api.services.regrade import task_regrade_reasons
+from ge_api.services.regrade import config_regrade_reasons
 from ge_api.testing import view_of
 
 FRONTIER_SWE_FLASH_FS = Path(__file__).parent / "data/frontier-swe-v2-flash-fs"
@@ -29,12 +30,12 @@ keywords = []
 
 def test_separate_verifier_without_steps_is_accepted() -> None:
     toml = BASE + '[verifier]\nenvironment_mode = "separate"\n'
-    assert task_regrade_reasons(toml) == []
+    assert config_regrade_reasons(tomllib.loads(toml)) == []
 
 
 def test_shared_verifier_and_steps_are_named() -> None:
     toml = BASE + '[[steps]]\nname = "a"\n'
-    reasons = task_regrade_reasons(toml)
+    reasons = config_regrade_reasons(tomllib.loads(toml))
     assert any("[[steps]]" in r for r in reasons)
     assert any("shared mode" in r for r in reasons)
 
@@ -44,7 +45,7 @@ def test_prebuilt_image_is_a_mapping_concern_not_a_regrade_refusal() -> None:
         '[environment]\ndocker_image = "apex-agents-env:0.2.0"\n'
         '[verifier]\nenvironment_mode = "separate"\n'
     )
-    assert task_regrade_reasons(toml) == []
+    assert config_regrade_reasons(tomllib.loads(toml)) == []
 
 
 def test_local_image_references_collects_docker_image_and_from_lines(tmp_path) -> None:

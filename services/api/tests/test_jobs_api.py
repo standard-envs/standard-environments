@@ -3333,7 +3333,7 @@ _SEPARATE_STEP = '\n[[steps]]\nname = "phase-one"\n'
 
 def _as_multi_step_tree(trial_dir: Path) -> None:
     """Move a recorded trial's agent outputs under `steps/phase-one/`, where Harbor
-    writes them for a multi-step trial (Nemotron 9936ea3f's tree has no top-level agent/)."""
+    writes them for a multi-step trial (Nemotron 9936ea3f: no top-level agent/)."""
     step = trial_dir / "steps" / "phase-one"
     step.mkdir(parents=True)
     (trial_dir / "agent").rename(step / "agent")
@@ -3479,6 +3479,76 @@ async def test_grading_retry_defaults_to_the_newest_regradable_version(
     assert retry.task_id == newer.task_id
 
 
+async def test_a_version_with_other_steps_is_never_offered(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """Review: Harbor replays the recorded steps by name, so a version whose steps
+    differ is refused up front rather than failing after the job starts."""
+    root = write_bundle(tmp_path / "shared-own-steps")
+    task_toml = root / "task.toml"
+    task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="other-steps"
+    )
+    trial.harbor_payload = _STEP_PAYLOAD
+    renamed = await _task_version(
+        session,
+        bundle_storage,
+        tmp_path,
+        label="renamed",
+        steps='\n[[steps]]\nname = "phase-two"\n',
+    )
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retryable"] is False
+    (newer,) = [
+        v
+        for v in detail.json()["grading_task_versions"]
+        if v["task_id"] == str(renamed.task_id)
+    ]
+    assert "differ from the recorded trial" in newer["refusal"]
+
+
+async def test_an_unreadable_sibling_version_does_not_block_the_regrade(
+    client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: one sibling version whose bundle cannot be read is listed as such;
+    the trial's own version still regrades."""
+    from ge_api.services import regrade
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="sibling-down"
+    )
+    sibling = await _task_version(
+        session, bundle_storage, tmp_path, label="v2", steps=""
+    )
+    original = regrade.stored_task_regrade_reasons
+
+    async def flaky(target, **kwargs):
+        """The sibling's bundle read fails; every other read is real."""
+        if target.task_id == sibling.task_id:
+            raise regrade.RegradeEligibilityUnavailable("store hiccup")
+        return await original(target, **kwargs)
+
+    monkeypatch.setattr(regrade, "stored_task_regrade_reasons", flaky)
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retryable"] is True, detail.text
+    (listed,) = [
+        v
+        for v in detail.json()["grading_task_versions"]
+        if v["task_id"] == str(sibling.task_id)
+    ]
+    assert "temporarily unavailable" in listed["refusal"]
+
+
 async def test_grading_retry_keeps_the_trial_version_when_it_is_regradable(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
@@ -3497,6 +3567,77 @@ async def test_grading_retry_keeps_the_trial_version_when_it_is_regradable(
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
     assert retry.task_id == task.task_id
+
+
+async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
+    client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Security review: the source's image admission was for its own version, so
+    another version's images and approved bases are resolved again for the lane."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="admit-other"
+    )
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    admitted: list[object] = []
+
+    async def resolve(selection, *, task, **_kwargs):
+        """The lane admission a fresh run of *task* would get."""
+        admitted.append((selection.provider, task.task_id))
+        return "docker", {
+            "source_build_images": {
+                "python:3.13-slim": "reg/python@sha256:" + "a" * 64
+            },
+            "images": {"python:3.13-slim": "reg/python@sha256:" + "a" * 64},
+        }
+
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(newer.task_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert admitted == [("docker", newer.task_id)]
+    assert retry.harbor_job_config["environment"] == {
+        "type": "docker",
+        "kwargs": {
+            "source_build_images": {"python:3.13-slim": "reg/python@sha256:" + "a" * 64}
+        },
+    }
+    assert [row.reference for row in retry.sandbox_images] == ["python:3.13-slim"]
+
+
+async def test_a_pinned_regrade_never_moves_to_another_version(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """A run-group slot is one round's version: its regrade stays there even when
+    only a newer version could grade it."""
+    root = write_bundle(tmp_path / "shared-own-pinned")
+    task_toml = root / "task.toml"
+    task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="pinned"
+    )
+    trial.harbor_payload = _STEP_PAYLOAD
+    await _task_version(
+        session, bundle_storage, tmp_path, label="fixed", steps=_SEPARATE_STEP
+    )
+    await session.flush()
+    services = api_app.state.services
+
+    with pytest.raises(JobSubmissionRefused, match="shared-mode verifier"):
+        await retry_grading_job(
+            session,
+            trial.trial_id,
+            meter=services.meter,
+            principal=CONTRIBUTOR,
+            storage=services.storage,
+            other_versions=False,
+        )
 
 
 async def test_grading_retry_refuses_another_task_as_the_version(

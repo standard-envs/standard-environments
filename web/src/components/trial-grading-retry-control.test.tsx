@@ -117,7 +117,7 @@ it("grades against the chosen version of the task", async () => {
   await vi.waitFor(() => expect(posts).toEqual([{ task_id: V5 }]));
 });
 
-it("shows no version choice when only one version can grade the trial", async () => {
+it("names the grading version even when only one of several can grade", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
@@ -127,6 +127,21 @@ it("shows no version choice when only one version can grade the trial", async ()
           { task_id: V4, version: 4, refusal: "shared-mode verifier step(s)", default: false },
         ]),
       ),
+    ),
+  );
+  mount();
+
+  const select = await screen.findByRole("combobox", { name: "Task version to grade against" });
+  expect([...select.querySelectorAll("option")].map((o) => o.textContent)).toEqual([
+    "task v5 (default)",
+  ]);
+});
+
+it("shows no version choice for a task with one version", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(retryState([{ task_id: V5, version: 5, refusal: null, default: true }])),
     ),
   );
   mount();
