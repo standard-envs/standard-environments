@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read schema readiness paragraph against latest main migration graph and the leaderboard selection migration."
   details: "The unpublished leaderboard migration now follows b79d42e8a016 with a single a73d6b904e12 head."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T15:15:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read settings section against the single bounded membership read and transactional timestamp update, with regression tests."
+  details: "Save reuses task choices for its response and updates benchmark recency."

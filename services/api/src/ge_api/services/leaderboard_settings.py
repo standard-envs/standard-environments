@@ -1,5 +1,6 @@
 """Persist task selection without changing benchmark membership or run evidence."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -51,6 +52,13 @@ async def read_settings(
         BenchmarkLeaderboardTask(task_id=r[0], task_digest=r[1], task_name=r[2])
         for r in records
     ]
+    return settings_document(benchmark, tasks)
+
+
+def settings_document(
+    benchmark: CustomBenchmark, tasks: list[BenchmarkLeaderboardTask]
+) -> BenchmarkLeaderboardSettings:
+    """Project the saved selection using task choices already read under the lock."""
     current_ids = {t.task_id for t in tasks}
     return BenchmarkLeaderboardSettings(
         version=canonical_run_group_digest(
@@ -95,5 +103,6 @@ async def write_settings(
         if chosen:
             await retain_benchmark_snapshot(session, benchmark.benchmark_id, chosen)
     benchmark.leaderboard_task_ids = body.task_ids
+    benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    return await read_settings(session, benchmark)
+    return settings_document(benchmark, current.tasks)

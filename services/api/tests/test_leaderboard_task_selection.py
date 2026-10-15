@@ -227,3 +227,41 @@ async def test_settings_deadlines_and_openapi(
             "/custom-benchmarks/{benchmark_id}/leaderboard/settings"
         ][method]["responses"]
     )
+
+
+async def test_save_materializes_membership_once(client, session, users, monkeypatch):
+    """A near-capacity save remains inside the cumulative settings read allowance."""
+    from ge_api import leaderboard_budget
+
+    benchmark, tasks = await _benchmark(session, 2)
+    version = (await _settings(client, benchmark)).json()["version"]
+    original = leaderboard_budget.ReadBudget.read
+    materialized = 0
+
+    async def counted_read(self, *args, **kwargs):
+        """Count decoded rows across every budget instance in this request."""
+        nonlocal materialized
+        rows = await original(self, *args, **kwargs)
+        materialized += len(rows)
+        return rows
+
+    monkeypatch.setattr(leaderboard_budget, "MAX_READ_ROWS", 2)
+    monkeypatch.setattr(leaderboard_budget.ReadBudget, "read", counted_read)
+    result = await _save(client, benchmark, [str(tasks[0].task_id)], version)
+    assert result.status_code == 200
+    assert materialized <= leaderboard_budget.MAX_READ_ROWS
+    monkeypatch.setattr(leaderboard_budget.ReadBudget, "read", original)
+    assert result.json() == (await _settings(client, benchmark)).json()
+
+
+async def test_settings_save_marks_benchmark_recently_updated(client, session, users):
+    """A leaderboard edit updates the benchmark's visible modification timestamp."""
+    from datetime import UTC, datetime
+
+    benchmark, tasks = await _benchmark(session, 2)
+    previous = datetime(2000, 1, 1, tzinfo=UTC)
+    benchmark.updated_at = previous
+    await session.flush()
+    assert (await _save(client, benchmark, [str(tasks[0].task_id)])).status_code == 200
+    await session.refresh(benchmark)
+    assert benchmark.updated_at > previous

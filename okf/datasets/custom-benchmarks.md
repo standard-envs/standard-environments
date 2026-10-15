@@ -667,7 +667,8 @@ The owner or an admin can edit live benchmarks; archived settings are read-only.
 The save token covers current membership and saved selection, so stale writes return
 409. Invalid, empty or duplicate explicit selections return 422. Saving retains the
 previous and new nonempty task sets under existing snapshot quotas, without creating
-runs or changing benchmark membership. Historical selections remain available.
+runs or changing benchmark membership. Saving updates the benchmark modification
+timestamp and reuses its single bounded membership read. Historical selections remain available.
 Historical lists load only digests and task counts; full member documents are read
 only for run evidence or the requested revision.
 Settings reads/writes share leaderboard admission, deadline and response limits;
