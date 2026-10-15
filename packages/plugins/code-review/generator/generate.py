@@ -108,8 +108,15 @@ def reviewed_paths(repo: Path) -> set[str]:
     return set(listed.splitlines())
 
 
-def case_rows(case: dict, bundle: dict, golden: dict, *, work: Path, archives: Path | None,
-              source: Path = REPO_ROOT) -> list[dict]:
+def case_rows(
+    case: dict,
+    bundle: dict,
+    golden: dict,
+    *,
+    work: Path,
+    archives: Path | None,
+    source: Path = REPO_ROOT,
+) -> list[dict]:
     """The case's rubric rows, graded only where its frozen repository (the published archive,
     else a fresh snapshot) holds the file, so a later exclude.txt edit cannot move them."""
     repo = work / case["slug"] / REPO_DIR

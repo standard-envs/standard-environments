@@ -566,6 +566,7 @@ def test_generation_builds_each_case_repository_once(tmp_path, monkeypatch):
     """Review: grading and task writing used to build the same repository twice per case."""
     built = []
     real = GEN.build_repo
+
     def counted(*args, **kwargs):
         """Record the case, then build as before."""
         built.append(args[0]["slug"])
