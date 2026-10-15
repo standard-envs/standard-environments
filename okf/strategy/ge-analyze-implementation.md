@@ -337,25 +337,24 @@ trace enrichment. A staging
 regression materializes the published skill and verifies predecessor recommendations
 and the authoritative source report ID; removing that bundle entry fails the test.
 
-## Review accuracy, known bugs, tool programs and per-task resources
+## Generic metrics, tool programs and execution resources
 
-Run `2e58999a` of the private Code Review Evals benchmark exposed four gaps, fixed
-together. Failed launch slots have no trial, and `JobSubmissionRead` carries no task
-name, so the indexed projection names any execution still unnamed from `GET
-/tasks/{task_id}` (`org/name`), once per task; a refused or deleted task keeps its
-UUID. The saved report already named every execution from its task index. Team tasks record
-known-bug criteria under `validator/recall`; `answerKeyCriteria` takes the plain
-`recall` dimension, else exactly one `*/recall` namespace, else none. The Python
-extractor already found the nested block and has a team-shaped test.
+The shared public/private Metrics dashboard uses recorded task names and configuration
+labels. Missing task names appear as unavailable rather than UUID chart labels.
 
-The panel formerly titled "Judge quality" scores the agent under test, so it is now
-**Review accuracy · vs answer key**, placed under the summary cards. It appears only
-when the inspected run has answer-key measurements (a recall reward and a findings
-count); other benchmarks no longer show an empty panel. Compare shows its trends only
-when a selected run has them. **Known bugs found** lists each answer-key bug by its
-description with found/total across scored trials; those bugs leave **Criterion
-performance**, which keeps every other criterion and appears on answer-key runs only
-when such criteria exist.
+Review accuracy, its comparison trends, Known bugs found and Failure patterns are
+removed from Metrics. Reward names such as `recall` and `findings` do not establish
+that an evaluation measures code review. Saved extraction fields remain compatible,
+and raw grading evidence remains accessible from each trial. GE Analyze owns
+qualitative failure interpretation.
+
+Criterion performance includes every recorded criterion under its task, dimension
+and criterion ID, including signed scores. Task-local criterion IDs are never pooled
+across tasks. Missing criterion identities have an explicit unavailable count; a run
+without any criterion evidence has no empty criterion panel. The redundant Task
+performance panel is removed. Observability remains collapsed at the bottom and
+reports telemetry completeness with explicit counts and percentages; it does not
+measure agent performance.
 
 Tool counts follow `web/src/data/tool-activity.ts` and
 `packages/plugins/run-analysis/src/scripts/ra_tool_usage.py`, checked by the shared
@@ -374,8 +373,9 @@ Summary cards and the new tabbed panels follow Artificial Analysis's coding-agen
 layout: Cost (cost to run, distribution, total), Time (execution time, turns) and
 Tokens (usage split into not-cached input, cached input and output; distribution;
 cache hit rate; input vs output). Overview groups them per task, Compare per run and
-configuration. Values are means over executions that recorded the measurement, with
-n/N coverage. Agent time is Harbor's `agent_execution` phase, summed over
+configuration. Headline and summary resource means are labeled per execution, and
+means use complete measurements with n/N coverage. Recorded cost totals may include
+partial step subtotals, which do not count as complete executions. Agent time is Harbor's `agent_execution` phase, summed over
 `step_results` for multi-step tasks in both projections; it excludes setup and
 grading. Turns count model steps in readable primary traces. Durations read as milliseconds
 under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour (`formatDuration` in

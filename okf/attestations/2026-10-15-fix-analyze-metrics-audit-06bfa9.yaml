@@ -1,0 +1,28 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-metrics-audit"
+  at: "2026-10-15T15:56:24Z"
+  kind: reread
+  status: pass
+  method: "Read shared dashboard, resource panels, chart and aggregation implementations against the Analyze section; verified focused tests for generic panels, task-local criterion identity, signed scores, complete-token outcome shares and empty coverage. Other UI sections were not re-read."
+  details: "Remove code-review and failure-pattern panels; label resource means per execution and preserve task-local grading evidence."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-metrics-audit"
+  at: "2026-10-15T16:00:35Z"
+  kind: reread
+  status: pass
+  method: "Read the generic metric panel and resource sections against dashboard, resource-panel and aggregation code; corrected removed review panels, task-local criteria, task names and per-execution completeness. Other strategy sections were not re-read."
+  details: "Resolve headless review finding about stale documentation of removed metric panels."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-analyze-metrics-audit"
+  at: "2026-10-15T16:14:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read Analyze metric sections against dashboard after explicit user clarification: Task performance removed, telemetry coverage collapsed at bottom with complete-execution counts. Unrelated note sections were not re-read."
+  details: "Apply clarified panel removals and collapse diagnostic coverage."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/fix-analyze-metrics-audit"
+  at: "2026-10-15T16:14:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read Analyze metric sections against dashboard after explicit user clarification: Task performance removed, telemetry coverage collapsed at bottom with complete-execution counts. Unrelated note sections were not re-read."
+  details: "Apply clarified panel removals and collapse diagnostic coverage."

@@ -116,9 +116,7 @@ it.each([
       metrics: { weighted_recall: { value: .5, source: "judge", covered: 1, eligible: 1 } } }] },
   }));
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="run-0" /></QueryClientProvider>);
-  const taskBars = screen.getByRole("heading", { name: /^Task performance/ }).closest("section")!;
-  const firstTaskBar = taskBars.querySelector('button[title] span[style*="background"]') as HTMLElement;
-  expect(parseFloat(firstTaskBar.style.width)).toBeCloseTo(rewards[0] === 0 ? 0 : 100 * 2 / 3, 12);
+  expect(screen.queryByRole("heading", { name: /^Task performance/ })).not.toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const rewardBars = screen.getByRole("heading", { name: /^Mean reward by run/ }).closest("section")!;
   const bars = [...rewardBars.querySelectorAll('[role="group"][title] span[style*="background"]')] as HTMLElement[];
@@ -145,8 +143,7 @@ it.each([
   }
   if (rewards.includes(-2)) expect(chart.querySelector('text[x="35"]')).toHaveTextContent("-2");
   if (rewards.includes(null)) expect(chart).toHaveTextContent("No data");
-  const rates = screen.getByRole("img", { name: "weighted_recall across selected runs" });
-  expect([...rates.querySelectorAll('text[x="35"]')].map((tick) => tick.textContent)).toEqual(["0%", "50%", "100%"]);
+  expect(screen.queryByRole("img", { name: "weighted_recall across selected runs" })).not.toBeInTheDocument();
 });
 
 it("preselects the only requested configuration when a failed launch slot sits beside scored trials", async () => {
@@ -198,15 +195,14 @@ function teamRun(): ObservedRun {
   ] } };
 }
 
-it("shows review accuracy, known bugs by description and Codex shell programs for an answer-key run", () => {
+it("keeps generic criteria and tool evidence without interpreting answer-key fields as code review", () => {
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
-  expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
-  expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "code-review-team/vo-t01 0.25" })).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
+  for (const title of [/^Review accuracy/, /^Known bugs found/, /^Failure patterns/]) {
+    expect(screen.queryByRole("heading", { name: title })).not.toBeInTheDocument();
+  }
+  expect(screen.queryByRole("heading", { name: /^Task performance/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Health check misses model 1 · validator/recall / vo-t01-k01 0.5" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
-  expect(screen.queryByRole("group", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
   expect(screen.getByRole("group", { name: "git 6" })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "exec_command 8" })).toBeInTheDocument();
 });
@@ -239,24 +235,11 @@ it("gives configurations that differ only in judge distinct Compare labels", asy
   expect(labels.join(" ")).not.toContain("config 2");
 });
 
-it("shows review trends in Compare only when a selected run has an answer key", async () => {
-  const plain: ObservedRun = { id: "plainrun", label: "Model A", date: "2026-10-11T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [row("p1", .5)] } };
-  const { unmount } = render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, { ...plain, id: "plainrun2" }]} baselineId="plainrun" /></QueryClientProvider>);
+it("keeps comparisons generic even when a run has recall and findings rewards", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
-  expect(screen.queryByRole("heading", { name: /^Review accuracy · vs answer key/ })).not.toBeInTheDocument();
-  unmount();
-  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[plain, teamRun()]} baselineId="plainrun" /></QueryClientProvider>);
-  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
-  expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
-});
-
-it("sums the review headline over trials with complete answer-key evidence only", () => {
-  const run = teamRun();
-  // judgeMetrics keeps `submitted_findings` when criterion evidence is missing, while known and matched stay unavailable.
-  const noEvidence = { ...run.report.executions[1], execution_id: "t3", trial_id: "t3", criteria: [],
-    metrics: { ...run.report.executions[1].metrics, known_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 }, matched_bugs: { value: null, source: "indexed", covered: 0, eligible: 1 } } };
-  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ ...run, report: { ...run.report, executions: [...run.report.executions, noEvidence] } }]} baselineId="teamrun1" /></QueryClientProvider>);
-  expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /^Review accuracy/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /^Mean reward by run/ })).toBeInTheDocument();
 });
 
 it("shows a self-hosted trace model by its bare name in the Harbor metadata", () => {
@@ -326,8 +309,8 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
   const user = userEvent.setup();
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
-  expect(screen.getByText("Cost per task").closest("div")).toHaveTextContent("$0.4000");
-  expect(screen.getByText("Agent time per task").closest("div")).toHaveTextContent("10:00");
+  expect(screen.getByText("Cost per execution").closest("div")).toHaveTextContent("$0.4000");
+  expect(screen.getByText("Agent time per execution").closest("div")).toHaveTextContent("10:00");
   const tokens = screen.getByRole("tablist", { name: "Tokens per task" }).closest("section")!;
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Cached input 800")).toBeInTheDocument();
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Input (not cached) 200")).toBeInTheDocument();
@@ -450,4 +433,66 @@ it.each([
     expect(point).toHaveClass("opacity-0", "hover:opacity-100", "focus:opacity-100");
   }
   expect(chart.querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(values.length === 1 ? 1 : 3);
+});
+
+/** Verify partial token subtotals do not enter complete-execution outcome shares. */
+it("uses complete token counts for outcome shares and labels means per execution", async () => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  /** A token measurement whose completeness is independent of its numeric value. */
+  const measure = (value: number, covered = 1, eligible = 1) => ({ value, covered, eligible, source: "step totals" });
+  const run: ObservedRun = { id: "coverage", label: "Coverage", date: "2026-10-15T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
+    { ...row("complete", 1), metrics: { input_tokens: measure(90), output_tokens: measure(10) } },
+    { ...row("partial", 0), metrics: { input_tokens: measure(900, 1, 2), output_tokens: measure(100) } },
+    { ...row("failed", null, "failed"), metrics: { input_tokens: measure(10), output_tokens: measure(90) } },
+  ] } };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId={run.id} /></QueryClientProvider>);
+  expect(screen.getByText("Tokens per execution")).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  const panel = screen.getByRole("heading", { name: /^Token spend versus evaluation outcome/ }).closest("section")!;
+  expect(within(panel).getByText("0%")).toBeInTheDocument();
+  expect(within(panel).getByText("50%")).toBeInTheDocument();
+  expect(within(panel).getByText("2/3 attempts")).toBeInTheDocument();
+});
+
+/** Verify task-local criterion identities and signed score rendering. */
+it("keeps task-local criterion IDs separate and plots negative recorded scores", () => {
+  const run = teamRun();
+  run.report.executions = [
+    { ...row("a", -2), task_id: "task-a", task_name: "org/a", criteria: [{ dimension: "quality", criterion_id: "correct", name: "Correctness", score: -2 }] },
+    { ...row("b", 1), task_id: "task-b", task_name: "org/b", criteria: [{ dimension: "quality", criterion_id: "correct", name: "Correctness", score: 1 }] },
+  ];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId={run.id} /></QueryClientProvider>);
+  const negative = screen.getByRole("group", { name: "Correctness · quality / correct -2" });
+  expect(screen.getByRole("group", { name: "Correctness · quality / correct 1" })).toBeInTheDocument();
+  expect(negative).toHaveAttribute("title", "org/a: 1 recorded criterion scores across 1 executions");
+  const fill = negative.querySelector('span[style*="background"]') as HTMLElement;
+  expect(parseFloat(fill.style.width)).toBeGreaterThan(0);
+});
+
+/** Verify empty execution sets remain unknown instead of reporting zero coverage. */
+it("does not turn absent execution coverage into zero percent", async () => {
+  const run = teamRun();
+  run.report.executions = [];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId={run.id} /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByText("Observability · telemetry coverage"));
+  const panel = screen.getByRole("heading", { name: /^Telemetry coverage/ }).closest("details")!;
+  expect(within(panel).getByText("No recorded observations for this chart.")).toBeInTheDocument();
+  expect(within(panel).queryByRole("group", { name: /input tokens/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /^Criterion performance/ })).not.toBeInTheDocument();
+});
+
+/** Keep diagnostics available without competing with recorded evaluation results. */
+it("puts telemetry completeness in a collapsed disclosure at the bottom", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[teamRun()]} baselineId="teamrun1" /></QueryClientProvider>);
+  const summary = screen.getByText("Observability · telemetry coverage");
+  const disclosure = summary.closest("details")!;
+  expect(disclosure).not.toHaveAttribute("open");
+  expect(disclosure.nextElementSibling).toHaveTextContent("Missing measurements stay unknown");
+  expect(screen.getByRole("heading", { name: /^Telemetry coverage/ })).not.toBeVisible();
+  await userEvent.setup().click(summary);
+  expect(disclosure).toHaveAttribute("open");
+  expect(within(disclosure).getByRole("group", { name: "input tokens 66.67% · 2/3 complete" })).toBeInTheDocument();
+  expect(within(disclosure).getByText(/Coverage describes available evidence/)).toBeInTheDocument();
 });
