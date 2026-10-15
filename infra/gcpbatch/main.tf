@@ -172,14 +172,14 @@ resource "google_project_iam_member" "worker_job_secrets" {
   }
 }
 
-# The same for each in-app plugin run's secret (`ge-plugin-<analysis id>`).
+# Plugin runs and Task QA generations each carry an isolated credential secret.
 resource "google_project_iam_member" "worker_plugin_secrets" {
   project = var.project_id
   role    = "roles/secretmanager.admin"
   member  = "serviceAccount:${google_service_account.worker.email}"
   condition {
     title      = "ge-plugin-secrets-only"
-    expression = "resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/ge-plugin-\")"
+    expression = "resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/ge-plugin-\") || resource.name.startsWith(\"projects/${data.google_project.this.number}/secrets/ge-task-qa-\")"
   }
 }
 
@@ -345,6 +345,24 @@ resource "google_storage_bucket_iam_member" "worker_cas_read" {
   bucket = data.google_storage_bucket.cas.name
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.worker.email}"
+}
+
+# Late plugin-run outputs are removed after the worker confirms execution stopped.
+resource "google_project_iam_custom_role" "plugin_run_cleanup" {
+  project     = var.project_id
+  role_id     = "gePluginRunCleanup"
+  title       = "GE plugin run cleanup"
+  permissions = ["storage.objects.delete"]
+}
+
+resource "google_storage_bucket_iam_member" "worker_plugin_run_cleanup" {
+  bucket = data.google_storage_bucket.cas.name
+  role   = google_project_iam_custom_role.plugin_run_cleanup.id
+  member = "serviceAccount:${google_service_account.worker.email}"
+  condition {
+    title      = "worker-plugin-run-cleanup"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${data.google_storage_bucket.cas.name}/objects/plugin-runs/\")"
+  }
 }
 
 # ------------------------------------------------------------ boot images --

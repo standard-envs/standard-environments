@@ -3,7 +3,6 @@ Run execution with the admin's credential in a per-run secret, follow it, file i
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -11,6 +10,7 @@ from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
 import sqlalchemy as sa
+from google.api_core.exceptions import NotFound
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
@@ -19,7 +19,7 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, UserCredential
+from ge_api.db.tables import Analysis, DeletedAnalysisRun, UserCredential
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
@@ -28,6 +28,8 @@ from ge_api.plugin_inputs import (
     stage_plugin_run,
     staging_target,
 )
+from ge_api.plugin_result_files import read_plugin_result
+from ge_api.services.analysis_deletion import remember_deleted_analysis_trees
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
@@ -40,19 +42,18 @@ from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
-from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
+from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.plugin_exec import (
     ORDER_ENV,
     PluginOrder,
-    PluginResult,
     execution_timeout,
-    result_name,
+    run_files,
 )
 from ge_core.plugin_exec import (
     CredentialKind as RunCredential,
 )
-from ge_core.ports.secrets import SecretStore
+from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugins_root
 from ge_core.scrubber import scrub
@@ -63,8 +64,6 @@ logger = logging.getLogger(__name__)
 SECRET_PREFIX = "ge-plugin-"
 #: How far ahead of expiry a sign-in is refreshed before a run starts.
 REFRESH_LEAD = timedelta(hours=1)
-#: A result document past this is not one the entrypoint wrote.
-MAX_RESULT_BYTES = 64 * 1024
 #: Queued plugin analyses the dispatcher starts per pass.
 _PASS_LIMIT = 200
 #: Why a run fails on a worker that names no plugin job.
@@ -399,16 +398,22 @@ class PluginRunActivities:
                     Analysis, UUID(analysis_id), with_for_update=True
                 )
                 if analysis is None:
-                    await deps.jobs.cancel(execution)
-                    return Launched(execution="", secret_version="", secret_ref="")
-                # Recorded even when cancelled meanwhile (a revoke, say): the workflow
-                # then follows it, and the poll's retried cancel stops it.
-                analysis.execution = execution
-                analysis.started_at = datetime.now(UTC)
+                    deleted = await session.get(
+                        DeletedAnalysisRun, UUID(analysis_id), with_for_update=True
+                    )
+                    if deleted is not None and deleted.execution is None:
+                        deleted.execution = execution
+                else:
+                    # A cancelled run still needs its handle for polling and cleanup.
+                    analysis.execution = execution
+                    analysis.started_at = datetime.now(UTC)
         except BaseException:
             # A started execution the row could not record would run unseen: stop it.
             await deps.jobs.cancel(execution)
             raise
+        if analysis is None:
+            # Persist the recovery handle before cancellation can fail.
+            await deps.jobs.cancel(execution)
         return Launched(
             execution=execution, secret_version=version, secret_ref=secret_ref
         )
@@ -461,13 +466,17 @@ class PluginRunActivities:
         seen: Seen,
         launched: Launched | None = None,
     ) -> None:
-        """File the run from its result document, publish a sign-in the CLI refreshed,
-        and delete the run's secret, whatever happened."""
+        """File the result and publish rotations before deleting the run secret;
+        failed attempts retain it for retry."""
         deps = self._ready()
         async with deps.sessions() as session:
             owner = await session.scalar(
-                sa.select(Analysis.deployment).where(
-                    Analysis.analysis_id == UUID(analysis_id)
+                sa.select(Analysis.deployment)
+                .where(Analysis.analysis_id == UUID(analysis_id))
+                .union_all(
+                    sa.select(DeletedAnalysisRun.deployment).where(
+                        DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                    )
                 )
             )
         if owner is not None and owner != self._deployment:
@@ -475,6 +484,7 @@ class PluginRunActivities:
             if launched is not None and launched.execution:
                 await deps.jobs.cancel(launched.execution)
             return
+        completed = False
         try:
             execution = launched.execution if launched is not None else ""
             if not execution:
@@ -482,8 +492,12 @@ class PluginRunActivities:
                 async with deps.sessions() as session:
                     execution = (
                         await session.scalar(
-                            sa.select(Analysis.execution).where(
-                                Analysis.analysis_id == UUID(analysis_id)
+                            sa.select(Analysis.execution)
+                            .where(Analysis.analysis_id == UUID(analysis_id))
+                            .union_all(
+                                sa.select(DeletedAnalysisRun.execution).where(
+                                    DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                                )
                             )
                         )
                         or ""
@@ -492,9 +506,28 @@ class PluginRunActivities:
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.
                 await deps.jobs.cancel(execution)
-            result = await _result(deps.named, UUID(analysis_id))
+                stopped = await deps.jobs.get(execution)
+                if stopped is not None and stopped.state is ExecutionState.RUNNING:
+                    raise RuntimeError(
+                        "plugin execution is still stopping; retry finish"
+                    )
+            async with deps.sessions() as session:
+                kept = await session.scalar(
+                    sa.select(Analysis.analysis_id).where(
+                        Analysis.analysis_id == UUID(analysis_id)
+                    )
+                )
             if launched is not None and launched.secret_version:
                 await _publish_rotation(deps, analysis_id, launched)
+            result = await read_plugin_result(deps.named, UUID(analysis_id))
+            if kept is None:
+                # Deleted while it ran: drop anything the run uploaded after the delete.
+                if result is not None and result.report:
+                    async with deps.sessions() as session, session.begin():
+                        await remember_deleted_analysis_trees(session, {result.report})
+                await deps.named.delete_prefix(run_files(UUID(analysis_id)))
+                completed = True
+                return
             async with deps.sessions() as session, session.begin():
                 await file_plugin_result(
                     session,
@@ -504,8 +537,10 @@ class PluginRunActivities:
                     message=seen.message,
                     result=result,
                 )
+            completed = True
         finally:
-            await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
+            if completed:
+                await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
 
     def all(self) -> list[Any]:
         """The activities the control worker registers."""
@@ -526,6 +561,7 @@ async def build_plugin_run_deps(
     if not (project and account and bucket and cas_project):
         return None
     from google.auth.transport.requests import AuthorizedSession
+    from google.cloud import storage as gcs_storage
 
     from ge_core.adapters.cloud_run_jobs import CloudRunJobs
     from ge_core.adapters.factory import gcp_worker_credentials
@@ -549,7 +585,11 @@ async def build_plugin_run_deps(
             credentials=credentials,
             worker_email=settings.gcpbatch.worker_service_account,
         ),
-        named=GcsNamedObjectStore(bucket, project=cas_project),
+        named=GcsNamedObjectStore(
+            bucket,
+            project=cas_project,
+            client=gcs_storage.Client(project=cas_project, credentials=credentials),
+        ),
         job_account=account,
         cas_bucket=bucket,
         cas_project=cas_project,
@@ -593,20 +633,6 @@ def _target_ids(analysis: Analysis, job_ids: list[UUID]) -> tuple[str, ...]:
     return tuple(str(job_id) for job_id in job_ids)
 
 
-async def _result(named: NamedObjectStore, analysis_id: UUID) -> PluginResult | None:
-    """The entrypoint's result document, read within its cap; None when it never
-    wrote one (the execution died first)."""
-    try:
-        body = await named.read_prefix(result_name(analysis_id), MAX_RESULT_BYTES + 1)
-    except (NamedObjectMissing, FileNotFoundError):
-        return None
-    if len(body) > MAX_RESULT_BYTES:
-        return None
-    with contextlib.suppress(ValueError):
-        return PluginResult.model_validate_json(body)
-    return None
-
-
 async def _publish_rotation(
     deps: PluginRunDeps, analysis_id: str, launched: Launched
 ) -> None:
@@ -616,14 +642,20 @@ async def _publish_rotation(
     try:
         current = await deps.secrets.read_secret_version(latest)
         handed = await deps.secrets.read_secret_version(launched.secret_version)
-    except Exception as exc:  # noqa: BLE001 -- the secret may be gone; nothing to publish
+    except (NotFound, SecretNotFound) as exc:
         logger.warning("plugin run %s: no sign-in to check: %s", analysis_id, exc)
         return
     if current == handed:
         return
     async with deps.sessions() as session:
         agent = await session.scalar(
-            sa.select(Analysis.agent).where(Analysis.analysis_id == UUID(analysis_id))
+            sa.select(Analysis.agent)
+            .where(Analysis.analysis_id == UUID(analysis_id))
+            .union_all(
+                sa.select(DeletedAnalysisRun.agent).where(
+                    DeletedAnalysisRun.analysis_id == UUID(analysis_id)
+                )
+            )
         )
     row = listing_row(agent or "")
     # The trusted entrypoint checked it; the store checks it again before keeping it.

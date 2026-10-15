@@ -12,6 +12,7 @@ import Link from "next/link";
 import {
   qaRequest,
   qaStream,
+  type QaContext,
   type QaExperiment,
   type QaSession,
 } from "@/data/task-qa-client";
@@ -48,13 +49,18 @@ export function Conversation({
         signal,
       );
       const current = client.getQueryData<QaSession>(queryKey);
-      return current && current.cursor > saved.cursor ? current : saved;
+      if (!current || current.cursor <= saved.cursor) return saved;
+      return saved.context_revision > current.context_revision
+        ? { ...current, context: saved.context, context_revision: saved.context_revision }
+        : current;
     },
   });
   const row = query.data;
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [sending, setSending] = useState(false);
+  const [savingContext, setSavingContext] = useState(false);
+  const contextSavePending = useRef(false);
   const pending = useRef<{ message: string; id: string } | null>(null);
   const [activity, setActivity] = useState("");
   const [experiment, setExperiment] = useState<{
@@ -118,7 +124,19 @@ export function Conversation({
                       : {}),
                   },
             );
-            return { ...current, turns, cursor: event.sequence };
+            return {
+              ...current,
+              turns,
+              cursor: event.sequence,
+              ...(event.kind === "context" &&
+              typeof event.payload.revision === "number" &&
+              event.payload.revision > current.context_revision
+                ? {
+                    context: event.payload.context as QaContext,
+                    context_revision: event.payload.revision,
+                  }
+                : {}),
+            };
           },
         );
         if (event.kind === "started") setActivity("");
@@ -137,7 +155,7 @@ export function Conversation({
 
   /** Send a retry-safe question using the exact evidence revision displayed. */
   async function send(text: string) {
-    if (!row) return;
+    if (!row || contextSavePending.current) return;
     setError(null);
     setSending(true);
     if (pending.current?.message !== text)
@@ -149,11 +167,11 @@ export function Conversation({
         context_revision: row.context_revision,
       });
       pending.current = null;
-      await client.invalidateQueries({ queryKey });
     } catch (cause) {
       setError(String(cause));
       throw cause;
     } finally {
+      await client.invalidateQueries({ queryKey });
       setSending(false);
     }
   }
@@ -163,9 +181,27 @@ export function Conversation({
     setError(null);
     try {
       await qaRequest(`/sessions/${sessionId}${path}`, method, body);
-      await client.invalidateQueries({ queryKey });
     } catch (cause) {
       setError(String(cause));
+    } finally {
+      await client.invalidateQueries({ queryKey });
+    }
+  }
+
+  /** Serialize evidence saves and wait for the displayed revision before accepting a question. */
+  async function saveContext(context: QaContext) {
+    if (!row || contextSavePending.current) return;
+    contextSavePending.current = true;
+    setSavingContext(true);
+    try {
+      await action(
+        "/context",
+        { expected_revision: row.context_revision, context },
+        "PUT",
+      );
+    } finally {
+      contextSavePending.current = false;
+      setSavingContext(false);
     }
   }
 
@@ -174,7 +210,7 @@ export function Conversation({
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
-    isSendDisabled: !row,
+    isSendDisabled: savingContext || !row,
     onNew: async (message) => {
       await send(
         message.content
@@ -203,14 +239,9 @@ export function Conversation({
             benchmarkId={benchmarkId}
             taskIds={taskIds}
             availableTasks={availableTasks}
-            disabled={active || sending}
-            onSave={async (context) => {
-              await action(
-                "/context",
-                { expected_revision: row.context_revision, context },
-                "PUT",
-              );
-            }}
+            disabled={active || sending || savingContext}
+            saving={savingContext}
+            onSave={saveContext}
           />
         ) : null}
         {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}

@@ -17,6 +17,8 @@ from ge_api.db.tables.analyses import (
     Analysis,
     AnalysisJob,
     AnalysisSource,
+    DeletedAnalysisRun,
+    DeletedAnalysisTree,
     PluginSettings,
 )
 from ge_api.db.tables.authoring import (
@@ -101,6 +103,7 @@ from ge_api.db.tables.harbor import (
     TrialReward,
     TrialTranscriptProjection,
 )
+from ge_api.db.tables.harness_library import HarnessVersion
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
     Contributor,
@@ -187,6 +190,7 @@ from ge_api.db.tables.user_cli_models import UserCliModels
 __all__ = [
     "SkillActivation",
     "SkillRefinement",
+    "HarnessVersion",
     "BenchmarkMembershipSnapshot",
     "TaskQaSession",
     "TaskQaTurn",
@@ -195,6 +199,8 @@ __all__ = [
     "Analysis",
     "AnalysisJob",
     "AnalysisSource",
+    "DeletedAnalysisTree",
+    "DeletedAnalysisRun",
     "AnalysisTarget",
     "CompletedRound",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",

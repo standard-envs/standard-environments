@@ -239,7 +239,11 @@ def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
 def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, source):
     """An intent naming the PR or the bug fails generation."""
     (case_dir / "intent.md").write_text("Fix the bug from PR #12.\n")
-    args = type("A", (), {"bundle": GENERATOR / "bundle.toml", "cases": case_dir.parent,
+    # The shipped llm_judge table names the real cases, which this cases folder does not hold.
+    bundle = tmp_path / "bundle.toml"
+    shipped = (GENERATOR / "bundle.toml").read_text()
+    bundle.write_text(re.sub(r"(?m)^cases = \[.*\]$", "cases = []", shipped))
+    args = type("A", (), {"bundle": bundle, "cases": case_dir.parent,
                           "only": [], "out": tmp_path / "o", "work": tmp_path / "w",
                           "archives": None})()  # fmt: skip
     with pytest.raises(GEN.GenerationError, match="fails its lint"):
@@ -372,3 +376,84 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
     digests = [build["digest"] for build in agy["builds"].values()]
     assert len(set(digests)) == len(digests)
     assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests)
+
+
+@pytest.fixture
+def judged(made):
+    """The case's -llm-judge copy, written beside its team task."""
+    task, _, rows = made
+    case, _, _ = GEN.load_case(task.parents[1] / "cases" / "ge-x001")
+    return GEN.write_llm_judge_task(task, case=case, bundle=BUNDLE, rows=rows), rows
+
+
+def test_an_llm_judge_task_keeps_the_team_and_grades_on_scales_summing_to_one(made, judged):
+    """<slug>-llm-judge runs the same steps, graded on the bundle's 1-5 scales at their weights."""
+    task, _, _ = made
+    copy, rows = judged
+    assert copy.name == "ge-x001-llm-judge"
+    conf = tomllib.loads((copy / "task.toml").read_text())
+    assert conf["task"]["name"].endswith("/ge-x001-llm-judge")
+    assert [s["name"] for s in conf["steps"]] == [
+        s["name"] for s in tomllib.loads((task / "task.toml").read_text())["steps"]
+    ]
+    tests = copy / "steps/validator/tests"
+    assert [p.name for p in (tests / "rubric").iterdir()] == ["review"]
+    judge = tomllib.loads((tests / "rubric/review/judge.toml").read_text())
+    scales = {s["name"]: s["weight"] for s in BUNDLE["llm_judge"]["scale"]}
+    assert {c["name"]: c["weight"] for c in judge["criterion"]} == scales
+    assert all(c["type"] == "likert" and c["points"] == 5 for c in judge["criterion"])
+    assert json.loads((tests / "workspace/known_issues.json").read_text()) == rows
+    # The answers sit only in the grader's folder, never where an agent step can read them.
+    graded = copy / "steps" / "validator" / "tests"
+    agent_side = [p for p in copy.rglob("*") if p.is_file() and p.suffix not in (".gz", ".whl")
+                  and graded not in p.parents and "solution" not in p.parts]  # fmt: skip
+    assert not [p for p in agent_side if SECRET in p.read_text(errors="replace")]
+
+
+def test_an_empty_review_on_an_llm_judge_task_scores_zero_under_review_without_a_judge(
+    judged, tmp_path
+):
+    """The score is named after the task's one rubric folder, review/, even when no judge runs."""
+    copy, _ = judged
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text("[]")
+    called = []
+    code = FINISH.finish(artifacts, copy / "steps/validator/tests", tmp_path / "v", tmp_path / "w",
+                         judge=lambda *a: called.append(a))  # fmt: skip
+    reward = json.loads((tmp_path / "v" / "reward.json").read_text())
+    assert code == 0 and not called
+    assert reward["reward"] == 0.0 and reward["review"] == 0.0 and "recall" not in reward
+
+
+def test_the_llm_judge_reads_the_known_issues_and_the_code_beside_the_findings(judged, tmp_path):
+    """The judge's workspace holds the findings, known_issues.json and the unpacked repo/."""
+    copy, _ = judged
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"body": "a bug"}]))
+    seen = {}
+
+    def judge(_rubric: Path, workspace: Path, output: Path) -> None:
+        """Record the workspace and score it as Reward Kit would."""
+        seen["names"] = sorted(p.name for p in workspace.iterdir())
+        output.write_text(json.dumps({"review": 0.6}))
+        output.with_name("reward-details.json").write_text(json.dumps({"review": {"criteria": []}}))
+
+    code = FINISH.finish(artifacts, copy / "steps/validator/tests", tmp_path / "v", tmp_path / "w",
+                         judge=judge)  # fmt: skip
+    assert code == 0
+    assert {"findings.json", "known_issues.json", "repo"} <= set(seen["names"])
+    assert json.loads((tmp_path / "v" / "reward.json").read_text())["review"] == 0.6
+
+
+def test_the_llm_judge_table_needs_weights_summing_to_one_and_known_cases():
+    """The shipped table passes; halved weights or a case with no folder are refused."""
+    cases = {p.name for p in (GENERATOR / "cases").iterdir() if (p / "case.toml").is_file()}
+    GEN.check_llm_judge(BUNDLE, cases)
+    lj = BUNDLE["llm_judge"]
+    halved = {**BUNDLE, "llm_judge": {**lj, "scale": [{**s, "weight": 0.5} for s in lj["scale"]]}}
+    with pytest.raises(GEN.GenerationError, match="sum to"):
+        GEN.check_llm_judge(halved, cases)
+    with pytest.raises(GEN.GenerationError, match="nope"):
+        GEN.check_llm_judge({**BUNDLE, "llm_judge": {**lj, "cases": ["nope"]}}, cases)

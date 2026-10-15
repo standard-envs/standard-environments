@@ -11,6 +11,7 @@ sources:
 depends_on: []
 covers:
   - "images/plugin-run/Dockerfile"
+  - "infra/gcpbatch/main.tf"
   - "infra/main-vm/env.example"
   - "packages/ge-core/src/ge_core/skill_refinement.py"
   - "packages/plugins/trace-to-skill/plugin.toml"
@@ -25,6 +26,7 @@ covers:
   - "services/api/migrations/versions/20261014_skill_refinement.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_metrics.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_benchmark_snapshots.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "web/src/components/task-qa/refinement.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
@@ -122,6 +124,10 @@ from the last delivered event; older history responses cannot rewind streamed te
 each turn. Changing the task, run, report or editable-file selection requires Apply.
 Open questions can be sent with no selected evidence. The composer and message API
 accept an empty scope; ownership, revision and credential checks still apply.
+While Apply saves, evidence controls and Send stay disabled until the saved revision
+loads. Rejected actions refresh saved state, including evidence-revision conflicts.
+Context events update the selection directly; history can advance its revision
+without rewinding text that arrived while the request was in flight.
 Tasks need not be runnable to be discussed. Opening QA loads benchmark member
 choices on any tab; unopened Runs and Prompts views keep their lazy loading.
 Blocked browser storage does not prevent creating or selecting a conversation;
@@ -275,8 +281,9 @@ inspect the completed evaluations before using the existing manual PR flow.
 
 The no-op merge revision `e947d6a3f218` joins refinement revision `d912f46ac830`
 and metrics/evaluation revision `d6a3f2189b07`. The later no-op merge `e947f6b8a02d`
-joins that head with benchmark membership snapshot revision `f6b8a02d913c`;
-all histories remain required and runtime expects the single merged head.
+joins that head with benchmark membership snapshot revision `f6b8a02d913c`.
+The no-op merge `e947b79d42e8` joins that history with harness quota head
+`b79d42e8a016`; runtime expects this single head with all histories retained.
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
@@ -462,9 +469,20 @@ benchmark and refinement chain have already been deleted.
 ## Deployment and validation
 
 Set `GE_WORKER_TASK_QA_API_URL` in `/etc/ge/control-plane.env` to the API address
-reachable from the Cloud Run job,
-with the same deployment and database as its control worker. Existing plugin-run
+reachable from the Cloud Run job and using the same database and artifact storage
+as its control worker. The callback authenticates the session generation capability,
+not a browser cookie; the worker still dispatches only its deployment's sessions.
+A local worker using the shared Cloud SQL database and GCS may use the hosted
+callback without exposing the local development identity bridge. Isolated local
+databases require their own reachable callback. Existing plugin-run
 project, job, service-account, CAS and Secret Manager configuration is required.
+The worker secret-management IAM condition admits both `ge-plugin-` analysis
+secrets and `ge-task-qa-` conversation-generation secrets; no other prefix is added.
+On `dev.general-environments.ai`, the tunnel routes only
+`^/task-qa/runtime/[0-9a-fA-F-]{36}/[0-9]+/(next|events|tools)$` to the hosted API
+at `http://127.0.0.1:8001`. Other paths keep the web service and its sign-in boundary.
+Set `GE_WORKER_TASK_QA_API_URL=https://dev.general-environments.ai` in the
+control-plane Secret Manager env and recreate the worker after changing it.
 No production runtime depends on a developer machine. Enabling Settings alone does
 not deploy the updated image or supply the worker's API URL.
 

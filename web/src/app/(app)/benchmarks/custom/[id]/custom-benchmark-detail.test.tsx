@@ -1337,13 +1337,12 @@ function gradedRun(taskId: string): Run {
 it("expands a member's graded runs into the completed runs table", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);
-  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
-  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [gradedRun(first.task.id)],
-    total: 1,
+    hasMore: false,
     limit: 20,
     offset: 0,
-  });
+  }]]));
   const user = userEvent.setup();
 
   renderDetail();
@@ -1356,9 +1355,8 @@ it("expands a member's graded runs into the completed runs table", async () => {
     "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
   );
   expect(within(table).getByText("0.75")).toBeInTheDocument();
-  expect(fetchRuns).toHaveBeenCalledWith(
-    expect.objectContaining({ taskId: first.task.id, gradedOnly: true, limit: 20 }),
-    expect.anything(),
+  expect(batch).toHaveBeenCalledWith(
+    [first.task.id], 20, expect.anything(),
   );
   await user.click(screen.getByRole("button", { name: "2 graded runs" }));
   expect(screen.queryByRole("table", { name: "Completed graded runs" })).not.toBeInTheDocument();
@@ -1367,19 +1365,18 @@ it("expands a member's graded runs into the completed runs table", async () => {
 it("lists the runs of every version of a member, each marked with its version", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);
-  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
   const earlier = {
     ...gradedRun("0b5e8d1c-7a2f-4c3b-9d6e-5f4a3b2c1d0e"),
     jobId: "7c2d9e41-5b3a-4f6c-8d1e-2a9b8c7d6e5f",
     taskVersion: 1,
     trialIds: ["4e3d2c1b-0a9f-4e8d-9c7b-6a5f4e3d2c1b"],
   };
-  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }, earlier],
-    total: 2,
+    hasMore: false,
     limit: 20,
     offset: 0,
-  });
+  }]]));
   const user = userEvent.setup();
 
   renderDetail();
@@ -1391,22 +1388,20 @@ it("lists the runs of every version of a member, each marked with its version", 
   // The principal: a row pinned to v1 marked "this version" beside newer runs read as wrong.
   expect(within(table).queryByText(/this version/)).not.toBeInTheDocument();
   expect(within(table).getByText("v1")).toBeInTheDocument();
-  expect(fetchRuns).toHaveBeenCalledWith(
-    expect.objectContaining({ taskId: first.task.id, allVersions: true }),
-    expect.anything(),
+  expect(batch).toHaveBeenCalledWith(
+    [first.task.id], 20, expect.anything(),
   );
 });
 
 it("keeps asking for every version on later pages", async () => {
   const first = { ...member(1), runCount: 25 };
   serve([first, member(2)]);
-  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
-  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) => new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
-    total: 25,
+    hasMore: offset === 0,
     limit: 20,
-    offset: 0,
-  });
+    offset,
+  }]]));
   const user = userEvent.setup();
 
   renderDetail();
@@ -1414,9 +1409,8 @@ it("keeps asking for every version on later pages", async () => {
   fireEvent.scroll(await screen.findByRole("region", { name: /Graded runs for task/ }));
 
   await waitFor(() =>
-    expect(fetchRuns).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: first.task.id, allVersions: true, offset: 20 }),
-      expect.anything(),
+    expect(batch).toHaveBeenCalledWith(
+      [first.task.id], 20, expect.anything(), 20,
     ),
   );
 });
@@ -1425,7 +1419,7 @@ it("shows every graded task's runs from one batch read", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 5, offset: 0 }]]),
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
   );
   const user = userEvent.setup();
 
@@ -1433,7 +1427,7 @@ it("shows every graded task's runs from one batch read", async () => {
   await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
   expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
-  expect(batch).toHaveBeenCalledWith([first.task.id], 5, expect.anything());
+  expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything());
 });
 
 it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", async () => {

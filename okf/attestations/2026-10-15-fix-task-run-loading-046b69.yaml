@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T13:52:32Z"
+  kind: reread
+  status: pass
+  method: "Read the graded-run expansion and batch-read passages against TaskRunExpansion, fetchTaskRunBatch, TaskRunBatchRequest, the runs router and bounded query. Other sections were not re-read."
+  details: "Continuation uses the offset-capable bounded task query; dataset membership is scoped to selected task versions, initial batches request up to 20 rows per task within the 2500-row cap, and polling does not cancel in-flight continuation."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T13:52:32Z"
+  kind: reread
+  status: pass
+  method: "Read the graded-run expansion and batch-read passages against TaskRunExpansion, fetchTaskRunBatch, TaskRunBatchRequest, the runs router and bounded query. Other sections were not re-read."
+  details: "Continuation uses the offset-capable bounded task query; dataset membership is scoped to selected task versions, initial batches request up to 20 rows per task within the 2500-row cap, and polling does not cancel in-flight continuation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T13:52:32Z"
+  kind: reread
+  status: pass
+  method: "Read the graded-run expansion and batch-read passages against TaskRunExpansion, fetchTaskRunBatch, TaskRunBatchRequest, the runs router and bounded query. Other sections were not re-read."
+  details: "Continuation uses the offset-capable bounded task query; dataset membership is scoped to selected task versions, initial batches request up to 20 rows per task within the 2500-row cap, and polling does not cancel in-flight continuation."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T13:52:32Z"
+  kind: reread
+  status: pass
+  method: "Read the graded-run expansion and batch-read passages against TaskRunExpansion, fetchTaskRunBatch, TaskRunBatchRequest, the runs router and bounded query. Other sections were not re-read."
+  details: "Continuation uses the offset-capable bounded task query; dataset membership is scoped to selected task versions, initial batches request up to 20 rows per task within the 2500-row cap, and polling does not cancel in-flight continuation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:09:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read expanded-task batch paragraphs against useGradedRunExpansion Set state, visible task filtering, stable child keys and shared useTaskRunBatch polling. Other sections were not re-read."
+  details: "Individually opened visible task rows now share first-page reads and polling with all other expanded rows, avoiding independent serialized refresh requests."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:09:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read expanded-task batch paragraphs against useGradedRunExpansion Set state, visible task filtering, stable child keys and shared useTaskRunBatch polling. Other sections were not re-read."
+  details: "Individually opened visible task rows now share first-page reads and polling with all other expanded rows, avoiding independent serialized refresh requests."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:09:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read expanded-task batch paragraphs against useGradedRunExpansion Set state, visible task filtering, stable child keys and shared useTaskRunBatch polling. Other sections were not re-read."
+  details: "Individually opened visible task rows now share first-page reads and polling with all other expanded rows, avoiding independent serialized refresh requests."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:19:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the expansion section against both page callers and the shared hook; other sections were not re-read."
+  details: "Expanded visible tasks remain in the batch when grade counts reach zero; off-page rows are excluded."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:23:06Z"
+  kind: reread
+  status: pass
+  method: "Read continuation loader and expansion refresh against this section; other sections were not re-read."
+  details: "Matching continuation offsets share bounded requests drained serially per expanded view, with per-caller cancellation."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-run-loading"
+  at: "2026-10-15T14:29:36Z"
+  kind: reread
+  status: pass
+  method: "Read TaskRunBatchRequest offset bound against continuation paragraph; other sections were not re-read."
+  details: "Reject offsets above PostgreSQL bigint range without an arbitrary history-depth cutoff."

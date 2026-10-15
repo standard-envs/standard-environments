@@ -23,6 +23,7 @@ import typer
 from ge_cli import _gate, _harbor, _profile, _push
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._gateway_smoke import run_gateway_smoke
+from ge_cli._harness import app as harness_app
 from ge_cli._profile import Finding
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (
@@ -71,6 +72,7 @@ task_app = typer.Typer(
     help="Create, validate, and inspect task bundles.", no_args_is_help=True
 )
 app.add_typer(task_app, name="task")
+app.add_typer(harness_app, name="harness")
 
 registry_app = typer.Typer(
     help="Refresh and inspect retained platform registries.", no_args_is_help=True

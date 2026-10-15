@@ -534,18 +534,19 @@ export function fetchRuns(
   return runsPage(`/runs?${runQueryString(query)}`, signal);
 }
 
-/** The first graded page for many tasks, served by one database-backed request. */
+/** A graded page for many tasks, served by one database-backed request. */
 export async function fetchTaskRunBatch(
   taskIds: readonly string[],
   limit: number,
   signal?: AbortSignal,
+  offset = 0,
 ): Promise<ReadonlyMap<string, TaskRunBatchPage> | undefined> {
   let payload: unknown;
   try {
     payload = await runsJson("/runs/by-tasks", signal, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ task_ids: taskIds, limit }),
+      body: JSON.stringify({ task_ids: taskIds, limit, offset }),
     });
   } catch (error) {
     if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) {

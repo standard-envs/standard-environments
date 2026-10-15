@@ -26,15 +26,15 @@ import logging
 import time
 import zipfile
 from collections import OrderedDict, deque
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from pathlib import PurePosixPath
-from typing import IO, Annotated, Protocol
+from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakValueDictionary
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
@@ -52,6 +52,7 @@ from ge_api.deps import (
     ModelCatalogs,
     SessionUser,
 )
+from ge_api.plugin_run_files import PluginRunFiles, RunFiles
 from ge_api.profile_schemas import ProfileRead, ProfileWrite
 from ge_api.schemas import (
     AgentCatalogModelRead,
@@ -110,7 +111,7 @@ from ge_api.services.plugin_runs import (
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
-from ge_core.gcp_batch.objects import GcsNamedObjectStore, NamedObjectMissing
+from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -932,35 +933,6 @@ async def list_plugin_settings(
     """Admins only: who may launch each plugin, and its agent, model and credential."""
     found = await plugin_settings(session)
     return [_plugin_read(item, row) for item, row in found]
-
-
-class RunFiles(Protocol):
-    """The part of a named store that lists and streams a plugin run's files."""
-
-    def names(self, prefix: str) -> AsyncIterator[str]:
-        """Object names under *prefix*, in name order."""
-        ...
-
-    def open_read(self, name: str) -> IO[bytes]:
-        """A reader over the object *name*; `NamedObjectMissing` when there is none."""
-        ...
-
-
-async def plugin_run_files(services: CoreServices) -> AsyncIterator[RunFiles | None]:
-    """The CAS bucket's named objects, where plugin runs keep their result and traces;
-    None where the app stores files locally, since plugin runs need GCS."""
-    storage = services.settings.storage
-    if not (storage.bucket and storage.project):
-        yield None
-        return
-    store = GcsNamedObjectStore(storage.bucket, project=storage.project)
-    try:
-        yield store
-    finally:
-        await store.close()
-
-
-PluginRunFiles = Annotated[RunFiles | None, Depends(plugin_run_files)]
 
 
 def _source_scoped_diagnostics(row: Analysis) -> bool:

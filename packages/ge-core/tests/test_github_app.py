@@ -491,3 +491,29 @@ async def test_an_existing_branch_and_a_refused_write_are_named() -> None:
         await app.create_blob("t", REPO, _chunks(b"x"))
     with pytest.raises(GithubWriteRefused):
         await app.create_tree("t", REPO, "b" * 40, {"a.md": ("e" * 40, "100644")})
+
+
+async def test_commit_archive_follows_redirect_without_forwarding_credentials():
+    """Private archives follow GitHub's signed redirect with a strict byte budget."""
+    seen = []
+
+    def answer(request):
+        """Return a signed archive redirect and its source bytes."""
+        seen.append(request)
+        if request.url.host == "api.github.com":
+            assert request.headers["authorization"] == "Bearer fixture"
+            return httpx.Response(
+                302,
+                headers={
+                    "Location": "https://codeload.github.com/example/source/legacy.tar.gz/abc?token=signed"
+                },
+            )
+        assert "authorization" not in request.headers
+        return httpx.Response(200, content=b"archive")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        app = GithubApp(CONFIG, client)
+        assert await app.archive("fixture", "example/source", "a" * 40, 7) == b"archive"
+        with pytest.raises(ValueError, match="limit"):
+            await app.archive("fixture", "example/source", "a" * 40, 6)
+    assert len(seen) == 4

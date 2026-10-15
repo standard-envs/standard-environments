@@ -102,6 +102,23 @@ describe("authenticated API bridge", () => {
     expect(await response.text()).toContain("data: running");
   });
 
+  it("preserves source download attachment and content-sniffing protection", /** Verify downloads retain attachment and nosniff headers through the bridge. */ async () => {
+    const bytes = new Uint8Array([0, 255, 42]);
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(bytes, { headers: {
+      "content-type": "application/octet-stream",
+      "content-disposition": "attachment; filename=source.bin",
+      "x-content-type-options": "nosniff",
+    } }));
+    const response = await forwardAuthenticatedRequest(
+      new Request("https://ge.test/api/ge/harnesses/versions/id/file?path=source.bin&raw=true"),
+      ["harnesses", "versions", "id", "file"], configuration, "token", fetcher,
+    );
+    expect(response.headers.get("content-type")).toBe("application/octet-stream");
+    expect(response.headers.get("content-disposition")).toBe("attachment; filename=source.bin");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
   it.each([["..", "admin"], ["\\attacker"], [""]])("refuses unsafe path %s", async (...path) => {
     const fetcher = vi.fn<typeof fetch>();
     expect((await forwardAuthenticatedRequest(new Request("https://ge.test/"), path, configuration, "token", fetcher)).status).toBe(400);
@@ -350,6 +367,9 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(trust, 2 * 1024 * 1024)).status).toBe(413);
     expect((await send(trust, 2 * 1024 * 1024, false)).status).toBe(413);
     expect((await send(trust, 4096)).status).toBe(200);
+    expect((await send(["harnesses", "versions"], 12 * 1024 * 1024)).status).toBe(200);
+    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024)).status).toBe(413);
+    expect((await send(["harnesses", "versions"], 33 * 1024 * 1024, false)).status).toBe(413);
     expect((await send(["bundles"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill2env", "sources", "upload"], 2 * 1024 * 1024)).status).toBe(200);
     expect((await send(["skill-overlays"], 2 * 1024 * 1024)).status).toBe(200);
@@ -502,4 +522,54 @@ it("forwards API timings and measures the upstream wait without caching the resp
   } finally {
     clock.mockRestore();
   }
+});
+
+const harnessArchiveLocation = `https://github.com/openai/codex/archive/${"a".repeat(40)}.tar.gz`;
+
+describe("harness archive redirects", /** Exercise redirect policy across all identity transports. */ () => {
+  it.each([
+    ["session GET", forwardAuthenticatedRequest, "GET"],
+    ["API key GET", forwardApiKeyRequest, "GET"],
+    ["development GET", forwardDevHeaderRequest, "GET"],
+    ["session HEAD", forwardAuthenticatedRequest, "HEAD"],
+    ["API key HEAD", forwardApiKeyRequest, "HEAD"],
+    ["development HEAD", forwardDevHeaderRequest, "HEAD"],
+  ] as const)("passes a pinned GitHub archive redirect to the %s caller without forwarding credentials", /** Verify canonical redirects drop credentials and are never followed. */ async (_name, forward, method) => {
+    const cancel = vi.fn();
+    const upstream = new Response(new ReadableStream({ cancel }), {
+      status: 303,
+      headers: { location: harnessArchiveLocation, "set-cookie": "secret=upstream", authorization: "Bearer secret" },
+    });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(upstream);
+    const response = await forward(new Request("https://ge.test/api/ge/harnesses/codex/archive", { method }), ["harnesses", "codex", "archive"], configuration, "secret", fetcher);
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(harnessArchiveLocation);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get("authorization")).toBeNull();
+    expect(await response.text()).toBe("");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(String(fetcher.mock.calls[0][0])).toBe("https://api.internal.test/harnesses/codex/archive");
+    expect(fetcher.mock.calls[0][1]?.redirect).toBe("manual");
+  });
+
+  it.each([
+    ["https://attacker.test/archive.tar.gz", ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("github.com", "github.com.attacker.test"), ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("github.com", "user@github.com"), ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("https:", "http:"), ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation.replace("a".repeat(40), "main"), ["harnesses", "codex", "archive"], "GET", 303],
+    [`${harnessArchiveLocation}?token=secret`, ["harnesses", "codex", "archive"], "GET", 303],
+    [harnessArchiveLocation, ["tasks"], "GET", 303],
+    [harnessArchiveLocation, ["harnesses", "versions", "v1", "archive"], "GET", 303],
+    [harnessArchiveLocation, ["harnesses", "codex", "archive"], "POST", 303],
+    [harnessArchiveLocation, ["harnesses", "codex", "archive"], "GET", 302],
+  ])("refuses noncanonical archive redirects: %s %s %s %s", /** Verify unsupported routes and destinations remain refused. */ async (location, path, method, status) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status, headers: { location } }));
+    const response = await forwardAuthenticatedRequest(new Request("https://ge.test/api/ge/", { method, headers: { origin: configuration.origin } }), path, configuration, "token", fetcher);
+    expect(response.status).toBe(502);
+    expect(response.headers.get("location")).toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
 });

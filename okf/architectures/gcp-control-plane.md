@@ -224,6 +224,10 @@ and task configuration determine what an agent receives.
 
 `plugin_run.tf` (2026-10-11) declares the Cloud Run job `ge-plugin-run` that in-app plugins run in: gen2, one task, no retries, a 6-hour ceiling each run overrides, 2 CPU and 8 GiB, as its own account `ge-dev-plugin-run`. That account reads and creates CAS objects, deletes only under `staging/`, and bills storage calls to the project; Terraform gives it no secret, since the worker grants it each run's `ge-plugin-<id>` secret. `ge-batch-worker` holds `run.jobsExecutorWithOverrides` and `run.viewer` on the job, and `infra/gcpbatch` lets it administer `ge-plugin-` secrets as it does `ge-job-` ones. Terraform ignores the job's template because provider 7.33.0 has no sandbox launcher field; the deployer holds `run.developer` on the job, acts as its account, and reads the `ge` repository (Cloud Run resolves the new image as the caller), so Deploy sets the image with `--sandbox-launcher` on each release.
 
+The API runtime uses ADC for named analysis-file deletion; `main_vm.tf` grants
+`storage.objects.delete` only under CAS `plugin-runs/`. The worker uses its
+impersonated identity with the separate grant in `infra/gcpbatch`.
+
 ## Runner readiness at startup
 
 The API configures publication verification before its background capability report.

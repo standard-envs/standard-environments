@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ge_api.deps import Contributor, CoreServices, DbSession, LiveRelays
+from ge_api.schemas import DeletionConfirm
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
@@ -22,10 +23,8 @@ class DeletionPreview(BaseModel):
     job_ids: list[UUID] = Field(min_length=1, max_length=MAX_SELECTED_RUNS)
 
 
-class DeletionConfirmation(BaseModel):
+class DeletionConfirmation(DeletionConfirm):
     """The expiring preview token, scoped to its owner and selected run IDs."""
-
-    preview_token: str = Field(min_length=1, max_length=100)
 
 
 @router.post("/preview", response_model=OwnedRunDeletionPreviewRead)

@@ -1326,7 +1326,7 @@ async def test_followup_in_surviving_group_blocks_source_task_deletion(
         submitted_by=OWNER,
         status="queued",
     )
-    session.add(source)
+    source.analysis_id = uuid4()
     job = await _run(session, task)
     await session.commit()
     token = None
@@ -1348,12 +1348,16 @@ async def test_followup_in_surviving_group_blocks_source_task_deletion(
 
         async def add_followup(current, *args, **kwargs):
             """Introduce a committed pin before the final locked admission."""
+            current.add(source)
+            await current.flush()
             current.add(followup)
             await current.commit()
             return {"deleted_job_ids": [], "failed_job_ids": []}
 
         monkeypatch.setattr(task_deletion, "delete_owned_runs", add_followup)
     else:
+        session.add(source)
+        await session.flush()
         session.add(followup)
         await session.commit()
     response = await client.post(
@@ -1382,10 +1386,10 @@ async def test_followup_in_surviving_group_blocks_source_task_deletion(
     )
 
 
-async def test_task_deletion_allows_followups_between_deleted_sole_groups(
+async def test_task_deletion_preserves_analyses_between_sole_groups(
     client, session, users
 ) -> None:
-    """Deleting all sole-task groups removes their complete predecessor chain."""
+    """Parent deletion preserves analyses until explicit analysis cleanup."""
     task = await _imported_task(session)
     other = await _imported_task(session)
     group_ids = list(
@@ -1431,8 +1435,8 @@ async def test_task_deletion_allows_followups_between_deleted_sole_groups(
     response = await client.post(
         f"/tasks/{task_id}/delete", json={}, headers=as_user(OWNER)
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 409, response.text
     session.expire_all()
-    assert await session.get(Task, task_id) is None
-    assert await session.get(Analysis, source_id) is None
-    assert await session.get(Analysis, followup_id) is None
+    assert await session.get(Task, task_id) is not None
+    assert await session.get(Analysis, source_id) is not None
+    assert await session.get(Analysis, followup_id) is not None

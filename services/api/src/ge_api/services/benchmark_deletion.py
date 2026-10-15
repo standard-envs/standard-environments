@@ -166,6 +166,10 @@ async def _refuse_pinned_reports(session: AsyncSession, benchmark_id: UUID) -> N
         raise CustomBenchmarkConflict(
             f"saved analysis follow-ups ({followups}) prevent benchmark deletion"
         )
+    if await session.scalar(sa.select(sa.exists(sources))):
+        raise CustomBenchmarkConflict(
+            "saved analyses prevent benchmark deletion; delete them first"
+        )
 
 
 async def _open_jobs(session: AsyncSession, benchmark_id: UUID) -> list[JobSubmission]:

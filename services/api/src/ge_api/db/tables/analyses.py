@@ -205,3 +205,37 @@ class AnalysisSource(Base):
         sa.ForeignKey("analyses.analysis_id", ondelete="RESTRICT"),
         primary_key=True,
     )
+
+
+class DeletedAnalysisTree(Base):
+    """A deleted analysis's report root, kept until the content-store sweep reclaims
+    the files no live row still reaches."""
+
+    __tablename__ = "deleted_analysis_trees"
+    __table_args__ = (
+        # Not `digest_check`: that marks a live CAS root, and this one is being freed.
+        sa.CheckConstraint(
+            "manifest_digest ~ '^sha256:[a-f0-9]{64}$'", name="manifest_digest_shape"
+        ),
+    )
+    manifest_digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    deleted_at: Mapped[datetime] = created_at()
+
+
+class DeletedAnalysisRun(Base):
+    """Retained deletion attribution and shutdown recovery, independent of live rows."""
+
+    __tablename__ = "deleted_analysis_runs"
+
+    analysis_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    deleted_by: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    submitted_by: Mapped[str | None] = mapped_column(sa.Text)
+    credential_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    deployment: Mapped[str | None] = mapped_column(sa.Text)
+    execution: Mapped[str | None] = mapped_column(sa.Text)
+    deleted_at: Mapped[datetime] = created_at()

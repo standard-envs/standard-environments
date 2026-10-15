@@ -1112,46 +1112,44 @@ describe("BenchmarkDetail", () => {
       runCounts: new Map([["apex-agents/world131-ib-05", 2]]),
       truncated: false,
     });
-    vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) =>
-      query?.taskId
-        ? {
-            items: [
-              run({
-                taskName: "world131-ib-05",
-                model: "openai/gpt-5.5",
-                evaluationConfigurations: [{
-                  digest: `sha256:${"a".repeat(64)}`,
-                  modelProvider: "openai",
-                  modelName: "gpt-5.5",
-                  modelQuantization: "fp8",
-                  harness: "codex",
-                  harnessVersion: "1.2.3",
-                  reasoningEffort: "xhigh",
-                  agentOptions: { reasoning_effort: "xhigh" },
-                  judge: {
-                    backend: "codex",
-                    model: "gpt-5.2",
-                    effort: "high",
-                    modelQuantization: null,
-                  },
-                }],
-              }),
-              run({
-                jobId: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
-                taskName: "world131-ib-05",
-                status: "succeeded",
-                reward: 0,
-                costUsd: 0,
-                startedAt: null,
-                finishedAt: null,
-                trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
-              }),
-            ],
-            total: 2,
-            limit: 50,
-            offset: 0,
-          }
-        : EMPTY_RUN_PAGE,
+    vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds) =>
+      new Map(taskIds.map((taskId) => [taskId, {
+        items: [
+          run({
+            taskName: "world131-ib-05",
+            model: "openai/gpt-5.5",
+            evaluationConfigurations: [{
+              digest: `sha256:${"a".repeat(64)}`,
+              modelProvider: "openai",
+              modelName: "gpt-5.5",
+              modelQuantization: "fp8",
+              harness: "codex",
+              harnessVersion: "1.2.3",
+              reasoningEffort: "xhigh",
+              agentOptions: { reasoning_effort: "xhigh" },
+              judge: {
+                backend: "codex",
+                model: "gpt-5.2",
+                effort: "high",
+                modelQuantization: null,
+              },
+            }],
+          }),
+          run({
+            jobId: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
+            taskName: "world131-ib-05",
+            status: "succeeded",
+            reward: 0,
+            costUsd: 0,
+            startedAt: null,
+            finishedAt: null,
+            trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
+          }),
+        ],
+        hasMore: false,
+        limit: 20,
+        offset: 0,
+      }])),
     );
     const user = userEvent.setup();
 
@@ -1186,14 +1184,8 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next graded runs" })).not.toBeInTheDocument();
-    expect(runsApi.fetchRuns).toHaveBeenCalledWith(
-      expect.objectContaining({
-        taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
-        gradedOnly: true,
-        offset: 0,
-        limit: 20,
-      }),
-      expect.anything(),
+    expect(runsApi.fetchTaskRunBatch).toHaveBeenCalledWith(
+      ["00000001-ccea-4887-b7f7-d8e53cd0d2f3"], 20, expect.anything(),
     );
   });
 
@@ -1211,15 +1203,15 @@ describe("BenchmarkDetail", () => {
     });
     const pages = new Map(tasks.map((item) => [
       item.id,
-      { items: [run({ taskId: item.id })], hasMore: item.id === tasks[0].id, limit: 5, offset: 0 },
+      { items: [run({ taskId: item.id })], hasMore: item.id === tasks[0].id, limit: 20, offset: 0 },
     ]));
-    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(pages);
-    const individual = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
-      items: [run({ jobId: "older", taskId: tasks[0].id })],
-      total: 21,
-      limit: 20,
-      offset: 20,
-    });
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) =>
+      offset ? new Map([[tasks[0].id, {
+        items: [run({ jobId: "older", taskId: tasks[0].id })],
+        hasMore: false, limit: 20, offset,
+      }]]) : pages,
+    );
+    const individual = vi.spyOn(runsApi, "fetchRuns");
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
@@ -1234,18 +1226,18 @@ describe("BenchmarkDetail", () => {
 
     expect(await screen.findAllByRole("table", { name: "Completed graded runs" })).toHaveLength(2);
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 5, expect.anything());
+    expect(batch).toHaveBeenCalledWith(tasks.map((item) => item.id), 20, expect.anything());
     expect(individual).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
     expect(screen.getByRole("button", { name: /Select entire benchmark/ })).toBeInTheDocument();
 
     fireEvent.scroll(screen.getAllByRole("region", { name: /Graded runs for task/ })[0]);
-    await vi.waitFor(() => expect(individual).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: tasks[0].id, offset: 5 }),
-      expect.anything(),
+    await vi.waitFor(() => expect(batch).toHaveBeenCalledWith(
+      [tasks[0].id], 20, expect.anything(), 20,
     ));
-    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(individual).not.toHaveBeenCalled();
     await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Completed graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
@@ -1266,7 +1258,7 @@ describe("BenchmarkDetail", () => {
       {
         items: [run({ taskId: visibleTask.id })],
         hasMore: false,
-        limit: 5,
+        limit: 20,
         offset: 0,
       },
     ]]));
@@ -1276,10 +1268,10 @@ describe("BenchmarkDetail", () => {
     await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
     expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
-    expect(batch).toHaveBeenCalledWith([visibleTask.id], 5, expect.anything());
+    expect(batch).toHaveBeenCalledWith([visibleTask.id], 20, expect.anything());
   });
 
-  it("falls back to the task query when an expanded batch row loses its grade count", async () => {
+  it("keeps an expanded row in the batch when it loses its grade count", async () => {
     vi.useFakeTimers();
     const visibleTask = task(1);
     let count = 1;
@@ -1293,13 +1285,10 @@ describe("BenchmarkDetail", () => {
       runCounts: new Map([[qualifiedTaskName(visibleTask), count]]),
       truncated: false,
     }));
-    vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async () => new Map([[
       visibleTask.id,
-      { items: [run({ taskId: visibleTask.id })], hasMore: false, limit: 5, offset: 0 },
+      { items: count ? [run({ taskId: visibleTask.id })] : [], hasMore: false, limit: 20, offset: 0 },
     ]]));
-    const individual = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
-      items: [], total: 0, limit: 20, offset: 0,
-    });
 
     renderDetail(APEX_AGENTS_ID);
     await vi.waitFor(() => expect(
@@ -1313,10 +1302,8 @@ describe("BenchmarkDetail", () => {
     count = 0;
     await act(async () => vi.advanceTimersByTimeAsync(30_100));
 
-    await vi.waitFor(() => expect(individual).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: visibleTask.id, offset: 0 }),
-      expect.anything(),
-    ));
+    await vi.waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
+    expect(batch).toHaveBeenLastCalledWith([visibleTask.id], 20, expect.anything());
     const hide = screen.getByRole("button", { name: "Hide graded runs" });
     fireEvent.click(hide);
     expect(screen.queryByText("completed graded runs")).not.toBeInTheDocument();
@@ -1354,7 +1341,7 @@ describe("BenchmarkDetail", () => {
       ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
       runCounts: new Map([[qualifiedTaskName(task(1)), 2]]), truncated: false,
     });
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+    vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[task(1).id, {
       items: [
         run({
           agent: "claude-code",
@@ -1383,10 +1370,10 @@ describe("BenchmarkDetail", () => {
           ],
         }),
       ],
-      total: 2,
+      hasMore: false,
       limit: 20,
       offset: 0,
-    });
+    }]]));
 
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
@@ -1418,9 +1405,9 @@ describe("BenchmarkDetail", () => {
       ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
       runCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), truncated: false,
     }));
-    const results = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async () => ({
-      items: [...grades], total: grades.length, limit: 20, offset: 0,
-    }));
+    const results = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async () => new Map([[task(1).id, {
+      items: [...grades], hasMore: false, limit: 20, offset: 0,
+    }]]));
     const mounted = renderDetail(APEX_AGENTS_ID);
     await vi.waitFor(() => expect(screen.getByText("0 graded runs")).toBeInTheDocument());
 
@@ -1455,18 +1442,20 @@ describe("BenchmarkDetail", () => {
       ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
       runCounts: new Map([[qualifiedTaskName(task(1)), 21]]), truncated: false,
     });
-    const load = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
-      items: query?.offset ? [] : [run()], total: query?.offset ? 20 : 21,
-      limit: 20, offset: query?.offset ?? 0,
-    }));
+    const load = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds, _limit, _signal, offset = 0) =>
+      new Map(taskIds.map((taskId) => [taskId, {
+        items: offset ? [] : [run()], hasMore: offset === 0,
+        limit: 20, offset,
+      }])),
+    );
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     await user.click(await screen.findByRole("button", { name: "21 graded runs" }));
     await screen.findByRole("table", { name: "Completed graded runs" });
     fireEvent.scroll(screen.getByRole("region", { name: /Graded runs for task/ }));
-    await waitFor(() => expect(load).toHaveBeenCalledWith(expect.objectContaining({
-      offset: 20, limit: 20, gradedOnly: true,
-    }), expect.anything()));
+    await waitFor(() => expect(load).toHaveBeenCalledWith(
+      [task(1).id], 20, expect.anything(), 20,
+    ));
     expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
   });
 

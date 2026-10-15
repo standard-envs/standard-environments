@@ -254,7 +254,9 @@ function BenchmarkDetailForDataset({
       return count === undefined ? membership.data?.truncated === true : count > 0;
     })
     .map((task) => task.id) ?? [];
-  const graded = useGradedRunExpansion(identity.userId, pageGradedTaskIds);
+  const graded = useGradedRunExpansion(
+    identity.userId, pageGradedTaskIds, rows.map(({ task }) => task.id),
+  );
   const pageUnselectedIds = pageTaskIds.filter((id) => !selectedTaskIds.has(id));
   const pageSelectedCount = pageTaskIds.length - pageUnselectedIds.length;
   const pageFullySelected =

@@ -1,0 +1,308 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HarnessLibrary } from "./library";
+
+vi.mock("@/lib/identity", /** Provide the authenticated identity fixture. */ () => ({
+  useIdentity: /** Return the private-source owner identity. */ () => ({ identity: { userId: "owner" } }),
+}));
+const catalog = vi.hoisted(/** Share catalog fixtures with hoisted mocks. */ () => ({
+  initialData: true,
+  fetch: vi.fn(),
+  items: [
+    { id: "codex", name: "Codex", family: "harbor", origin: "harbor_native", description: "Native coding harness", benchmarkIds: [] },
+    { id: "archipelago-loop", name: "Archipelago Loop", family: "archipelago", origin: "benchmark_native", description: "Loop implementation", benchmarkIds: [] },
+    { id: "internal-tool-42", name: "Independent Tool", family: "custom", origin: "benchmark_native", description: "General implementation", benchmarkIds: ["swe-bench-verified"] },
+  ],
+}));
+vi.mock("@/data/agent-catalog-hooks", /** Keep real query lifecycle behavior behind the catalog mock. */ async () => {
+  const { useQuery } = await import("@tanstack/react-query");
+  return {
+    useAgentCatalog: /** Observe fixture catalog data through the query cache. */ (userId: string) => useQuery({
+      queryKey: ["agent-catalog", userId],
+      queryFn: catalog.fetch,
+      initialData: catalog.initialData ? { items: catalog.items } : undefined,
+    }),
+  };
+});
+vi.mock("@/data/repo-sources-client", /** Provide the connected-repository client fixture. */ () => ({
+  fetchRepoSources: /** List the repository available for import. */ async () => [{ source_id: "source-one", full_name: "owner/harness" }],
+}));
+
+const savedVersion = {
+  version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc",
+  name: "my-codex",
+  digest: "sha256:abc",
+  parent: null,
+  upstream_url: null,
+  upstream_revision: null,
+  entrypoint: null,
+  created_at: "2026-10-14T12:00:00Z",
+};
+beforeEach(/** Reset catalog and version responses before each test. */ () => {
+  catalog.initialData = true;
+  catalog.fetch.mockReset().mockResolvedValue({ items: catalog.items });
+  vi.stubGlobal("fetch", vi.fn(/** Serve the initial private-version list. */ async () => Response.json([savedVersion])));
+});
+afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
+
+/** Render a fresh cache so private and catalog states stay independent. */
+function renderLibrary() {
+  return render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <HarnessLibrary />
+    </QueryClientProvider>,
+  );
+}
+
+it("searches a compact harness library and links to source files", /** Check catalog filtering retains matching source links. */ async () => {
+  renderLibrary();
+  expect(screen.getByRole("heading", { name: "Harnesses" })).toBeVisible();
+  await userEvent.type(
+    screen.getByRole("searchbox", { name: "Search harnesses" }),
+    "archipelago",
+  );
+  expect(
+    screen.getByRole("link", { name: /Archipelago Loop/ }),
+  ).toHaveAttribute("href", "/harnesses/archipelago-loop");
+  expect(
+    screen.queryByRole("heading", { name: "Codex" }),
+  ).not.toBeInTheDocument();
+});
+
+it("makes uploaded private versions browsable and downloadable", /** Check private versions expose browsing and archive links. */ async () => {
+  renderLibrary();
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute(
+    "href",
+    "/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc",
+  );
+  expect(
+    screen.getByRole("link", { name: "Download version" }),
+  ).toHaveAttribute("href", "/api/ge/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc/archive");
+  expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
+});
+
+/** Hold a mutation response so loading and cache refresh are observable. */
+function mutationResponse() {
+  let complete!: (response: Response) => void;
+  const response = new Promise<Response>(/** Expose the pending mutation resolver. */ (resolve) => { complete = resolve; });
+  let saved = false;
+  const fetch = vi.fn(/** Publish the saved version only after mutation succeeds. */ async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const result = await response;
+      saved = result.ok;
+      return result;
+    }
+    return Response.json(saved ? [savedVersion] : []);
+  });
+  vi.stubGlobal("fetch", fetch);
+  return { fetch, complete };
+}
+
+it("imports the selected connected repository revision and refreshes saved versions", /** Verify selected repository and revision reach the import request. */ async () => {
+  const user = userEvent.setup();
+  const request = mutationResponse();
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("option", { name: "owner/harness" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
+  await user.type(screen.getByRole("textbox", { name: "Repository revision" }), "release/v2");
+  await user.click(screen.getByRole("button", { name: "Import version" }));
+  expect(request.fetch).toHaveBeenCalledWith("/api/ge/harnesses/imports", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_id: "source-one", ref: "release/v2" }),
+  });
+  expect(screen.getByRole("button", { name: "Import version" })).toBeDisabled();
+  expect(screen.getByLabelText("Uploading…")).toBeDisabled();
+  await act(/** Complete the successful import within React updates. */ async () => request.complete(Response.json(savedVersion)));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toHaveAttribute("href", "/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc");
+  expect(screen.getByRole("button", { name: "Import version" })).toBeEnabled();
+  expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
+});
+
+it("uploads archive bytes and refreshes the private version list", /** Verify upload bytes and refreshed saved versions. */ async () => {
+  const user = userEvent.setup();
+  const request = mutationResponse();
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  const file = new File([new Uint8Array([31, 139, 8])], "harness.tar.gz", { type: "application/gzip" });
+  await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
+  expect(request.fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions", {
+    method: "POST",
+    body: file,
+    headers: { "Content-Type": "application/gzip" },
+  });
+  expect(screen.getByLabelText("Uploading…")).toBeDisabled();
+  await act(/** Complete the successful upload within React updates. */ async () => request.complete(Response.json(savedVersion)));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Download version" })).toHaveAttribute("href", "/api/ge/harnesses/versions/1b13b47f-d38e-4d3f-a88d-c935976449dc/archive");
+  expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
+});
+
+it.each(["import", "upload"])("recovers from a refused %s and allows retry", /** Verify refused saves restore controls and allow retry. */ async (operation) => {
+  const user = userEvent.setup();
+  const request = mutationResponse();
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("option", { name: "owner/harness" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
+  const file = new File(["archive"], "harness.tar.gz", { type: "application/gzip" });
+  if (operation === "import") await user.click(screen.getByRole("button", { name: "Import version" }));
+  else await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
+  await act(/** Complete the refused save within React updates. */ async () => request.complete(Response.json({ detail: "Source validation failed" }, { status: 422 })));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Source validation failed");
+  expect(screen.getByRole("button", { name: "Import version" })).toBeEnabled();
+  expect(screen.getByLabelText("Upload .tar.gz")).toBeEnabled();
+  expect(screen.queryByRole("link", { name: "my-codex" })).not.toBeInTheDocument();
+  request.fetch.mockImplementation(/** Serve a successful retry and refreshed list. */ async (_url: string, init?: RequestInit) => Response.json(init?.method === "POST" ? savedVersion : [savedVersion]));
+  if (operation === "import") await user.click(screen.getByRole("button", { name: "Import version" }));
+  else await user.upload(screen.getByLabelText("Upload .tar.gz"), file);
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  await waitFor(/** Wait for the previous save error to clear. */ () => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("shows an actionable error for malformed private-version metadata", /** Check malformed version metadata produces a visible error. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Serve a version with an invalid name. */ async () =>
+    Response.json([{ ...savedVersion, name: null }]),
+  ));
+  renderLibrary();
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Harness response was invalid. Reload and try again.",
+  );
+  expect(screen.queryByRole("link", { name: "my-codex" })).not.toBeInTheDocument();
+});
+
+it("pages beyond 200 saved versions and searches across pages", /** Verify pagination and search reach older saved versions. */ async () => {
+  const user = userEvent.setup();
+  const page = Array.from({ length: 200 }, /** Generate a full page of distinct version fixtures. */ (_, index) => ({
+    ...savedVersion,
+    version_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    name: `version-${index}`,
+  }));
+  const older = { ...savedVersion, name: "older-version" };
+  const fetch = vi.fn(/** Serve an older version for its page or search query. */ async (url: string) => {
+    const params = new URL(url, "https://app.test").searchParams;
+    return Response.json(params.get("q") === "older" || params.get("offset") === "200" ? [older] : page);
+  });
+  vi.stubGlobal("fetch", fetch);
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("link", { name: "version-0" });
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  expect(await screen.findByRole("link", { name: "older-version" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "version-0" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "older");
+  expect(await screen.findByRole("link", { name: "older-version" })).toBeVisible();
+  await waitFor(/** Wait for the search request to carry its filter. */ () => expect(fetch).toHaveBeenCalledWith("/api/ge/harnesses/versions?limit=200&offset=0&q=older", { signal: expect.any(AbortSignal) }));
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+});
+
+it.each(["import", "upload"])("returns to fresh first-page results after %s on a later page", /** Verify saves from later pages refresh first-page results. */ async (operation) => {
+  const user = userEvent.setup();
+  let published = false;
+  const first = Array.from({ length: 200 }, /** Generate distinct versions filling the first page. */ (_, index) => ({
+    ...savedVersion, version_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, name: `version-${index}`,
+  }));
+  vi.stubGlobal("fetch", vi.fn(/** Switch list responses after a successful save. */ async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { published = true; return Response.json(savedVersion); }
+    const offset = new URL(url, "https://app.test").searchParams.get("offset");
+    return Response.json(offset === "200" ? [{ ...savedVersion, name: "older-version" }] : published ? [savedVersion] : first);
+  }));
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await screen.findByRole("link", { name: "version-0" });
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("link", { name: "older-version" });
+  if (operation === "import") {
+    await user.selectOptions(screen.getByRole("combobox", { name: "Connected repository" }), "source-one");
+    await user.click(screen.getByRole("button", { name: "Import version" }));
+  } else {
+    await user.upload(screen.getByLabelText("Upload .tar.gz"), new File(["archive"], "source.tar.gz", { type: "application/gzip" }));
+  }
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  expect(screen.queryByRole("link", { name: "older-version" })).not.toBeInTheDocument();
+});
+
+it("cancels a superseded private-version search request", /** Verify search changes cancel superseded requests. */ async () => {
+  const user = userEvent.setup();
+  let firstSignal: AbortSignal | null | undefined;
+  const fetch = vi.fn(/** Hold the first search while later searches complete. */ (_url: string, init?: RequestInit) => {
+    if (fetch.mock.calls.length === 1) {
+      firstSignal = init?.signal;
+      return new Promise<Response>(/** Keep the first response pending for cancellation. */ () => {});
+    }
+    return Promise.resolve(Response.json([savedVersion]));
+  });
+  vi.stubGlobal("fetch", fetch);
+  renderLibrary();
+  await user.click(screen.getByRole("button", { name: "My harnesses" }));
+  await waitFor(/** Wait for the initial list request to start. */ () => expect(fetch).toHaveBeenCalledTimes(1));
+  await user.type(screen.getByRole("searchbox", { name: "Search harnesses" }), "m");
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(firstSignal?.aborted).toBe(true);
+});
+
+
+it("shows catalog loading without a premature empty state", /** Check pending catalog data does not imply an empty library. */ async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockImplementation(/** Hold catalog loading open for pending-state assertions. */ () => new Promise(/** Leave the catalog response pending for loading assertions. */ () => {}));
+  renderLibrary();
+  expect(screen.getByText("Loading harnesses…")).toBeVisible();
+  expect(screen.queryByText("No harnesses match your search.")).not.toBeInTheDocument();
+});
+
+it("shows an empty catalog after loading succeeds", /** Check successful empty catalogs have their own empty state. */ async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockResolvedValue({ items: [] });
+  renderLibrary();
+  expect(await screen.findByText("No harnesses match your search.")).toBeVisible();
+  expect(screen.queryByText("Loading harnesses…")).not.toBeInTheDocument();
+});
+
+it("retries a failed catalog query and renders its recovered results", /** Verify retry replaces a catalog error with recovered data. */ async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockRejectedValueOnce(new Error("Catalog temporarily unavailable"))
+    .mockResolvedValueOnce({ items: catalog.items });
+  renderLibrary();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Catalog temporarily unavailable");
+  expect(screen.queryByText("No harnesses match your search.")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Retry library" }));
+  expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible();
+  expect(catalog.fetch).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps a catalog failure out of the private-version view", /** Check catalog errors do not obscure private versions. */ async () => {
+  catalog.initialData = false;
+  catalog.fetch.mockRejectedValue(new Error("Catalog temporarily unavailable"));
+  renderLibrary();
+  await screen.findByRole("alert");
+  await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+  expect(await screen.findByRole("link", { name: "my-codex" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+
+it.each(["  INTERNAL-TOOL-42  ", "  SWE-BENCH-VERIFIED  "])(
+  "finds catalog-only identifiers and benchmarks for %s",
+  /** Match hidden catalog metadata regardless of query casing and surrounding spaces. */
+  async (query) => {
+    renderLibrary();
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search harnesses" }), query);
+    expect(screen.getByRole("link", { name: /Independent Tool/ })).toHaveAttribute(
+      "href", "/harnesses/internal-tool-42",
+    );
+    expect(screen.queryByRole("heading", { name: "Codex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Archipelago Loop" })).not.toBeInTheDocument();
+  },
+);

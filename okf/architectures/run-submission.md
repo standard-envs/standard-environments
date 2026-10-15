@@ -1076,9 +1076,25 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   leaves during the walk, the root manifests last and only when no `--limit` cut
   the walk short, since a root deleted before its leaves would leave them
   untraceable; anything else unreferenced is reported (counts, plus a bounded
-  sample), never deleted by this command. `--delete` is refused while any run is
-  not terminal, since a live run's publisher skips an upload whose digest already
-  exists and would then reference a blob the sweep just removed. The storage port gained `stat` and
+  sample), never deleted by this command. A deleted analysis's report root is
+  reclaimed the same way: the analysis delete records it in `deleted_analysis_trees`
+  (no `digest_check`, so it never counts as live), and the default-store pass traces its
+  leaves. A separate `deleted_analysis_runs` record retains the deleting actor,
+  launcher, credential UUID, agent, status and known token counts, independently of content
+  reclamation. It retains deployment and execution for worker shutdown recovery;
+  audit fields cannot be updated or deleted, while a late launch may fill an absent
+  execution handle once. Unknown usage remains null. Each repeat delete renews the root's `deleted_at` from the database clock.
+  A complete `--delete` pass drops only matching root and timestamp pairs captured
+  before tracing live references, so a new or renewed delete waits for the next pass.
+  Reclamation is manual maintenance: first stop every writer to all configured CAS
+  stores across every deployment, including API uploads/imports, workers and
+  external plugin executions. Keep them stopped until the sweep exits. Run
+  `ge-ingest content-store-sweep` to inspect, then
+  `ge-ingest content-store-sweep --delete --writers-stopped` to reclaim.
+  `--delete` refuses without that explicit operator confirmation; the service also
+  requires `writers_stopped=True`. This assertion does not stop or lock writers.
+  The active-run/queued-analysis count is a secondary refusal only: an idle count
+  cannot detect in-flight uploads or prevent a new publisher from reusing a blob. The storage port gained `stat` and
   `delete`, one object by digest, no prefix delete, implemented on all three
   adapters. Since SN-U1 its whole-object reads are verified streams (`open_reader`,
   which raises `CorruptObject` at end of stream on a size or digest mismatch) and its
@@ -1482,7 +1498,9 @@ work retained in private Ticket 174.
 `POST /runs/by-tasks` is a bounded result read for the benchmark Tasks view, not
 a submission surface. It accepts unique visible task ids, caps the requested
 task-by-row product, and returns completed graded runs under the existing
-principal visibility rule. Expanding all visible tasks therefore creates no
+principal visibility rule. An optional `offset` continues each requested task
+through the same bounded query; dataset membership is read only for task versions
+on that page. Expanding all visible tasks therefore creates no
 jobs, changes no frozen selections, and has no effect on retry or regrade
 lineage. The response includes each run's persisted evaluation configuration so
 reasoning effort and judge identity come from retained evidence rather than a
@@ -2019,8 +2037,9 @@ The import records that store's scope beside its private snapshot digest; the co
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
   layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
-  `traces/` (`plugin_exec.trace_name`). New code writes the hash-named files through the CAS
-  client, never through `batch_cas`.
+  `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
+  worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
+  New code writes the hash-named files through the CAS client, never through `batch_cas`.
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
   report manifests and copy their summary, metrics and recommendations into the
   staged CAS layer. Previous recommendations are staged alongside ordinary inputs.
@@ -2607,8 +2626,9 @@ download, scrubbed, inside the published skill folder. It writes the admin's cre
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
-when the analysis was cancelled, then files the result and deletes the secret whatever
-happened.
+when the analysis was cancelled, then publishes credential rotations and files the
+result before deleting the secret. Retryable finish errors retain the per-run secret;
+terminated workflows still require the labelled-secret operator cleanup.
 
 Before launch, workers refresh only the provider/kind pairs registered in
 `credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and
@@ -2622,6 +2642,9 @@ entrypoint reads back only link-free regular files: it stores the report files t
 records as one CAS layer, hands back a sign-in the CLI refreshed (a new refresh token for
 the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
+The worker named-object client uses its impersonated credentials for late-output cleanup.
+The worker and API VM runtime each have a custom `storage.objects.delete` grant restricted
+to CAS `plugin-runs/`; these grants do not authorize deletion under `sha256/`.
 Claude errors-only terminal results retain newline-joined diagnostics through the
 same result-text projection as Task QA, before existing masking and tail limits.
 Claude terminal usage includes cache reads and writes in `input_tokens` and maps
@@ -2674,6 +2697,22 @@ problem list (`plugin_exec.final_check`). The agent itself is stopped at the man
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts.
+
+When deleting named plugin-run files, API deletion and late worker finish retain a
+valid report root from any bounded result document they observe. API deletion
+commits all observed roots using its current session before locking deletion rows,
+then reloads the root and revalidates permissions, state and the plan under locks.
+This needs one connection at a time and preserves roots across later file/commit
+failures while leaving rows retryable. Confirmation admission runs before auth/DB:
+at most two per API process, lowered to leave one slot in a finite configured pool.
+Excess requests fail fast with 429; a finite pool below two slots disables
+confirmation with 503. File cleanup still runs before the row-deletion commit.
+Filing that loses
+to cancellation or deletion retains both the original and normalized report roots.
+This preserves known roots for manual cleanup, not atomic publication: an aborted
+upload or a result arriving between the read and prefix removal can still leave
+unknown CAS objects, which the sweep deliberately leaves alone.
+Markers renew on repeated filing; live references protect shared content.
 
 The job runs the `plugin-run` image, this release's control-plane image as root, since
 `--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
