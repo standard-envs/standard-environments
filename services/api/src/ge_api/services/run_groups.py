@@ -1973,6 +1973,8 @@ async def _run_group_reads(
             ),
         )
     )
+    # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
+    # Materialization computes it once before the outcome count consumes it.
     reward_statuses = (
         sa.select(
             TrialReward.trial_id,
