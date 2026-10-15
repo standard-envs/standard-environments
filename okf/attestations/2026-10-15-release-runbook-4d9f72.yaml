@@ -12,3 +12,10 @@
   status: pass
   method: "Read only the Implementation Protocol list against CLAUDE.md on this branch; the rest of the note was not re-read."
   details: "Implementation Protocol items 13 and 14 added for CLAUDE.md Code rule 9 (no band-aids, #965) and the After merge section; no other text changed."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T17:01:19Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against migrate-database.yml's run_attempt, DEPLOY_PAUSED, current-main and concurrency conditions and this note's Release sequence and Approval sections; the rest was not re-read."
+  details: "Tracing section gains a recovery paragraph (failing step, superseding release, workflow conditions, dispatch instead of rerun) after review."

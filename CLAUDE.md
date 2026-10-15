@@ -83,7 +83,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 1. A merge releases itself through CI, Build images, Migrate database and Deploy; never ask the principal to migrate, deploy, dispatch a duplicate workflow or grant local migrator access because a PR merged.
 2. Report each stage only from its run's logs tied to the merge commit, never from a badge or a downstream run's `headSha`, as `okf/runbooks/approved-database-migrations.md` "Tracing a merge's release" describes.
-3. Follow a running release to its outcome and repair a failed one through that runbook's recovery steps, never by migrating by hand, changing IAM or rolling back the schema.
+3. Follow a running release to its outcome and repair a failed one as that section's recovery paragraph says, never by migrating by hand, changing IAM or rolling back the schema.
 
 ## Agents
 

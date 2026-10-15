@@ -150,6 +150,13 @@ repository head and `0 pending`, or by the pending job deciding nothing changed,
 Deploy by the released commit plus the page or API it changed. Report build, migrate,
 deploy and browser checks separately, and keep following a run that is still going.
 
+When a run fails, read the failing job and step (`gh run view <id> --log-failed`) and check
+whether a newer merge's release already superseded it. Read the workflow's conditions
+(current-`main` check, first-attempt only, `DEPLOY_PAUSED`, concurrency) before acting: a
+rerun of a failed migration run skips its guarded jobs and never starts Deploy, so dispatch
+Migrate from `main` instead, and a failed Alembic upgrade follows "Approval and
+verification" below.
+
 Localhost reads the shared Cloud SQL database unless it runs the isolated stack
 ([isolated worktree dev stack](isolated-worktree-dev-stack.md)), and a fast-forwarded
 local `main` can reload before its merge's migration finishes. A missing column on
