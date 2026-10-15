@@ -318,10 +318,12 @@ New packets inventory evidence without downloading prefixes or limiting the file
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
 Construction and retained packet reads use the same size limit.
 Report files, receipts and prior proposals consume the same inventory byte budget as analyst traces;
-trace enumeration stops before opening a file whose metadata cannot fit the remaining budget.
+The remaining trace budget first reserves serialized baseline, objective, feedback and framing bytes.
+Trace enumeration stops before opening a file whose metadata cannot fit the remaining budget.
 The agent selects staged files to read and cites their packet source IDs. Empty and large files
 remain in the inventory; empty `text` means content was not preloaded. Citation reads fetch a
 16,000-byte prefix on demand from the authorized source digest and report omitted bytes.
+Missing objects and provider prefix-integrity failures return unavailable evidence (HTTP 409).
 Existing packets keep their stored excerpts. Full files still stage before agent launch;
 this change does not make cloud artifact downloads lazy.
 Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs

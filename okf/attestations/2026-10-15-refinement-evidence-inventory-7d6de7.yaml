@@ -11,3 +11,9 @@
   kind: reread
   status: pass
   method: "Read the packet inventory limit paragraph against _packet_bytes and read_packet; both now use MAX_PACKET_BYTES. Checked lazy citation truncation and missing-object regressions; unrelated note sections not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/refinement-evidence-inventory"
+  at: "2026-10-15T18:48:20Z"
+  kind: reread
+  status: pass
+  method: "Read trace-budget and lazy-citation paragraphs against full serialized pre-trace packet reservation and prefix exception boundary. Regressions demonstrate no trace open for a near-full baseline and HTTP409 for provider corruption. Other note sections not reread."

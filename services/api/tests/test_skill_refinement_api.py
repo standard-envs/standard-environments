@@ -2971,8 +2971,9 @@ async def test_native_trace_enumeration_stops_before_excess_copy(api_app, monkey
     assert seen == {"listed": 4, "opened": 3, "closed": True}
 
 
+@pytest.mark.parametrize("near_full_baseline", [False, True])
 async def test_native_trace_budget_is_shared_across_selected_analyses(
-    session, api_app, bundle_storage, refinement, monkeypatch
+    session, api_app, bundle_storage, refinement, monkeypatch, near_full_baseline
 ):
     """Reports and receipts consume the same budget as all selected native traces."""
     import io
@@ -3040,6 +3041,20 @@ async def test_native_trace_budget_is_shared_across_selected_analyses(
         )
     )
     monkeypatch.setattr(service, "MAX_PACKET_BYTES", 200000)
+    if near_full_baseline:
+        from ge_core.skill_refinement import SkillFile, content_digest
+
+        content = "x" * 198500
+        baseline = await session.get(SkillOverlay, row.base_overlay_id)
+        files = [
+            SkillFile(
+                path="SKILL.md",
+                digest=content_digest(content.encode()),
+                content=content,
+            )
+        ]
+        assert len(service._packet_bytes(row, baseline, files, [])) < 200000
+        monkeypatch.setattr(service, "_editable_files", AsyncMock(return_value=files))
     with pytest.raises(ValueError, match="16 MiB"):
         await service._collect_refinement_evidence(
             session,
@@ -3048,6 +3063,9 @@ async def test_native_trace_budget_is_shared_across_selected_analyses(
             row,
             service.plugins_root(),
         )
+    if near_full_baseline:
+        assert opened == []
+        return
     assert sum(str(analyses[0].analysis_id) in name for name in opened) == 300
     assert 0 < sum(str(analyses[1].analysis_id) in name for name in opened) < 300
     assert closed == [True, True]

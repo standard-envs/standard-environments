@@ -592,13 +592,13 @@ async def _collect_refinement_evidence(
                     "previous-candidate.json", prior_blob.digest, len(prior_bytes)
                 )
             )
-    remaining = MAX_PACKET_BYTES - sum(
-        _source_bytes(entry)
+    files = await _editable_files(storage, row, baseline_entries)
+    sources = [
+        _evidence_source(entry)
         for entry in entries
         if not entry.directory and entry.digest
-    )
-    if remaining < 0:
-        raise ValueError(EVIDENCE_LIMIT_ERROR)
+    ]
+    remaining = MAX_PACKET_BYTES - len(_packet_bytes(row, baseline, files, sources))
     for analysis in analyses:
         traces = await analysis_trace_entries(
             reads, analysis, max_source_bytes=remaining
@@ -1251,7 +1251,7 @@ async def source_excerpt(
     if not source.text and source.kind != "human_requirement":
         try:
             body = await storage.get_prefix(source.digest, 16000)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise HTTPException(
                 409, "Retained refinement evidence is unavailable"
             ) from exc

@@ -148,3 +148,23 @@ async def test_packet_reader_and_writer_share_size_boundary(
         service._packet_bytes(row, baseline, packet.files, sources.copy())
     with pytest.raises(TaskTreeUnavailable):
         await service.read_packet(bundle_storage, row.packet_digest)
+
+
+async def test_lazy_citation_corrupt_prefix_is_unavailable(bundle_storage, monkeypatch):
+    """Provider prefix-integrity errors retain the unavailable-evidence contract."""
+    from fastapi import HTTPException
+
+    row, source = await _inventory_packet(bundle_storage, b"evidence")
+    original = bundle_storage.get_prefix
+
+    async def corrupt_prefix(digest, limit):
+        """Model the GCS prefix metadata check while keeping packet reads valid."""
+        if digest == source.digest:
+            raise ValueError("prefix response does not match provider metadata")
+        return await original(digest, limit)
+
+    monkeypatch.setattr(bundle_storage, "get_prefix", corrupt_prefix)
+    with pytest.raises(HTTPException) as error:
+        await service.source_excerpt(bundle_storage, row, source.id)
+    assert error.value.status_code == 409
+    assert error.value.detail == "Retained refinement evidence is unavailable"
