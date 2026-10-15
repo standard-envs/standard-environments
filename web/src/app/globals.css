@@ -141,7 +141,7 @@
 /* The mat around white paper: a few steps lighter than the page (darker in light mode). */
 :root { --paper-mat: oklch(0.3 0.013 242); --paper-mat-size: 4px; }
 [data-theme="light"] { --paper-mat: oklch(0.955 0.01 235); --paper-mat-size: 2px; }
-/* Light mode: paper is baby blue on the white page, with blue-tinted tracks and rules. */
+/* Light mode: paper stays white on the white page; tracks, rules and table rows take a pale blue. */
 [data-theme="light"] .paper {
   --panel: oklch(1 0 0);
   --elev: oklch(0.955 0.013 235);
