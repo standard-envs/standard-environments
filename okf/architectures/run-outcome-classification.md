@@ -390,6 +390,10 @@ Rules that keep it honest:
 
 ## Two axes, never summed
 
+Run-group reads materialize the selected groups' per-trial reward status summary
+once per query before counting outcomes. Public and private benchmark groups use
+the same summary; outcome precedence and retry authority are unchanged.
+
 A run group reports two partitions of the same children:
 
 - **Task axis** (`progress`): jobs by status. `failed_count` counts jobs,

@@ -1982,7 +1982,8 @@ async def _run_group_reads(
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .join(metric_jobs, metric_jobs.c.job_id == Trial.job_id)
         .group_by(TrialReward.trial_id)
-        .subquery()
+        .cte("run_group_reward_statuses")
+        .prefix_with("MATERIALIZED")
     )
     trial_outcomes = (
         sa.select(

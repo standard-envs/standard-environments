@@ -1,0 +1,19 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/run-group-queries"
+  at: "2026-10-15T17:47:39Z"
+  kind: reread
+  status: pass
+  method: "Read Two axes and the added materialization paragraph against _run_group_reads reward_statuses, trial_outcomes and retained_outcomes. Actual shared-data comparisons preserve full group projections; the rest of the note was not re-verified."
+  details: "Compute the per-trial reward status summary once per group read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/run-group-queries"
+  at: "2026-10-15T17:47:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched group read, retained, outcome and run-group references against the two-line reward-status materialization change. Submission, ownership and private membership rules are unchanged; these notes were not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/run-group-queries"
+  at: "2026-10-15T17:47:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched group read, retained, outcome and run-group references against the two-line reward-status materialization change. Submission, ownership and private membership rules are unchanged; these notes were not re-read in full."
