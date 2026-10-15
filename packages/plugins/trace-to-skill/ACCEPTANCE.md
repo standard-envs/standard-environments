@@ -37,5 +37,15 @@ that plugin image.
 The existing analysis task `ra-2e58999a` from the separate evaluation worktree
 at `abb2f6865` failed launch admission because its build allowlist repeats
 `github.com`. No evaluation arm started from that attempt. A temporary acceptance
-copy removes only that duplicate; its grader and rubric remain unchanged.
-Paired evaluation, private activation and rollback still require live proof.
+copy removes that duplicate and moves recorded inputs from the replaceable skill
+folder to `/opt/analysis-eval/inputs`. The task instruction, Dockerfile and collection
+argument use that stable path; the grading code and rubric remain unchanged.
+Harbor empties injected skill folders, so the original layout cannot support this
+comparison. The separate evaluation generator still needs the same path change.
+
+Refinement `58112d33-42b1-42f6-bf2a-ef0ae461153e` launched paired groups
+`c742d4ae-77d8-482b-ad5a-a78fcfe3e35d` and
+`81907009-bc52-4f98-ad4d-17a59d5acf54` with the corrected task. Both use Codex
+GPT-6-Luna and the same Codex GPT-6-Luna evaluator. Private activation was refused
+while the earlier comparison was incomplete. Completed evaluation, activation and
+rollback still require live proof.
