@@ -753,3 +753,43 @@ async def test_legacy_wildcard_snapshot_remains_readable(client, session, users)
     assert page.status_code == 200
     assert page.json()["ignore_task_versions"]
     assert page.json()["items"][0]["mean_score"] == 0.6
+
+
+@pytest.mark.parametrize("private_first", [False, True])
+async def test_public_selection_reuse_does_not_disclose_private_evidence(
+    client, session, users, private_first
+):
+    """Publicly selected task rules stay readable without disclosing private runs."""
+    from test_custom_benchmark_rounds_api import ADMIN
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _launch(session, benchmark, tasks[:1], tasks)
+    group.owner_only = True
+    await session.flush()
+    await _trial(session, group, tasks[0], reward=1)
+    chosen = [str(tasks[0].task_id)]
+    if private_first:
+        await _save_source(client, benchmark, group, task_ids=chosen)
+        revision = (await _read(client, benchmark)).json()["revision"]
+        assert (
+            await _read(client, benchmark, user=ADMIN, revision=revision)
+        ).status_code == 404
+        await _save(client, benchmark, chosen)
+    else:
+        await _save(client, benchmark, chosen)
+        revision = (await _read(client, benchmark)).json()["revision"]
+        assert (
+            await _read(client, benchmark, user=ADMIN, revision=revision)
+        ).status_code == 200
+        await _save_source(client, benchmark, group, task_ids=chosen)
+    page = await _read(client, benchmark, user=ADMIN, revision=revision)
+    assert page.status_code == 200
+    assert page.json()["items"] == []
+    assert page.json()["incomplete"] == []
+    assert str(group.group_id) not in page.text
+    assert (
+        next(r for r in page.json()["revisions"] if r["digest"] == revision)[
+            "task_count"
+        ]
+        == 1
+    )

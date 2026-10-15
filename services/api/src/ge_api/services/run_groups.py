@@ -714,6 +714,9 @@ async def retain_benchmark_snapshot(
     )
     existing = await session.get(BenchmarkMembershipSnapshot, (benchmark_id, digest))
     if existing:
+        # A source-less selection independently exposes these same task rules.
+        # Reusing its digest for a private group cannot make known rules secret;
+        # group IDs and private trials remain filtered by their own visibility.
         if existing.comparison_source_group_ids is not None:
             existing.comparison_source_group_ids = (
                 sorted(set(existing.comparison_source_group_ids) | {source_group_id})

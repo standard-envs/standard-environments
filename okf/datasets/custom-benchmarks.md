@@ -712,6 +712,9 @@ only for run evidence or the requested revision. Snapshots referenced exclusivel
 by hidden owner-only groups are omitted from history and direct historical reads.
 Comparison snapshots also retain their source group IDs, so saving a subset or
 Any version selection cannot expose a hidden group through revision metadata.
+An identical comparison independently saved from current membership remains
+readable when reused by a private group, in either save order; its content digest
+identifies task rules, not a run. Group IDs and private evidence remain filtered.
 The benchmark owner retains access to comparison snapshots after source deletion;
 peer admins still need a visible source reference. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
