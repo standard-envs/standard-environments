@@ -3,13 +3,15 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from google.auth.credentials import AnonymousCredentials
 
 from ge_worker.plugin_runs import build_plugin_run_deps
 
 
-async def test_named_files_use_worker_credentials(monkeypatch):
-    """Named file cleanup uses the same impersonated credentials as job control."""
+@pytest.mark.parametrize("pool_size", [100, 1000])
+async def test_named_files_use_worker_credentials(monkeypatch, pool_size):
+    """Named cleanup retains worker credentials and the configured transport pool."""
     credentials = AnonymousCredentials()
     monkeypatch.setattr(
         "ge_core.adapters.factory.gcp_worker_credentials",
@@ -21,7 +23,9 @@ async def test_named_files_use_worker_credentials(monkeypatch):
     monkeypatch.setattr("google.cloud.storage.Client", client_type)
     monkeypatch.setattr("ge_core.gcp_batch.objects.GcsNamedObjectStore", named_type)
     settings = SimpleNamespace(
-        storage=SimpleNamespace(bucket="shared-cas", project="storage-project"),
+        storage=SimpleNamespace(
+            bucket="shared-cas", project="storage-project", http_pool_size=pool_size
+        ),
         gcpbatch=SimpleNamespace(worker_service_account="worker@example.com"),
     )
     worker = SimpleNamespace(
@@ -43,3 +47,7 @@ async def test_named_files_use_worker_credentials(monkeypatch):
     named_type.assert_called_once_with(
         "shared-cas", project="storage-project", client=client
     )
+    client._http.mount.assert_called_once()
+    scheme, adapter = client._http.mount.call_args.args
+    assert scheme == "https://"
+    assert adapter._pool_maxsize == pool_size

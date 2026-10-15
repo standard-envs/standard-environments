@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import IO, Any, Protocol, runtime_checkable
 
 import google.auth
-import google.cloud.storage as storage
 from google.api_core.exceptions import NotFound
+
+from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
 
 
 class NamedObjectMissing(FileNotFoundError):
@@ -121,13 +122,25 @@ class LocalNamedObjectStore:
 
 
 class GcsNamedObjectStore:
-    def __init__(self, bucket: str, *, project: str, client: Any = None) -> None:
+    """Named GCS objects using a reusable HTTP connection pool."""
+
+    def __init__(
+        self,
+        bucket: str,
+        *,
+        project: str,
+        client: Any = None,
+        http_pool_size: int = DEFAULT_HTTP_POOL_SIZE,
+    ) -> None:
+        """Build a pooled SDK client unless the caller supplies its own transport."""
         if client is None:
             credentials, _ = google.auth.default(
                 scopes=("https://www.googleapis.com/auth/cloud-platform",),
                 quota_project_id=project,
             )
-            client = storage.Client(credentials=credentials, project=project)
+            client = gcs_client(
+                credentials=credentials, project=project, http_pool_size=http_pool_size
+            )
         self._client: Any = client
         self._bucket: Any = client.bucket(bucket)
 
