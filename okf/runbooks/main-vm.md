@@ -382,8 +382,9 @@ name the commit in their run titles; a Deploy run's `headSha` can be a newer `ma
 so read the commit it released from its log (`gh run view <id> --log`, the
 `"commit":"<sha>"` fields). A badge is not evidence: Migrate is proven by its log's
 repository head and `0 pending` or by its pending job deciding nothing changed, and Deploy
-by the released commit, by "nothing to release" for a docs or workflow merge, or by
-`DEPLOY_PAUSED`. Report build, migrate, deploy and browser checks separately, and keep
+by the released commit, by "nothing to release" for a merge that touches no path in
+`deploy_decide.DEPLOYABLE` (a prefix list, so Markdown under `packages/` still releases),
+or by `DEPLOY_PAUSED`. Report build, migrate, deploy and browser checks separately, and keep
 following a run that is still going.
 
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
