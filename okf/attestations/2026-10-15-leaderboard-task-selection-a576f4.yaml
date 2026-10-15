@@ -54,3 +54,17 @@
   status: pass
   method: "Re-read settings section against the single bounded membership read and transactional timestamp update, with regression tests."
   details: "Save reuses task choices for its response and updates benchmark recency."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T15:24:51Z"
+  kind: reread
+  status: pass
+  method: "Read the migration paragraph against harness/quota migrations, the leaderboard migration parent, and db/schema_revision.py; searched OKF for both head identifiers. Other harness behavior was not reverified."
+  details: "Keep historical harness migration identifiers, and refer to the canonical runtime head declaration instead of calling the quota revision current."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-task-selection"
+  at: "2026-10-15T15:24:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the schema readiness paragraph against the migration chain and canonical runtime head."
+  details: "Clarify that b79d42e8a016 is a preceding revision, not the current head."

@@ -2726,4 +2726,4 @@ Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
 Runtime schema readiness uses leaderboard selection head `a73d6b904e12`, following
-harness quota head `b79d42e8a016` and its merged analysis/evaluation history.
+harness quota revision `b79d42e8a016` and its merged analysis/evaluation history.
