@@ -779,3 +779,17 @@ async def test_run_counts_and_empty_run_exclusions_traverse_evidence_linearly(
     page = await _preview(client, benchmark, comparison_document(settings))
     assert page["exclusions"]["Runs without eligible graded attempts"] == 5
     assert reads <= 2 * rows_seen
+
+
+async def test_initial_legacy_group_preview_matches_ordinary_nonempty_scores(
+    client, session, users
+):
+    """Preview the initial legacy group with its unchanged source and scoring rules."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    legacy = settings["groups"][0]
+    assert legacy["legacy"] is True
+    expected = (await _read(client, benchmark)).json()
+    assert expected["items"]
+    preview = await _preview(client, benchmark, legacy)
+    assert preview == expected

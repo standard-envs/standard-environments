@@ -679,6 +679,9 @@ judge settings. Public benchmark pages are unchanged. See
 
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
+A validated legacy group preview uses the same legacy scorer as an ordinary
+leaderboard read, preserving its source, task selection and version matching.
+Both preview modes retain the shared admission, deadline and response-size bounds.
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id` and `partition_id`.
 The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
 null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.

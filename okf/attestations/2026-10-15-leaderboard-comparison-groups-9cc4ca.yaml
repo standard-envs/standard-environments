@@ -110,3 +110,10 @@
   status: pass
   method: "Read only the browser comparison request paragraph against fetchBenchmarkLeaderboard and its sole production caller. Checked documented callbacks in the two feature components with the TypeScript parser; removing comments preserves their syntax trees except the intended named fetch call. Existing30UI tests, touched eslint and tsc passed. Other note sections were not reread."
   details: "Client fetch uses named revision/page/signal/group/partition options; concise callback purpose comments follow the repository rule without changing request serialization or UI behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T23:20:06Z"
+  kind: reread
+  status: pass
+  method: "Read only the preview endpoint paragraph against comparison_group_operation. Legacy previews now dispatch to benchmark_leaderboard without group_id, inside the existing admission/deadline/response bounds; explicit preview dispatch is unchanged. Regression returned empty before the fix while ordinary legacy scores were nonempty. Other note sections were not reread."
+  details: "Document ordinary-score equivalence for validated legacy group previews while preserving explicit preview handling and shared bounds."

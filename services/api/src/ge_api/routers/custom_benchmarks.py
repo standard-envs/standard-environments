@@ -733,9 +733,19 @@ async def comparison_group_operation(
                     validate_groups(
                         await read_groups(session, benchmark, principal), [preview]
                     )
-                    result = await comparison_leaderboard(
-                        session, benchmark, principal, preview, None, 50, 0
-                    )
+                    if preview.legacy:
+                        result = await benchmark_leaderboard(
+                            session,
+                            benchmark,
+                            principal,
+                            revision=None,
+                            limit=50,
+                            offset=0,
+                        )
+                    else:
+                        result = await comparison_leaderboard(
+                            session, benchmark, principal, preview, None, 50, 0
+                        )
                 else:
                     result = await read_groups(session, benchmark, principal)
                 response = leaderboard_response(result)
