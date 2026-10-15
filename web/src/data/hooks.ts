@@ -306,7 +306,7 @@ export function usePlatformRun(
       };
     },
     enabled: exactJobId === undefined,
-    refetchInterval: 1_000,
+    refetchInterval: (query) => query.state.data?.active ? 1_000 : 30_000,
     structuralSharing: (current, incoming) =>
       reconcileActiveRun(
         current as ActiveRunState | undefined,

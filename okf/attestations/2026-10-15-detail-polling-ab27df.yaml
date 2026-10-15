@@ -1,0 +1,25 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/detail-polling"
+  at: "2026-10-15T21:43:00Z"
+  kind: reread
+  status: pass
+  method: "Read workbench section against usePlatformRun discovery, launch invalidation and exact-job polling; other sections not re-read."
+  details: "Document one-second active discovery and thirty-second idle discovery for published tasks and drafts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/detail-polling"
+  at: "2026-10-15T21:43:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched hooks.ts references and polling descriptions; diff changes only usePlatformRun active discovery interval. Outcome classification, Skill2Env history and taxonomy code unchanged; notes not fully re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/detail-polling"
+  at: "2026-10-15T21:43:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched hooks.ts references and polling descriptions; diff changes only usePlatformRun active discovery interval. Outcome classification, Skill2Env history and taxonomy code unchanged; notes not fully re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/detail-polling"
+  at: "2026-10-15T21:43:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched hooks.ts references and polling descriptions; diff changes only usePlatformRun active discovery interval. Outcome classification, Skill2Env history and taxonomy code unchanged; notes not fully re-read."
