@@ -200,8 +200,10 @@ run-group Regrade count leaves it out). The trial's Regrade button and
 verifier is separate mode, such as the code-review team tasks since that date, is
 still graded in place at launch but can be regraded afterwards from its retained
 output. The grader-phase evidence check (`batch_evidence._trial_reason`) then
-requires only that the regraded source trial is the agent's own run of the task
-it recorded, so the grader may run another version of the task, and it compares
+requires that the regraded source trial is the agent's own run of the task it
+recorded, and that the grader ran a task version the job's config names (live
+ingest passes `results._configured_task_digests`; a caller without them keeps the
+grader-equals-agent rule), so the grader may run another version, and it compares
 every step's `steps/<name>/artifacts/manifest.json` for a multi-step trial
 (`regrade_policy.recorded_units`). A
 launch marks each task by its own task.toml (`graded_in_place` is a per-task kwarg on

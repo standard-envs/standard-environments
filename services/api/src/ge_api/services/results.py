@@ -72,6 +72,7 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
     Model,
+    Task,
     Trial,
     TrialCriterionResult,
     TrialReward,
@@ -494,6 +495,7 @@ def _read_trial_results(
     included_directories: frozenset[str] | None = None,
     task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
+    expected_task_digests: frozenset[str] | None = None,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
@@ -555,6 +557,7 @@ def _read_trial_results(
             root,
             expected_platform_job_id=expected_platform_job_id,
             trial_ids=trial_ids,
+            expected_task_digests=expected_task_digests,
         )
     elif _publish_receipt and expected_platform_job_id is not None:
         assert isinstance(root, Path)  # a stored tree is always a batch tree
@@ -703,6 +706,31 @@ async def _task_trees(
             continue
         trees[digest] = tree.root
     return trees
+
+
+async def _configured_task_digests(
+    session: AsyncSession, job_id: UUID
+) -> frozenset[str] | None:
+    """The Harbor task digests of the versions the job's config names, which a Batch
+    grader may run; None when the job or its tasks are unknown (same-version rule)."""
+    job = await session.get(JobSubmission, job_id)
+    if job is None:
+        return None
+    archives = {
+        digest
+        for task in job.harbor_job_config.get("tasks") or []
+        if isinstance(task, Mapping)
+        and isinstance(task.get("path"), str)
+        and (digest := task_reference_digest(task["path"])) is not None
+    }
+    if not archives:
+        return None
+    digests = frozenset(
+        await session.scalars(
+            sa.select(Task.digest).where(Task.archive_digest.in_(archives))
+        )
+    )
+    return digests or None
 
 
 def _task_dir(
@@ -1095,6 +1123,7 @@ async def ingest_job_result(
         # Filesystem/provider classification may block, but every DB operation
         # below remains on this task and in its original transaction order.
         task_trees = await _task_trees(session, job_id, task_storage)
+        expected_task_digests = await _configured_task_digests(session, job_id)
         batch = await asyncio.to_thread(
             _read_trial_results,
             output_dir,
@@ -1103,6 +1132,7 @@ async def ingest_job_result(
             _publish_receipt=True,
             task_trees=task_trees,
             task_bundle_root=task_bundle_root,
+            expected_task_digests=expected_task_digests,
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable

@@ -335,7 +335,9 @@ def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
 
 
 def _trial_reason[P: TaskPath](
-    grader_trial: P, agent_trials: dict[UUID, P]
+    grader_trial: P,
+    agent_trials: dict[UUID, P],
+    expected_task_digests: frozenset[str] | None = None,
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
     result = _read_json(grader_trial / "result.json")
@@ -366,9 +368,14 @@ def _trial_reason[P: TaskPath](
     grader_digest = (lock.get("task") or {}).get("digest")
     agent_digest = (agent_lock.get("task") or {}).get("digest")
     source_digest = (source.get("task") or {}).get("digest")
-    # The grader may run any version of the task (2026-10-15); what must hold is
-    # that the trial it regraded is the agent's own run of the task it recorded.
-    if not grader_digest or source_digest != agent_digest:
+    # The grader may run another version the job configured (2026-10-15); without
+    # those versions it must run the agent's. Its source is always the agent's run.
+    grader_bound = (
+        grader_digest in expected_task_digests
+        if expected_task_digests is not None
+        else grader_digest == agent_digest
+    )
+    if not grader_digest or not grader_bound or source_digest != agent_digest:
         return "batch_task_digest_mismatch"
     agent_manifests = artifact_manifests(agent_trial)
     grader_manifests = artifact_manifests(grader_trial)
@@ -391,8 +398,10 @@ def inspect_batch_runs(
     *,
     expected_platform_job_id: UUID | None,
     trial_ids: Iterable[UUID | None],
+    expected_task_digests: frozenset[str] | None = None,
 ) -> dict[UUID | None, FilesystemEvidence]:
-    """Classify the grader-phase trials of one Batch run."""
+    """Classify the grader-phase trials of one Batch run; *expected_task_digests*
+    (the task versions the job configured) bind each grader's task."""
     output = Path(output_dir) if isinstance(output_dir, str) else output_dir
     ids = tuple(dict.fromkeys(trial_ids))
     job_dir = batch_job_dir(output)
@@ -455,7 +464,7 @@ def inspect_batch_runs(
         reason = (
             _graded_in_place_reason(trial_dir)
             if handle.graded_in_place
-            else _trial_reason(trial_dir, agent_trials)
+            else _trial_reason(trial_dir, agent_trials, expected_task_digests)
         )
         if reason is not None:
             classified[trial_id] = FilesystemEvidence("invalid", reason, False)

@@ -123,11 +123,15 @@ class Tree:
         handle = handle.model_copy(update=overrides)
         (self.job_dir / "handle.json").write_text(handle.model_dump_json())
 
-    def inspect(self) -> FilesystemEvidence:
+    def inspect(
+        self, expected_task_digests: frozenset[str] | None = None
+    ) -> FilesystemEvidence:
+        """The grader trial's evidence, optionally bound to the job's task versions."""
         return inspect_batch_runs(
             self.grader_out,
             expected_platform_job_id=self.job_id,
             trial_ids=[self.grader_trial_id],
+            expected_task_digests=expected_task_digests,
         )[self.grader_trial_id]
 
 
@@ -246,8 +250,8 @@ def test_each_mutated_predicate_names_its_reason(
     assert tree.inspect() == FilesystemEvidence("invalid", reason, False)
 
 
-def test_a_regrade_against_another_task_version_is_attested(tmp_path: Path) -> None:
-    """The grader may run a newer task version; its source must be the agent's run."""
+def _other_version_tree(tmp_path: Path) -> Tree:
+    """A regrade whose grader ran task version 3 of an agent run on version 1."""
     tree = Tree(tmp_path)
     shutil.rmtree(tree.grader_out)
     _trial(
@@ -259,7 +263,34 @@ def test_a_regrade_against_another_task_version_is_attested(tmp_path: Path) -> N
     )
     (tree.grader_out / "result.json").write_text(json.dumps({"id": str(tree.job_id)}))
     tree.write_handle()
-    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+    return tree
+
+
+def test_a_regrade_against_the_jobs_other_task_version_is_attested(
+    tmp_path: Path,
+) -> None:
+    """The grader may run another version when the job configured that version."""
+    tree = _other_version_tree(tmp_path)
+    expected = frozenset({"sha256:" + "3" * 64})
+    assert tree.inspect(expected) == FilesystemEvidence("batch_attested", None, True)
+
+
+def test_a_grader_task_the_job_did_not_configure_is_refused(tmp_path: Path) -> None:
+    """Security review: the grader's task is bound to the job's own task versions."""
+    tree = _other_version_tree(tmp_path)
+    assert tree.inspect(frozenset({TASK_DIGEST})) == FilesystemEvidence(
+        "invalid", "batch_task_digest_mismatch", False
+    )
+
+
+def test_without_the_jobs_task_versions_the_grader_must_match_the_agent(
+    tmp_path: Path,
+) -> None:
+    """A caller that cannot name the job's versions keeps the same-version rule."""
+    tree = _other_version_tree(tmp_path)
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_task_digest_mismatch", False
+    )
 
 
 def _multi_step_tree(tmp_path: Path, grader_manifest: bytes) -> Tree:

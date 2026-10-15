@@ -3445,6 +3445,10 @@ async def test_grading_retry_targets_another_version_of_the_task(
     assert retry is not None
     assert retry.task_id == newer.task_id
     assert retry.harbor_job_config["tasks"] == [{"path": f"cas:{newer.archive_digest}"}]
+    # Batch ingest binds the grader's task to exactly the version this job names.
+    from ge_api.services.results import _configured_task_digests
+
+    assert await _configured_task_digests(session, retry.job_id) == {newer.digest}
 
 
 async def test_grading_retry_defaults_to_the_newest_regradable_version(
