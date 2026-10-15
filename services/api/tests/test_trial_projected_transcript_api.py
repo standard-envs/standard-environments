@@ -7,6 +7,7 @@ import asyncio
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -85,6 +86,13 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
         """No stored projection row."""
         return False, None
 
+    class NoJobSession:
+        """A session whose trial ran under no job."""
+
+        async def scalar(self, *_args):
+            """No job id."""
+            return None
+
     monkeypatch.setattr(router, "_stored_trial_projection", no_row)
     monkeypatch.setattr(router, "_resolve_trial_artifacts", resolve)
     monkeypatch.setattr(
@@ -92,7 +100,13 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
     )
     request = asyncio.create_task(
         router.get_trial_projected_transcript(
-            None, None, None, None, None, resolved.trial_id
+            None,
+            NoJobSession(),
+            SimpleNamespace(secrets=None),
+            None,
+            None,
+            None,
+            resolved.trial_id,
         )
     )
     await resolved_ready.wait()
@@ -639,6 +653,51 @@ async def test_projected_output_is_scrubbed(client, session, users, tmp_path) ->
     assert response.status_code == 200, response.text
     assert secret not in response.text
     assert "the key is" in response.text
+
+
+async def test_projection_masks_the_runs_opaque_credential(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A registered credential with no recognisable shape is masked exactly before the
+    projection is returned or stored."""
+    import json
+
+    from ge_api.db.tables import TrialTranscriptProjection
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    task = await _task(session, name="goose-opaque")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    secret = "opaqueVendorCredential-" + "Zq7Lm2Pw9Tx4Rb8Kc3Nd"
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [secret]
+    )
+    await session.commit()
+    event = {
+        "type": "message",
+        "message": {
+            "id": "gen-1",
+            "role": "assistant",
+            "created": 1,
+            "content": [{"type": "text", "text": f"the key is {secret} ok"}],
+        },
+    }
+    _goose_txt(trial).write_text(json.dumps(event) + "\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert secret not in response.text and "the key is" in response.text
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None and secret not in json.dumps(row.document)
 
 
 def _trajectory_json(trial: Trial) -> Path:

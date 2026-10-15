@@ -4,6 +4,7 @@ stream's close stores it, and a trial nobody watched gets it on its first view."
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from contextlib import suppress
 from uuid import UUID
@@ -13,11 +14,16 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TrialTranscriptProjection
+from ge_api.db.tables import JobSubmission, TrialTranscriptProjection
+from ge_api.services.job_logs import credential_scrubber
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
     projection_eligible,
 )
+from ge_core.ports.secrets import SecretStore
+from ge_core.scrubber import Scrubber, scrub_structure
+
+logger = logging.getLogger(__name__)
 
 #: Whole-transcript re-folds are CPU and memory heavy; two run at once per
 #: process, the rest queue (PR 243, Codex security finding).
@@ -87,16 +93,47 @@ async def projected_transcript(
     trial_id: UUID | None,
     agent_name: str | None,
     compute: Callable[[], ProjectedTranscriptRead | None],
+    scrubber: Callable[[str], str],
 ) -> ProjectedTranscriptRead | None:
     """The trial's stored projection; on a miss, *compute* (blocking) once under
-    `PROJECTION_SLOTS` and store what it returns. The caller commits."""
+    `PROJECTION_SLOTS`, masked with the run's *scrubber*, stored. The caller commits."""
     if not projection_eligible(agent_name):
         return None
     if trial_id is not None:
         known, projected = await stored_projection(session, trial_id)
         if known:
             return projected
-    projected = await run_in_projection_slot(compute)
+    projected = masked_projection(await run_in_projection_slot(compute), scrubber)
     if trial_id is not None:
         await record_projection(session, trial_id, projected)
     return projected
+
+
+async def run_scrubber(
+    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
+) -> Callable[[str], str] | None:
+    """The run's exact credential scrubber; an empty one for a trial no job ran
+    (it has no registered credentials), None when the job's cannot be built."""
+    if job_id is None:
+        return Scrubber()
+    # Reloaded whole: the scrubber walks the row's eager relationships.
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    if job is None:
+        return None
+    try:
+        scrubber, _fingerprint = await credential_scrubber(session, secrets, job)
+    except Exception:  # noqa: BLE001 -- no exact scrub, no projection
+        logger.warning("projection withheld for job %s: no exact scrubber", job_id)
+        return None
+    return scrubber
+
+
+def masked_projection(
+    projected: ProjectedTranscriptRead | None, scrubber: Callable[[str], str]
+) -> ProjectedTranscriptRead | None:
+    """*projected* with the run's registered credentials masked, as a structure so a
+    composite credential object matches whole; None stays None."""
+    if projected is None:
+        return None
+    masked = scrub_structure(projected.model_dump(mode="json"), scrubber)
+    return ProjectedTranscriptRead.model_validate(masked)

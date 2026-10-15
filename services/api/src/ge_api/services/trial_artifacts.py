@@ -2778,11 +2778,10 @@ def _scrubbed_json_tokens(tokens: Iterable[str]) -> Iterator[str]:
         elif role == "key":
             frame = stack[-1]
             safe_key = scrub(value)
-            # Collisions are named in arrival order: an emitted key cannot be renamed,
-            # so the first colliding key keeps its marker where the parsed path renames
-            # all. Both mask every key; matching would take a second read of the file.
-            # Only marker-holding keys can collide, so only they are kept; literal
-            # marker keys in the source count too, and never outgrow the object read.
+            # Named in arrival order: the first collider keeps its marker (the parsed
+            # path renames all; matching needs a second read), as both mask every key.
+            # Only marker-holding keys can collide, so only they are kept, literal
+            # markers in the source included, never outgrowing the object read.
             if "[redacted:" in safe_key:
                 while safe_key in frame.safe_keys:
                     safe_key = credential_key_name(frame.next_rank)

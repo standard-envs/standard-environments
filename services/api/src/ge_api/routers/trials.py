@@ -92,7 +92,7 @@ from ge_api.services.task_tree import (
     read_manifest_file,
     read_visible_task_manifest,
 )
-from ge_api.services.transcript_projection import projected_transcript
+from ge_api.services.transcript_projection import projected_transcript, run_scrubber
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
     enqueue_trial_analysis,
@@ -156,6 +156,7 @@ from ge_core.live_trajectory import (
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.secrets import SecretStore
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
@@ -208,7 +209,10 @@ def _fold_into(trajectory: dict[str, Any], projected: Any) -> dict[str, Any]:
 
 
 async def _authoritative_or_projected_trajectory(
-    resolved: ResolvedTrialStream, trial_dir: Path, stream_sessionmaker: Any
+    resolved: ResolvedTrialStream,
+    trial_dir: Path,
+    stream_sessionmaker: Any,
+    secrets: SecretStore,
 ) -> tuple[dict[str, Any] | None, TrajectoryAvailability]:
     """The sealed trajectory or its re-fold (the stored row once the trial has
     one), plus whether a `None` result means absent (419) or refused."""
@@ -219,11 +223,16 @@ async def _authoritative_or_projected_trajectory(
         return None, availability
     agent_name = resolved.meta.agent_name
     async with stream_sessionmaker() as projection_session:
+        scrubber = await run_scrubber(projection_session, secrets, resolved.job_id)
+        if scrubber is None:
+            # No exact scrub, no fold: the sealed document alone is shown.
+            return trajectory, availability
         projected = await projected_transcript(
             projection_session,
             resolved.meta.trial_id,
             agent_name,
             lambda: project_single_step_transcript(trial_dir, agent_name),
+            scrubber,
         )
         await projection_session.commit()
     return _fold_into(trajectory, projected), availability
@@ -560,7 +569,7 @@ async def stream_trial(
                             trajectory,
                             availability,
                         ) = await _authoritative_or_projected_trajectory(
-                            resolved, trial_dir, stream_sessionmaker
+                            resolved, trial_dir, stream_sessionmaker, services.secrets
                         )
                         failure = await _closing_failure(
                             meta, resolved, stream_sessionmaker
@@ -1259,6 +1268,7 @@ async def list_trial_artifacts(
 async def get_trial_projected_transcript(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1268,6 +1278,17 @@ async def get_trial_projected_transcript(
     one agent step (181): its stored row (SN-U7b), else projected once and stored."""
     known, projected = await _stored_trial_projection(session, principal, trial_id)
     if not known:
+        job_id = await session.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
+        )
+        scrubber = await transcript_projection.run_scrubber(
+            session, services.secrets, job_id
+        )
+        if scrubber is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="transcript withheld: the run's credentials cannot be masked",
+            )
         resolved = await _resolve_trial_artifacts(
             session,
             principal,
@@ -1292,6 +1313,7 @@ async def get_trial_projected_transcript(
         finally:
             await resolved.aclose()
         # The request's session commits this when the response is sent.
+        projected = transcript_projection.masked_projection(projected, scrubber)
         await transcript_projection.record_projection(session, trial_id, projected)
     if projected is None:
         raise HTTPException(

@@ -369,6 +369,7 @@ async def relay_final_trajectory(
             lambda: project_single_step_transcript(
                 artifacts.trial_dir, agent_name, artifacts.tree
             ),
+            scrubber,
         )
         await session.commit()
         return availability, scrubbed, projected

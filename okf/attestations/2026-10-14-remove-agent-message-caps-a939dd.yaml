@@ -58,3 +58,15 @@
   kind: reread
   status: pass
   method: "Read the projection-row paragraph against results.py (no ingest fold), transcript_projection.projected_transcript and trials.py relay_final_trajectory; the stream close and first view store the row."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T13:58:40Z"
+  kind: reread
+  status: pass
+  method: "Read the projection-row paragraph against transcript_projection.run_scrubber/masked_projection, routers/trials.py get_trial_projected_transcript and _authoritative_or_projected_trajectory, and trial_stream.relay_final_trajectory."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/no-agent-message-cuts"
+  at: "2026-10-15T13:58:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the corrected sentence against relay_final_trajectory (REFUSED when credential_scrubber raises) and _authoritative_or_projected_trajectory (sealed document, no fold)."

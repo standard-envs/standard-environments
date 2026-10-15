@@ -884,7 +884,12 @@ A finished trial's projected transcript (the 181 re-fold) is a `trial_transcript
 row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as the run
 goes, and its close stores the row; a trial nobody watched is projected once on its first
 view under `PROJECTION_SLOTS` (two per process) and stored. Ingest never folds a
-transcript. A row with no document records that the trial is not eligible. A stored document stands; a later document replaces a
+transcript. Every fold is masked with the run's exact credential scrubber
+(`transcript_projection.run_scrubber`) before it is returned or stored; when that scrubber
+cannot be built, the projected-transcript route answers 503, a local-lane stream close
+shows the sealed document without a fold, and a batch close withholds the document too,
+since it scrubs that with the same scrubber. A row with no document
+records that the trial is not eligible. A stored document stands; a later document replaces a
 not-eligible row (`test_a_later_projection_replaces_a_not_eligible_row`), and a bucket
 outage while projecting stores nothing, so the next view projects again
 (`test_a_bucket_outage_while_projecting_leaves_no_row`). The projected-transcript route and

@@ -84,6 +84,35 @@ async def test_a_later_projection_replaces_a_not_eligible_row(session, users) ->
     assert row.document["steps"][0]["message"] == "projected"
 
 
+async def test_a_fold_is_masked_with_the_runs_credentials_before_it_is_kept(
+    session, users
+) -> None:
+    """An opaque registered credential the agent echoed never reaches the row."""
+    from ge_api.services.transcript_projection import projected_transcript
+    from ge_core.scrubber import Scrubber
+
+    secret = "opaqueVendorCredential-7f3a9c"
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+
+    projected = await projected_transcript(
+        session,
+        trial_id,
+        "goose",
+        lambda: _projection(f"the key is {secret}"),
+        Scrubber([secret]),
+    )
+
+    assert projected is not None and secret not in projected.model_dump_json()
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None and secret not in str(row.document)
+
+
 async def test_a_cancelled_fold_keeps_its_slot_until_the_thread_finishes() -> None:
     """Cancelling the caller cannot free a projection slot while its fold still runs."""
     import asyncio
@@ -130,6 +159,7 @@ async def test_a_bucket_outage_while_projecting_leaves_no_row(
     from ge_api.services.trial_artifacts import project_single_step_transcript
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+    from ge_core.scrubber import Scrubber
 
     trial_id = uuid4()
     await ingest_trial_result(
@@ -185,6 +215,7 @@ async def test_a_bucket_outage_while_projecting_leaves_no_row(
             trial_id,
             "goose",
             lambda: project_single_step_transcript(trial_dir, "goose", tree),
+            Scrubber(),
         )
 
     with pytest.raises(LaneOutputUnavailable):
