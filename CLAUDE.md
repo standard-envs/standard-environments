@@ -79,6 +79,27 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 9. GitHub Actions runs no tests: the pre-push gate is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
 
+## After merge: automatic migrations and deployment (all agents, including Codex)
+
+1. Code and database schema ship through one automatic release pipeline: merge to `main` → `CI` → `Build images` → `Migrate database` → `Deploy`, as defined in `.github/workflows/{ci,build-images,migrate-database,deploy}.yml`.
+2. A merge already triggers this pipeline; do not ask the principal to run migrations, deploy separately, grant local migrator permissions, or dispatch a duplicate workflow merely because a PR has merged.
+3. When the principal says “merged,” “I don't see it,” or reports a missing table or column, investigate this existing pipeline through to its actual outcome before diagnosing a missing migration or proposing recovery.
+4. Obtain the PR's full merge commit with `gh pr view <number> --json mergeCommit,mergedAt,url`, then inspect the relevant workflow runs with `gh run list --workflow <workflow-file> --limit 20 --json databaseId,displayTitle,headSha,status,conclusion,url`.
+5. Correlate the release by the commit in the `Build images` and `Migrate database` display titles and by Deploy's resolved commit in its logs, because a downstream workflow's `headSha` can be a newer main tip and does not necessarily identify the commit it releases.
+6. Use `gh run view <run-id> --json status,conclusion,jobs,url` and `gh run view <run-id> --log` or `--log-failed` to inspect the actual decision and execution steps rather than treating the workflow badge alone as proof that an image was built, a migration ran, or a release was applied.
+7. Confirm migration execution from the upgrade-and-verification log showing the expected Alembic head and zero pending migrations, or confirm an intentional no-op from the pending job's decision that no migrations changed since the recorded successful application.
+8. Confirm deployment from the resolved release commit, apply job and release report, then verify the requested page or API behavior; report merge, build, migration, deployment and browser verification separately without calling an unverified stage complete.
+9. If a run is queued or in progress, keep following it with short nonblocking status checks and progress updates instead of declaring a failure or ending with instructions for the principal to perform an automatic step.
+10. If a run fails, identify the exact failing job and step, inspect its logs and any newer successor release, and repair the demonstrated cause through the repository's existing recovery process rather than bypassing release gates.
+11. Check the workflow definitions before rerunning or dispatching anything because current-main checks, `run_attempt` conditions, pause settings and concurrency rules can intentionally skip or supersede an older release.
+12. A localhost frontend and API normally use the same shared Cloud SQL application database as the hosted service, unless explicitly configured for isolated development, so inspect the configured database target without printing credentials before assuming localhost has its own schema.
+13. Local main can fast-forward and its development server can reload before that merge's image build and automatic migration finish, so a temporary missing-column error on localhost can mean local code is ahead of the shared schema rather than that a migration was omitted.
+14. For that local mismatch, correlate the missing column with its migration and the merge that introduced it, follow that merge's automatic pipeline, and retry the original request after schema verification instead of blaming an earlier PR whose migration already succeeded.
+15. A local `mise run migrate:status` or migration command failing with `iam.serviceAccounts.getAccessToken` is evidence only about that local credential path, not evidence that GitHub Actions cannot migrate or that the principal must grant additional IAM access.
+16. GitHub Actions uses its configured workload identity and migrator service account to apply the shared schema before deployment, so check that workflow's evidence before considering local credentials relevant to release recovery.
+17. Do not run shared-database migrations manually, change IAM, roll back the schema, or restart unrelated services as a substitute for examining the automatic pipeline; use manual recovery only when a demonstrated failure and the authorized recovery procedure require it.
+18. Include canonical run links and the verified release commit when explaining delivery status, and correct an earlier diagnosis explicitly if the workflow evidence disproves it.
+
 ## Agents
 
 1. Agents a Claude Code session delegates to run on Sonnet 5.5 unless the principal names another model, and never spawn subagents, teams or workflows, unless requested.  When spawning agents, always make sure they do not spawn additional agents under them.  You are the main orchestrator.
