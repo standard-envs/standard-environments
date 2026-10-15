@@ -61,3 +61,17 @@
   status: pass
   method: "Read Overall leaderboard saved-family identity, public-digest and editor recovery paragraphs against leaderboard_groups.py, schemas.py and both group UI components. Verified task-version deletion/read/edit/save, forged identity and visibility masking, private versus public identity, stale URL recovery and 200-character names in focused regressions. Response overflow uses production get_session commit/rollback; other note sections were not reread."
   details: "Document server-derived stable family identities, stale partition recovery, public configuration digest, existing benchmark name limit and pre-commit serialized response bound."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:47:06Z"
+  kind: reread
+  status: pass
+  method: "Read only TM-14/TM-15 and the new Security follow-ups subsection. Checked the 200-character group name against LeaderboardComparisonGroup and the 8 MiB response bound and pre-commit order against leaderboard_budget.MAX_RESPONSE_BYTES and custom_benchmarks.leaderboard_response/_groups_request. Recorded the principal decision supplied in this session; the remaining threat model was not reread."
+  details: "Record deferred account-wide saved-group retained-byte quota under Platform, existing per-name and pre-commit response limits, and residual aggregate storage without claiming a new quota or acceptance expiry."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T22:47:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched skill2env-authoring.md for leaderboard, retained.byte, account.wide, TM-14, TM-15 and security-threat-model. Matches are source/dependency/history references, with no saved-group quota passage; the note body was not reread. The changed threat-model subsection records only the principal-deferred saved-group account quota and existing bounds."
+  details: "Security follow-up documentation only; no Skill2Env behavior, limits or controls changed."
