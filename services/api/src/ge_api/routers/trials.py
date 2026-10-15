@@ -33,6 +33,7 @@ from watchfiles import awatch
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
     JobSubmission,
+    Task,
     Trial,
     TrialAnalysis,
     TrialReward,
@@ -56,6 +57,7 @@ from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
     Page,
+    SandboxSelection,
     TrialAnalysisRead,
     TrialAnalysisReadiness,
     TrialAnalyzeRequest,
@@ -87,6 +89,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
 )
 from ge_api.services.runs import trial_reward_summaries
+from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_tree import (
     TaskTreeError,
     read_manifest_file,
@@ -775,6 +778,19 @@ async def retry_trial_grading(
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
     request = body or GradingRetryRequest()
+
+    async def admit_version(task: Task, selection: dict[str, Any]) -> dict[str, Any]:
+        """Admit another task version on the source's lane as a fresh run would."""
+        _, kwargs = await resolve_sandbox(
+            SandboxSelection.model_validate(selection),
+            settings=services.settings,
+            storage=services.storage,
+            task=task,
+            session=session,
+            image_liveness=image_liveness,
+        )
+        return kwargs
+
     try:
         job = await retry_grading_job(
             session,
@@ -785,7 +801,7 @@ async def retry_trial_grading(
             judge_credential_id=request.judge_credential_id,
             env=request.env,
             task_id=request.task_id,
-            runner_settings=services.settings,
+            admit_version=admit_version,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             image_liveness=image_liveness,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,

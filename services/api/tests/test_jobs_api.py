@@ -3595,7 +3595,7 @@ async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
             "images": {"python:3.13-slim": "reg/python@sha256:" + "a" * 64},
         }
 
-    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
+    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", resolve)
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         json={"task_id": str(newer.task_id)},
@@ -3641,8 +3641,48 @@ async def test_a_pinned_regrade_never_moves_to_another_version(
             meter=services.meter,
             principal=CONTRIBUTOR,
             storage=services.storage,
-            other_versions=False,
+            task_id=trial.task_id,
         )
+
+
+async def test_a_private_sibling_version_is_neither_listed_nor_selectable(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """Review: visibility bounds the choice; another author's private version of
+    the same task is not listed and its task_id is refused without a job."""
+    from ge_api.db.tables.tasks import TaskVisibility
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="private-sibling"
+    )
+    hidden = await _task_version(
+        session, bundle_storage, tmp_path, label="hidden", steps=""
+    )
+    hidden.contributor_id = "dev-admin"
+    hidden.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(hidden.task_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    listed = {v["task_id"] for v in detail.json()["grading_task_versions"]}
+    assert str(hidden.task_id) not in listed
+    assert str(task.task_id) in listed
+    assert response.status_code == 404
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
+        )
+        == 0
+    )
 
 
 async def test_grading_retry_refuses_another_task_as_the_version(
@@ -4755,7 +4795,7 @@ async def test_a_dead_image_of_the_old_version_does_not_block_another_version(
         """Only the old version's image is gone."""
         return {gone}
 
-    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
+    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", resolve)
     previous = getattr(api_app.state, "image_liveness", None)
     api_app.state.image_liveness = liveness
     try:
@@ -10134,3 +10174,20 @@ async def test_gateway_effort_refuses_changed_catalog_before_creating_job(
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
         == before
     )
+
+
+def test_jobs_never_imports_the_sandbox_service() -> None:
+    """Review: sandbox imports jobs, so a jobs -> sandbox edge, even a lazy one,
+    is a cycle; the route injects lane admission instead."""
+    import ast
+    import inspect
+
+    import ge_api.services.jobs as jobs_module
+
+    tree = ast.parse(inspect.getsource(jobs_module))
+    imported = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "ge_api.services.sandbox" not in imported
