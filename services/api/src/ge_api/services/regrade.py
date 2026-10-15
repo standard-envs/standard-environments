@@ -101,6 +101,8 @@ async def regrade_task_choices(
     own = await session.get(Task, trial.task_id)
     if own is None:
         return []
+    # Review (PR 958): no LIMIT or cache. Caps need a measured reason and in-memory
+    # caches are not used here; versions are uploaded by hand, a handful per task.
     versions = await session.scalars(
         sa.select(Task)
         .where(Task.org == own.org, Task.name == own.name, visible_to(principal))
