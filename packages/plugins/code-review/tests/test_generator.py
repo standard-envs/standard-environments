@@ -158,22 +158,38 @@ def test_the_team_runs_as_seven_reviewer_steps_then_the_graded_validator(made):
     assert baked.read_text() == (GEN.SKILLS / "review-orchestrator" / "SKILL.md").read_text()
 
 
-def test_every_step_grades_from_collected_files_so_harbor_can_regrade(made):
-    """Harbor's regrade needs every step verifier separate; reviewers read a collected copy."""
+def test_reviewer_steps_check_in_the_agent_container_and_only_the_grader_is_separate(made):
+    """Reviewer checks run shared, no container per step; only the grader is separate."""
+    task, _, _ = made
+    data = tomllib.loads((task / "task.toml").read_text())
+    assert data["verifier"]["environment_mode"] == "shared"
+    *reviewers, validator = data["steps"]
+    for step in reviewers:
+        r = step["name"]
+        assert "verifier" not in step
+        assert not (task / "steps" / r / "tests" / "Dockerfile").exists()
+        check = (task / "steps" / r / "tests" / "test.sh").read_text()
+        assert f"/findings.{r}.json" in check and "/logs/artifacts/" not in check
+    assert validator["verifier"]["environment_mode"] == "separate"
+
+
+def test_a_trial_with_container_records_regrades_and_one_without_is_refused(made):
+    """Harbor regrades shared steps from the container state it records before each verifier."""
     from ge_core.harbor.regrade_policy import harbor_regrade_refusal
 
     task, _, _ = made
     text = (task / "task.toml").read_text()
-    assert harbor_regrade_refusal(text) is None
-    steps = tomllib.loads(text)["steps"]
-    for step in steps[:-1]:
-        r = step["name"]
-        (hook,) = step["verifier"]["collect"]
-        assert f"findings.{r}.json /logs/artifacts/" in hook["command"]
-        check = (task / "steps" / r / "tests" / "test.sh").read_text()
-        assert f"/logs/artifacts/findings.{r}.json" in check
-        assert (task / "steps" / r / "tests" / "Dockerfile").is_file()
-        assert step["verifier"]["environment"]["network_mode"] == "no-network"
+    names = [s["name"] for s in tomllib.loads(text)["steps"]]
+
+    def payload(kept: bool) -> dict:
+        """A result.json shaped as Harbor writes it (a local Oracle run of ge-d02, 2026-10-15)."""
+        record = {"path": "steps/{}/state", "entries": 6, "deleted": 0, "bytes": 426, "error": None}
+        return {"agent_result": None, "step_results": [
+            {"step_name": n, "container_state": {**record, "path": record["path"].format(n)}
+             if kept else None} for n in names]}  # fmt: skip
+
+    assert harbor_regrade_refusal(text, payload(kept=True)) is None
+    assert harbor_regrade_refusal(text, payload(kept=False)) is not None
 
 
 def test_no_golden_text_reaches_any_agent_step(made):

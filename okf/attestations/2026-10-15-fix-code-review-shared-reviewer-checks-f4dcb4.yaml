@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-code-review-shared-reviewer-checks"
+  at: "2026-10-15T23:35:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Reviewer steps paragraph against generator/generate.py (reviewer_check_sh, team_toml) and the regenerated ge-d02 task.toml at this head, and ge_core/harbor/regrade_policy.py; confirmed regrade acceptance on a local Oracle trial's result.json. Other sections not re-read."
+  details: "Reviewer checks are shared mode again; the separate per-step container from #958 is removed."
