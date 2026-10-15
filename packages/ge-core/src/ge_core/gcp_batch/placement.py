@@ -90,7 +90,7 @@ QUOTA_METRIC_BY_FAMILY: dict[str, str | None] = {
     "g2": None,
 }
 INSTANCES_METRIC = "INSTANCES"
-#: Concurrent Compute reads per eligibility pass; the SDK's HTTP pool holds 10.
+#: Bound concurrent Compute reads within each eligibility pass.
 CAPACITY_READ_CONCURRENCY = 8
 #: pd-balanced boot disks draw on the region's SSD pool (live 2026-09-03: 500 GB
 #: capped us-east1 at five 100 GB VMs while every CPU row still had headroom).
