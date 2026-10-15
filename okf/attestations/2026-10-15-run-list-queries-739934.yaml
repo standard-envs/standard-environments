@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/run-list-queries"
+  at: "2026-10-15T16:25:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added run-list paragraph against list_runs, _membership, _best_reward_summary, _order_by, and the general and active run routes. Real shared-data API comparisons cover pagination, status and reward ordering, visibility and benchmark filtering. The rest of the note was not re-verified."
+  details: "Page run IDs before loading benchmark membership and displayed rewards."

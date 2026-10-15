@@ -567,21 +567,7 @@ async def list_runs(
     limit: int,
     offset: int,
 ) -> tuple[list[RunRow], int]:
-    """One page of runs plus the total, both under the same predicate.
-
-    The predicate is first and applies to the count as well as the page, for
-    the reason `services.visibility` states: a total that disagrees with the
-    rows tells the caller exactly how much they are not being shown, and a
-    count computed without it would page over rows that are then filtered away.
-
-    Every filter is likewise a `WHERE` and never a pass over a fetched page,
-    which is what keeps `total` describing the same set the rows came from --
-    the property the table's "1-50 of 812" is reading out loud.
-    """
-    membership = _membership()
-    reward_summary = _best_reward_summary()
-    best_reward = reward_summary.c.best_reward
-
+    """Select an authorized page before loading its scores and benchmark membership."""
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
@@ -652,39 +638,49 @@ async def list_runs(
 
     where = sa.and_(*conditions)
 
-    def joined(statement: sa.Select[Any]) -> sa.Select[Any]:
-        """The one FROM, applied to the page and to the count alike.
-
-        Not an optimization -- a correctness requirement. `?q=` reaches `tasks`
-        columns, so a count taken over `job_submissions` alone would either
-        fail to compile or, worse, correlate the task join implicitly and
-        report a total for a different query than the rows came from. Every
-        join is `LEFT` and single-valued (job -> its stats, its task, that
-        task's one dataset), so counting over them cannot multiply a row.
-        """
+    def filtered(statement: sa.Select[Any]) -> sa.Select[Any]:
+        """Apply the same visibility and search predicate to counts and pages."""
         return (
             statement.select_from(JobSubmission)
-            .outerjoin(Job, Job.job_id == JobSubmission.job_id)
             .outerjoin(Task, Task.task_id == JobSubmission.task_id)
-            .outerjoin(
-                membership,
-                sa.and_(
-                    membership.c.task_id == Task.task_id,
-                    membership.c.task_digest == Task.digest,
-                ),
-            )
-            .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
             .where(where)
         )
 
-    total = await session.scalar(joined(sa.select(sa.func.count())))
-
-    statement = (
-        joined(sa.select(JobSubmission, Job, Task, Dataset, best_reward))
-        .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
-        .order_by(*_order_by(sort, order, best_reward))
+    total = await session.scalar(filtered(sa.select(sa.func.count())))
+    page = filtered(sa.select(JobSubmission.job_id, JobSubmission.task_id))
+    sort_reward: sa.ColumnElement[Any] = sa.null()
+    if sort is RunSort.REWARD:
+        ranking_rewards = _best_reward_summary()
+        sort_reward = ranking_rewards.c.best_reward
+        page = page.outerjoin(
+            ranking_rewards, ranking_rewards.c.job_id == JobSubmission.job_id
+        )
+    candidates = (
+        page.order_by(*_order_by(sort, order, sort_reward))
         .limit(limit)
         .offset(offset)
+        .cte("run_page")
+        .prefix_with("MATERIALIZED")
+    )
+    membership = _membership(sa.select(candidates.c.task_id))
+    reward_summary = _best_reward_summary(sa.select(candidates.c.job_id))
+    best_reward = reward_summary.c.best_reward
+    statement = (
+        sa.select(JobSubmission, Job, Task, Dataset, best_reward)
+        .select_from(candidates)
+        .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
+        .outerjoin(Job, Job.job_id == JobSubmission.job_id)
+        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+        .outerjoin(
+            membership,
+            sa.and_(
+                membership.c.task_id == Task.task_id,
+                membership.c.task_digest == Task.digest,
+            ),
+        )
+        .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
+        .outerjoin(reward_summary, reward_summary.c.job_id == JobSubmission.job_id)
+        .order_by(*_order_by(sort, order, best_reward))
     )
     fetched = (await session.execute(statement)).all()
 
