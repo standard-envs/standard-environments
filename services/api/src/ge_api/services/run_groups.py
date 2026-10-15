@@ -1973,6 +1973,8 @@ async def _run_group_reads(
             ),
         )
     )
+    # The real-data plan repeated this aggregate 1,446 times beneath a nested loop.
+    # Materialization computes it once before the outcome count consumes it.
     reward_statuses = (
         sa.select(
             TrialReward.trial_id,
@@ -1982,7 +1984,8 @@ async def _run_group_reads(
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .join(metric_jobs, metric_jobs.c.job_id == Trial.job_id)
         .group_by(TrialReward.trial_id)
-        .subquery()
+        .cte("run_group_reward_statuses")
+        .prefix_with("MATERIALIZED")
     )
     trial_outcomes = (
         sa.select(
