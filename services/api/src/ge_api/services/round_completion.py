@@ -50,6 +50,7 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
+from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
@@ -213,8 +214,11 @@ async def _regradable(
             Trial.evaluation_config_digest == config_digest,
             Trial.task_id.in_(tasks),
             Trial.submitted_by == principal.user_id,
-            Trial.harbor_payload["agent_result"].is_not(None),
-            sa.func.jsonb_typeof(Trial.harbor_payload["agent_result"]) != "null",
+            # Harbor records a multi-step trial's agent results per step.
+            sa.or_(
+                sa.func.jsonb_typeof(Trial.harbor_payload["agent_result"]) == "object",
+                sa.func.jsonb_typeof(Trial.harbor_payload["step_results"]) == "array",
+            ),
             JobSubmission.purged_at.is_(None),
             JobSubmission.retry_of_trial_id.is_(None),
             ~complete_grade(),
@@ -224,6 +228,8 @@ async def _regradable(
     candidates: dict[UUID, UUID] = {}
     for trial, source in rows.tuples():
         if trial.task_id is None or trial.task_id in candidates:
+            continue
+        if not agent_outputs_recorded(trial.harbor_payload):
             continue
         if grading_evidence_refusal(source, trial) is None:
             candidates[trial.task_id] = trial.trial_id

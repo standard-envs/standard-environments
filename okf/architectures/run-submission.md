@@ -802,7 +802,12 @@ do not become retryable. This adds no credential substitution or budget authorit
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
   `retry_grading_job` as `admit_version`), so its own images and approved bases
   apply. A run-group slot's regrade and a benchmark round's regrade name the
-  trial's own `task_id`, because a slot is one round's version. The
+  trial's own `task_id`, because a slot is one round's version. A round plans a
+  multi-step trial as a regrade when every step's agent recorded a result
+  (`round_completion._regradable` reads `step_results`, `agent_outputs_recorded`),
+  and the run-group Regrade offers a job graded in place when it kept its trial
+  (2026-10-15). A trial's evidence is complete only when each container state
+  folder its result names holds its `manifest.json` (`recorded_trial_complete`). The
   trial page names the grading version whenever the task has several. The digest no longer has to
   match: Harbor matches a recorded trial to a task by name, steps and artifact
   coverage. Ingest files the regraded trial under the version it was graded
@@ -820,8 +825,10 @@ do not become retryable. This adds no credential substitution or budget authorit
   `harbor.trial.container_state`): `state/` for a single-step trial,
   `steps/<name>/state/` per step, each a `manifest.json` plus `files/`, listed in
   the result as `container_state`. It holds what the container's root filesystem
-  gained, changed and lost since the previous record, leaving out mount points and
-  every home directory, so the agent CLIs' sign-ins are never kept. A regrade
+  gained, changed and lost since the previous record, leaving out every mount point,
+  `/logs`, `/tmp`, `/var/tmp`, `/root` and `/home/*` (where Harbor's agents keep their
+  sign-ins and settings); a system account's home such as `/var/www` is recorded. A
+  regrade
   starts the task's agent environment, replays the records in order and runs that
   verifier there. Trials recorded before then have no record, so their shared steps
   stay unregradable, and the refusal says so. What went wrong last time is
@@ -2534,7 +2541,7 @@ length is outside it; the server applies nothing there either, on both lanes. A
 
 ## Declared GPUs (2026-10-02)
 
-A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows. A task Harbor cannot regrade (`[[steps]]` or a shared verifier) is no longer refused there: admission sets `job_submissions.sandbox_graded_in_place` (migration `e4b7c19a0d52`), which `environment_kwargs` hands the runner as `graded_in_place`, so the job runs one agent phase graded in place (`two-vm-gcp-batch.md`); agent retries and run-group frozen replacements copy it, and a grading retry never meets it, since such a task cannot be regraded.
+A gcpbatch submission records the GPUs each phase's task environment declares as `job_sandbox_gpus` rows (phase, count, types; migration `3b8d5f2a0c6e`), not jsonb, since `job_submissions` is category B; a declaration no registered GCP shape can hold is refused at submit. Agent and grading retries, and run-group frozen replacements, copy the rows. A task Harbor cannot regrade (`[[steps]]` or a shared verifier) is no longer refused there: admission sets `job_submissions.sandbox_graded_in_place` (migration `e4b7c19a0d52`), which `environment_kwargs` hands the runner as `graded_in_place`, so the job runs one agent phase graded in place (`two-vm-gcp-batch.md`); agent retries and run-group frozen replacements copy it. A grading retry never copies it: since 2026-10-15 such a trial regrades afterwards as a grader phase, from its retained output and (for a shared verifier) its container state records, per Harbor's rule in `regrade_policy.harbor_regrade_refusal`.
 
 Worker preparation (2026-10-03) stores a composite runner identity, exact publication run, immutable digest, permanent error and original hold clock on the job. The control holder selects provider, repository, contract, signing authority and full configured reference in `runner_preparation_policies` per deployment/environment. Queued completion must match that selection before admission; explicit pointer changes return it to preparation, while an unchanged pointer retains its exact pin. Actual Temporal build IDs remain shared. This worker layer precedes launch-readiness activation in the next stack layer, which maps runner-image holds to preparation stages in run, job and run-group projections.
 

@@ -193,15 +193,18 @@ phase's `done.json` lands, and reads the agent tree as the job's output
 machine, so the judge role reaches the verifier on the agent VM: inside the agent's
 own container for a shared verifier, where a later step also runs. A failed in-place
 job is rerun whole on retry, even when only its verifier failed (stage `grader`;
-`run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`, and the
-run-group Regrade count leaves it out). The trial's Regrade button and
+`run_group_retries._is_grader_regrade` checks `sandbox_graded_in_place`). Since
+2026-10-15 the run-group Regrade offers such a job when it kept its trial and grades that
+trial (`_operator_regrade_candidates`); one that kept no trial is offered Retry only. The trial's Regrade button and
 `retry-grading` use Harbor's own rule instead (2026-10-15,
 `regrade_policy.harbor_regrade_refusal`): a multi-step or shared-mode task is
 still graded in place at launch but can be regraded afterwards from its retained
 output, as a grader phase. A shared-mode verifier is replayed there inside the
 task's agent environment, rebuilt from the trial's container state records
 (`run-submission.md`), which the in-place agent phase writes and ships with its
-tree; a trial from before 2026-10-15 has none, so only its separate steps regrade. The grader-phase evidence check (`batch_evidence._trial_reason`) then
+tree. Harbor judges the whole ordered task, so a trial from before 2026-10-15 regrades
+only when none of its steps grades in shared mode; one shared step needing a missing
+record refuses the trial. The grader-phase evidence check (`batch_evidence._trial_reason`) then
 requires that the regraded source trial is the agent's own run of the task it
 recorded, and that the grader ran a task version the job's config names (live
 ingest passes `results._configured_task_digests`; a caller without them keeps the

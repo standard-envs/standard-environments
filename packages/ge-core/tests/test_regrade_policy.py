@@ -89,13 +89,19 @@ def test_a_single_step_trial_reads_the_top_level_agent_result() -> None:
 def _payload(*steps: str, kept: bool = True, top: bool = False) -> dict[str, object]:
     """A trial result payload; each step (or the trial, with *top*) keeps a
     container state record when *kept*."""
-    record = {"path": "state", "entries": 1} if kept else None
     if not steps:
-        return {"agent_result": {}, "container_state": record if top else None}
+        record = {"path": "state", "entries": 1} if kept and top else None
+        return {"agent_result": {}, "container_state": record}
     return {
         "agent_result": None,
         "step_results": [
-            {"step_name": name, "container_state": record} for name in steps
+            {
+                "step_name": name,
+                "container_state": (
+                    {"path": f"steps/{name}/state", "entries": 1} if kept else None
+                ),
+            }
+            for name in steps
         ],
     }
 
@@ -204,8 +210,10 @@ def test_a_recorded_step_with_no_folder_is_incomplete(tmp_path) -> None:
     trial = tmp_path / "trial"
     steps = [trial / "steps" / name for name in ("security", "validator")]
     _recorded(trial, steps)
-    assert recorded_trial_complete(trial, ("security", "validator"))
-    assert not recorded_trial_complete(trial, ("security", "tests", "validator"))
+    assert recorded_trial_complete(trial, _payload("security", "validator", kept=False))
+    assert not recorded_trial_complete(
+        trial, _payload("security", "tests", "validator", kept=False)
+    )
 
 
 def test_a_malformed_stored_record_reads_as_missing() -> None:
@@ -219,3 +227,28 @@ def test_a_malformed_stored_record_reads_as_missing() -> None:
     }
     refusal = harbor_regrade_refusal(_SHARED_REVIEWERS, payload)
     assert refusal is not None and "security" in refusal
+
+
+def test_a_named_container_record_must_be_on_disk(tmp_path) -> None:
+    """Codex review, PR 978: a result naming a state folder whose manifest was not
+    retained is incomplete, so the regrade is refused before it is queued."""
+    trial = tmp_path / "trial"
+    steps = [trial / "steps" / name for name in ("security", "validator")]
+    _recorded(trial, steps)
+    payload = {
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": name,
+                "container_state": {"path": f"steps/{name}/state", "entries": 1},
+            }
+            for name in ("security", "validator")
+        ],
+    }
+    assert not recorded_trial_complete(trial, payload)
+    for step in steps:
+        (step / "state" / "files").mkdir(parents=True)
+        (step / "state" / "manifest.json").write_text('{"format": 1}')
+    assert recorded_trial_complete(trial, payload)
+    payload["step_results"][0]["container_state"]["path"] = "../outside"
+    assert not recorded_trial_complete(trial, payload)

@@ -20,6 +20,7 @@ import builtins
 import dataclasses
 import json
 import shutil
+import tarfile
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -30,6 +31,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import sqlalchemy as sa
+from harbor.trial.container_state import write_record
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -3359,13 +3361,22 @@ async def test_a_shared_step_with_its_container_record_is_regradable(
         client, api_app, session, task, tmp_path, suffix="shared-recorded"
     )
     _as_multi_step_tree(trial_dir)
+    # Harbor's own writer, from a tar shaped like the container's changed paths.
+    answer = tmp_path / "answer.txt"
+    answer.write_text("42\n")
+    archive = tmp_path / "changed.tar"
+    with tarfile.open(archive, "w") as tar:
+        tar.add(answer, arcname="app/answer.txt")
+    write_record(
+        archive, trial_dir / "steps" / "phase-one" / "state", [], time=1760550000
+    )
     trial.harbor_payload = {
         "agent_result": None,
         "step_results": [
             {
                 "step_name": "phase-one",
                 "agent_result": {"completed": True},
-                "container_state": {"path": "steps/phase-one/state", "entries": 3},
+                "container_state": {"path": "steps/phase-one/state", "entries": 1},
             }
         ],
     }

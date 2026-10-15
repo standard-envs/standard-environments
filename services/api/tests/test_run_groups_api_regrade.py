@@ -223,8 +223,8 @@ async def test_regrade_of_a_run_that_kept_only_its_output_ref_builds_the_cas_reg
 async def test_regrade_is_not_offered_for_a_job_graded_in_place(
     client, session, users
 ) -> None:
-    """Review (Gitar, PR 840): Harbor cannot regrade a task graded in place, so its
-    grading failure is offered Retry failed only, never Regrade."""
+    """Review (Gitar, PR 840): an in-place job that kept no trial has no recorded run
+    to grade (its output ref is the in-place agent tree), so only Retry is offered."""
     group_id, _tasks, jobs = await _group(
         client, session, count=1, key="regrade-in-place"
     )
@@ -235,6 +235,32 @@ async def test_regrade_is_not_offered_for_a_job_graded_in_place(
 
     state = await _state(client, group_id)
     assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
+async def test_a_job_graded_in_place_regrades_through_its_trial(
+    client, session, users, tmp_path, stored_bundle
+) -> None:
+    """Codex review, PR 978: an in-place job that kept its trial is offered Regrade,
+    which grades that trial by Harbor's own rule (a grader job, no agent)."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-in-place-trial", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    response = await _regrade(client, group_id, "regrade-in-place-trial-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    regrade = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert regrade.retry_of_trial_id == trial.trial_id
+    assert not regrade.sandbox_graded_in_place
 
 
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(

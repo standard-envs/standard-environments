@@ -144,7 +144,6 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
-    recorded_step_names,
     recorded_trial_complete,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
@@ -1948,9 +1947,7 @@ async def _shipped_trial_digest(
     ):
         raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE)
     tree = ManifestTree(entries=tuple(subtree), files={})
-    if not recorded_trial_complete(
-        tree.root, recorded_step_names(trial.harbor_payload)
-    ):
+    if not recorded_trial_complete(tree.root, trial.harbor_payload):
         raise JobSubmissionRefused("retained agent outputs are incomplete")
     return digest_bytes(encode_layer_manifest(subtree))
 
@@ -1972,9 +1969,7 @@ async def _local_regrade_evidence_digest(
             if "exceeds" in str(exc):
                 raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
             raise JobSubmissionRefused("retained agent outputs are invalid") from exc
-        if not recorded_trial_complete(
-            trial_dir, recorded_step_names(trial.harbor_payload)
-        ):
+        if not recorded_trial_complete(trial_dir, trial.harbor_payload):
             raise JobSubmissionRefused("retained agent outputs are incomplete")
         return evidence_digest
     if trial.artifacts_digest is not None:

@@ -1213,7 +1213,11 @@ async def test_completion_refuses_a_judge_credential_the_caller_does_not_own(
 
 
 async def _ungraded_trial(
-    session, ungraded: JobSubmission, *, task_digest: str
+    session,
+    ungraded: JobSubmission,
+    *,
+    task_digest: str,
+    agent_payload: dict[str, object] | None = None,
 ) -> Trial:
     """The caller's trial whose agent finished but whose grading failed."""
     ungraded.status = RunStatus.FAILED
@@ -1249,7 +1253,7 @@ async def _ungraded_trial(
         credential_source=CredentialSource.BYO_API_KEY,
         harbor_payload={
             "_ge_evidence_authority": "batch_attested",
-            "agent_result": {"n_input_tokens": 1200},
+            **(agent_payload or {"agent_result": {"n_input_tokens": 1200}}),
         },
     )
     session.add(trial)
@@ -1278,6 +1282,68 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     assert body["regrades"] == [
         {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
     ]
+
+
+_STEPS_RECORDED = {
+    "agent_result": None,
+    "step_results": [
+        {"step_name": "security", "agent_result": {"n_input_tokens": 600}},
+        {"step_name": "validator", "agent_result": {"n_input_tokens": 600}},
+    ],
+}
+
+
+async def test_a_multi_step_trial_whose_agents_finished_is_planned_as_a_regrade(
+    client, session, users, fake_catalogs
+) -> None:
+    """Codex review, PR 978: Harbor records a multi-step trial's agent results per
+    step and leaves the top level null, so the round reads every step's."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        agent_payload=_STEPS_RECORDED,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == [
+        {"task_id": str(ungraded.task_id), "trial_id": str(trial.trial_id)}
+    ]
+
+
+async def test_a_multi_step_trial_with_an_unfinished_step_is_run_again(
+    client, session, users, fake_catalogs
+) -> None:
+    """A step whose agent recorded no result leaves nothing to grade, so the round
+    runs the task again rather than regrading it."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    unfinished = {
+        "agent_result": None,
+        "step_results": [
+            _STEPS_RECORDED["step_results"][0],
+            {"step_name": "validator", "agent_result": None},
+        ],
+    }
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        agent_payload=unfinished,
+    )
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
 
 
 async def test_a_task_whose_regrade_is_already_running_is_neither_planned_nor_rerun(

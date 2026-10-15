@@ -206,8 +206,12 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     return sa.and_(
         _operator_retry_candidates(group),
         JobSubmission.failure_stage == "grader",
-        # Graded in place: Harbor cannot regrade the task, so Retry reruns it whole.
-        ~JobSubmission.sandbox_graded_in_place,
+        # Graded in place: only its kept trial regrades, by Harbor's rule per trial;
+        # its output ref is the in-place agent tree, which no grader job follows.
+        sa.or_(
+            ~JobSubmission.sandbox_graded_in_place,
+            sa.exists().where(Trial.job_id == JobSubmission.job_id),
+        ),
         ran_for_one_slot,
         sa.or_(
             output_ref_alone,
@@ -820,7 +824,7 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
     if source.sandbox_graded_in_place:
-        return False  # graded in place because Harbor cannot regrade its task
+        return False  # its output ref is the in-place agent tree; its trial regrades
     if _is_grading_replacement(source.harbor_job_config):
         return True  # a regrade is single-slot by construction
     targets = source.harbor_job_config.get("agents")
