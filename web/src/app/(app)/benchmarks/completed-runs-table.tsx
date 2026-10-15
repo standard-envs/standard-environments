@@ -170,7 +170,8 @@ function hasConfigurationNote(run: Run): boolean {
   return resolved || Boolean(runContinuationLabel(run)) || Boolean(runSkillOverlayLabel(run));
 }
 
-/** Trial scores stay paired with their retained IDs; missing grades are never zero. */
+/** Trial scores stay paired with their retained IDs; missing grades are never zero.
+ * Singletons keep the established View run link name, with their score beside it. */
 function RoundDetails({ run, onToggle, expanded, grouped = false, moreRoundsAvailable = false }: { run: Run; onToggle: () => void; expanded: boolean; grouped?: boolean; moreRoundsAvailable?: boolean }) {
   const items = run.trialIds.length > 1 || moreRoundsAvailable || expanded ? [{ label: expanded ? "Hide rounds" : "Show all rounds", onSelect: onToggle }] : [];
   return <div className="flex flex-col items-start gap-1">
@@ -262,7 +263,7 @@ export function CompletedRunsTable({
             const grouped = members.length > 1;
             const first = members[0];
             const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
-            const run = grouped ? { ...first, trialIds: members.flatMap((member) => member.trialIds),
+            const run = grouped ? { ...first, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds: members.flatMap((member) => member.trialIds),
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: rewards.length ? Math.max(...rewards) : null } : first;
             const date = run.startedAt ?? run.submittedAt;
@@ -293,7 +294,7 @@ export function CompletedRunsTable({
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">
-                  <span title="Run start to completion, including setup, waits, and grading." aria-label={runtime === null ? "Run elapsed not recorded" : undefined}>{grouped ? `${run.trialIds.length} ${moreRoundsAvailable ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
+                  <span title={grouped ? undefined : "Run start to completion, including setup, waits, and grading."} aria-label={!grouped && runtime === null ? "Run elapsed not recorded" : undefined}>{grouped ? `${run.trialIds.length} ${moreRoundsAvailable ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
                   {!grouped && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">

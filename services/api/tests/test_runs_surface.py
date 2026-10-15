@@ -2484,7 +2484,9 @@ async def test_run_keeps_each_trials_own_score(client, session, corpus) -> None:
     assert len(row["trial_rewards"]) == 2
 
 
-async def test_run_hides_restricted_trial_scores(client, session, corpus) -> None:
+async def test_run_hides_restricted_trial_scores(
+    client, session, corpus, api_app, monkeypatch
+) -> None:
     """Public run access does not expose an owner-only trial's individual score."""
     trial = await _trial(
         session,
@@ -2494,7 +2496,34 @@ async def test_run_hides_restricted_trial_scores(client, session, corpus) -> Non
         rewards={"reward": 0.25},
     )
     trial.owner_only = True
+    readable = await _trial(
+        session,
+        job=corpus["bench_failed"],
+        task=corpus["benchmark_task"],
+        submitted_by=RUNNER,
+        rewards={"reward": 0.75},
+    )
+    corpus["bench_failed"].status = RunStatus.SUCCEEDED
+    stats = await session.get(Job, corpus["bench_failed"].job_id)
+    stats.n_total_trials = stats.n_completed_trials = 2
+    stats.n_errored_trials = 0
+    for retained in (trial, readable):
+        retained.finished_at = NOW
+        retained.harbor_payload = {"_ge_evidence_authority": "host_attested"}
     await session.flush()
+    from ge_api.deps import get_optional_user
+
+    def anonymous_user() -> None:
+        """Bypass the dev fixture's default identity for this anonymous request."""
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setitem(api_app.dependency_overrides, get_optional_user, anonymous_user)
+        anonymous = await client.get("/runs")
+    assert anonymous.status_code == 200
+    assert _row(anonymous.json(), corpus["bench_failed"])["trial_rewards"] == {
+        str(readable.trial_id): 0.75,
+    }
     stranger = _row(await _page(client, STRANGER), corpus["bench_failed"])
     assert str(trial.trial_id) in stranger["trial_ids"]
     assert str(trial.trial_id) not in stranger["trial_rewards"]
