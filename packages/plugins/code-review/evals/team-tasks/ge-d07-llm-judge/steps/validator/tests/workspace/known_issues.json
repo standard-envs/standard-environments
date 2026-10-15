@@ -1,0 +1,47 @@
+[
+  {
+    "id": "pr-709-g01",
+    "title": "Help cards remain open after dismissal",
+    "detail": "Help cards remain open after dismissal\n\nClicking a focused help button twice leaves its card visible, because `group-focus-within:block` overrides the unpinned state. Escape also leaves a hovered card visible through `group-hover:block`.",
+    "file": "web/src/components/ui/field-help.tsx",
+    "line_start": 48,
+    "line_end": 48,
+    "weight": 1.0
+  },
+  {
+    "id": "pr-709-g02",
+    "title": "Help card vanishes on hover",
+    "detail": "Help card vanishes on hover\n\nWhen someone moves the pointer from the `?` to its help card, the gap created by `mt-1` ends the wrapper's hover state. The card disappears before they can move onto it. Keep the gap inside the hover area.",
+    "file": "web/src/components/ui/field-help.tsx",
+    "line_start": 48,
+    "line_end": 48,
+    "weight": 1.0
+  },
+  {
+    "id": "pr-709-g03",
+    "title": "Escape leaves hovered help open",
+    "detail": "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too.",
+    "file": "web/src/components/ui/field-help.tsx",
+    "line_start": 38,
+    "line_end": 38,
+    "weight": 1.0
+  },
+  {
+    "id": "pr-709-g04",
+    "title": "Blur the help button when toggling it closed",
+    "detail": "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state.",
+    "file": "web/src/components/ui/field-help.tsx",
+    "line_start": 33,
+    "line_end": 34,
+    "weight": 1.0
+  },
+  {
+    "id": "pr-709-g05",
+    "title": "Align help by grid column instead of field position",
+    "detail": "Align help by grid column instead of field position\n\nWhen the API supplies a fourth sampling registry row\u2014as the existing `Min-p` extensibility test already simulates\u2014that field starts in the first column of the next grid row, but this condition treats it as a right-edge field merely because it is last. Its 15rem card is therefore positioned mostly to the left of the form and can go off-screen in the launcher or server card; choose the alignment from `index % 3` rather than whether the field is last.",
+    "file": "web/src/components/model-sampling-form.tsx",
+    "line_start": 162,
+    "line_end": 162,
+    "weight": 1.0
+  }
+]
