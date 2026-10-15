@@ -757,17 +757,18 @@ def _one_criterion(
 
 
 def _judge_block(text: str, criterion_id: str) -> tuple[int, int]:
+    """Locate a TOML block by the same runtime identity used in its projection."""
+    from rewardkit.models import JudgeTomlConfig
+    from rewardkit.runner import _build_criteria_from_toml
+
+    config = JudgeTomlConfig.model_validate(tomllib.loads(text))
+    criteria = _build_criteria_from_toml(config.criterion, Path("judge.toml"))
     starts = list(_CRITERION_HEADER.finditer(text))
     for index, match in enumerate(starts):
         end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
-        block = text[match.start() : end]
-        try:
-            item = tomllib.loads(block)["criterion"][0]
-        except (KeyError, IndexError, TypeError, tomllib.TOMLDecodeError):
-            continue
         if (
-            isinstance(item, Mapping)
-            and (item.get("id") or item.get("name")) == criterion_id
+            index < len(criteria)
+            and (criteria[index].id or criteria[index].name) == criterion_id
         ):
             return match.start(), end
     raise AuthoringValidationError("criterion does not exist")

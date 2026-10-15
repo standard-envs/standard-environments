@@ -35,3 +35,9 @@
   kind: reread
   status: pass
   method: "Read retained benchmark rubrics against both inspector renderers; added function documentation only, weight policy unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/analysis-eval-criteria"
+  at: "2026-10-15T20:14:39Z"
+  kind: reread
+  status: pass
+  method: "Read signed-weight task/draft browser parsing and runtime-derived TOML mutation identity against retained rubric contract; verified 101 API and 73 web tests including fail-before regressions."

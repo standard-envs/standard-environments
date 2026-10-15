@@ -127,7 +127,8 @@ function loadedWorkspace(): AuthoringWorkspace {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("loads a task whose taxonomy is awaiting backfill", async () => {
+it("loads a task with a read-only penalty whose taxonomy is awaiting backfill", async () => {
+  /** Signed verifier penalties survive the real task workspace wire parser. */
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
@@ -153,7 +154,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
         },
         validity_gate: null,
         instruction: "Write a SOAP note.",
-        criteria: { aggregation: "weighted_mean", criteria: [] },
+        criteria: { aggregation: "reported", criteria: [{ id: "hazard", statement: "Unsafe claim", kind: "judge", path: "tests/rubric/hazard/judge.toml", dimension: "hazard", function: "judge", config: {}, weight: -2, rubric: null, shared: false, editable: false }] },
         can_edit: false,
       }),
     ),
@@ -161,6 +162,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
 
   const workspace = await loadTaskPreviewWorkspace(TASK_ID);
 
+  expect(workspace.criteria.criteria[0]).toMatchObject({ weight: -2, editable: false });
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
   expect(workspace.task.canEdit).toBe(false);
@@ -955,4 +957,14 @@ describe("REVIEWED_VISIBILITIES", () => {
     expect(authoringApi.REVIEWED_VISIBILITIES.has("publik")).toBe(false);
     expect(authoringApi.REVIEWED_VISIBILITIES.has("benchmark")).toBe(true);
   });
+});
+
+
+it("loads read-only penalty weights through the draft workspace parser", async () => {
+  /** Draft and published workspaces retain the same signed verifier penalties. */
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(draftWorkspaceWire({
+    criteria: { aggregation: "reported", criteria: [{ id: "hazard", statement: "Unsafe claim", kind: "judge", path: "tests/rubric/hazard/judge.toml", dimension: "hazard", function: "judge", config: {}, weight: -2, rubric: null, shared: false, editable: false }] },
+  }))));
+  const workspace = await loadDraftAuthoringWorkspace(DRAFT_ID, new AbortController().signal);
+  expect(workspace.criteria.criteria[0]).toMatchObject({ weight: -2, editable: false });
 });
