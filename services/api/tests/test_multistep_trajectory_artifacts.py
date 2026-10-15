@@ -1189,3 +1189,27 @@ def test_a_growing_text_log_still_downloads_what_it_held_when_opened(
     with path.open("a") as handle:
         handle.write("appended\n")
     assert first + "".join(download.chunks) == "line\n" * 100
+
+
+def test_metrics_reader_returns_explicit_source_metadata(tmp_path):
+    """Metrics receives original per-source finals without mutating the viewer API."""
+    from ge_api.services import trial_artifacts
+
+    _trial(tmp_path)
+    path = tmp_path / "trial/steps/first/agent/trajectory.json"
+    document = json.loads(path.read_text())
+    document["final_metrics"]["total_cost_usd"] = 0.25
+    path.write_text(json.dumps(document))
+    resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
+    source = trial_artifacts.read_trajectory_metrics_source(
+        resolved, step_names=["first", "second", "missing"]
+    )
+    assert source is not None
+    assert source.source_final_metrics == (
+        {"total_prompt_tokens": 10, "total_cost_usd": 0.25},
+        {"total_prompt_tokens": 10},
+        None,
+    )
+    assert source.document == read_sealed_trajectory(
+        resolved, step_names=["first", "second", "missing"]
+    )

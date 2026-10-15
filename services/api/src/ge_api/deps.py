@@ -298,7 +298,24 @@ async def get_current_user(request: Request) -> Principal:
             detail="no valid identity on request",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    require_complete_profile(request, principal)
     return principal
+
+
+def require_complete_profile(request: Request, principal: Principal) -> None:
+    """Require complete profiles for browser and API-key application requests."""
+    if (
+        get_services(request).settings.identity.backend == "oidc"
+        and not principal.profile_complete
+        and request.url.path not in {"/identity/current", "/settings/profile"}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Complete your first name, last name, and LinkedIn "
+                "in Settings → Profile to continue."
+            ),
+        )
 
 
 async def get_optional_user(request: Request) -> Principal | None:
@@ -313,6 +330,8 @@ async def get_optional_user(request: Request) -> Principal | None:
             detail="no valid identity on request",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if principal is not None:
+        require_complete_profile(request, principal)
     return principal
 
 

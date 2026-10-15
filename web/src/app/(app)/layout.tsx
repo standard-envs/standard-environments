@@ -1,3 +1,5 @@
+import { ProfileGate } from "./profile-gate";
+
 import type { ReactNode } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -14,5 +16,5 @@ import { authenticatedIdentity } from "@/lib/auth-session";
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
   if (!workosEnabled()) return <AppShell>{children}</AppShell>;
-  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><AppShell>{children}</AppShell></IdentityProvider>;
+  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><AppShell>{children}</AppShell></ProfileGate></IdentityProvider>;
 }

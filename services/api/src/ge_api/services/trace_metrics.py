@@ -1,0 +1,476 @@
+"""Cached numeric trajectory projections without message bodies."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections import Counter
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import ValidationError
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
+from ge_api.schemas import TraceProjectionRead
+from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.trace_tool_metrics import (
+    MAX_TOOL_MAP_ENTRIES,
+    TraceProjectionLimitExceeded,
+    bounded_key,
+    count_key,
+    tool_usage,
+)
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    project_single_step_transcript,
+    projection_eligible,
+    read_trajectory_metrics_source,
+    resolve_trial_artifacts,
+    trial_traces_visible_to,
+)
+from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import scrub
+
+EXTRACTOR_VERSION = 4
+METRIC_SLOTS = asyncio.Semaphore(2)
+_TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
+MAX_TRACE_PROJECTION_BYTES = 1_048_576
+_PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
+
+
+def check_projection_limits(document: dict[str, Any]) -> None:
+    """Reject oversized maps and projections without returning partial totals."""
+    if not isinstance(document, dict):
+        raise TraceProjectionLimitExceeded("projection_limit")
+    for field in ("tools", "inner_tools", "commands", "step_metrics", "metrics"):
+        values = document.get(field)
+        if isinstance(values, dict):
+            if len(values) > MAX_TOOL_MAP_ENTRIES:
+                raise TraceProjectionLimitExceeded("projection_limit")
+            for key in values:
+                bounded_key(str(key))
+    size = 0
+    try:
+        for chunk in json.JSONEncoder(ensure_ascii=False).iterencode(document):
+            size += len(chunk.encode("utf-8"))
+            if size > MAX_TRACE_PROJECTION_BYTES:
+                raise TraceProjectionLimitExceeded("projection_limit")
+    except UnicodeEncodeError as error:
+        raise TraceProjectionLimitExceeded("projection_limit") from error
+
+
+def source_revision(trial: Trial, job: JobSubmission) -> str:
+    """Bind a cache entry to retained evidence and its recorded completion state."""
+    values = [
+        trial.artifacts_digest,
+        job.output_dir,
+        str(trial.finished_at),
+        trial.harbor_payload,
+    ]
+    return hashlib.sha256(
+        json.dumps(values, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def current_projection(
+    cached: TrialMetricProjection | None, revision: str
+) -> dict[str, Any] | None:
+    """Accept a projection only for the current source and extractor version."""
+    if (
+        cached
+        and cached.source_revision == revision
+        and cached.extractor_version == EXTRACTOR_VERSION
+    ):
+        try:
+            check_projection_limits(cached.document)
+            document = TraceProjectionRead.model_validate(cached.document).model_dump(
+                exclude_unset=True
+            )
+            check_projection_limits(document)
+            return document
+        except (ValidationError, TraceProjectionLimitExceeded):
+            return None
+    return None
+
+
+def measurement(
+    value: Any, source: str = "primary ATIF trace", covered: int = 1, eligible: int = 1
+) -> dict[str, Any]:
+    """Keep missing measurements separate from measured zero."""
+    return {"value": value, "source": source, "covered": covered, "eligible": eligible}
+
+
+def mapping(value: Any) -> dict[str, Any]:
+    """Treat malformed optional trajectory objects as absent."""
+    return value if isinstance(value, dict) else {}
+
+
+def objects(value: Any) -> list[dict[str, Any]]:
+    """Read dictionary entries from an optional trajectory array."""
+    return (
+        [item for item in value if isinstance(item, dict)]
+        if isinstance(value, list)
+        else []
+    )
+
+
+def compact_trajectory(
+    document: dict[str, Any],
+    *,
+    source_final_costs: list[Any] | None = None,
+    readable_source_names: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Extract ordered agent-turn metrics and counts without transcript text."""
+    steps = [
+        s
+        for s in objects(document.get("steps"))
+        if isinstance(s, dict) and not s.get("is_copied_context")
+    ]
+    agents = [s for s in steps if s.get("source") == "agent"]
+    calls = [c for s in steps for c in objects(s.get("tool_calls"))]
+    tools: Counter[str] = Counter()
+    for call in calls:
+        count_key(tools, str(call.get("function_name", "unknown")))
+    llm = [
+        n
+        for s in agents
+        if (n := metric_number(s.get("llm_call_count"), count=True)) is not None
+    ]
+    agent = mapping(document.get("agent"))
+    coverage = mapping(mapping(document.get("extra")).get("_ge_retained_metrics"))
+    total = metric_number(coverage.get("total_trajectories"), count=True)
+    observed = metric_number(coverage.get("observed_trajectories"), count=True)
+    eligible = int(total) if total is not None else 1
+    covered = min(int(observed) if observed is not None else 1, eligible)
+    inner, commands = tool_usage(calls)
+    # Only the reader supplies per-source costs; artifact extras are untrusted.
+    costs = (
+        source_final_costs
+        if source_final_costs is not None
+        else [mapping(document.get("final_metrics")).get("total_cost_usd")]
+    )
+    final_costs = [n for value in costs if (n := metric_number(value)) is not None]
+    final_cost = metric_sum(final_costs)
+    llm_total = metric_sum(llm, count=True) if covered == eligible else None
+    result: dict[str, Any] = {
+        "trace_status": "available" if covered == eligible else "unavailable",
+        "metrics": {
+            "tool_calls": measurement(
+                len(calls) if covered == eligible else None,
+                covered=covered,
+                eligible=eligible,
+            ),
+            "steps": measurement(
+                len(steps) if covered == eligible else None,
+                covered=covered,
+                eligible=eligible,
+            ),
+            "llm_calls": measurement(
+                llm_total,
+                "ATIF steps",
+                len(llm) if llm_total is not None else 0,
+                len(agents),
+            ),
+            "trace_cost_usd": measurement(
+                final_cost,
+                "primary ATIF final_metrics.total_cost_usd",
+                len(final_costs) if final_cost is not None else 0,
+                eligible,
+            ),
+        },
+        "tools": dict(tools),
+        "inner_tools": inner,
+        "commands": commands,
+        "trace_metadata": {
+            "schema_version": str(document.get("schema_version", "unknown")),
+            "agent": str(agent.get("name", "unknown")),
+            "version": str(agent["version"])
+            if agent.get("version") is not None
+            else None,
+            "model": str(agent["model_name"])
+            if agent.get("model_name") is not None
+            else None,
+        },
+    }
+    groups: dict[str, list[dict[str, Any]]] = {
+        name: [] for name in readable_source_names
+    }
+    for step in steps:
+        raw_name = mapping(step.get("extra")).get("trajectory_name")
+        name = raw_name.removeprefix("steps/") if isinstance(raw_name, str) else "root"
+        groups.setdefault(name, []).append(step)
+    result["step_metrics"] = {
+        name: {
+            "turns": sum(s.get("source") == "agent" for s in rows),
+            "tool_calls": sum(len(objects(s.get("tool_calls"))) for s in rows),
+        }
+        for name, rows in groups.items()
+    }
+    if covered != eligible:
+        result["tools"], result["inner_tools"], result["commands"] = {}, {}, {}
+        result["metrics"] = {
+            key: value
+            for key, value in result["metrics"].items()
+            if key in {"tool_calls", "steps"}
+        }
+    if covered == eligible:
+        result["trace_steps"] = [
+            {
+                "turn": i + 1,
+                **{
+                    target: metric_number(mapping(s.get("metrics")).get(field))
+                    for target, field in (
+                        ("input_tokens", "prompt_tokens"),
+                        ("output_tokens", "completion_tokens"),
+                        ("cached_tokens", "cached_tokens"),
+                        ("cost_usd", "cost_usd"),
+                    )
+                },
+            }
+            for i, s in enumerate(agents)
+        ]
+    check_projection_limits(result)
+    return result
+
+
+@dataclass(frozen=True)
+class MetricsExtraction:
+    """Numeric projection plus reader-owned terminal-refusal cache admission."""
+
+    document: dict[str, Any] | None
+    terminal_refusal: bool = False
+
+
+def extract_metrics(
+    resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
+) -> dict[str, Any] | None:
+    """Expose extracted measurements without internal cache-admission metadata."""
+    return extract_metrics_result(resolved, step_names).document
+
+
+def extract_metrics_result(
+    resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
+) -> MetricsExtraction:
+    """Use the same sealed and native transcript sources as the trajectory viewer."""
+    source = read_trajectory_metrics_source(resolved, step_names=step_names)
+    document = source.document if source is not None else None
+    terminal_refusal = source.terminal_refusal if source is not None else False
+    readable_source_names = source.readable_source_names if source is not None else ()
+    source_final_costs = (
+        [mapping(final).get("total_cost_usd") for final in source.source_final_metrics]
+        if source is not None
+        else []
+    )
+    if (
+        not step_names
+        and projection_eligible(resolved.agent_name)
+        and (
+            document is None
+            or (isinstance(document.get("steps"), list) and len(document["steps"]) == 1)
+        )
+    ):
+        projected = project_single_step_transcript(
+            resolved.trial_dir, resolved.agent_name, resolved.tree
+        )
+        if projected is not None:
+            document = {**(document or {}), **projected.model_dump(mode="json")}
+            source_final_costs.clear()
+            readable_source_names = ("root",)
+            terminal_refusal = False
+    projection = (
+        json.loads(
+            scrub(
+                json.dumps(
+                    compact_trajectory(
+                        document,
+                        source_final_costs=source_final_costs or None,
+                        readable_source_names=readable_source_names,
+                    )
+                )
+            )
+        )
+        if document
+        else None
+    )
+
+    return MetricsExtraction(projection, terminal_refusal)
+
+
+async def extract_async(
+    resolved: ResolvedTrialArtifacts, step_names: list[str]
+) -> MetricsExtraction:
+    """Finish blocking reads before releasing their storage client and slot."""
+    worker = asyncio.create_task(
+        asyncio.to_thread(extract_metrics_result, resolved, step_names)
+    )
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError as cancelled:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        with suppress(Exception):
+            worker.result()
+        raise cancelled
+
+
+async def authorized_trial(
+    session: AsyncSession, principal: Principal, trial_id: UUID, *, lock: bool = False
+) -> tuple[Trial, JobSubmission] | None:
+    """Authorize cache reads, locking the source against purge before a write."""
+    query = (
+        sa.select(Trial, JobSubmission)
+        .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+        .where(
+            Trial.trial_id == trial_id,
+            trial_traces_visible_to(principal),
+            JobSubmission.purged_at.is_(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        query = query.with_for_update(of=JobSubmission)
+    row = (await session.execute(query)).first()
+    return (row[0], row[1]) if row else None
+
+
+async def store_metrics(
+    session: AsyncSession, trial_id: UUID, revision: str, document: dict[str, Any]
+) -> None:
+    """Replace the derived cache only; retained evidence is untouched."""
+    check_projection_limits(document)
+    statement = insert(TrialMetricProjection).values(
+        trial_id=trial_id,
+        source_revision=revision,
+        extractor_version=EXTRACTOR_VERSION,
+        document=document,
+    )
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["trial_id"],
+            set_={
+                "source_revision": statement.excluded.source_revision,
+                "extractor_version": statement.excluded.extractor_version,
+                "document": statement.excluded.document,
+            },
+        )
+    )
+
+
+async def read_metrics(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    artifact_storage: ObjectStorage,
+    original_artifact_storage: ObjectStorage,
+    lane_outputs: LaneOutputStorage,
+) -> dict[str, Any] | None:
+    """Serialize each trial's cache fill with a fixed-size pool of lock stripes."""
+    async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
+        return await _read_metrics_locked(
+            session,
+            principal,
+            trial_id,
+            artifact_storage,
+            original_artifact_storage,
+            lane_outputs,
+        )
+
+
+async def _read_metrics_locked(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    artifact_storage: ObjectStorage,
+    original_artifact_storage: ObjectStorage,
+    lane_outputs: LaneOutputStorage,
+) -> dict[str, Any] | None:
+    """Cache terminal extraction outcomes while source identity and visibility agree."""
+    authorized = await authorized_trial(session, principal, trial_id)
+    if authorized is None:
+        return None
+    trial, job = authorized
+    revision = source_revision(trial, job)
+    step_names = [
+        s["step_name"]
+        for s in objects((trial.harbor_payload or {}).get("step_results"))
+        if isinstance(s.get("step_name"), str)
+    ]
+    cached = await session.scalar(
+        sa.select(TrialMetricProjection).where(
+            TrialMetricProjection.trial_id == trial_id,
+            sa.func.octet_length(sa.cast(TrialMetricProjection.document, sa.Text))
+            <= MAX_TRACE_PROJECTION_BYTES,
+        )
+    )
+    if (
+        cached
+        and cached.source_revision == revision
+        and cached.extractor_version == EXTRACTOR_VERSION
+        and cached.document == _PROJECTION_LIMIT_REFUSAL
+        and trial.finished_at is not None
+    ):
+        return {**_PROJECTION_LIMIT_REFUSAL, "revision": revision}
+    projection = current_projection(cached, revision)
+    if projection is not None:
+        return {"state": "available", "revision": revision, "projection": projection}
+    # Release DB connections during artifact I/O; reauthorize after extraction.
+    await session.close()
+    async with METRIC_SLOTS:
+        resolved = await resolve_trial_artifacts(
+            session,
+            principal,
+            trial_id,
+            storage=artifact_storage,
+            original_storage=original_artifact_storage,
+            lane_output_storage=lane_outputs,
+        )
+        if resolved is None:
+            return {"state": "unavailable", "revision": revision}
+        limit_refused = False
+        try:
+            await session.close()
+            extracted = await extract_async(resolved, step_names)
+            document = extracted.document
+            limit_refused = extracted.terminal_refusal
+            if document is not None:
+                check_projection_limits(document)
+        except TraceProjectionLimitExceeded:
+            document = None
+            limit_refused = True
+        finally:
+            await resolved.aclose()
+    current = await authorized_trial(session, principal, trial_id, lock=True)
+    if current is None:
+        return None
+    if revision != source_revision(*current):
+        return {"state": "pending", "revision": source_revision(*current)}
+    # Missing and unfinished traces retry; completed terminal refusals are stable.
+    if document is None:
+        if limit_refused and current[0].finished_at is not None:
+            await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
+            await session.commit()
+        return {
+            "state": "unavailable",
+            "revision": revision,
+            **({"reason": "projection_limit"} if limit_refused else {}),
+        }
+    if current[0].finished_at is not None and (
+        document["trace_status"] == "available" or limit_refused
+    ):
+        await store_metrics(session, trial_id, revision, document)
+        # Publish the cache before releasing the stripe so waiting requests see it.
+        await session.commit()
+    return {"state": "available", "revision": revision, "projection": document}

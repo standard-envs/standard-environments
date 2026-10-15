@@ -127,7 +127,8 @@ To change the pin:
    names the reason in its stdout envelope's `result`, such as "Prompt is too long",
    instead of the envelope's first 200 characters), and the 2026-10-13 move to
    `bbc54537`, the first `patched/v0.24.0` stack (upstream Harbor 0.24.0 and RewardKit
-   0.2.1; see "Harbor 0.24 pin" in harbor-harness-matrix.md).)
+   0.2.1; see "Harbor 0.24 pin" in harbor-harness-matrix.md), and the 2026-10-14 move to
+   `59a06495`, harbor-patches#31 (antigravity-cli runs every step of a multi-step task).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

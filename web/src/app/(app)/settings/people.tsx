@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -13,11 +15,12 @@ import {
   useSendInvitation,
   useSetPersonRole,
 } from "@/data/people-hooks";
-import { roleLabel } from "@/lib/identity";
+import { roleLabel, useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 
 /** The owner's list of accounts: grant or remove Dev, and watch the deletion sync. */
 export function People() {
+  const { isDevelopment } = useIdentity();
   const people = usePeople();
   const setRole = useSetPersonRole();
 
@@ -26,6 +29,12 @@ export function People() {
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         A dev sees every run and admin section, and launches only with their own
         provider keys. Only you invite people, change roles, or spend the platform keys.
+      </p>
+
+      <p className="text-[13px] text-muted">
+        {isDevelopment ? "Local development sign-in is active; WorkOS names and emails are not synchronized. " : ""}
+        <Link className="underline" href="/settings?section=profile">Edit your profile</Link>
+        {" to update your name and links."}
       </p>
 
       <Invitations />

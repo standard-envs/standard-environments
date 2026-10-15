@@ -145,6 +145,26 @@ class FakeRepo:
         return routes
 
 
+def listing_manifests(routes: dict) -> dict:
+    """*routes* with every `ge.toml` a contents route serves also in the commit tree,
+    as GitHub lists each committed file."""
+    prefix = f"GET {REPO}/contents/"
+    served = [
+        key.removeprefix(prefix)
+        for key, (status, _) in routes.items()
+        if key.startswith(prefix) and key.endswith("ge.toml") and status == 200
+    ]
+    tree = f"GET {REPO}/git/trees/{COMMIT}"
+    status, body = routes[tree]
+    listed = {entry["path"] for entry in body["tree"]}
+    added = [
+        {"path": p, "mode": "100644", "type": "blob", "sha": f"m{len(p)}", "size": 64}
+        for p in served
+        if p not in listed
+    ]
+    return {**routes, tree: (status, {**body, "tree": body["tree"] + added})}
+
+
 @pytest.fixture
 def repo(api_app, session, bundle_storage, tmp_path):
     """Two task folders under `evals/tasks`, read by an inline stand-in workflow."""
@@ -157,7 +177,7 @@ def repo(api_app, session, bundle_storage, tmp_path):
 
     def install(overrides: dict | None = None) -> None:
         """Point the app and the stand-in at the repository as it is now."""
-        github = github_app({**fake.routes(), **(overrides or {})})
+        github = github_app(listing_manifests({**fake.routes(), **(overrides or {})}))
         transport = github._client._transport  # type: ignore[attr-defined]
         handler = transport.handler
 
@@ -198,11 +218,51 @@ async def _source(client) -> str:
     return added.json()["source_id"]
 
 
-async def _import(client, source_id: str, user: str = OWNER):
-    """Start an import as *user*."""
+async def _import(
+    client, source_id: str, user: str = OWNER, manifest_path: str | None = None
+):
+    """Start an import as *user*, of the eval set at *manifest_path* when given."""
     return await client.post(
-        f"/repo-sources/{source_id}/imports", headers=as_user(user)
+        f"/repo-sources/{source_id}/imports",
+        json={"manifest_path": manifest_path} if manifest_path else None,
+        headers=as_user(user),
     )
+
+
+#: Two eval sets in one repository, as general-environments holds one per plugin.
+SET_A = "packages/plugins/alpha/ge.toml"
+SET_B = "packages/plugins/beta/ge.toml"
+
+
+def _manifest_at(output: str, extra: bytes = b"") -> bytes:
+    """A valid manifest whose tasks are read under *output*."""
+    return (
+        VALID_MANIFEST.replace(
+            b'output = "build/tasks"', f'output = "{output}"'.encode()
+        )
+        + extra
+    )
+
+
+def two_sets(repo, extra_a: bytes = b"", extra_b: bytes = b"") -> dict:
+    """The stand-in repository as two eval sets, alpha under SET_A's folder and beta
+    under SET_B's; the manifest routes, to install again beside other routes."""
+    repo.folders = {
+        "packages/plugins/alpha/evals/alpha": repo.folders["evals/tasks/alpha"],
+        "packages/plugins/beta/evals/beta": repo.folders["evals/tasks/beta"],
+    }
+    manifests = {
+        f"GET {REPO}/contents/{SET_A}": (
+            200,
+            _manifest_at("packages/plugins/alpha/evals", extra_a),
+        ),
+        f"GET {REPO}/contents/{SET_B}": (
+            200,
+            _manifest_at("packages/plugins/beta/evals", extra_b),
+        ),
+    }
+    repo.install(manifests)
+    return manifests
 
 
 async def _imports(client, source_id: str) -> list[dict]:
@@ -434,7 +494,7 @@ async def test_an_import_needs_task_folders_access_and_no_running_one(
     assert (await _import(client, source_id)).status_code == 202
     again = await _import(client, source_id)
     assert again.status_code == 409
-    assert again.json()["detail"] == "an import of this repository is already running"
+    assert again.json()["detail"] == "an import of this eval set is already running"
 
 
 async def test_an_import_that_cannot_start_frees_the_repository(
@@ -829,7 +889,9 @@ async def test_a_manifest_names_where_the_tasks_are(
         }
     )
     github = github_app(
-        {**fake.routes(), f"GET {REPO}/contents/ge.toml": (200, VALID_MANIFEST)}
+        listing_manifests(
+            {**fake.routes(), f"GET {REPO}/contents/ge.toml": (200, VALID_MANIFEST)}
+        )
     )
     api_app.state.github_app = github
     api_app.state.repo_import_starter = _never
@@ -883,23 +945,28 @@ async def test_a_manifest_found_in_the_tree_names_where_the_tasks_are(
     assert len(tree_reads) == 1
 
 
-async def test_an_import_refused_for_several_manifests_names_them(
-    client, session, users, api_app, bundle_storage, tmp_path
+async def test_an_import_on_a_repository_with_several_sets_must_name_one(
+    client, session, users, repo
 ) -> None:
-    """Review: with several ge.toml files none is read, and the 409 says why."""
-    fake = FakeRepo({"tools/tasks/alpha": task_folder(tmp_path / "alpha", "alpha")})
-    routes = fake.routes()
-    tree = routes[f"GET {REPO}/git/trees/{COMMIT}"][1]
-    blob = next(entry for entry in tree["tree"] if entry["type"] == "blob")
-    tree["tree"] += [{**blob, "path": "a/ge.toml"}, {**blob, "path": "b/ge.toml"}]
-    api_app.state.github_app = github_app(routes)
-    api_app.state.repo_import_starter = _never
+    """Each ge.toml is an eval set: an import names one, a 409 lists them when it does
+    not, and only the named set's folders are read."""
+    two_sets(repo)
     source_id = await _source(client)
 
-    refused = await _import(client, source_id)
+    unnamed = await _import(client, source_id)
+    unknown = await _import(client, source_id, manifest_path="nowhere/ge.toml")
+    named = await _import(client, source_id, manifest_path=SET_A)
 
-    assert refused.status_code == 409
-    assert "a/ge.toml, b/ge.toml" in refused.json()["detail"]
+    assert unnamed.status_code == 409
+    assert unnamed.json()["detail"].endswith(f"name one: {SET_A}, {SET_B}")
+    assert unknown.status_code == 409
+    assert unknown.json()["detail"].startswith("no eval set at nowhere/ge.toml")
+    assert named.status_code == 202, named.text
+    [done] = await _imports(client, source_id)
+    assert done["manifest_path"] == SET_A
+    assert [task["path"] for task in done["tasks"]] == [
+        "packages/plugins/alpha/evals/alpha"
+    ]
 
 
 async def test_a_new_gate_file_rereads_trust_instead_of_reusing_it(
@@ -996,6 +1063,49 @@ async def test_a_trust_receipt_from_an_earlier_gate_is_reported(
     assert second["tasks"][0]["reason"].startswith(
         "trusted by an earlier gate result; this commit's was refused: "
     )
+
+
+async def test_every_dead_import_of_a_repository_is_superseded(
+    client, session, users, repo, api_app
+) -> None:
+    """Review (eval sets): with a dead import in each of two sets, starting either set
+    supersedes both, so neither reads as still running."""
+    manifests = two_sets(repo)
+    source_id = await _source(client)
+    api_app.state.repo_import_starter = _never
+    for path in (SET_B, SET_A):
+        assert (await _import(client, source_id, manifest_path=path)).status_code == 202
+    for item in await _imports(client, source_id):
+        row = await session.get(RepoImport, UUID(item["import_id"]))
+        assert row is not None
+        row.created_at = row.created_at - timedelta(hours=2)
+    await session.commit()
+    repo.install(manifests)
+
+    started = await _import(client, source_id, manifest_path=SET_A)
+
+    assert started.status_code == 202, started.text
+    states = [item["state"] for item in await _imports(client, source_id)]
+    assert states == ["done", "failed", "failed"]
+
+
+async def test_the_imports_list_takes_its_newest_window_per_eval_set(
+    client, session, users, repo
+) -> None:
+    """Review (eval sets): a set's history stays listed however busy another set is."""
+    two_sets(repo)
+    source_id = await _source(client)
+    for path in (SET_B, SET_A, SET_A):
+        assert (await _import(client, source_id, manifest_path=path)).status_code == 202
+
+    listed = await client.get(
+        f"/repo-sources/{source_id}/imports",
+        params={"manifest_path": SET_B, "limit": 1},
+        headers=as_user(OWNER),
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert [item["manifest_path"] for item in listed.json()] == [SET_B]
 
 
 async def test_an_import_running_past_an_hour_is_superseded(

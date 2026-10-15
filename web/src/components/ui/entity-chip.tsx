@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 
+import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
 export type EntityKind = "agent" | "harness" | "model" | "provider";
@@ -34,14 +35,16 @@ export function EntityChip({
   className,
   ...props
 }: EntityChipProps) {
+  const shown = kind === "model" ? displayModelName(value) : value;
   return (
     <span
       className={cn("entity-chip", className)}
       data-entity-kind={kind}
       data-palette={paletteForEntity(kind, value)}
+      title={shown !== value ? value : undefined}
       {...props}
     >
-      {children ?? value}
+      {children ?? shown}
     </span>
   );
 }

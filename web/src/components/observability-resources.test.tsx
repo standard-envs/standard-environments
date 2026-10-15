@@ -19,6 +19,6 @@ function execution(task: string, seconds: number): ExecutionMetrics {
 it("labels agent time as a clock duration and keeps the exact seconds in its tooltip", () => {
   render(<ResourcePanels unit="task" groups={[{ label: "org/task", executions: [execution("org/task", 600.4)] }]} />);
 
-  const bar = screen.getByRole("button", { name: "org/task 10:00 · 1/1 measured" });
+  const bar = screen.getByRole("group", { name: "org/task 10:00 · 1/1 measured" });
   expect(bar).toHaveAttribute("title", "org/task: 10:00 (600.4 s) · 1/1 measured");
 });

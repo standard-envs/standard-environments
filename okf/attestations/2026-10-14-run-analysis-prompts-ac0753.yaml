@@ -1,0 +1,28 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/run-analysis-prompts"
+  at: "2026-10-14T16:47:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added run-analysis 0.4.2 paragraph against this branch's TASK-BRIEF, GROUP-BRIEF, MASTER-BRIEF and SKILL.md diffs and plugin.toml; the rest of the note (dashboard, metrics, math audit) was not re-read"
+  details: "Added the 0.4.2 suggestion rules: grader answers kept out of suggestions, grader changes only for mis-scoring or duplicate criteria, no hand counts"
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/run-analysis-prompts"
+  at: "2026-10-14T16:58:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the first-push section (review receipt, hook, touched-surface selection) against CLAUDE.md Git rules 6 to 10 on this branch; the verifier and judge-failure sections were not re-read"
+  details: "Added Git rule 10: prompt, docs and rules-only branches skip the headless review and gate, run their owning suites, push --no-verify and name the skip"
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/run-analysis-prompts"
+  at: "2026-10-14T17:04:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.4.2 paragraph against TASK-BRIEF, GROUP-BRIEF, MASTER-BRIEF, SKILL.md and the comparison brief in ra_compare.prepare on this branch; the rest of the note (dashboard, metrics, math audit) was not re-read"
+  details: "The 0.4.2 suggestion rules now name the comparison brief too"
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/run-analysis-prompts"
+  at: "2026-10-14T17:14:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.4.2 paragraph against SUGGESTION-RULES.md, ra_common.render, ra_compare.prepare and the task, group and master templates on this branch; the rest of the note was not re-read"
+  details: "The suggestion rules now live in one fragment every brief includes"

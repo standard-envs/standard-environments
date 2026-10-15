@@ -477,3 +477,41 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
         pass
 
     assert ClosingVault.closed
+
+
+@pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
+async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
+    monkeypatch, tmp_path, api_key
+):
+    """Startup attaches recovery to the authenticating repository only with a key."""
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.workos_users import WorkOSUsers
+    from ge_core.adapters.api_key_identity import ApiKeyIdentity
+    from ge_core.adapters.oidc_identity import OidcIdentity
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
+    monkeypatch.setenv("GE_IDENTITY__OIDC_ISSUER", "https://api.workos.com/")
+    monkeypatch.setenv("GE_IDENTITY__WORKOS_CLIENT_ID", "client_startup")
+    monkeypatch.delenv("WORKOS_API_KEY", raising=False)
+    get_settings.cache_clear()
+    try:
+        app = create_app(ApiSettings(workos_api_key=api_key))
+        async with lifespan(app):
+            identity = app.state.services.identity
+            assert isinstance(identity, ApiKeyIdentity)
+            assert isinstance(identity._delegate, OidcIdentity)
+            repository = identity._delegate._repository
+            assert isinstance(repository, DatabasePrincipalRepository)
+            recovery = repository._workos_users
+            if api_key is None:
+                assert recovery is None
+            else:
+                assert isinstance(recovery, WorkOSUsers)
+                assert (
+                    recovery.provider == "oidc:https://api.workos.com/:client_startup"
+                )
+                assert recovery._api_key == api_key
+                assert repository._sessions is app.state.sessionmaker
+    finally:
+        get_settings.cache_clear()

@@ -353,23 +353,51 @@ under their existing access rules. It permits inspection of invalid or absent-au
 reports with a warning, without admitting their scores. Task judge defaults do not establish
 which model judged an attempt and are omitted from normalized native report provenance.
 
-The custom-benchmark Analyze prototype adds visual overview, comparison and trial
+The shared public and private benchmark Analyze dashboard provides overview, comparison and trial
 explorer tabs. Overview charts reward, outcomes, task/criterion scores, tokens,
 cost, duration, tools and coverage; comparisons plot submission-order trends and
 paired task changes. Clicking outcomes filters the explorer, and scored scatter
-points link to authorized trial pages. The richer dashboard is private-benchmark
-only for this rollout. The existing standard master report is unchanged.
+points link to authorized trial pages. Both private run groups and public rounds use
+the same dashboard and recorded configuration labels.
 
-Selected private runs automatically load primary traces. Token comparisons show input,
+Selected runs automatically load compact trace metrics. Token comparisons show input,
 output and cached-token histories plus mean usage by agent-turn ordinal, with optional
 per-run peak normalization and changing sample counts. Calculation tooltips state the
 denominators. Cost labels retain sub-cent precision; a source table separates indexed
 cost from ATIF final cost without adding them together. Scored-zero and failed-attempt
 token shares remain separate derived signals, not claims of wasted spend.
 
+Metrics accepts at most eight selected runs across public and private benchmarks.
+Oversized URL selections remain visible but start no metric requests until reduced;
+the selector disables adding a ninth run.
+Metrics first requests one authorized indexed snapshot per selected run or round,
+including task names and current cached trace projections. Both target kinds authorize
+before a SQL admission check caps aggregate source rows at 50,000 and their encoded
+JSON at 32 MiB, including related rewards, criteria and cached projections. Oversized
+selections return 413 without truncation; the response also has a 32 MiB encoded cap.
+Missing projections load
+from the compact trial metrics route with four requests per run and two retained
+reads per API process. The browser does not download trajectory messages to draw
+charts. Ready trials appear progressively; loading and failures remain visible, and
+Retry metrics refreshes the indexed and trace queries. Raw evidence links remain.
+Public-round trials without jobs retain indexed results but skip trace requests;
+they show unavailable trace coverage without a load-failure or retry alert.
+Completed traces over chart limits or permanently malformed cache a source-versioned
+refusal, so retrying unchanged evidence does not reread the full artifact. Readable
+siblings retain partial measurements and coverage; changed sources remain retryable.
+
+Chart labels lead with model, harness/version and reasoning effort, followed by
+submission time. Differences across selected runs and mixed configurations show their recorded fields rather
+than config ordinals. UUIDs remain technical identities, not chart labels. Run colors
+stay distinct within a selection and stable when that selection is reordered. Truncated configuration labels expose their
+full text on hover and keyboard focus; distribution labels use responsive HTML rows.
+Isolated token measurements remain visible; connected lines reveal markers on hover
+or keyboard focus, and missing measurements break the line.
+
 Metrics and GE Analyze are distinct subviews within Analyze. The former loads
 observations automatically; the latter explicitly launches per-run analysis and
-shows saved master prose, CSV findings and recommendation/verdict metadata. Saved
+shows saved master prose, CSV findings and recommendation/verdict metadata. Its status
+queries fetch report metadata only, not unused live snapshots or metric files. Saved
 findings are labeled with analysis provenance. Individual launches do not implicitly
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
@@ -386,3 +414,6 @@ have no entry point. History offers older conversation pages. Published task
 citations open the inspector; executed task-file citations open a read-only view
 of the exact turn source, revision and file digest. QA comparisons accept one
 target version to produce exactly the committed and edited arms. See [Task QA](task-qa.md) for scope and refusal rules.
+
+Progressive chart data uses a separate query cache entry. CSV export waits for the
+complete trace query, so an in-progress chart cannot silently shorten an export.

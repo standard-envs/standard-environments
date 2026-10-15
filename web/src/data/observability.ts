@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { JUDGE_RATES } from "./judge-metrics";
+import { displayModelName } from "@/lib/self-hosted";
 
 const measurement = z.object({
   value: z.number().finite().nonnegative().nullable(),
@@ -15,6 +16,8 @@ export const metricsReportSchema = z.object({
   executions: z.array(z.object({
     execution_id: z.string(),
     trial_id: z.string().nullable(),
+    /** False only when the snapshot knows this trial has no readable trace source. */
+    trace_readable: z.boolean().optional(),
     started_at: z.string().nullable().optional(),
     finished_at: z.string().nullable().optional(),
     trace_steps: z.array(z.object({
@@ -61,6 +64,7 @@ export const metricsReportSchema = z.object({
     model: z.string().nullable(),
     outcome: z.string(),
     reward: z.number().finite().nullable(),
+    trace_error: z.string().optional(),
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
     tools: z.record(z.string(), z.number().int().nonnegative()),
@@ -122,7 +126,7 @@ function canonicalConfiguration(value: unknown): unknown {
 
 /** "model · harness@version · effort" for a configuration key's fields; the requested version first, then what the agent reported. */
 export function configurationName(c: Record<string, unknown>): string {
-  return `${c.model ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"}`;
+  return `${displayModelName(c.model) ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"}`;
 }
 
 /** Key on the requested target so a failed launch slot and its scored trials share one configuration; saved rows without it keep their recorded fields. */

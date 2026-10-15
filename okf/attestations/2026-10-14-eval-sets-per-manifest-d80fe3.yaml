@@ -1,0 +1,114 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manifest, source-read and Repositories-page paragraphs of repo-sources.md and the import, running-slot, repository-benchmark and pages paragraphs of repo-imports.md against eval_sets, read_sets, manifest_at, pick_set, chosen_set, resolve_legacy, link_benchmark, finish_import, make_current, benchmark_links, the eval-sets migration and their tests (test_repo_sources_api, test_repo_imports_api, test_repo_benchmarks_api, test_migrations); other paragraphs not re-read"
+  details: "Each ge.toml is an eval set: discovery lists them all, imports and links name one (409 otherwise), one running import and one benchmark per set, and imports and links from before eval sets are named by the folders they read"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manifest, source-read and Repositories-page paragraphs of repo-sources.md and the import, running-slot, repository-benchmark and pages paragraphs of repo-imports.md against eval_sets, read_sets, manifest_at, pick_set, chosen_set, resolve_legacy, link_benchmark, finish_import, make_current, benchmark_links, the eval-sets migration and their tests (test_repo_sources_api, test_repo_imports_api, test_repo_benchmarks_api, test_migrations); other paragraphs not re-read"
+  details: "Each ge.toml is an eval set: discovery lists them all, imports and links name one (409 otherwise), one running import and one benchmark per set, and imports and links from before eval sets are named by the folders they read"
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What is listed paragraph of prompt-workspaces.md against open_repo and test_a_benchmark_lists_the_prompts_of_its_own_eval_set, and the Membership paragraph and the My tasks and benchmark-page bullets of custom-benchmarks.md against tasks/page.tsx, repo-imports.tsx and their tests; the rest of both notes was not re-read"
+  details: "The Prompts tab reads its import's eval set's [prompts]; the create form lists free eval sets and the benchmark page shows its set"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the What is listed paragraph of prompt-workspaces.md against open_repo and test_a_benchmark_lists_the_prompts_of_its_own_eval_set, and the Membership paragraph and the My tasks and benchmark-page bullets of custom-benchmarks.md against tasks/page.tsx, repo-imports.tsx and their tests; the rest of both notes was not re-read"
+  details: "The Prompts tab reads its import's eval set's [prompts]; the create form lists free eval sets and the benchmark page shows its set"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T17:48:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py, test_migrations.py, tasks/page.tsx or prompt_workspaces.md changed; searched each for repo_benchmarks, ge.toml, eval set, repo-sources and the repository Create choice: none describes the repository source read, imports, links or the create form's Repository choice (task-qa.md only says repository-backed benchmarks use prompt workspaces, still true). Bodies not re-read otherwise"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:17:32Z"
+  kind: reread
+  status: pass
+  method: "Review fixes: re-read the manifest-read status sentence against read_source_manifest's headline, the legacy-naming sentence against its ref guard, the stale-import sentence against _supersede_stale, and the import-list sentence against list_imports and read_imports; tests test_several_sets_none_usable_read_as_the_first_ones_status, test_a_read_at_another_ref_names_no_row, test_every_dead_import_of_a_repository_is_superseded and test_the_imports_list_takes_its_newest_window_per_eval_set each fail before and pass after"
+  details: "Several sets read found only when one is; only a default-branch read names legacy rows; every stale import of a repository is superseded; the imports list takes a manifest_path to window one set"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:17:32Z"
+  kind: reread
+  status: pass
+  method: "Review fixes: re-read the manifest-read status sentence against read_source_manifest's headline, the legacy-naming sentence against its ref guard, the stale-import sentence against _supersede_stale, and the import-list sentence against list_imports and read_imports; tests test_several_sets_none_usable_read_as_the_first_ones_status, test_a_read_at_another_ref_names_no_row, test_every_dead_import_of_a_repository_is_superseded and test_the_imports_list_takes_its_newest_window_per_eval_set each fail before and pass after"
+  details: "Several sets read found only when one is; only a default-branch read names legacy rows; every stale import of a repository is superseded; the imports list takes a manifest_path to window one set"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:31:20Z"
+  kind: reread
+  status: pass
+  method: "PR 945 review fixes: re-read the legacy-naming paragraph against resolve_legacy (no-tree guard, folder-only import naming) and the migration upgrade (backfill removed); repo-sources.md's discovery note against eval_sets; tests test_a_truncated_tree_names_no_row_from_before_eval_sets, test_an_import_from_before_a_path_change_keeps_no_set and test_eval_sets_migration_leaves_every_import_unnamed each fail before and pass after"
+  details: "Legacy imports are named only by their folders; nothing is named from a truncated tree; the migration names no row"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:31:20Z"
+  kind: reread
+  status: pass
+  method: "PR 945 review fixes: re-read the legacy-naming paragraph against resolve_legacy (no-tree guard, folder-only import naming) and the migration upgrade (backfill removed); repo-sources.md's discovery note against eval_sets; tests test_a_truncated_tree_names_no_row_from_before_eval_sets, test_an_import_from_before_a_path_change_keeps_no_set and test_eval_sets_migration_leaves_every_import_unnamed each fail before and pass after"
+  details: "Legacy imports are named only by their folders; nothing is named from a truncated tree; the migration names no row"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:36:33Z"
+  kind: reread
+  status: pass
+  method: "PR 945 review round 2: re-read the Prompts-tab naming sentence against open_repo and name_import, the start-reread sentence against useStartImport's onSettled, and the picker sentence against useFreeRepoSets' unread/retry and the Tasks page alert; tests test_opening_an_older_import_names_that_import_alone, 'keeps watching an import whose start names a link from before eval sets' and 'names a repository whose eval sets could not be read, with a Retry' each fail before and pass after"
+  details: "The Prompts tab names only its own import; a start rereads the sources; unread repositories are named in the picker"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:49:37Z"
+  kind: reread
+  status: pass
+  method: "PR 945 round 3: re-read the discovery sentence against eval_sets' nameable_manifest_path filter and the legacy-naming paragraph against name_import's at_or_under; tests test_discovery_lists_only_set_paths_an_import_can_name and test_an_import_of_a_task_at_the_sets_own_folder_is_named each fail before and pass after"
+  details: "Discovery lists only nameable paths; a task at a set's own folder names its import"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T18:49:37Z"
+  kind: reread
+  status: pass
+  method: "PR 945 round 3: re-read the discovery sentence against eval_sets' nameable_manifest_path filter and the legacy-naming paragraph against name_import's at_or_under; tests test_discovery_lists_only_set_paths_an_import_can_name and test_an_import_of_a_task_at_the_sets_own_folder_is_named each fail before and pass after"
+  details: "Discovery lists only nameable paths; a task at a set's own folder names its import"
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/eval-sets-per-manifest"
+  at: "2026-10-14T19:03:33Z"
+  kind: reread
+  status: pass
+  method: "PR 945 round 4: re-read the re-add sentence against add_repo_source and _move_link; test test_a_moved_source_path_takes_its_benchmark_along fails before and passes after"
+  details: "A re-add with a new path moves its old path's benchmark"

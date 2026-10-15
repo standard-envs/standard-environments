@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { EndpointModel, EndpointStatus, ModelEndpoint } from "@/contracts";
 
 import {
   needsQuantization,
   capabilityChips,
+  configurationModelLabel,
+  displayModelName,
   findStudioLoadModel,
   isSelfHostedAlias,
   lastSeenNote,
@@ -254,5 +256,53 @@ describe("selfHostedSourceLabel", () => {
     expect(
       selfHostedSourceLabel([endpoint({ serverKind: undefined })], "sh-1a2b3c4d-qwen-qwen3.8-27b"),
     ).toBe("Self-hosted · studio box");
+  });
+});
+
+describe("displayModelName", () => {
+  // Written by `self_hosted_canonical_model` (ge_core.models.model_shapes).
+  const NEMOTRON = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
+
+  it("drops the self-hosted prefix and its provider segment", () => {
+    expect(displayModelName(`self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    expect(displayModelName("self-hosted/lmstudio-community/qwen3.8-27b")).toBe(
+      "qwen3.8-27b",
+    );
+  });
+
+  it("keeps a single-segment name whole", () => {
+    expect(displayModelName("self-hosted/gpt-oss:20b")).toBe("gpt-oss:20b");
+  });
+
+  it("shows only the model, however deep the server's own id is", () => {
+    // The slug is the server's model id (a Hugging Face repo such as unsloth/<model>), so it may nest.
+    expect(displayModelName(`self-hosted/models/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+  });
+
+  it("leaves every other id alone so distinct models stay distinct", () => {
+    for (const id of ["openrouter/anthropic/claude-x", "anthropic/claude-x", "sh-1a2b3c4d-qwen"]) {
+      expect(displayModelName(id)).toBe(id);
+    }
+    expect(displayModelName(null)).toBeNull();
+  });
+
+  it("types a label as a plain string, never as the stored id's own type", () => {
+    const stored = "self-hosted/unsloth/x" as const;
+    expectTypeOf(displayModelName(stored)).toEqualTypeOf<string>();
+    expectTypeOf(displayModelName(null)).toEqualTypeOf<null>();
+  });
+
+  it("strips only a self-hosted provider's configuration", () => {
+    // OpenRouter admits a two-segment provider-relative name (platform_gateway_providers.py).
+    expect(configurationModelLabel("openrouter", "self-hosted/foo")).toBe("openrouter/self-hosted/foo");
+  });
+
+  it("labels a frozen configuration without repeating the provider", () => {
+    expect(configurationModelLabel("self-hosted", `self-hosted/unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    // A self-hosted configuration whose name carries no prefix still shows the bare model.
+    expect(configurationModelLabel("self-hosted", `unsloth/${NEMOTRON}`)).toBe(NEMOTRON);
+    expect(configurationModelLabel("openrouter", "anthropic/claude-x")).toBe(
+      "openrouter/anthropic/claude-x",
+    );
   });
 });

@@ -1,0 +1,466 @@
+"""Batched observations using shared trial visibility and reward rules."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CompletedRound,
+    Job,
+    JobEnv,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+    Trial,
+    TrialCriterionResult,
+    TrialMetricProjection,
+    TrialReward,
+)
+from ge_api.db.tables.authoring import DraftRevisionRun
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
+from ge_api.schemas import (
+    JudgeSelectorsRead,
+    RunGroupAttemptExecutionRead,
+    TrialCriterionResultRead,
+    TrialDetail,
+    TrialRewardRead,
+)
+from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
+from ge_api.services.run_groups import RunGroupNotFound, read_run_group
+from ge_api.services.runs import pick_reward, viewer_owns
+from ge_api.services.trace_metrics import (
+    MAX_TRACE_PROJECTION_BYTES,
+    current_projection,
+    objects,
+    source_revision,
+)
+from ge_api.services.trial_artifacts import trial_traces_visible_to
+from ge_api.services.trial_projection import trial_read
+from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.models.load_settings import published_load_settings
+from ge_core.ports.identity import Principal
+
+MAX_SNAPSHOT_ENTRIES = 50_000
+MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+
+
+def _reject_oversized_snapshot() -> None:
+    """Reject an entire selection rather than silently truncating comparisons."""
+    raise HTTPException(413, "Comparison exceeds the snapshot size limit")
+
+
+type SnapshotSources = tuple[
+    list[tuple[Any, Any]],
+    sa.Select[Any] | sa.CompoundSelect[Any],
+    sa.Select[Any] | sa.CompoundSelect[Any],
+    sa.ColumnElement[bool],
+]
+
+
+async def _run_group_snapshot_sources(
+    session: AsyncSession, principal: Principal, target_id: UUID
+) -> SnapshotSources:
+    """Authorize the group owner before describing its retained source rows."""
+    sources: list[tuple[Any, Any]] = []
+    owner = await session.scalar(
+        sa.select(RunGroup.submitted_by).where(RunGroup.group_id == target_id)
+    )
+    if owner is None or (not principal.is_admin and owner != principal.user_id):
+        raise HTTPException(404, "Run unavailable")
+    sources.extend(
+        (table, table.group_id == target_id)
+        for table in (
+            RunGroup,
+            RunGroupTarget,
+            RunGroupTask,
+            RunGroupJob,
+            RunGroupAttemptSlot,
+            RunGroupAttemptExecution,
+        )
+    )
+    job_ids = sa.union(
+        sa.select(RunGroupAttemptExecution.job_id).where(
+            RunGroupAttemptExecution.group_id == target_id
+        ),
+        sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == target_id),
+    )
+    trial_condition = Trial.job_id.in_(job_ids)
+    task_ids: sa.CompoundSelect[Any] = sa.union(
+        sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == target_id),
+        sa.select(Trial.task_id).where(trial_condition),
+    )
+    return sources, job_ids, task_ids, trial_condition
+
+
+async def _round_snapshot_sources(
+    session: AsyncSession, principal: Principal, target_id: UUID
+) -> SnapshotSources:
+    """Authorize all round members without materializing their stored payloads."""
+    sources: list[tuple[Any, Any]] = []
+    members = (
+        sa.select(sa.func.unnest(CompletedRound.member_trial_ids).label("trial_id"))
+        .where(CompletedRound.round_id == target_id)
+        .subquery()
+    )
+    exists = await session.scalar(
+        sa.select(CompletedRound.round_id).where(CompletedRound.round_id == target_id)
+    )
+    inaccessible = await session.scalar(
+        sa.select(
+            sa.exists()
+            .where(
+                ~sa.exists().where(
+                    Trial.trial_id == members.c.trial_id,
+                    trial_visible_to(principal),
+                )
+            )
+            .select_from(members)
+        )
+    )
+    if exists is None or inaccessible:
+        raise HTTPException(404, "Round unavailable")
+    trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
+    job_ids = sa.select(Trial.job_id).where(trial_condition)
+    task_ids = sa.select(Trial.task_id).where(trial_condition)
+    sources.append((CompletedRound, CompletedRound.round_id == target_id))
+    return sources, job_ids, task_ids, trial_condition
+
+
+async def _admit_snapshot(
+    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+) -> None:
+    """Measure authorized source rows in SQL before loading their bodies."""
+    resolve = (
+        _run_group_snapshot_sources if kind == "run_group" else _round_snapshot_sources
+    )
+    sources, job_ids, task_ids, trial_condition = await resolve(
+        session, principal, target_id
+    )
+    trial_ids = sa.select(Trial.trial_id).where(trial_condition)
+    sources.extend(
+        [
+            (Trial, trial_condition),
+            (JobSubmission, JobSubmission.job_id.in_(job_ids)),
+            (Job, Job.job_id.in_(job_ids)),
+            (JobEnv, JobEnv.job_id.in_(job_ids)),
+            (JobGatewayRoute, JobGatewayRoute.job_id.in_(job_ids)),
+            (DraftRevisionRun, DraftRevisionRun.job_id.in_(job_ids)),
+            (Task, Task.task_id.in_(task_ids)),
+            (TrialReward, TrialReward.trial_id.in_(trial_ids)),
+            (TrialCriterionResult, TrialCriterionResult.trial_id.in_(trial_ids)),
+            (TrialMetricProjection, TrialMetricProjection.trial_id.in_(trial_ids)),
+        ]
+    )
+    sizes = []
+    for model, condition in sources:
+        row_bytes = sa.func.octet_length(
+            sa.cast(sa.func.row_to_json(model.__table__.table_valued()), sa.Text)
+        )
+        sizes.append(
+            sa.select(
+                sa.func.count().label("entries"),
+                sa.func.coalesce(sa.func.sum(row_bytes), 0).label("encoded_bytes"),
+            )
+            .select_from(model)
+            .where(condition)
+        )
+    totals = sa.union_all(*sizes).subquery()
+    entries, encoded_bytes = (
+        await session.execute(
+            sa.select(
+                sa.func.sum(totals.c.entries), sa.func.sum(totals.c.encoded_bytes)
+            )
+        )
+    ).one()
+    if entries > MAX_SNAPSHOT_ENTRIES or encoded_bytes > MAX_SNAPSHOT_BYTES:
+        _reject_oversized_snapshot()
+
+
+async def _resolve_target(
+    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[Trial]]:
+    """Resolve visible run members and reject partially visible rounds."""
+    group = None
+    lineage: list[dict[str, Any]] = []
+    member_ids: set[UUID] = set()
+    if kind == "run_group":
+        try:
+            group = await read_run_group(session, target_id, principal)
+            cursor = None
+            while True:
+                rows, _, cursor = await list_run_group_attempt_execution_history(
+                    session, target_id, principal, limit=200, cursor=cursor
+                )
+                lineage.extend(
+                    RunGroupAttemptExecutionRead.model_validate(
+                        row, from_attributes=True
+                    ).model_dump(mode="json")
+                    for row in rows
+                )
+                if len(lineage) > MAX_SNAPSHOT_ENTRIES:
+                    _reject_oversized_snapshot()
+                if cursor is None:
+                    break
+        except RunGroupNotFound as exc:
+            raise HTTPException(404, "Run unavailable") from exc
+        condition = Trial.job_id.in_({UUID(row["job_id"]) for row in lineage})
+    else:
+        round_row = await session.get(CompletedRound, target_id)
+        if round_row is None:
+            raise HTTPException(404, "Round unavailable")
+        member_ids = set(round_row.member_trial_ids)
+        condition = Trial.trial_id.in_(member_ids)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(condition, trial_visible_to(principal))
+            .order_by(Trial.started_at, Trial.trial_id)
+            .limit(MAX_SNAPSHOT_ENTRIES + 1)
+        )
+    )
+    if len(trials) > MAX_SNAPSHOT_ENTRIES:
+        _reject_oversized_snapshot()
+    if kind == "round" and len(trials) != len(member_ids):
+        raise HTTPException(404, "Round unavailable")
+    return group.model_dump(mode="json") if group else None, lineage, trials
+
+
+def _project_trial(
+    trial: Trial,
+    principal: Principal,
+    job: JobSubmission | None,
+    rewards: list[TrialRewardRead],
+    criteria: list[TrialCriterionResultRead],
+    judge: JudgeSelectorsRead | None,
+    job_trial_count: int,
+) -> dict[str, Any]:
+    """Project chart fields with the same reward and payload visibility rules."""
+    detail = TrialDetail.model_validate(trial_read(trial, principal))
+    detail.rewards = rewards
+    detail.criterion_results = criteria
+    detail.reward_dimension, detail.reward = pick_reward(
+        (r.dimension, r.value) for r in detail.rewards
+    )
+    detail.judge = judge
+    # Unlike trial detail, this snapshot keeps only chart timing and step fields.
+    if not detail.redacted and (job is None or job.purged_at is None):
+        payload = trial.harbor_payload or {}
+        detail.harbor_payload = {
+            key: payload[key]
+            for key in (
+                "agent_execution",
+                "agent_setup",
+                "environment_setup",
+                "verifier",
+                "_ge_gateway_usage",
+            )
+            if key in payload
+        }
+        usage = detail.harbor_payload.get("_ge_gateway_usage")
+        # A round subset cannot attribute a multi-trial job's copied totals.
+        if (
+            isinstance(usage, dict)
+            and usage.get("scope") == "job"
+            and job_trial_count != 1
+        ):
+            detail.harbor_payload.pop("_ge_gateway_usage")
+        detail.harbor_payload["step_results"] = [
+            {
+                key: step[key]
+                for key in (
+                    "step_name",
+                    "agent_execution",
+                    "verifier",
+                    "agent_result",
+                    "verifier_result",
+                    "exception_info",
+                )
+                if key in step
+            }
+            for step in objects(payload.get("step_results"))
+        ]
+    return detail.model_dump(mode="json")
+
+
+def _project_jobs(
+    jobs: dict[UUID, JobSubmission],
+    trials: list[Trial],
+    drafts: dict[UUID, UUID],
+    routes: dict[UUID, JobGatewayRoute],
+    principal: Principal,
+) -> dict[str, Any]:
+    """Project job timing and frozen configuration with public argument fingerprints."""
+    trial_ids_by_job: dict[UUID, list[str]] = defaultdict(list)
+    for trial in trials:
+        if trial.job_id is not None:
+            trial_ids_by_job[trial.job_id].append(str(trial.trial_id))
+    job_reads = {}
+    for job_id, job in jobs.items():
+        route = routes.get(job_id)
+        own = viewer_owns(job, principal)
+        job_reads[str(job_id)] = {
+            "status": str(job.status),
+            "environment": job.environment,
+            "trial_ids": trial_ids_by_job.get(job_id, []),
+            "draft_revision_id": str(drafts[job_id]) if job_id in drafts else None,
+            "started_at": job.started_at,
+            "finished_at": job.finished_at,
+            **{
+                field: getattr(route, field, None)
+                for field in (
+                    "model_quantization",
+                    "judge_model_quantization",
+                    "model_sampling",
+                    "judge_model_sampling",
+                    "model_parallel_slots",
+                )
+            },
+            "model_load_settings": (
+                route.model_load_settings
+                if own
+                else published_load_settings(route.model_load_settings)
+            )
+            if route
+            else {},
+        }
+    return job_reads
+
+
+async def _cached_projections(
+    session: AsyncSession,
+    principal: Principal,
+    trials: list[Trial],
+    jobs: dict[UUID, JobSubmission],
+) -> dict[str, Any]:
+    """Return current compact metrics only for visible, unpurged traces."""
+    trial_ids = [trial.trial_id for trial in trials]
+    readable = set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(trial_ids), trial_traces_visible_to(principal)
+            )
+        )
+    )
+    by_id = {t.trial_id: t for t in trials}
+    projections = {}
+    for cached in await session.scalars(
+        sa.select(TrialMetricProjection).where(
+            TrialMetricProjection.trial_id.in_(readable),
+            sa.func.octet_length(sa.cast(TrialMetricProjection.document, sa.Text))
+            <= MAX_TRACE_PROJECTION_BYTES,
+        )
+    ):
+        trial = by_id[cached.trial_id]
+        job = jobs.get(trial.job_id) if trial.job_id else None
+        if job and job.purged_at is None:
+            projection = current_projection(cached, source_revision(trial, job))
+            if projection is not None:
+                projections[str(trial.trial_id)] = projection
+    return projections
+
+
+async def indexed_snapshot(
+    session: AsyncSession, principal: Principal, kind: str, target_id: UUID
+) -> dict[str, Any]:
+    """Batch an authorized selection without eligibility or artifact I/O."""
+    await _admit_snapshot(session, principal, kind, target_id)
+    group, lineage, trials = await _resolve_target(session, principal, kind, target_id)
+    job_ids = {t.job_id for t in trials if t.job_id} | {
+        UUID(row["job_id"]) for row in lineage
+    }
+    jobs = {
+        j.job_id: j
+        for j in await session.scalars(
+            sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+        )
+    }
+    job_trial_counts = {
+        job_id: count
+        for job_id, count in await session.execute(
+            sa.select(Trial.job_id, sa.func.count(Trial.trial_id))
+            .where(Trial.job_id.in_(job_ids))
+            .group_by(Trial.job_id)
+        )
+    }
+    trial_ids = [t.trial_id for t in trials]
+    rewards: dict[UUID, list[TrialRewardRead]] = defaultdict(list)
+    criteria: dict[UUID, list[TrialCriterionResultRead]] = defaultdict(list)
+    for row in await session.scalars(
+        sa.select(TrialReward)
+        .where(TrialReward.trial_id.in_(trial_ids))
+        .order_by(TrialReward.dimension)
+    ):
+        rewards[row.trial_id].append(TrialRewardRead.model_validate(row))
+    for criterion in await session.scalars(
+        sa.select(TrialCriterionResult)
+        .where(TrialCriterionResult.trial_id.in_(trial_ids))
+        .order_by(TrialCriterionResult.dimension, TrialCriterionResult.criterion_id)
+    ):
+        criteria[criterion.trial_id].append(
+            TrialCriterionResultRead.model_validate(criterion)
+        )
+    judges = await judge_selectors_for_jobs(session, list(job_ids))
+    drafts = {
+        job_id: revision_id
+        for job_id, revision_id in await session.execute(
+            sa.select(DraftRevisionRun.job_id, DraftRevisionRun.revision_id).where(
+                DraftRevisionRun.job_id.in_(job_ids)
+            )
+        )
+    }
+    routes = {
+        r.job_id: r
+        for r in await session.scalars(
+            sa.select(JobGatewayRoute).where(JobGatewayRoute.job_id.in_(job_ids))
+        )
+    }
+    task_ids = {t.task_id for t in trials if t.task_id} | {
+        UUID(row["task_id"]) for row in lineage
+    }
+    tasks = {
+        str(t.task_id): {"org": t.org, "name": t.name, "digest": t.digest}
+        for t in await session.scalars(
+            sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
+        )
+    }
+    details = {
+        str(trial.trial_id): _project_trial(
+            trial,
+            principal,
+            jobs.get(trial.job_id) if trial.job_id else None,
+            rewards[trial.trial_id],
+            criteria[trial.trial_id],
+            judges.get(trial.job_id) if trial.job_id else None,
+            job_trial_counts.get(trial.job_id, 0),
+        )
+        for trial in trials
+    }
+    job_reads = _project_jobs(jobs, trials, drafts, routes, principal)
+    projections = await _cached_projections(session, principal, trials, jobs)
+    snapshot = {
+        "projections": projections,
+        "group": group,
+        "lineage": lineage,
+        "jobs": job_reads,
+        "trials": details,
+        "tasks": tasks,
+    }
+    encoded_bytes = 0
+    for chunk in json.JSONEncoder(default=str, ensure_ascii=False).iterencode(snapshot):
+        encoded_bytes += len(chunk.encode("utf-8"))
+        if encoded_bytes > MAX_SNAPSHOT_BYTES:
+            _reject_oversized_snapshot()
+    return snapshot

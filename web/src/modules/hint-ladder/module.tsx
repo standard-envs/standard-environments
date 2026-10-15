@@ -28,6 +28,7 @@ import {
   type RungInput,
 } from "@/lib/hint-ladder";
 import { deriveVerdict, presentGate } from "@/lib/verifier";
+import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -183,7 +184,7 @@ function Rung({ rung, showRuns }: { rung: DerivedRung; showRuns: boolean }) {
                       ? "border-warn bg-warn-dim text-warn"
                       : "border-border bg-elev2 text-muted",
                   )}
-                  title={run.model ?? run.agent}
+                  title={displayModelName(run.model) ?? run.agent}
                 >
                   {run.agent} {run.score === null ? "void" : run.score.toFixed(2)}
                 </span>

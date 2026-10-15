@@ -11,8 +11,11 @@ const SOURCE = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
 const BENCHMARK = "5d0c1e2f-0000-4000-8000-00000000c0de";
 const NEWER = "11111111-0000-4000-8000-000000000001";
 const OLDER = "22222222-0000-4000-8000-000000000002";
+/** The eval set the benchmark keeps, and another set of the same repository. */
+const SET = "packages/plugins/code-review/ge.toml";
+const OTHER_SET = "packages/plugins/run-analysis/ge.toml";
 
-/** A source as `GET /repo-sources` returns it, kept on *benchmark*. */
+/** A source as `GET /repo-sources` returns it, its set `SET` kept on *benchmark*. */
 function source(benchmark: string | null): repoSources.RepoSource {
   return {
     source_id: SOURCE,
@@ -22,16 +25,18 @@ function source(benchmark: string | null): repoSources.RepoSource {
     default_branch: "main",
     manifest_path: "ge.toml",
     created_at: "2026-10-09T18:00:00Z",
-    benchmark_id: benchmark,
-    current_import_id: benchmark ? NEWER : null,
+    benchmarks: benchmark
+      ? [{ manifest_path: SET, benchmark_id: benchmark, current_import_id: NEWER }]
+      : [],
   };
 }
 
-/** A finished import of one trusted folder at *commit*. */
-function finished(importId: string, commit: string): repoSources.RepoImport {
+/** A finished import of one trusted folder of *set* at *commit*. */
+function finished(importId: string, commit: string, set = SET): repoSources.RepoImport {
   return {
     import_id: importId,
     source_id: SOURCE,
+    manifest_path: set,
     commit_sha: commit.repeat(40).slice(0, 40),
     state: "done",
     reason: null,
@@ -93,6 +98,7 @@ describe("RepoBenchmarkPanel", () => {
     const current = vi.spyOn(repoSources, "makeImportCurrent").mockResolvedValue({
       benchmark_id: BENCHMARK,
       source_id: SOURCE,
+      manifest_path: SET,
       import_id: OLDER,
     });
     const user = userEvent.setup();
@@ -106,6 +112,26 @@ describe("RepoBenchmarkPanel", () => {
 
     expect(current).toHaveBeenCalledWith(SOURCE, OLDER);
     await vi.waitFor(() => expect(moved).toHaveBeenCalled());
+  });
+
+  it("lists and imports only the eval set the benchmark keeps", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue([
+      finished(OLDER, "c", OTHER_SET),
+      finished(NEWER, "b"),
+    ]);
+    const start = vi
+      .spyOn(repoSources, "startRepoImport")
+      .mockResolvedValue(finished(OLDER, "d"));
+    const user = userEvent.setup();
+    mount();
+
+    const table = await screen.findByRole("table", { name: "Imports" });
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(1);
+    expect(screen.getByText(SET)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Import newest commit" }));
+
+    expect(start).toHaveBeenCalledWith(SOURCE, SET);
   });
 
   it("shows nothing for a benchmark no repository keeps", async () => {
@@ -188,6 +214,24 @@ describe("RepoBenchmarkPanel", () => {
 
     await vi.waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
     expect(imports.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("keeps watching an import whose start names a link from before eval sets", async () => {
+    const legacy = { ...source(BENCHMARK), benchmarks: [{ ...source(BENCHMARK).benchmarks[0]!, manifest_path: null }] };
+    vi.spyOn(repoSources, "fetchRepoSources")
+      .mockResolvedValueOnce([legacy])
+      .mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockImplementation(async (_id, path) =>
+      path === null ? [{ ...finished(OLDER, "a"), manifest_path: null }] : [finished(NEWER, "b")],
+    );
+    vi.spyOn(repoSources, "startRepoImport").mockResolvedValue(finished(NEWER, "b"));
+    const user = userEvent.setup();
+    const moved = mount();
+
+    await user.click(await screen.findByRole("button", { name: "Import newest commit" }));
+
+    // The start names the link's set, so the panel follows it to the import it began.
+    await vi.waitFor(() => expect(moved).toHaveBeenCalledTimes(1));
   });
 
   it("shows the reason a finished import gives, such as a benchmark it could not move", async () => {

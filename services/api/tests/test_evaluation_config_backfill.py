@@ -341,9 +341,10 @@ async def test_backfill_refuses_gcp_run_before_role_isolation(session, users) ->
 
 
 @pytest.mark.parametrize("agent_binding", ["current", "source", "none"])
-async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
+async def test_backfill_admits_masked_antigravity_oauth_path_by_its_one_provider(
     session, users, agent_binding
 ) -> None:
+    """agy signs in only to Antigravity, so a run with no binding still resolves."""
     job_id = uuid4()
     source_job_id = uuid4() if agent_binding == "source" else None
     agent_credential = UserCredential(
@@ -452,16 +453,10 @@ async def test_backfill_requires_bound_agent_for_masked_antigravity_oauth_path(
     report = await backfill_evaluation_configs(session)
 
     await session.refresh(trial)
-    if agent_binding != "none":
-        assert report.projected_trial_ids == [trial.trial_id]
-        assert trial.evaluation_config is not None
-        assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
-        assert trial.evaluation_config["judge"]["model"] == (
-            "claude-haiku-4-5-20251001"
-        )
-    else:
-        assert report.unresolved_trial_ids == [trial.trial_id]
-        assert trial.evaluation_config is None
+    assert report.projected_trial_ids == [trial.trial_id]
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["model_name"] == "gemini-3.8-flash-high"
+    assert trial.evaluation_config["judge"]["model"] == ("claude-haiku-4-5-20251001")
 
 
 async def test_backfill_accepts_gcp_agent_phase_with_shared_agent_judge_credential(
@@ -790,18 +785,25 @@ async def test_backfill_checks_compaction_against_the_setting_the_job_froze(
     assert todays_value.trial_id in report.unresolved_trial_ids
 
 
-async def _regrade_of(session, source_job_id: UUID, trial_id: UUID) -> UUID:
-    """A judge-only regrade job of *trial_id* whose agent ran in *source_job_id*."""
+async def _regrade_of(
+    session, source_job_id: UUID, trial_id: UUID, *, routed: bool = True
+) -> UUID:
+    """A judge-only regrade job of *trial_id* whose agent ran in *source_job_id*; a
+    credentialed judge's regrade has no gateway route of its own."""
     regrade_job_id = uuid4()
     regrade = JobSubmission(
         job_id=regrade_job_id,
         submitted_by="dev-admin",
         harbor_job_config={},
-        gateway_route=JobGatewayRoute(
-            gateway_id="https://gateway.test",
-            key_alias=f"regrade-{regrade_job_id}",
-            model="judge",
-            secret_ref=f"secret:regrade:{regrade_job_id}",
+        gateway_route=(
+            JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"regrade-{regrade_job_id}",
+                model="judge",
+                secret_ref=f"secret:regrade:{regrade_job_id}",
+            )
+            if routed
+            else None
         ),
     )
     session.add(regrade)
@@ -862,6 +864,128 @@ async def test_ingest_and_backfill_read_the_agent_jobs_frozen_compaction(
 
     assert backfilled.evaluation_config is not None
     assert backfilled.evaluation_config["model_parameters"] == expected
+
+
+@pytest.mark.parametrize("regrade", [None, "routed", "route-less"])
+async def test_live_ingest_names_a_self_hosted_trial_as_the_backfill_does(
+    session, users, monkeypatch, regrade: str | None
+) -> None:
+    """Ingest names a self-hosted model from the route of the job its agent ran in, read
+    once per job, as the backfill does; a routeless regrade reads its source job's."""
+    from ge_api.db.tables import EndpointModel, ModelEndpoint
+    from ge_api.services import results as results_service
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+    alias = "sh-a08ef901-unsloth-nvidia-nemotron-3.5-lightning-30b-ud-q4-k-xl"
+    model_id = "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF"
+    endpoint = ModelEndpoint(
+        user_id="dev-admin",
+        label="Unsloth Studio",
+        access=EndpointAccess.PUBLIC_URL,
+        public_url="https://studio.example.com",
+        status=EndpointStatus.CONNECTED,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+    )
+    session.add(endpoint)
+    await session.flush()
+    session.add(
+        EndpointModel(
+            endpoint_id=endpoint.endpoint_id,
+            model_id=model_id,
+            display_name=model_id,
+            gateway_alias=alias,
+            seen_at=datetime.now(UTC),
+        )
+    )
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"route-{job_id}",
+                model=alias,
+                model_quantization="UD-Q4_K_XL",
+                protocol="anthropic_compatible",
+                secret_ref=f"secret:route:{job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    ingest_job_id = job_id
+    if regrade is not None:
+        session.add(Job(job_id=job_id, n_total_trials=1))
+        source = _trial(job_id=job_id, credential_source=CredentialSource.PLATFORM)
+        session.add(source)
+        await session.flush()
+        ingest_job_id = await _regrade_of(
+            session, job_id, source.trial_id, routed=regrade == "routed"
+        )
+        job = await session.get(JobSubmission, ingest_job_id)
+        job.retry_of_trial_id = source.trial_id
+        job.source_agent_job_id = job_id
+        await session.flush()
+    live_ids = [uuid4(), uuid4()]
+    payloads = [
+        {
+            **_trial(trial_id=live_id, job_id=ingest_job_id).harbor_payload,
+            "agent_info": {
+                "name": "claude-code",
+                "version": "2.1.291",
+                "model_info": {"name": alias, "provider": "anthropic"},
+            },
+            "config": {
+                "agent": {
+                    "name": "claude-code",
+                    "import_path": None,
+                    "model_name": alias,
+                    "kwargs": {"version": "2.1.291"},
+                    "env": {
+                        "ANTHROPIC_API_KEY": "[redacted:credential]",
+                        "ANTHROPIC_BASE_URL": "https://gateway.test",
+                    },
+                }
+            },
+            "id": str(live_id),
+            "trial_name": f"live-{index}",
+            "task_name": "org/task",
+        }
+        for index, live_id in enumerate(live_ids)
+    ]
+    reads: list[object] = []
+    reader = results_service.self_hosted_route_facts
+
+    async def counted(session, job_ids):
+        """Count route reads made while ingesting the job."""
+        reads.append(job_ids)
+        return await reader(session, job_ids)
+
+    monkeypatch.setattr(results_service, "self_hosted_route_facts", counted)
+    await results_service.ingest_job_result(
+        session,
+        ingest_job_id,
+        {"id": str(uuid4()), "trial_results": payloads},
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.PLATFORM,
+    )
+
+    assert len(reads) == 1
+    ingested = []
+    for live_id in live_ids:
+        live = await session.get(Trial, live_id)
+        assert live is not None and live.evaluation_config is not None
+        assert live.evaluation_config["model_provider"] == "self-hosted"
+        assert live.evaluation_config["model_name"] == model_id
+        ingested.append(live.evaluation_config)
+        live.evaluation_config = None
+        live.evaluation_config_digest = None
+    await session.flush()
+    await backfill_evaluation_configs(session)
+    for live_id, expected in zip(live_ids, ingested, strict=True):
+        backfilled = await session.get(Trial, live_id)
+        assert backfilled is not None and backfilled.evaluation_config == expected
 
 
 async def test_backfill_gives_a_route_with_load_settings_the_write_time_configuration(
@@ -1306,3 +1430,121 @@ async def test_backfill_does_not_overwrite_resolved_model_changed_after_its_read
             sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
         )
         await verify.commit()
+
+
+def _old_agy_trial(job_id: UUID | None) -> Trial:
+    """A real pre-rename agy payload whose grader env names an agy judge."""
+    import json
+    from pathlib import Path
+
+    payload = json.loads(
+        (
+            Path(__file__).parent
+            / "fixtures"
+            / "evaluation_config"
+            / "antigravity_google_prefix.json"
+        ).read_text()
+    )
+    payload["config"]["verifier"]["env"].update(
+        REWARDKIT_JUDGE="agy",
+        REWARDKIT_MODEL="gemini-3.7-flash",
+        AGY_MODEL_EFFORT="low",
+    )
+    return Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name="old-agy",
+        task_name="org/task",
+        agent_name="antigravity-cli",
+        model_name="gemini-3.8-flash",
+        model_provider="google",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+        resolved_model_name="google/gemini-3.8-flash",
+        harbor_payload=payload,
+    )
+
+
+@pytest.mark.parametrize(
+    ("environment", "projected"), [("gcpbatch", False), ("docker", True)]
+)
+async def test_backfill_keeps_a_pre_isolation_gcp_judge_with_no_binding_unproven(
+    session, users, environment: str, projected: bool
+) -> None:
+    """With no judge binding, a GCP agent run before 2026-09-22 gets no inferred
+    judge sign-in; the same run on docker does."""
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment=environment,
+            submitted_at=datetime(2026, 9, 21, tzinfo=UTC),
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    trial = _old_agy_trial(job_id)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session, job_id=job_id)
+
+    assert (trial.trial_id in report.projected_trial_ids) is projected
+
+
+async def test_backfill_keeps_a_detached_trials_judge_unproven(session, users) -> None:
+    """A trial whose job row is gone has no proof of isolation, as live ingest holds."""
+    trial = _old_agy_trial(None)
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    assert trial.trial_id in report.unresolved_trial_ids
+
+
+@pytest.mark.parametrize(
+    ("environment", "configured"), [("gcpbatch", False), ("docker", True)]
+)
+async def test_live_ingest_keeps_a_pre_isolation_gcp_judge_with_no_binding_unproven(
+    session, users, environment: str, configured: bool
+) -> None:
+    """Live ingest derives the same isolation flag the backfill does."""
+    job_id = uuid4()
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment=environment,
+            submitted_at=datetime(2026, 9, 21, tzinfo=UTC),
+            harbor_job_config={"agents": [{"name": "antigravity-cli"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial_id = uuid4()
+    payload = _old_agy_trial(job_id).harbor_payload
+    payload["id"] = str(trial_id)
+    payload["trial_name"] = "live-old-agy"
+    payload["task_name"] = "org/task"
+
+    await ingest_trial_result(
+        session,
+        payload,
+        job_id=job_id,
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert (trial.evaluation_config is not None) is configured

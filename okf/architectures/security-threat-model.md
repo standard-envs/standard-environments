@@ -797,3 +797,14 @@ Current and historical scopes are reauthorized, and approval compares exact base
 digests before writing. Checkpoints exclude auth files and symlinks and mask known
 credential material. These controls do not make provider credentials harmless
 inside an egress-enabled agent process. See [Task QA](task-qa.md).
+
+
+## Profile completion (2026-10-14)
+
+OIDC accounts must complete first name, last name and LinkedIn before entering the app.
+The API enforces completion for browser sessions and API keys, including authenticated
+optional-user routes; identity lookup and Profile remain accessible. Local development
+fixtures are exempt. The fields are self-declared and confer no role or capability.
+WorkOS profile recovery binds the exact configured provider and subject, preserves saved
+names, and uses a signed token or authenticated WorkOS response for email. Typed email
+cannot link accounts or replace the sign-in email. Existing queued work keeps its authority.

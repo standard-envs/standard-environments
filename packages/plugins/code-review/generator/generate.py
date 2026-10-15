@@ -187,6 +187,51 @@ RUN chmod +x /tests/test.sh
 """
 
 
+def _py_literal(text: str, indent: int, key: str) -> str:
+    """A Python string literal as ruff formats it in 100 columns: split only if too long."""
+    if indent + len(f'"{key}": {json.dumps(text)},') <= 100:
+        return json.dumps(text)
+    parts = [text[i : i + 64] for i in range(0, len(text), 64)]
+    pad = " " * indent
+    return "(\n" + "".join(f"{pad}    {json.dumps(p)}\n" for p in parts) + f"{pad})"
+
+
+def install_agy_py(agy: dict) -> str:
+    """The grader's agy installer: the bundle's build for this machine, digest-checked."""
+    builds = "".join(
+        f'    "{arch}": {{\n'
+        + "".join(
+            f'        "{key}": {_py_literal(build[key], 8, key)},\n'
+            for key in ("url", "digest", "member")
+        )
+        + "    },\n"
+        for arch, build in sorted(agy["builds"].items())
+    )
+    return f'''"""Install agy {agy["version"]}, the build pinned for this machine, checked against its digest."""
+
+import hashlib
+import io
+import platform
+import tarfile
+import urllib.request
+
+BUILDS = {{
+{builds}}}
+
+machine = platform.machine().lower()
+build = BUILDS.get({{"amd64": "x86_64", "aarch64": "arm64"}}.get(machine, machine))
+if build is None:
+    raise SystemExit(f"no agy build is pinned for {{machine}}")
+data = urllib.request.urlopen(build["url"], timeout=300).read()
+algo, _, digest = build["digest"].partition(":")
+if hashlib.new(algo, data).hexdigest() != digest:
+    raise SystemExit("agy download does not match its pinned digest")
+member = tarfile.open(fileobj=io.BytesIO(data)).extractfile(build["member"])
+with open("/usr/local/bin/agy", "wb") as out:
+    out.write(member.read())
+'''
+
+
 def test_sh(b: dict) -> str:
     """The validator step's verifier: reads the collected findings and runs the judge."""
     return f"""#!/bin/bash
@@ -679,7 +724,7 @@ def write_team_task(*, case: dict, bundle: dict, rows: list[dict], intent: str, 
         f"{v}/tests/rubric/recall/judge.toml": judge_toml(bundle, rows),
         f"{v}/tests/rubric/recall/prompt.md": (RUBRIC / "prompt.md").read_text(),
         f"{v}/tests/judge_prelude.sh": (RUBRIC / "judge_prelude.sh").read_text(),
-        f"{v}/tests/vendor/install_agy.py": (RUBRIC / "vendor" / "install_agy.py").read_text(),
+        f"{v}/tests/vendor/install_agy.py": install_agy_py(bundle["images"]["agy"]),
     }
     for rel, text in files.items():
         path = task / rel

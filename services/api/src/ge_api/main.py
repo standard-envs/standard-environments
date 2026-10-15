@@ -53,6 +53,7 @@ from ge_api.routers import (
     identity,
     jobs,
     judges,
+    observability,
     orgs,
     owned_run_deletion,
     people,
@@ -114,9 +115,11 @@ from ge_api.services.temporal_control import (
     configure_runner_publications,
 )
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -195,7 +198,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.api_settings = api_settings
     app.state.sessionmaker = get_sessionmaker(api_settings)
-    principal_repository = DatabasePrincipalRepository(app.state.sessionmaker)
+    workos_users = None
+    if core_settings.identity.backend == "oidc" and api_settings.workos_api_key:
+        workos_users = WorkOSUsers(
+            api_settings.workos_api_key.get_secret_value(),
+            workos_provider(core_settings.identity),
+        )
+    principal_repository = DatabasePrincipalRepository(
+        app.state.sessionmaker, workos_users=workos_users
+    )
     app.state.services = build_services(
         core_settings,
         principal_repository=principal_repository,
@@ -397,6 +408,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/jobs/")
         or path == "/run-groups"
         or path.startswith("/run-groups/")
+        or path.startswith("/observability/")
         or path == "/skill-overlays"
         or path.startswith("/skill-overlays/")
         # One URL, per-user bodies: runs and trials are visibility-scoped
@@ -573,6 +585,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
+    app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)

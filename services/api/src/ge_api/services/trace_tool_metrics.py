@@ -1,0 +1,211 @@
+"""Count tool and shell program usage without retaining argument bodies."""
+
+import re
+from collections import Counter
+from typing import Any
+
+MAX_TOOL_KEY_BYTES = 256
+MAX_TOOL_MAP_ENTRIES = 1024
+
+
+class TraceProjectionLimitExceeded(ValueError):
+    """A trace exceeds chart limits; retained evidence remains intact."""
+
+
+def bounded_key(value: str) -> str:
+    """Reject oversized or invalid UTF-8 keys before adding them to a chart map."""
+    if len(value) > MAX_TOOL_KEY_BYTES:
+        raise TraceProjectionLimitExceeded("projection_limit")
+    try:
+        encoded_size = len(value.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise TraceProjectionLimitExceeded("projection_limit") from error
+    if encoded_size > MAX_TOOL_KEY_BYTES:
+        raise TraceProjectionLimitExceeded("projection_limit")
+    return value
+
+
+def count_key(counts: Counter[str], key: str) -> None:
+    """Count a tool only when its full key and map fit chart limits."""
+    bounded_key(key)
+    if key not in counts and len(counts) >= MAX_TOOL_MAP_ENTRIES:
+        raise TraceProjectionLimitExceeded("projection_limit")
+    counts[key] += 1
+
+
+TOOL_CALL = re.compile(r"tools\.([A-Za-z_]\w*)\s*\(")
+SHELL_TOOLS = {
+    "Bash": "command",
+    "bash": "command",
+    "bash_command": "command",
+    "shell": "command",
+    "exec_command": "cmd",
+    "run_shell_command": "command",
+}
+WRAPPERS = {
+    "sudo": (["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"], 0),
+    "timeout": (["-k", "-s", "--kill-after", "--signal"], 1),
+    "env": (["-u", "-C", "-S", "--unset", "--chdir", "--split-string"], 0),
+    "nice": (["-n", "--adjustment"], 0),
+    "exec": (["-a"], 0),
+    "time": (["-f", "-o", "--format", "--output"], 0),
+    "nohup": ([], 0),
+    "command": ([], 0),
+}
+
+
+def string_literal(source: str, start: int) -> tuple[str, int] | None:
+    """Read a quoted JS string without evaluating code."""
+    if start >= len(source) or source[start] not in "\"'`":
+        return None
+    quote, text, i = source[start], "", start + 1
+    while i < len(source):
+        char = source[i]
+        if char == "\\":
+            i += 1
+            char = source[i : i + 1]
+            text += {"n": "\n", "t": "\t"}.get(char, char)
+        elif char == quote:
+            return text, i + 1
+        else:
+            text += char
+        i += 1
+    return None
+
+
+def literal(source: str, start: int) -> str | list[str] | None:
+    """Read a string or flat argv literal without recursion."""
+    if source[start : start + 1] != "[":
+        found = string_literal(source, start)
+        return found[0] if found else None
+    items: list[str] = []
+    i = start + 1
+    while i < len(source):
+        while i < len(source) and (source[i].isspace() or source[i] == ","):
+            i += 1
+        if source[i : i + 1] == "]":
+            return items
+        found = string_literal(source, i)
+        if not found:
+            return None
+        value, i = found
+        items.append(value)
+    return None
+
+
+def command_line(value: Any) -> str | None:
+    """Unwrap shell argv exactly as the existing chart extractor does."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        if (
+            len(value) >= 3
+            and re.fullmatch(r"(?:ba|z)?sh", value[0].split("/")[-1])
+            and re.fullmatch(r"-\w*c", value[1])
+        ):
+            return value[2]
+        return " ".join(value)
+    return None
+
+
+def shell_program(line: str) -> str | None:
+    """Find the first non-context program across shell clauses and launch wrappers."""
+    programs = []
+    for segment in re.split(r"&&|\|\||[;|\n]", line):
+        words, i = segment.split(), 0
+        if not words or words[0] in {
+            "for",
+            "case",
+            "select",
+            "done",
+            "fi",
+            "esac",
+            "}",
+        }:
+            continue
+        while i < len(words):
+            if re.match(r"\w+=", words[i]) or words[i] in {
+                "do",
+                "then",
+                "else",
+                "elif",
+                "if",
+                "while",
+                "until",
+                "!",
+                "{",
+            }:
+                i += 1
+                continue
+            wrapper = WRAPPERS.get(words[i])
+            if wrapper is None:
+                break
+            valued, positional = wrapper
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in valued else 1
+            i += positional
+        if i < len(words):
+            programs.append(words[i].strip("\"'()").split("/")[-1])
+    return next(
+        (p for p in programs if p not in {"cd", "export", "set", "source", "."}),
+        programs[0] if programs else None,
+    )
+
+
+def inner_calls(script: str) -> list[tuple[str, int]]:
+    """Find code-mode tool invocations while skipping quoted text."""
+    result, i = [], 0
+    while i < len(script):
+        if script[i] in "\"'`":
+            quoted = string_literal(script, i)
+            if not quoted:
+                break
+            i = quoted[1]
+            continue
+        match = (
+            TOOL_CALL.match(script, i)
+            if i == 0 or not re.match(r"\w", script[i - 1])
+            else None
+        )
+        if match:
+            if match.end(1) - match.start(1) > MAX_TOOL_KEY_BYTES:
+                raise TraceProjectionLimitExceeded("projection_limit")
+            result.append((bounded_key(match[1]), i))
+            i += len(match[0])
+        else:
+            i += 1
+    return result
+
+
+def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, int]]:
+    """Count original tools or code-mode inner tools and their shell programs."""
+    tools: Counter[str] = Counter()
+    commands: Counter[str] = Counter()
+    for call in calls:
+        name = bounded_key(str(call.get("function_name", "unknown")))
+        raw_args = call.get("arguments")
+        args = raw_args if isinstance(raw_args, dict) else {}
+        raw_script = args.get("input") if name == "exec" else None
+        script = raw_script if isinstance(raw_script, str) else ""
+        inner = inner_calls(script)
+        entries = []
+        for i, (tool, at) in enumerate(inner):
+            body = script[at : inner[i + 1][1] if i + 1 < len(inner) else len(script)]
+            field = SHELL_TOOLS.get(tool)
+            match = (
+                re.search(r"[\"']?\b" + field + r"[\"']?\s*:\s*", body)
+                if field
+                else None
+            )
+            entries.append(
+                (tool, command_line(literal(body, match.end())) if match else None)
+            )
+        if not inner:
+            entries = [(name, command_line(args.get(SHELL_TOOLS.get(name, ""))))]
+        for tool, line in entries:
+            count_key(tools, tool)
+            program = shell_program(line) if line is not None else None
+            if program:
+                count_key(commands, program)
+    return dict(tools), dict(commands)
