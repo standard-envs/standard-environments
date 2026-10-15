@@ -1,0 +1,18 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replay-recorded-status"
+  at: "2026-10-15T15:33:46Z"
+  kind: reread
+  status: pass
+  method: "Read the stage-chip paragraph against withRecordedVersion in web/src/data/hooks.ts and the three-case replay test; the added sentence states the rule."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/replay-recorded-status"
+  at: "2026-10-15T15:33:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it depends on web/src/data/hooks.ts; searched it for live, transcript, replay and status: none of its text describes withRecordedVersion. Not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/replay-recorded-status"
+  at: "2026-10-15T15:33:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists web/src/data/hooks.ts; searched it for live, transcript, replay and status: its hooks.ts text covers task-row reads, not trial transcripts. Not otherwise re-read."

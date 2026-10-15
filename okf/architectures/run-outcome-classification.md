@@ -1211,7 +1211,10 @@ link carrying the exact task and job identity.
 The exact-run panel's status chip shows the job's sandbox stage (`placing`,
 `acquiring_capacity`, `booting`, `running`, `grading`, or a pre-flight hold) with
 the runs list's `stage-tone` colours, and falls back to the status and its
-`STATUS_TONE` colour when there is no stage. Once a trial replaces the pending panel, the
+`STATUS_TONE` colour when there is no stage. A finished trial whose page replays its
+stream shows its recorded `complete` or `error` status and no phase while the steps
+arrive, on every lane (`withRecordedVersion` in `web/src/data/hooks.ts`); a trial whose
+row is still running keeps the live status. Once a trial replaces the pending panel, the
 workbench header carries the same stage chip, so `running` and `grading` stay visible. It reads `stage` from `GET /jobs/{job_id}`, which the page polls every second
 until the job is terminal.
 
