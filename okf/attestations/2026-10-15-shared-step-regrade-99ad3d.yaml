@@ -131,3 +131,10 @@
   status: pass
   method: "Read against run_group_retries._refused_in_place_regrades and routers/datasets.get_round_completion; test_retry_state_reads_each_task_bundle_once and test_an_unreadable_task_bundle_answers_503_not_a_rerun fail before and pass after. The rest was not re-read."
   details: "The GPU paragraph names multi-step and shared-verifier tasks without calling them unregradable; retry-state reads each bundle once; the round page answers 503 on an unreadable bundle."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T20:16:39Z"
+  kind: reread
+  status: pass
+  method: "Searched services and packages for own_version_regrade_refusal (no callers) and read round_completion._regradable and run_group_retries._refused_in_place_regrades. The rest was not re-read."
+  details: "The round/run-group sentence names the helpers that apply Harbor's rule (stored_task_toml then task_toml_regrade_reasons); the unused own_version_regrade_refusal is gone."
