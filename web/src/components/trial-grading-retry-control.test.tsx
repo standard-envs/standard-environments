@@ -76,6 +76,7 @@ const V4 = "c61c94ce-d236-4d78-a6a0-5c9d6ecb474c";
 const V5 = "ffe034ed-b1d7-4cd4-a7bf-f974df7e4be5";
 const V6 = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c4";
 
+/** A regradable trial's detail with these `grading_task_versions` rows. */
 function retryState(versions: object[]) {
   return {
     grading_retryable: true,

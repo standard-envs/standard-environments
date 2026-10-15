@@ -329,6 +329,19 @@ def test_a_multi_step_regrade_with_a_changed_step_manifest_is_refused(
     )
 
 
+def test_a_change_in_only_a_later_step_manifest_is_refused(tmp_path: Path) -> None:
+    """Review: the first step matches and only the validator's manifest differs."""
+    tree = _multi_step_tree(tmp_path, b'{"entries":[]}')
+    trial = next(tree.grader_out.glob("trial-*"))
+    (trial / "steps" / "validator" / "artifacts" / "manifest.json").write_bytes(
+        b'{"entries":[1]}'
+    )
+    tree.write_handle()
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_source_trial_mismatch", False
+    )
+
+
 def test_cancelled_grader_trial_is_absent(tmp_path: Path) -> None:
     tree = Tree(tmp_path)
     state = next((tree.job_dir / "grader" / "evidence").glob(".harbor-state-*"))

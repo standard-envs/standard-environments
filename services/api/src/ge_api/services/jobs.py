@@ -145,6 +145,7 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
+    recorded_step_names,
     recorded_trial_complete,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
@@ -1805,7 +1806,10 @@ async def retry_grading_job(
         # 445: the platform pays this judge per token, as a fresh submit budgets it.
         grading_estimate = max(grading_estimate, judge_trial_usd)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
-    if reason := await dead_sandbox_image_reason(session, grading, image_liveness):
+    # Another version's images were admitted and probed just above.
+    if task.task_id == trial.task_id and (
+        reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+    ):
         raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
     gateway_route = (
@@ -1991,7 +1995,9 @@ async def _local_regrade_evidence_digest(
             if "exceeds" in str(exc):
                 raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE) from exc
             raise JobSubmissionRefused("retained agent outputs are invalid") from exc
-        if not recorded_trial_complete(trial_dir):
+        if not recorded_trial_complete(
+            trial_dir, recorded_step_names(trial.harbor_payload)
+        ):
             raise JobSubmissionRefused("retained agent outputs are incomplete")
         return evidence_digest
     if trial.artifacts_digest is not None:

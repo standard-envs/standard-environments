@@ -183,6 +183,7 @@ from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
+    recorded_step_names,
     recorded_trial_complete,
 )
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
@@ -3716,7 +3717,8 @@ class JobService:
             trial_dir = (root / trial.trial_name).resolve()
             if trial_dir.parent != root:
                 continue
-            if not recorded_trial_complete(trial_dir):
+            steps = recorded_step_names(trial.harbor_payload)
+            if not recorded_trial_complete(trial_dir, steps):
                 continue
             try:
                 # The API's admission bounds apply here too (Codex PR 397 r7).

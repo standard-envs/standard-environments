@@ -3459,9 +3459,10 @@ async def test_grading_retry_defaults_to_the_newest_regradable_version(
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
     task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
-    _, trial, _ = await _failed_grading_source(
+    _, trial, trial_dir = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="default-newest"
     )
+    _as_multi_step_tree(trial_dir)
     trial.harbor_payload = _STEP_PAYLOAD
     newer = await _task_version(
         session, bundle_storage, tmp_path, label="fixed", steps=_SEPARATE_STEP
@@ -4728,6 +4729,45 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
     assert response.status_code == 409, response.text
     assert "no longer live in the registry" in response.json()["detail"]
     assert "ds-env:1" in response.json()["detail"]
+
+
+async def test_a_dead_image_of_the_old_version_does_not_block_another_version(
+    client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review: another version is admitted (and its images probed) afresh, so the
+    source version's deleted image is not a reason to refuse it."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="old-image-gone"
+    )
+    gone = "us-east1-docker.pkg.dev/p/ge/old@sha256:" + "e" * 64
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.append(
+        JobSandboxImage(reference="old:1", registry_reference=gone)
+    )
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    await session.flush()
+
+    async def resolve(selection, *, task, **_kwargs):
+        """The new version's own admission, with nothing prebuilt."""
+        return "docker", {}
+
+    async def liveness(_refs: set[str]) -> set[str]:
+        """Only the old version's image is gone."""
+        return {gone}
+
+    monkeypatch.setattr("ge_api.services.sandbox.resolve_sandbox", resolve)
+    previous = getattr(api_app.state, "image_liveness", None)
+    api_app.state.image_liveness = liveness
+    try:
+        response = await client.post(
+            f"/trials/{trial.trial_id}/retry-grading",
+            json={"task_id": str(newer.task_id)},
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.state.image_liveness = previous
+
+    assert response.status_code == 202, response.text
 
 
 async def test_a_historical_awsbatch_source_is_refused_as_a_retired_lane(

@@ -54,10 +54,14 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
     return found
 
 
-def recorded_trial_complete(trial_dir: TaskPath) -> bool:
-    """A recorded trial Harbor's regrade can replay: its config and result, and an
-    `agent/` folder and artifacts manifest in every unit `recorded_units` names."""
+def recorded_trial_complete(
+    trial_dir: TaskPath, recorded_steps: Sequence[str] | None = None
+) -> bool:
+    """A recorded trial Harbor's regrade can replay: its config and result, an
+    `agent/` folder and artifacts manifest in every unit, one per *recorded_steps*."""
     units = recorded_units(trial_dir)
+    if recorded_steps and sorted(units) != sorted(recorded_steps):
+        return False
     return (
         (trial_dir / "config.json").is_file()
         and (trial_dir / "result.json").is_file()

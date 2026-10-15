@@ -156,3 +156,12 @@ def test_a_single_step_record_needs_a_single_step_task() -> None:
     """A trial recorded without steps cannot be regraded by a multi-step version."""
     assert harbor_regrade_refusal(_SINGLE_STEP.format(mode="separate"), ()) is None
     assert harbor_regrade_refusal(_ALL_SEPARATE, ()) is not None
+
+
+def test_a_recorded_step_with_no_folder_is_incomplete(tmp_path) -> None:
+    """Review: the record names three steps but only two folders shipped."""
+    trial = tmp_path / "trial"
+    steps = [trial / "steps" / name for name in ("security", "validator")]
+    _recorded(trial, steps)
+    assert recorded_trial_complete(trial, ("security", "validator"))
+    assert not recorded_trial_complete(trial, ("security", "tests", "validator"))
