@@ -1416,7 +1416,12 @@ export async function fetchApiTrial(trialId: string, devUserId?: string) {
   }
   // TrialDetail requires these fields even for queued/redacted rows; retry-only fixtures
   // are not endpoint responses (PR 988 review). Keep the server contract validated.
-  return trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
+  const { harbor_payload: payload, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
+  const harbor = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
+  const agent = typeof harbor.agent_result === "object" && harbor.agent_result !== null
+    ? harbor.agent_result as Record<string, unknown> : {};
+  // Keep large embedded trajectories out of the metadata cache; playback can read them on demand.
+  return { ...detail, hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details) };
 }
 
 /** Load a trial transcript with its retained task identity; null while the trial is still

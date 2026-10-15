@@ -120,7 +120,7 @@ export function TrialGradingRetryControl({
     onSuccess: async (jobId) => {
       setPickingJudge(false);
       watched.current = jobId;
-      await invalidateTrialDetail(queryClient, trialId, devUserId);
+      await invalidateTrialDetail(queryClient, trialId, devUserId, "retry");
     },
   });
   useEffect(() => {

@@ -54,3 +54,10 @@
   status: pass
   method: "Read the changed cache paragraph against trial-detail-query.ts and both grading retry invalidation paths; pending source reads are cancelled before dependent query invalidation. Other note sections were not reverified."
   details: "Review fix prevents a pre-regrade response from repopulating the shared source."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T23:10:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cache paragraph against fetchApiTrial payload omission, fetchRecordedTrajectory embedded fallback, and retry versus terminal invalidation scope. The real ge-x543 workspace still renders its completed transcript. Other note sections were not reverified."
+  details: "Keep Harbor payload out of the metadata cache and avoid trace rereads when regrading starts."

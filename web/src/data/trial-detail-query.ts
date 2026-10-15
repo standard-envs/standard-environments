@@ -17,7 +17,13 @@ export async function invalidateTrialDetail(
   queryClient: QueryClient,
   trialId: string,
   devUserId: string,
+  scope: "retry" | "all" = "all",
 ) {
   await queryClient.cancelQueries({ queryKey: trialDetailQuery(trialId, devUserId).queryKey });
+  if (scope === "retry") {
+    await queryClient.invalidateQueries({ queryKey: trialDetailQuery(trialId, devUserId).queryKey });
+    await queryClient.invalidateQueries({ queryKey: ["trial", trialId, "grading-retry", devUserId] });
+    return;
+  }
   await queryClient.invalidateQueries({ queryKey: ["trial", trialId] });
 }
