@@ -229,6 +229,10 @@ export function CompletedRunsTable({
               for (const id of member.trialIds) if (!trials.has(id)) trials.set(id, member);
             }
             const trialIds = [...trials.keys()];
+            const firstTrialByJob = new Map<string, string>();
+            for (const [trialId, owner] of trials) {
+              if (!firstTrialByJob.has(owner.jobId)) firstTrialByJob.set(owner.jobId, trialId);
+            }
             const first = members[0];
             const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
             const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds, retainedMetrics: retainedRunMetrics(members),
@@ -321,10 +325,12 @@ export function CompletedRunsTable({
                   <span title={grouped && !child ? undefined : [retainedCostLabel(row.costUsd, row.retainedMetrics), row.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped && !child ? retainedRunCostsLabel(members) : retainedCostLabel(row.costUsd, row.retainedMetrics, "Not recorded", false)}{grouped && !child && moreRoundsAvailable ? " · partial history" : ""}</span>
                 </td>
                 <td className="px-3 py-2">
-                  {child ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link>
-                    : <div className="flex flex-col items-start gap-1">
+                  {child ? <div className="flex flex-col items-start gap-1">
+                      <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link>
+                      {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
+                    </div> : <div className="flex flex-col items-start gap-1">
                       {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
-                      {members.map((member) => <RunDeleteMenu key={member.jobId} run={member} />)}
+                      {!grouped ? <RunDeleteMenu run={first} /> : null}
                     </div>}
                 </td>
               </tr>;

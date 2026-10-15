@@ -40,3 +40,17 @@
   status: pass
   method: "Read singleton expansion and shared effort/count helpers against completed-runs-table.tsx, runs.py and run_visibility.py; unrelated outcome and leaderboard sections were not re-read."
   details: "Singleton links stay directly accessible and expanded singletons remain collapsible after loading; trial effort labels use frozen owner defaults while trial evidence remains individual."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:39:41Z"
+  kind: reread
+  status: pass
+  method: "Read grouped menu placement against CompletedRunsTable and its owner/non-owner regression; unrelated outcome and benchmark lifecycle sections were not re-read."
+  details: "Grouped summaries have no stacked job menus; each real job offers its owned-run menu on its first trial row, while single-job summaries retain one menu."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:39:41Z"
+  kind: reread
+  status: pass
+  method: "Read grouped menu placement against CompletedRunsTable and its owner/non-owner regression; unrelated outcome and benchmark lifecycle sections were not re-read."
+  details: "Grouped summaries have no stacked job menus; each real job offers its owned-run menu on its first trial row, while single-job summaries retain one menu."

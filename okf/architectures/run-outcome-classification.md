@@ -803,7 +803,9 @@ remains collapsible after the last history page arrives. Configuration
 and task-version grouping keeps its stable identity as older jobs load serially.
 Children link to their own trial and show its grade, timing, model, harness,
 reasoning and usage; Configuration and task metadata remain the owning run's.
-Only actual job actions offer deletion. No trial deletion action is synthesized.
+Grouped histories place each job's menu on its first trial row; single-job histories
+keep the menu on the summary. Ownership rules still apply, and no trial deletion
+action is synthesized.
 
 `RunRead.trial_summaries` contains lightweight retained evidence keyed by trial
 ID, hydrated only for the selected jobs and only for visible authoritative

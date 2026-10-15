@@ -568,7 +568,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   using the existing four-row viewport. Each child carries its own readable score,
   usage, timing and identity; missing or restricted evidence stays unknown.
   Summaries retain aggregate tokens and costs with partial coverage; only actual
-  jobs offer deletion. Opening a trial expansion loads remaining history
+  jobs offer deletion, on their first child row for grouped histories and on the
+  summary for a single job. Opening a trial expansion loads remaining history
   pages serially so matching older rounds join the aggregate; counts say loaded rounds while
   more pages remain, and aggregate grades and costs say partial history. Mixed or unresolved
   configurations stay separate; speed-only load settings and lane counts do not split rounds.

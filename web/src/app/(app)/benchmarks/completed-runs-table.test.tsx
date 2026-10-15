@@ -291,17 +291,23 @@ describe("run row menu", () => {
     expect(screen.queryByRole("button", { name: "Actions for run ccccdddd" })).toBeNull();
   });
 
-  it("keeps grouped deletion tied to real owned jobs and gives children no delete action", async () => {
+  it("keeps real job menus on the first owned child and leaves grouped summaries clear", async () => {
     const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
-    const group = [own, theirs].map((member, index) => ({ ...member, taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: [`trial-${index}`] }));
+    const group = [own, theirs].map((member, index) => ({ ...member, taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: index === 0 ? ["own-first", "own-second"] : ["other"] }));
     const preview = vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z" });
     const user = userEvent.setup();
     renderTable(<CompletedRunsTable ariaLabel="Grouped deletions" runs={group} groupRounds />);
-    expect(screen.queryByRole("button", { name: "Actions for run ccccdddd" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "3 trials" });
+    await user.click(toggle);
+    const children = screen.getByRole("table").querySelectorAll<HTMLElement>("[data-trial-row]");
+    expect(within(children[0]).getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
+    expect(within(children[1]).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    expect(within(children[2]).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    expect(within(toggle.closest("tr")!).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
     await openDelete(user);
     expect(preview).toHaveBeenCalledWith([own.jobId]);
-    await user.click(screen.getByRole("button", { name: "2 trials" }));
-    for (const child of screen.getByRole("table").querySelectorAll<HTMLElement>("[data-trial-row]")) expect(within(child).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("Delete this run and its 2 trials?")).toBeInTheDocument();
   });
 
   it("previews the one run, confirms, deletes it and rereads the run lists", async () => {
