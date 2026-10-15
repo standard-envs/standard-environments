@@ -523,3 +523,12 @@ def test_same_as_naming_no_graded_issue_is_refused():
     refused = "same_as names pr-720-g04, which is not a graded issue"
     with pytest.raises(GEN.GenerationError, match=refused):
         GEN.rubric_rows(case, BUNDLE, golden)
+
+
+def test_every_shipped_golden_file_matches_its_schema():
+    """Review (2026-10-15): golden.schema.json forbade `same_as`, which five cases now carry."""
+    import jsonschema
+
+    schema = json.loads((PACKAGE / "src/review_core/contracts/golden.schema.json").read_text())
+    for golden in sorted((GENERATOR / "cases").glob("*/golden.json")):
+        jsonschema.validate(json.loads(golden.read_text()), schema)
