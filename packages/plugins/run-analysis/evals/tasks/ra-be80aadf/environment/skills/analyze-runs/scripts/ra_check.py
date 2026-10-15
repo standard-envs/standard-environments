@@ -99,7 +99,7 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     for number, miss in enumerate(misses, start=1):
         cause, habit = miss.get("cause"), miss.get("habit", "")
-        if cause not in causes:
+        if not isinstance(cause, str) or cause not in causes:
             problems.append(f"miss {number}: cause must be one of: {', '.join(causes)}")
         elif not isinstance(habit, str):
             problems.append(f"miss {number}: habit must be a string")
@@ -110,7 +110,7 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
 
 def check_run_block(text: str, recorded: set[str], task_count: int, prior: list[dict[str, Any]]) -> list[str]:
     """Problems with the master summary's block: run suggestions citing tasks that recorded the
-    habit, and a verdict on each earlier run suggestion. *recorded* names those tasks."""
+    habit, and a verdict on each earlier run suggestion. *recorded* holds those tasks' display names."""
     try:
         block = parse_block(text)
     except ValueError as exc:
@@ -123,10 +123,11 @@ def check_run_block(text: str, recorded: set[str], task_count: int, prior: list[
             problems.append(f"suggestion {number}: tasks must list the task names that recorded the habit")
             continue
         tasks: list[str] = cited
-        strangers = [name for name in tasks if name not in recorded]
+        # The master copies names from the habits table, which shows them through display_name.
+        strangers = [name for name in tasks if ra_common.display_name(name) not in recorded]
         if strangers:
             problems.append(f"suggestion {number}: no task analysis named {', '.join(strangers)} recorded a habit")
-        elif len(set(tasks)) < need:
+        elif len({ra_common.display_name(name) for name in tasks}) < need:
             problems.append(f"suggestion {number}: cite at least {need} tasks whose analyses recorded the habit")
     return problems
 

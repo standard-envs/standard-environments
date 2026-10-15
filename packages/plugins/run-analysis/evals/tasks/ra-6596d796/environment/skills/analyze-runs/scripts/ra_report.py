@@ -251,19 +251,17 @@ class Run:
 
     def habits_table(self) -> str:
         """The recorded habits as the master brief lists them."""
-        rows = [
-            "| " + " | ".join(ra_common.one_line(cell).replace("|", "/") for cell in habit) + " |"
-            for habit in self.habits()
-        ]
+        rows = ["| " + " | ".join(ra_common.display_name(cell) for cell in habit) + " |" for habit in self.habits()]
         if not rows:
             return "(none: no task analysis recorded a habit)"
         return "\n".join(["| Task | Cause | Habit |", "|---|---|---|", *rows])
 
     def run_prior(self) -> str:
         """The previous analysis's run suggestions, each to be judged once by the master summary."""
+        clean = ra_common.one_line
         lines = [
-            f"- `{item['id']}` ({item.get('where')}; tasks {', '.join(map(str, item['tasks']))}): "
-            f"{ra_common.one_line(item.get('change', ''))} Expected: {ra_common.one_line(item.get('expect', ''))}"
+            f"- `{clean(item['id'])}` ({clean(item.get('where'))}; tasks {clean(', '.join(map(str, item['tasks'])))}): "
+            f"{clean(item.get('change', ''))} Expected: {clean(item.get('expect', ''))}"
             for item in ra_common.prior_run_suggestions(self.out)
         ]
         return "\n".join(lines) or "(none: no previous analysis was given, or it made no run suggestions)"
@@ -276,7 +274,7 @@ class Run:
         if not path.is_file():
             return ["no SUMMARY.md yet"]
         task_count = len([t for t in self.index["tasks"] if self.by_task[t]])
-        recorded = {name for name, _, _ in self.habits()}
+        recorded = {ra_common.display_name(name) for name, _, _ in self.habits()}
         prior = ra_common.prior_run_suggestions(self.out)
         return ra_check.check_run_block(path.read_text(encoding="utf-8"), recorded, task_count, prior)
 

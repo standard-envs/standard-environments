@@ -34,11 +34,11 @@ INDEX_NAME = "run.json"
 RECOMMENDATIONS_NAME = "recommendations.json"
 PREVIOUS_DIR = "previous"
 #: Where a suggested change lands; the task's page shows `task_prompt` ones beside the prompt.
-SUGGESTION_WHERE = ("task_prompt", "grader", "environment", "agent_setup")
 #: A task analysis suggests changes to its own task. How the agent works is suggested once for
 #: the run by the master summary, from habits several task analyses recorded (2026-10-15).
 TASK_SUGGESTION_WHERE = ("grader", "environment")
 RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt")
+SUGGESTION_WHERE = (*RUN_SUGGESTION_WHERE[1:], *TASK_SUGGESTION_WHERE, RUN_SUGGESTION_WHERE[0])
 #: A run suggestion cites this many tasks that recorded its habit, or every task in a smaller run.
 RUN_SUGGESTION_TASKS = 2
 #: The `task` a verdict on an earlier run suggestion is listed under.
@@ -105,6 +105,11 @@ def slug(text: str) -> str:
 def one_line(text: Any) -> str:
     """Platform text made safe to quote in a brief: one line, no backticks or heading marks."""
     return " ".join(re.sub(r"[`#]", "", str(text)).split())
+
+
+def display_name(name: Any) -> str:
+    """A task name as a brief's table cell shows it, and as the master copies it back."""
+    return one_line(name).replace("|", "/")
 
 
 def passed(outcome: str, reward: float | None, bar: float | None) -> bool:

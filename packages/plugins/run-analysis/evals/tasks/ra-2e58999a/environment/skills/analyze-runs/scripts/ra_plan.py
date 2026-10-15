@@ -18,15 +18,19 @@ from ra_common import EXIT_OK, cli, emit
 #: What a task analysis may suggest. In a run of several tasks, how the agent works is left to
 #: the master summary, which sees which habits recur; one job has no master, so it keeps all four.
 SCOPE_TASK = (
-    "`where` is `grader` or `environment`: a change to this task itself. Changes to how the agent"
-    " works are not suggested here: record them as habits in `misses`, and the master summary turns"
-    " the habits two or more tasks share into suggestions for the whole run."
+    "`where` is "
+    + " or ".join(f"`{kind}`" for kind in ra_common.TASK_SUGGESTION_WHERE)
+    + ": a change to this task itself. Changes to how the agent works are not suggested here:"
+    " record them as habits in `misses`, and the master summary turns the habits two or more tasks"
+    " share into suggestions for the whole run."
 )
 SCOPE_ONE_JOB = (
-    "`where` is one of `task_prompt` (the instruction the agent reads), `grader`, `environment` or"
-    " `agent_setup`. A `task_prompt` or `agent_setup` suggestion is one imperative line, ready to"
-    " paste into the instruction it names, that says what to add, remove or reword in how the agent"
-    ' works; it never says what the agent should find (see "Keep the grader\'s answers out").'
+    "`where` is one of "
+    + ", ".join(f"`{kind}`" for kind in ra_common.SUGGESTION_WHERE)
+    + ". A `task_prompt` (the instruction the agent reads) or `agent_setup` suggestion is one"
+    " imperative line, ready to paste into the instruction it names, that says what to add, remove"
+    ' or reword in how the agent works; it never says what the agent should find (see "Keep the'
+    " grader's answers out\")."
 )
 MAX_JSON_BYTES = 16_000_000
 TAIL_BYTES = 1500
