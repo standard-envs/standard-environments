@@ -13,11 +13,17 @@ import {
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
 import { isDeletable, TaskDeleteConfirm, useTaskDeletion } from "@/components/task-delete";
+import { CustomBenchmarkLeaderboard } from "@/components/custom-benchmark-leaderboard";
 import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
 import { PromptsWorkspace } from "@/components/prompts-workspace";
-import { RepoBenchmarkPanel, repoImportKeys, useRepoSources } from "@/components/repo-imports";
+import {
+  RepoBenchmarkPanel,
+  repoImportKeys,
+  repoSetOf,
+  useRepoSources,
+} from "@/components/repo-imports";
 import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { Button } from "@/components/ui/button";
@@ -103,9 +109,7 @@ function CustomBenchmarkDetailView({
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
   // Shares the repository panel's query: a benchmark a repository keeps has prompts.
-  const keptByRepository = (useRepoSources().data ?? []).some(
-    (item) => item.benchmark_id === benchmarkId,
-  );
+  const keptByRepository = repoSetOf(useRepoSources().data, benchmarkId) !== undefined;
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
@@ -350,6 +354,7 @@ function CustomBenchmarkDetailView({
                 ["scores", "Run scores"],
                 ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
                 ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
+                ["leaderboard", "Leaderboard"],
               ] as const
             ).map(([id, text]) => (
               <button
@@ -398,6 +403,7 @@ function CustomBenchmarkDetailView({
               />
             </div>
           ) : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} working={working} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}
@@ -530,10 +536,9 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
-  const gradedTaskIds = order
-    .slice(pageStart, pageStart + MEMBER_PAGE_SIZE)
-    .filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
-  const graded = useGradedRunExpansion(devUserId, gradedTaskIds);
+  const visibleTaskIds = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE);
+  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
+  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds);
 
   /** Moves one member up or down in the local order. */
   function move(index: number, delta: -1 | 1) {

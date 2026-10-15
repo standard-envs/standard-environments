@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import tarfile
+import tomllib
 import zlib
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
@@ -12,10 +13,16 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from ge_core.github_app import TreeEntry
+from ge_core.layer_manifest import LayerEntry
 
 #: The file that makes a folder a task.
 TASK_FILE = "task.toml"
+#: A task file ending in this names a layer manifest in the content store; its files
+#: stand in the folder the pointer's name gives, as if committed there.
+POINTER_SUFFIX = ".cas.toml"
 #: Git's modes for a regular and an executable file; links and submodules are skipped.
 REGULAR_MODES = {"100644": 0o644, "100755": 0o755}
 #: Files of one folder read from GitHub at once; eight folders at a time stay inside
@@ -58,19 +65,29 @@ class FolderFiles:
     skipped: tuple[str, ...] = ()
 
 
+def under(root: str, path: str) -> bool:
+    """Whether a repository *path* lies below the tasks folder *root*."""
+    # Git paths carry no "./" segments, and "." is the root `relative_repo_path` allows.
+    root = PurePosixPath(root.strip("/") or ".").as_posix()
+    return root == "." or path.startswith(f"{root}/")
+
+
+def at_or_under(root: str, path: str) -> bool:
+    """Whether a repository *path* is the tasks folder *root* or lies below it, as the
+    folders `task_folders` reads do."""
+    return path == PurePosixPath(root.strip("/") or ".").as_posix() or under(root, path)
+
+
 def task_folders(entries: Sequence[TreeEntry], root: str) -> list[TaskFolder]:
     """Every folder at or under *root* holding a `task.toml`, by path; a `task.toml`
     inside another task's folder belongs to that task."""
-    # Git paths carry no "./" segments, and "." is the root `relative_repo_path` allows.
-    root = PurePosixPath(root.strip("/") or ".").as_posix()
-    root = "" if root == "." else root
     trees = {entry.path: entry.sha for entry in entries if entry.kind == "tree"}
     holders = sorted(
         entry.path.rpartition("/")[0]
         for entry in entries
         if entry.kind == "blob"
         and entry.path.rpartition("/")[2] == TASK_FILE
-        and (not root or entry.path.startswith(f"{root}/"))
+        and under(root, entry.path)
     )
     found: list[TaskFolder] = []
     taken: set[str] = set()
@@ -108,6 +125,52 @@ def folder_files(entries: Sequence[TreeEntry], evidence: str) -> FolderFiles:
         evidence=gate,
         skipped=skipped,
     )
+
+
+class StorePointer(BaseModel):
+    """A pointer file's contents: the layer manifest by digest, and the folder inside it
+    whose files the task holds (the whole manifest when empty)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    manifest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    prefix: str = ""
+
+
+def parse_pointer(path: str, raw: bytes) -> StorePointer:
+    """The pointer file at *path*, or ValueError naming what is wrong with it."""
+    try:
+        return StorePointer.model_validate(tomllib.loads(raw.decode("utf-8")))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, ValidationError) as exc:
+        raise ValueError(f"{path} is not a content-store pointer: {exc}") from exc
+
+
+def pointed_files(
+    path: str, pointer: StorePointer, entries: Sequence[LayerEntry]
+) -> list[TreeEntry]:
+    """The files *pointer* names, as tree entries in the folder its file name gives;
+    each entry's `sha` is the file's content-store digest."""
+    folder = path.removesuffix(POINTER_SUFFIX)
+    if not folder or folder.endswith("/"):
+        raise ValueError(f"{path} names no folder: call it <folder>{POINTER_SUFFIX}")
+    prefix = pointer.prefix.strip("/")
+    prefix = f"{prefix}/" if prefix else ""
+    found = [
+        TreeEntry(
+            path=f"{folder}/{entry.path.removeprefix(prefix)}",
+            mode="100755" if (entry.mode or 0) & 0o111 else "100644",
+            kind="blob",
+            sha=entry.digest,
+            size=entry.size or 0,
+        )
+        for entry in entries
+        if not entry.directory
+        and entry.digest is not None
+        and entry.path.startswith(prefix)
+    ]
+    if not found:
+        raise ValueError(f"{path}: {pointer.manifest} holds no file under {prefix!r}")
+    return found
 
 
 Opened = tuple[bytes, AsyncGenerator[bytes]]

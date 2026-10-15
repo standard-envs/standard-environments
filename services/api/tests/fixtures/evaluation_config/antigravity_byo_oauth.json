@@ -1,0 +1,124 @@
+{
+  "agent_info": {
+    "model_info": {
+      "name": "gemini-3.8-flash",
+      "provider": "antigravity"
+    },
+    "name": "antigravity-cli",
+    "version": "1.3.4"
+  },
+  "config": {
+    "agent": {
+      "concurrency_group": null,
+      "env": {
+        "AGY_AUTH_JSON_PATH": "/wor****son"
+      },
+      "extra_allowed_hosts": [
+        "cloudcode-pa.googleapis.com",
+        "daily-cloudcode-pa.googleapis.com",
+        "oauth2.googleapis.com",
+        "accounts.google.com",
+        "lh3.googleusercontent.com"
+      ],
+      "import_path": null,
+      "kwargs": {
+        "reasoning_effort": "medium",
+        "version": "1.3.4",
+        "version_digests": "linux_arm64=sha256:56161a1849eff501fead19bc7c477ee80f26776bf470fda01c119cc345a1818c,linux_x64=sha256:db5e81e8dee72d282cb1fb5fcd98dc5a43680730d71e3d637a67c874ec077ad3"
+      },
+      "load_trajectory": null,
+      "max_timeout_sec": null,
+      "mcp_servers": [],
+      "model_name": "antigravity/gemini-3.8-flash",
+      "n_concurrent": null,
+      "name": "antigravity-cli",
+      "override_setup_timeout_sec": null,
+      "override_timeout_sec": null,
+      "resume_trajectory": false,
+      "skills": []
+    },
+    "agent_setup_timeout_multiplier": null,
+    "agent_timeout_multiplier": null,
+    "artifacts": [],
+    "environment": {
+      "cpu_enforcement_policy": "auto",
+      "delete": true,
+      "extra_allowed_hosts": [
+        "deb.debian.org",
+        "debian.map.fastlydns.net",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "ports.ubuntu.com",
+        "dl-cdn.alpinelinux.org",
+        "raw.githubusercontent.com",
+        "github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "nodejs.org",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "astral.sh",
+        "antigravity.google",
+        "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+        "storage.googleapis.com"
+      ],
+      "extra_docker_compose": [],
+      "force_build": false,
+      "import_path": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+      "kwargs": {
+        "source_build_gcp_registry_host": "us-east1-docker.pkg.dev",
+        "source_build_images": {
+          "harbor-prebuilt:harbor-docker-egress-control-sidecar--53570bf0343710a9": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar@sha256:2dc5b0be4d4c6540b68ac1d091bf0aeb0109fb998745afa38fa2bd8acf08f473",
+          "node:22-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392": "docker.io/library/node@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392",
+          "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c": "docker.io/library/python@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+        },
+        "source_build_registry_hosts": [
+          "us-east1-docker.pkg.dev"
+        ],
+        "source_build_registry_token_path": null,
+        "source_build_state": "/work/runner/.image-builds/8075a4b6-c0d9-49e3-81f8-7dc27497d43d"
+      },
+      "memory_enforcement_policy": "auto",
+      "mounts": null,
+      "override_cpus": null,
+      "override_gpus": null,
+      "override_memory_mb": null,
+      "override_storage_mb": null,
+      "override_tpu": null,
+      "stream": false,
+      "type": "docker"
+    },
+    "environment_build_timeout_multiplier": null,
+    "extra_instruction_paths": [],
+    "extra_instructions": [],
+    "install_only": false,
+    "job_id": "3a146c42-0743-4c72-a7fc-623a2fd76fa7",
+    "source_trial": null,
+    "task": {
+      "download_dir": null,
+      "git_commit_id": null,
+      "git_url": null,
+      "name": null,
+      "overwrite": false,
+      "path": "/work/bundles/sha256-4088a0ab2ae74f8307e496c6f5b54adb686f68e0a731199f412471d3c15f3ffa",
+      "ref": null,
+      "source": null
+    },
+    "timeout_multiplier": 1.0,
+    "trial_name": "sha256-4088a0ab2ae74f8307e496c6f__GSHoRpv",
+    "trials_dir": "jobs/8075a4b6-c0d9-49e3-81f8-7dc27497d43d",
+    "user_agent": null,
+    "verifier": {
+      "disable": false,
+      "env": {
+        "CLAUDE_CODE_OAUTH_TOKEN": "[redacted:keyed-secret]"
+      },
+      "max_timeout_sec": null,
+      "override_timeout_sec": null
+    },
+    "verifier_timeout_multiplier": null
+  }
+}

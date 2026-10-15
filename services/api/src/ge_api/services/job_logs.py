@@ -18,6 +18,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
 from ge_api.services.job_log_redaction import load_job_log_redaction_materials
@@ -31,7 +32,6 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
     phase_output_digests,
 )
-from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import build_object_storage, gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.config import Settings, StorageBackend
@@ -100,7 +100,7 @@ class LogReadAdmission:
             self.started.popitem(last=False)
         self.active.add(principal)
         try:
-            return await _await_without_cancelling(asyncio.create_task(read()))
+            return await await_without_cancelling(asyncio.create_task(read()))
         finally:
             self.active.remove(principal)
 

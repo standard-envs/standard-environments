@@ -323,3 +323,25 @@ run "vault_keeps_no_copy_of_a_revoked_secret" {
     error_message = "Deleting a vault object removes it: no old generation, no soft-deleted copy."
   }
 }
+
+run "api_deletes_named_plugin_run_files" {
+  command = plan
+  variables {
+    main_vm_enabled = true
+  }
+  override_resource {
+    target          = google_project_iam_custom_role.plugin_run_api_cleanup
+    override_during = plan
+    values          = { id = "projects/test/roles/gePluginRunApiCleanup" }
+  }
+  assert {
+    condition = (
+      google_project_iam_custom_role.plugin_run_api_cleanup.permissions == toset(["storage.objects.delete"])
+      && google_storage_bucket_iam_member.main_vm_plugin_run_cleanup["ge-dev-main"].role == google_project_iam_custom_role.plugin_run_api_cleanup.id
+      && google_storage_bucket_iam_member.main_vm_plugin_run_cleanup["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+      && google_storage_bucket_iam_member.main_vm_plugin_run_cleanup["ge-dev-main"].bucket == "${var.project_id}-cas"
+      && google_storage_bucket_iam_member.main_vm_plugin_run_cleanup["ge-dev-main"].condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/plugin-runs/\")"
+    )
+    error_message = "The API runtime may delete only named plugin-run objects with this custom grant."
+  }
+}

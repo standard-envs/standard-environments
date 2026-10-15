@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/feat-code-review-llm-judge-tasks"
+  at: "2026-10-15T14:13:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the evals section against generator/generate.py (write_llm_judge_task, check_llm_judge, generate), generator/rubric/finish.py (dimension, stage_judge_inputs), generator/bundle.toml [llm_judge] and tests/test_generator.py's three llm-judge tests; added the LLM-judge copies bullet. Other sections not re-read."
+  details: "Ten -llm-judge team tasks graded on four weighted 1-5 scales"

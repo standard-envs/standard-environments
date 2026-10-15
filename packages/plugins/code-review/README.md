@@ -10,6 +10,7 @@ prompt here is reviewed by the edited prompts.
 | `src/plugin/skills/` | The prompts: one skill per reviewer, the orchestrator and the validator |
 | `src/review_core/` | Aggregator, launcher and contracts the skills and CI share |
 | `evals/team-tasks/<case>/` | Generated: one multi-step Harbor task per case, the review team graded by a rubric judge |
+| `evals/team-tasks/<case>-llm-judge/` | Generated: the same task for each case in `[llm_judge]`, graded on four weighted 1-5 scales instead of recall |
 | `generator/` | Writes `evals/`: `generate.py`, `bundle.toml`, the task templates, and one folder per case under `cases/` |
 | `ge.toml` | What the platform reads: the generate command, the output folder, the digest and the prompts |
 | `tests/` | The generator's tests, and the check that the committed evals are current |

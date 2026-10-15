@@ -1,0 +1,154 @@
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:52Z"
+  kind: reread
+  status: pass
+  method: "Read the profile and authentication passages against deps.require_complete_profile, DatabasePrincipalRepository, WorkOSUsers, ProfileWrite, ProfileGate and the focused tests; other sections were not re-read."
+  details: "Document required profile completion for OIDC browser and API-key calls, local fixture exemption, preserved queued authority and WorkOS name/email recovery."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:13:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for profile, Profile, identity, CurrentUser and sign-in after shared API deps/main changed; did not re-read their full bodies or implementation."
+  details: "Profile completion is enforced by shared authenticated API dependencies and documented in the auth foundation runbook; no execution, infrastructure, dataset or Task QA implementation changed."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:16:19Z"
+  kind: reread
+  status: pass
+  method: "Read Flow 1 and implemented sign-in flow against ProfileGate and require_complete_profile; other flows were not re-read."
+  details: "Require first name, last name and LinkedIn before browsing or returning to the launcher."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:16:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for profile, Profile, identity and sign-in; read matching decision D02. Did not re-read the full review ledger."
+  details: "Upstream security specification adds profile completion; pending identity provider decisions are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read profile recovery passages against DatabasePrincipalRepository.resolve and WorkOSUsers after review fixes; other runbook sections were not re-read."
+  details: "Recovery reads saved fields first, skips populated accounts, and uses independent bounded lookups without a process-local profile cache."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:28:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read profile recovery passages against DatabasePrincipalRepository.resolve and WorkOSUsers after review fixes; other runbook sections were not re-read."
+  details: "Recovery reads saved fields first, skips populated accounts, and uses independent bounded lookups without a process-local profile cache."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read recovery paragraphs against the atomic Identity.profile_lookup_at claim, migration upgrade/downgrade and focused retry/concurrency tests; other passages not re-read."
+  details: "Persist five-minute recovery cooldown across processes for missing names and failed requests, releasing transaction before HTTP I/O."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T05:58:51Z"
+  kind: reread
+  status: pass
+  method: "Read recovery paragraphs against the atomic Identity.profile_lookup_at claim, migration upgrade/downgrade and focused retry/concurrency tests; other passages not re-read."
+  details: "Persist five-minute recovery cooldown across processes for missing names and failed requests, releasing transaction before HTTP I/O."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:04:17Z"
+  kind: reread
+  status: pass
+  method: "Read the profile completion passage against ProfileGate and the failed-sign-out retry test; other passages not re-read."
+  details: "Document sign-out retry feedback while retaining the incomplete profile form."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:06:56Z"
+  kind: reread
+  status: pass
+  method: "Read User and request flow and Profiles and names against DatabasePrincipalRepository.resolve and auth-session; searched related lifecycle prose for equivalent claims. Other sections not re-read."
+  details: "Correct the earlier claim that display_name stays empty until a profile save; API recovery may populate it while the web still avoids direct session-field copying."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:15:25Z"
+  kind: reread
+  status: pass
+  method: "Read recovery transaction paragraph against resolve and its transaction-count regression; other passages not re-read."
+  details: "Ordinary authentication saves signed email in the first transaction and skips the recovery write transaction without a returned profile."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:18:26Z"
+  kind: reread
+  status: pass
+  method: "Read the email recovery paragraph against the conditional update in resolve and concurrent signed-email regressions; other passages not re-read."
+  details: "WorkOS fallback updates only the pre-lookup email value; concurrent signed-token updates take precedence."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/profile-identity"
+  at: "2026-10-14T06:58:18Z"
+  kind: reread
+  status: pass
+  method: "Read recovery and JWKS deadline passages against WorkOSUsers._fetch, OidcIdentity._key, auth-session AbortSignal timeout and the timeout regression; other passages not re-read."
+  details: "Use a two-second optional recovery budget so cold JWKS plus recovery leaves three seconds within the ten-second web identity deadline."

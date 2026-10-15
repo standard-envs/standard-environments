@@ -38,7 +38,7 @@ export function member(index: number): CustomBenchmarkMember {
 }
 
 /** Renders the detail page on a view, returning its query client. */
-export function renderDetail(view: "tasks" | "runs" | "scores" | "prompts" | "qa" = "tasks") {
+export function renderDetail(view: "tasks" | "runs" | "scores" | "prompts" | "qa" | "leaderboard" = "tasks") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });

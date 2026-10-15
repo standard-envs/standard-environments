@@ -13,3 +13,6 @@ okf/diagrams/graph.html linguist-generated
 
 # The code-review plugin's evals: written by its generator, byte for byte; the CI review skips them.
 packages/plugins/code-review/evals/** -text linguist-generated
+
+# The run-analysis plugin's eval tasks: written by its generator, byte for byte; the CI review skips them.
+packages/plugins/run-analysis/evals/tasks/** -text linguist-generated

@@ -64,10 +64,10 @@ it("aggregates criteria by dimension and id, leaving identityless legacy scores 
       { dimension: "precision", criterion_id: "one", name: "Bug", score: 0.5 },
       { name: "Legacy bug", score: 1 },
     ]);
-    expect(screen.getByRole("button", { name: "Bug · recall / one 1" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bug · recall / two 0" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Legacy bug/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bug · recall / one 1" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bug · recall / two 0" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Bug · precision / one 0.5" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /Legacy bug/ })).not.toBeInTheDocument();
     expect(screen.getByText(/1 criterion scores lack dimension or criterion ID/)).toBeInTheDocument();
   } finally {
     if (groupBy) Object.defineProperty(Map, "groupBy", groupBy);
@@ -78,8 +78,8 @@ it("aggregates criteria by dimension and id, leaving identityless legacy scores 
 
 it("includes rewards outside the unit interval in the distribution", () => {
   mount([], [-2, 0, 0.5, 1, 3, 100]);
-  expect(screen.getByRole("button", { name: "Below 0 1" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Above 1 2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Below 0 1" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Above 1 2" })).toBeInTheDocument();
   expect(screen.getByText(/6 scored executions · raw reward/, { selector: "p" })).toBeInTheDocument();
 });
 
@@ -121,7 +121,7 @@ it.each([
   expect(parseFloat(firstTaskBar.style.width)).toBeCloseTo(rewards[0] === 0 ? 0 : 100 * 2 / 3, 12);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const rewardBars = screen.getByRole("heading", { name: /^Mean reward by run/ }).closest("section")!;
-  const bars = [...rewardBars.querySelectorAll('button[title] span[style*="background"]')] as HTMLElement[];
+  const bars = [...rewardBars.querySelectorAll('[role="group"][title] span[style*="background"]')] as HTMLElement[];
   const measuredRewards = rewards.filter((r) => r != null);
   expect(bars).toHaveLength(measuredRewards.length);
   bars.forEach((bar, i) => {
@@ -203,12 +203,12 @@ it("shows review accuracy, known bugs by description and Codex shell programs fo
   expect(screen.getByRole("heading", { name: /^Review accuracy · vs answer key/ })).toBeInTheDocument();
   expect(screen.getByText(/Known bugs found 1 \/ 4 · findings submitted 8, summed over 2 graded trials/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "code-review-team/vo-t01 0.25" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "git 6" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "exec_command 8" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Health check misses model 2 found 0/2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Health check misses model 1 found 1/2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Style · architecture/findings / style 0.5" })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: /vo-t01-k01 · validator/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "git 6" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "exec_command 8" })).toBeInTheDocument();
 });
 
 it("sums programs named like object properties across trials", () => {
@@ -218,8 +218,8 @@ it("sums programs named like object properties across trials", () => {
   const commands = () => Object.fromEntries([["toString", 2], ["__proto__", 1]]);
   run.report.executions = run.report.executions.map((e) => (e.trial_id ? { ...e, commands: commands() } : e));
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="teamrun1" /></QueryClientProvider>);
-  expect(screen.getByRole("button", { name: "toString 4" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "__proto__ 2" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "toString 4" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "__proto__ 2" })).toBeInTheDocument();
 });
 
 it("gives configurations that differ only in judge distinct Compare labels", async () => {
@@ -232,9 +232,11 @@ it("gives configurations that differ only in judge distinct Compare labels", asy
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[run]} baselineId="judgesrun" /></QueryClientProvider>);
   await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
   const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
-  const labels = cost.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("judgesru"));
+  const labels = cost.getAllByRole("group").map((b) => b.getAttribute("aria-label") ?? b.textContent ?? "").filter((label) => label.startsWith("m · codex@"));
   expect(labels).toHaveLength(2);
   expect(new Set(labels).size).toBe(2);
+  expect(labels.join(" ")).toContain("judge: claude-haiku-5-5");
+  expect(labels.join(" ")).not.toContain("config 2");
 });
 
 it("shows review trends in Compare only when a selected run has an answer key", async () => {
@@ -330,13 +332,122 @@ it("reports cost, time and tokens per task and per run with Artificial Analysis-
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Cached input 800")).toBeInTheDocument();
   expect(within(tokens).getByLabelText("code-review-team/vo-t01 Input (not cached) 200")).toBeInTheDocument();
   await user.click(within(tokens).getByRole("tab", { name: "Cache hit rate" }));
-  expect(within(tokens).getByRole("button", { name: "code-review-team/vo-t01 80% · 2/3 measured" })).toBeInTheDocument();
+  expect(within(tokens).getByRole("group", { name: "code-review-team/vo-t01 80% · 2/3 measured" })).toBeInTheDocument();
   await user.click(within(tokens).getByRole("tab", { name: "Input vs. output" }));
   expect(within(tokens).getByRole("img", { name: "Output tokens versus Input tokens" }).querySelectorAll("circle")).toHaveLength(2);
   const cost = screen.getByRole("tablist", { name: "Cost per task" }).closest("section")!;
   await user.click(within(cost).getByRole("tab", { name: "Total cost" }));
-  expect(within(cost).getByRole("button", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
+  expect(within(cost).getByRole("group", { name: "code-review-team/vo-t01 $0.8000 · 2/3 measured" })).toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "Compare runs" }));
   const time = screen.getByRole("tablist", { name: "Time per run · configuration" }).closest("section")!;
-  expect(within(time).getByRole("button", { name: "teamrun1 · gpt-6-luna 10:00 · 2/3 measured" })).toBeInTheDocument();
+  expect(within(time).getByRole("group", { name: /^m · codex@.*10:00 · 2\/3 measured$/ })).toBeInTheDocument();
+});
+
+/** Judge differences remain identifiable when choosing paired configurations. */
+it("disambiguates matching model and harness labels in paired selectors", async () => {
+  const user = userEvent.setup();
+  const runs: ObservedRun[] = ["baseline", "candidate"].map((id) => ({ id, label: id, date: "2026-10-12T12:00:00Z", report: {
+    schema: 1, extractor_version: 1, scope: "indexed", executions: ["judge-a", "judge-b"].map((judge) => ({ ...row(`${id}-${judge}`, .5), configuration: { judge } })),
+  } }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="baseline" /></QueryClientProvider>);
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const select = screen.getByRole("combobox", { name: "Baseline configuration for candidate" });
+  expect(within(select).getByRole("option", { name: /judge: judge-a/ })).toBeInTheDocument();
+  expect(within(select).getByRole("option", { name: /judge: judge-b/ })).toBeInTheDocument();
+});
+
+/** Loading and failed trace reads must stay visible and recover through retry. */
+it("reports indexed loading and retries failed trace reads", async () => {
+  const report = { schema: 1 as const, extractor_version: 1 as const, scope: "test", executions: [row("retry", 1)] };
+  const runs = [{ id: "retry-run", label: "Readable run", date: "2026-10-12T12:00:00Z", report, loading: true }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Change indexed readiness without replacing the query cache under test. */
+  const tree = (loading: boolean) => <QueryClientProvider client={client}><RunObservabilityDashboard runs={runs.map((run) => ({ ...run, loading }))} baselineId="retry-run" /></QueryClientProvider>;
+  const view = render(tree(true));
+  expect(screen.getByRole("status")).toHaveTextContent("Loading trace metrics");
+  vi.mocked(loadRunTraces).mockResolvedValueOnce({ ...report, executions: [{ ...row("retry", 1), trace_error: "Trace read failed" }] });
+  view.rerender(tree(false));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Some metrics could not be loaded. Available measurements remain visible.");
+  const calls = vi.mocked(loadRunTraces).mock.calls.length;
+  await userEvent.setup().click(screen.getByRole("button", { name: "Retry metrics" }));
+  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledTimes(calls + 1));
+  client.clear();
+});
+
+/** Keyboard focus must identify the disclosure containing the complete configuration. */
+it("associates full configuration labels with keyboard-focusable disclosures", async () => {
+  const { ObservabilityLabel } = await import("./observability-label");
+  render(<ObservabilityLabel label="Model · Harness version · high reasoning" />);
+  await userEvent.setup().tab();
+  const tooltip = screen.getByRole("tooltip");
+  expect(document.activeElement).toHaveAttribute("aria-describedby", tooltip.id);
+  expect(tooltip).toHaveTextContent("Model · Harness version · high reasoning");
+  expect(tooltip).toHaveClass("group-focus-within:block");
+});
+
+/** Admission limits must explain unavailable charts while preserving raw evidence access. */
+it("shows trace and run size refusals with access to raw evidence", async () => {
+  const message = "Some traces are malformed or exceed chart limits. Raw evidence remains available.";
+  const runMessage = "This run is too large for interactive charts. Raw trial evidence remains available.";
+  const report = { schema: 1 as const, extractor_version: 1 as const, scope: "test", executions: [{ ...row("large", 1), trace_error: message }] };
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={[{ id: "large-run", label: "Readable run", date: "2026-10-12T12:00:00Z", report, error: runMessage }]} baselineId="large-run" /></QueryClientProvider>);
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByRole("alert")).toHaveTextContent(runMessage);
+});
+
+/** The selected-run context supplies distinguishing settings to every run label. */
+it("shows singleton-run quantization differences in the selector and resource charts", async () => {
+  const runs: ObservedRun[] = ["q4", "q8"].map((model_quantization, index) => ({
+    id: `configuration-${index}`, label: "same-model", date: "2026-10-12T12:00:00Z",
+    report: { schema: 1, extractor_version: 1, scope: "test", executions: [{
+      ...row(`quantized-${index}`, .5), configuration: { model_quantization },
+    }] },
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId={runs[0].id} /></QueryClientProvider>);
+  const selector = screen.getByRole("combobox", { name: "Inspect run" });
+  expect(within(selector).getByRole("option", { name: /model quantization: q4/ })).toBeInTheDocument();
+  expect(within(selector).getByRole("option", { name: /model quantization: q8/ })).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "Compare runs" }));
+  const cost = within(screen.getByRole("tablist", { name: "Cost per run · configuration" }).closest("section")!);
+  expect(await cost.findByRole("group", { name: /model quantization: q4/ })).toBeVisible();
+  expect(cost.getByRole("group", { name: /model quantization: q8/ })).toBeVisible();
+  await user.click(cost.getByRole("tab", { name: "Cost distribution" }));
+  const distribution = within(cost.getByRole("group", { name: "Cost distribution" }));
+  expect(distribution.getAllByText(/model quantization: q4/).length).toBeGreaterThan(0);
+  expect(distribution.getAllByText(/model quantization: q8/).length).toBeGreaterThan(0);
+});
+
+/** Every isolated measurement stays visible even when no line segment can represent it. */
+it.each([
+  { name: "single turn", values: [100], isolated: [1] },
+  { name: "gap-isolated zero", values: [10, 20, null, 0, null, 30, 40], isolated: [4] },
+])("shows token markers for $name while retaining point details", async ({ values, isolated }) => {
+  const original = vi.mocked(loadRunTraces).getMockImplementation()!;
+  vi.mocked(loadRunTraces).mockImplementation(async (report) => report);
+  onTestFinished(() => { vi.mocked(loadRunTraces).mockImplementation(original); });
+  const runs: ObservedRun[] = [{
+    id: "tokens", label: "Token model", date: "2026-10-12T12:00:00Z",
+    report: { schema: 1, extractor_version: 1, scope: "test", executions: [{
+      ...row("token-trial", 1), trace_status: "available",
+      trace_steps: values.map((value, i) => ({ turn: i + 1, input_tokens: value, output_tokens: null, cached_tokens: null, cost_usd: null })),
+    }] },
+  }];
+  render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="tokens" /></QueryClientProvider>);
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Compare runs" }));
+  const chart = screen.getByRole("img", { name: "input_tokens by agent turn for selected runs" });
+  const points = [...chart.querySelectorAll("circle")];
+  expect(points).toHaveLength(values.filter((value) => value != null).length);
+  for (const turn of isolated) {
+    const point = within(chart).getByLabelText(new RegExp(`turn ${turn}: ${values[turn - 1]} tokens, 1 trials`));
+    expect(point).toHaveClass("opacity-100");
+    expect(point).not.toHaveClass("opacity-0");
+    expect(point).toHaveAttribute("tabindex", "0");
+    expect(point.querySelector("title")).toHaveTextContent(`Turn ${turn}: ${values[turn - 1]} tokens`);
+    expect(point.querySelector("title")).toHaveTextContent("1 measured trials");
+  }
+  for (const point of points.filter((point) => !isolated.some((turn) => point.getAttribute("aria-label")?.includes(`turn ${turn}:`)))) {
+    expect(point).toHaveClass("opacity-0", "hover:opacity-100", "focus:opacity-100");
+  }
+  expect(chart.querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(values.length === 1 ? 1 : 3);
 });

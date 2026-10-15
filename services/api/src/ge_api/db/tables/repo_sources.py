@@ -12,6 +12,11 @@ from ge_api.db.base import Base, created_at
 from ge_core.github_app import FULL_NAME_PATTERN
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 
+#: A `manifest_path` stays inside the repository; Postgres passes a null one.
+MANIFEST_PATH_RELATIVE = (
+    "char_length(manifest_path) BETWEEN 1 AND 255 AND manifest_path !~ '(^/|\\.\\.)'"
+)
+
 
 class GithubInstallationGrant(Base):
     """A user proved, through GitHub's own `/user/installations`, that they may use this
@@ -52,11 +57,7 @@ class RepoSource(Base):
         sa.CheckConstraint(
             f"full_name ~ '{FULL_NAME_PATTERN}'", name="full_name_shape"
         ),
-        sa.CheckConstraint(
-            "char_length(manifest_path) BETWEEN 1 AND 255"
-            " AND manifest_path !~ '(^/|\\.\\.)'",
-            name="manifest_path_relative",
-        ),
+        sa.CheckConstraint(MANIFEST_PATH_RELATIVE, name="manifest_path_relative"),
         sa.Index("ix_repo_sources_owner_created", "owner_id", "created_at"),
     )
 
@@ -89,11 +90,14 @@ class RepoImport(Base):
             "state IN ('running', 'done', 'failed')", name="state_known"
         ),
         sa.CheckConstraint("commit_sha ~ '^[0-9a-f]{40}$'", name="commit_shape"),
+        sa.CheckConstraint(MANIFEST_PATH_RELATIVE, name="manifest_path_relative"),
         sa.Index(
-            "one_running_import_per_source",
+            "one_running_import_per_set",
             "source_id",
+            "manifest_path",
             unique=True,
             postgresql_where=sa.text("state = 'running'"),
+            postgresql_nulls_not_distinct=True,
         ),
         sa.Index("ix_repo_imports_source_created", "source_id", "created_at"),
     )
@@ -105,6 +109,9 @@ class RepoImport(Base):
         nullable=False,
     )
     commit_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The eval set imported: its `ge.toml`'s path. None for an import from before
+    #: eval sets, until `resolve_legacy` names the set its folders came from.
+    manifest_path: Mapped[str | None] = mapped_column(sa.Text)
     #: The gate result file each task folder carries, from `ge.toml` at that commit.
     gate_evidence: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=DEFAULT_GATE_EVIDENCE
@@ -158,6 +165,15 @@ class RepoBenchmark(Base):
     newer import as it finishes and back to an older one on request."""
 
     __tablename__ = "repo_benchmarks"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "source_id",
+            "manifest_path",
+            name="one_per_set",
+            postgresql_nulls_not_distinct=True,
+        ),
+        sa.CheckConstraint(MANIFEST_PATH_RELATIVE, name="manifest_path_relative"),
+    )
 
     benchmark_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
@@ -168,8 +184,9 @@ class RepoBenchmark(Base):
         sa.Uuid,
         sa.ForeignKey("repo_sources.source_id", ondelete="CASCADE"),
         nullable=False,
-        unique=True,
     )
+    #: The eval set this benchmark follows; None for a link from before eval sets.
+    manifest_path: Mapped[str | None] = mapped_column(sa.Text)
     import_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("repo_imports.import_id")
     )

@@ -202,9 +202,15 @@ def built_from(path: Path) -> str | None:
     return found.group(1) if found else None
 
 
+def suggestion_rules() -> str:
+    """What a suggestion may never carry, stated once; every brief includes it."""
+    return (PLUGIN_ROOT / "scripts" / "templates" / "SUGGESTION-RULES.md").read_text(encoding="utf-8").strip()
+
+
 def render(template: str, values: dict[str, str]) -> str:
-    """Fill a brief template's {{name}} slots."""
+    """Fill a brief template's {{name}} slots, `{{suggestion_rules}}` from its one source."""
     text = (PLUGIN_ROOT / "scripts" / "templates" / template).read_text(encoding="utf-8")
+    text = text.replace("{{suggestion_rules}}", suggestion_rules())
     for name, value in values.items():
         text = text.replace("{{" + name + "}}", value)
     return text

@@ -9,6 +9,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.comparison_limits import comparison_admission_slots
@@ -21,10 +22,13 @@ from ge_api.deps import (
     ModelCatalogs,
     Storage,
     UploadSlot,
+    analysis_delete_slot,
 )
+from ge_api.plugin_run_files import PluginRunFiles
 from ge_api.schemas import (
     AnalysisDetailRead,
     AnalysisRead,
+    DeletionConfirm,
     PluginLaunchOptionsRead,
     PluginRunLaunch,
     TaskFileRead,
@@ -47,6 +51,7 @@ from ge_api.services.analyses import (
     store_analysis,
     target_spec,
 )
+from ge_api.services.analysis_deletion import delete_analysis, preview_analysis_deletion
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.plugin_runs import (
@@ -165,6 +170,7 @@ def analysis_read(
         model=row.model,
         status=row.status,
         can_cancel=row.analysis_id in facts.cancellable,
+        can_delete=row.analysis_id in facts.deletable,
         agent=row.agent,
         error=row.error,
         input_tokens=row.input_tokens,
@@ -514,8 +520,74 @@ async def cancel_analysis(
     except PluginRunRefused as exc:
         raise _refused(exc) from exc
     # The facts were read before the cancel; the analysis can no longer be cancelled.
-    facts = replace(facts, cancellable=facts.cancellable - {row.analysis_id})
+    facts = replace(
+        facts,
+        cancellable=facts.cancellable - {row.analysis_id},
+        deletable=facts.deletable | {row.analysis_id},
+    )
     return analysis_read(row, await _author(session, row), facts)
+
+
+class AnalysisDeletionPreviewRead(BaseModel):
+    """What one delete confirmation removes: the analysis, the comparisons built on
+    it, and how many follow-ups keep their report but lose the link to it."""
+
+    preview_token: str
+    analysis_ids: list[UUID]
+    comparisons: int
+    cleared_followups: int
+
+
+class AnalysisDeletionRead(BaseModel):
+    """The analyses one confirmation deleted."""
+
+    deleted_analysis_ids: list[UUID]
+
+
+@router.post(
+    "/{analysis_id}/delete/preview",
+    response_model=AnalysisDeletionPreviewRead,
+    summary="Preview deleting an analysis and the comparisons built on it",
+)
+async def preview_delete_analysis(
+    principal: CurrentUser, session: DbSession, analysis_id: UUID
+) -> AnalysisDeletionPreviewRead:
+    """Lists what one confirmation deletes; nothing changes until confirmed."""
+    row, _ = await _analysis(session, analysis_id, principal)
+    try:
+        preview = await preview_analysis_deletion(session, row, principal)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    return AnalysisDeletionPreviewRead(
+        preview_token=preview.preview_token,
+        analysis_ids=preview.analysis_ids,
+        comparisons=preview.comparisons,
+        cleared_followups=preview.cleared_followups,
+    )
+
+
+@router.post(
+    "/{analysis_id}/delete",
+    response_model=AnalysisDeletionRead,
+    dependencies=[Depends(analysis_delete_slot)],
+    summary="Delete a previewed analysis, its comparisons and their files",
+)
+async def confirm_delete_analysis(
+    principal: CurrentUser,
+    session: DbSession,
+    files: PluginRunFiles,
+    analysis_id: UUID,
+    body: DeletionConfirm,
+) -> AnalysisDeletionRead:
+    """Deletes the previewed set; refused (409) once the set has changed."""
+    row, _ = await _analysis(session, analysis_id, principal)
+    try:
+        deleted = await delete_analysis(
+            session, row, principal, body.preview_token, files
+        )
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    return AnalysisDeletionRead(deleted_analysis_ids=deleted)
 
 
 @router.get(

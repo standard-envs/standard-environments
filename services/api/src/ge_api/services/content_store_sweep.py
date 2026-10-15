@@ -16,8 +16,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import PG_DIGEST_REGEX, Base
-from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.db.tables import (
+    Analysis,
+    DeletedAnalysisTree,
+    JobProviderPhase,
+    JobSubmission,
+)
 from ge_api.db.tables.skill2env import Skill2EnvGeneration
 from ge_api.services.cli_evidence_policy import PROJECTION_KEY
 from ge_api.services.cli_evidence_storage import private_storage_scope
@@ -292,24 +298,41 @@ class SweepReport:
 
 
 class SweepRefused(RuntimeError):
-    """`--delete` while a run is live: a concurrent publisher may reuse a digest."""
+    """Destructive cleanup needs stopped publishers across every shared store."""
 
 
 async def active_job_count(session: AsyncSession) -> int:
-    return (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(JobSubmission)
-            .where(JobSubmission.status.notin_(_TERMINAL))
-        )
-        or 0
+    """Runs and analyses still writing: a report filed mid-sweep may reuse a leaf."""
+    runs = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .where(JobSubmission.status.notin_(_TERMINAL))
     )
+    reports = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(Analysis)
+        .where(Analysis.status == AnalysisStatus.QUEUED)
+    )
+    return (runs or 0) + (reports or 0)
+
+
+async def _own_tree(
+    storage: ObjectStorage, root: str, roots: set[str], owned: dict[str, None]
+) -> None:
+    """Add *root* and every leaf its manifest names to the digests a delete may take."""
+    if root in roots:
+        return
+    owned[root] = None
+    roots.add(root)
+    for leaf in await expand_manifest_leaves(storage, root):
+        owned.setdefault(leaf, None)
 
 
 async def _purged_run_leaves(
     session: AsyncSession, storage: ObjectStorage, *, store: str = "default"
 ) -> tuple[frozenset[str], dict[str, None]]:
-    """Purged jobs' root manifests in *storage*, and every digest they name."""
+    """Purged jobs' and deleted analyses' root manifests in *storage*, and every
+    digest they name."""
     owned: dict[str, None] = {}
     roots: set[str] = set()
     try:
@@ -324,12 +347,13 @@ async def _purged_run_leaves(
             include_unscoped_private=store == "default",
             private_only=store.startswith("protected:"),
         ):
-            if root in owned:
-                continue
-            owned[root] = None
-            roots.add(root)
-            for leaf in await expand_manifest_leaves(storage, root):
-                owned.setdefault(leaf, None)
+            await _own_tree(storage, root, roots, owned)
+    if store == "default":
+        # Deleted analyses' reports live only in the default store (`store_report`).
+        for root in await session.scalars(
+            sa.select(DeletedAnalysisTree.manifest_digest)
+        ):
+            await _own_tree(storage, root, roots, owned)
     return frozenset(roots), owned
 
 
@@ -340,11 +364,31 @@ async def sweep_content_store(
     store: str = "default",
     limit: int | None = None,
     delete: bool = False,
+    writers_stopped: bool = False,
 ) -> SweepReport:
-    """Report every `sha256/` object in *storage* no live reference reaches;
-    `delete` removes purged runs' leaves, then their roots after a full scan."""
+    """Report unreferenced blobs; confirmed maintenance deletes purged/deleted trees,
+    with roots kept until every leaf has been scanned."""
+    if delete and not writers_stopped:
+        raise SweepRefused(
+            "stop all CAS writers across deployments before destructive cleanup; "
+            "confirm with writers_stopped=True (--writers-stopped in the CLI)"
+        )
+    # This count is a secondary check, not a publication lock: uploads precede rows.
     if delete and (active := await active_job_count(session)):
-        raise SweepRefused(f"{active} run(s) are not terminal; sweep when idle")
+        raise SweepRefused(
+            f"{active} run(s) or queued analyses are not terminal; sweep when idle"
+        )
+    deleted_trees = (
+        (
+            await session.execute(
+                sa.select(
+                    DeletedAnalysisTree.manifest_digest, DeletedAnalysisTree.deleted_at
+                )
+            )
+        ).all()
+        if delete and store == "default"
+        else []
+    )
     reachable = await reachable_digests(session, storage, exclude_purged=True)
     purged_roots, purged_owned = await _purged_run_leaves(session, storage, store=store)
     report = SweepReport(store=store)
@@ -385,6 +429,17 @@ async def sweep_content_store(
             if await storage.delete(digest):
                 report.deleted.append(digest)
                 report.deleted_bytes += size
+        if deleted_trees:
+            # A renewed root waits for another pass, even when its digest is shared.
+            await session.execute(
+                sa.delete(DeletedAnalysisTree).where(
+                    sa.tuple_(
+                        DeletedAnalysisTree.manifest_digest,
+                        DeletedAnalysisTree.deleted_at,
+                    ).in_(deleted_trees)
+                )
+            )
+            await session.flush()
     if delete:
         report.staging_deleted = await storage.sweep_staging(
             older_than=STAGING_SWEEP_AGE

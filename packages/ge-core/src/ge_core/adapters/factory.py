@@ -113,17 +113,18 @@ def build_identity_provider(
 
 
 def build_job_runner(settings: Settings) -> JobRunner:
-    """Both environments are the same adapter today.
-
-    `docker` and `gke` differ only in the `--env` value Harbor receives, so
-    there is no second class to write until credential plumbing forces one --
-    which is exactly the claim D12 makes about the cost of moving to GCP.
-    """
+    """Build Harbor with the configured environment and source registry grants."""
     return LocalHarborRunner(
         settings.runner_work_dir,
         harbor_bin=settings.runner.harbor_bin,
         environment=settings.runner.environment.value,
         n_concurrent_trials=settings.runner.n_concurrent_trials,
+        source_build_registry_hosts=sorted(
+            {
+                prefix.split("/", 1)[0]
+                for prefix in settings.runner.source_image_mirrors.values()
+            }
+        ),
     )
 
 

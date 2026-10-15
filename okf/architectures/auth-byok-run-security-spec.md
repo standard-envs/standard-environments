@@ -209,6 +209,12 @@ is retained for resource streams. Provider-originated suspension events are
 authenticated/idempotent and reconciled. Lost events may leave a window bounded by
 the verified token/session policy; do not advertise universal instantaneous logout.
 
+The implemented profile-completion gate applies to OIDC HTTP requests for all execution
+lanes, including API-key callers. Accounts can still read their identity and read or save
+Profile; other authenticated application routes require first name, last name and LinkedIn.
+This gate does not alter `principal_for` authority for already queued work. Local development
+fixtures are exempt. Profile fields do not grant roles or capabilities.
+
 ## 5. Credential model and registration
 
 **CR-01.** A saved credential has an internal ID, owner, provider/kind, label, safe

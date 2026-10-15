@@ -2549,3 +2549,69 @@ async def test_apply_import_prices_retained_usage_with_shared_catalog_cache(
         assert job.harbor_payload["_ge_retained_metrics"][
             "estimated_cost_usd"
         ] == pytest.approx(0.13)
+
+
+def _crashed_step_payload() -> dict:
+    """Trial 3c1d5ae3's shape: a scored step, then a step that crashed in setup."""
+    return {
+        "finished_at": "2026-10-14T03:00:00Z",
+        "exception_info": None,
+        "verifier_result": {"rewards": {"reward": 0.0}},
+        "step_results": [
+            {"step_name": "security", "exception_info": None},
+            {
+                "step_name": "tests",
+                "exception_info": {
+                    "exception_type": "NonZeroAgentExitCodeError",
+                    "exception_message": "hooks.json: Permission denied",
+                },
+            },
+        ],
+    }
+
+
+def test_import_status_fails_a_multi_step_run_whose_step_crashed():
+    """An imported run whose step raised is failed, as at live ingest (2026-10-14)."""
+    assert cli_run_import._status(_crashed_step_payload()) == RunStatus.FAILED
+
+
+def test_grade_admission_refuses_a_multi_step_run_whose_step_crashed():
+    """Admin grade admission names the failed step instead of admitting a 0."""
+    from types import SimpleNamespace
+
+    from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
+
+    candidate = SimpleNamespace(
+        result=_crashed_step_payload(), evidence=_TrialEvidence()
+    )
+    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+
+    assert failure is not None and failure.message.startswith("step tests:")
+
+
+def test_import_status_keeps_a_cancelled_step_cancelled():
+    """A run Harbor cancelled mid-step imports as cancelled, not failed."""
+    payload = _crashed_step_payload()
+    payload["exception_info"] = {"exception_type": "CancelledError"}
+    payload["step_results"][1]["exception_info"] = {"exception_type": "CancelledError"}
+
+    assert cli_run_import._status(payload) == RunStatus.CANCELLED
+
+
+def test_a_split_runs_failed_agent_step_fails_import_and_admission():
+    """A split run's grader result has no steps; status and admission read the agent
+    record's, so a failed agent step is never imported or admitted as a score."""
+    from types import SimpleNamespace
+
+    from ge_api.services.cli_run_artifacts import _completed_grade_attempt_failure
+
+    agent_record = _crashed_step_payload()
+    grader = {
+        key: value for key, value in agent_record.items() if key != "step_results"
+    }
+    evidence = _TrialEvidence(agent_record=agent_record)
+
+    assert cli_run_import._status(grader, evidence=evidence) == RunStatus.FAILED
+    candidate = SimpleNamespace(result=grader, evidence=evidence)
+    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+    assert failure is not None and failure.message.startswith("step tests:")

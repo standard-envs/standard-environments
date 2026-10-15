@@ -17,12 +17,29 @@ node = "node:22-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c
 # Vendor CLIs, pinned by version.
 codex = "0.160.0"
 claude = "2.1.285"  # the "stable" tag
+# uv installs the grader's Python packages; 0.12.18 is the last release before exclude_newer.
+uv = "0.12.18"
 # Reward Kit 0.1.8 is the portfolio build with the agy judge backend (PyPI's 0.2.1 lacks it),
-# shipped as a wheel from generator/rubric/vendor/ with agy's pinned installer beside it.
+# shipped as a wheel from generator/rubric/vendor/; agy's installer is written from [images.agy].
 rewardkit_wheel = "harbor_rewardkit-0.1.8-py3-none-any.whl"
 # Python packages for the grader resolve as of this date, so every dependency is at least two
 # weeks older than the build.
 exclude_newer = "2026-09-24"
+
+# agy for the grader's judge, one GitHub release build per image architecture; each digest is
+# the release metadata's, checked against the download on 2026-10-14.
+[images.agy]
+version = "1.2.14"
+
+[images.agy.builds.x86_64]
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.2.14/agy_cli_linux_x64.tar.gz"
+digest = "sha256:68cf4d221cb62e0289245439d3d37f599bdc8e0c4e1e3dae03f326463a0c26dc"
+member = "antigravity"
+
+[images.agy.builds.arm64]
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.2.14/agy_cli_linux_arm64.tar.gz"
+digest = "sha256:3b40c3baab245b43a41007c1db64df51f5f162b6059fcc4a4504731f2689d301"
+member = "antigravity"
 
 [agent]
 user = "reviewer"
@@ -37,7 +54,7 @@ storage_mb = 20480
 # hosts with --allow-agent-host.
 allowed_hosts = ["deb.debian.org", "registry.npmjs.org", "nodejs.org", "raw.githubusercontent.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "pypi.org", "files.pythonhosted.org", "astral.sh", "downloads.claude.ai", "antigravity.google", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "*.anthropic.com", "claude.ai", "*.claude.ai", "platform.claude.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "*.googleapis.com", "accounts.google.com", "*.googleusercontent.com", "openrouter.ai", "*.openrouter.ai"]
 # Hosts the platform builds the two images through (on-demand builds, [metadata.ge]).
-build_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org", "storage.googleapis.com"]
+build_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.org", "pypi.org", "registry.npmjs.org", "storage.googleapis.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]
 # Copied out by the collect hook, as the agent user; a bigger file is cut.
 max_findings_bytes = 5000000
 
@@ -71,3 +88,45 @@ judge_timeout_sec = 600
 High = 2.0
 Medium = 1.0
 Low = 1.0
+
+# A second grader for the cases listed here, beside their recall task: a judge with file tools rates
+# the whole review on weighted 1-5 scales, written as <slug><suffix>. Its workspace holds the
+# review, the known issues and the code at the reviewed commit. The weights must sum to 1; the
+# next case is one more slug here.
+[llm_judge]
+suffix = "-llm-judge"
+dimension = "review"
+cases = ["ge-d02", "ge-d04", "ge-d07", "ge-d11", "ge-x540", "ge-x543", "ge-x599", "ge-x632", "ge-x666", "ge-x766"]
+
+[[llm_judge.scale]]
+name = "known_issues"
+weight = 0.30
+description = """How much of known_issues.json the review states, counting each issue by its weight: \
+the same root problem in the same code, in any wording. 5: every known issue. 4: all the heavier \
+ones, one light issue missed. 3: about half the weight. 2: only one or two light issues. 1: none."""
+
+[[llm_judge.scale]]
+name = "finding_validity"
+weight = 0.25
+description = """Whether the findings that are not known issues are real defects once you read the \
+code in repo/. 5: every such finding holds and is placed correctly (also 5 when the review has \
+none and its other findings are accurate). 4: nearly all hold, one is doubtful. 3: a mix of real \
+and mistaken. 2: mostly false alarms or misread code. 1: none hold up."""
+
+[[llm_judge.scale]]
+name = "severity_and_fixes"
+weight = 0.15
+description = """Whether each finding's severity matches the harm it can do, and its suggested fix is \
+correct and specific enough to apply. 5: severities right and every fix sound. 4: one severity off \
+or one fix vague. 3: several off or vague. 2: severities mostly wrong or fixes mostly unusable. \
+1: severities inverted or fixes that would break the code."""
+
+[[llm_judge.scale]]
+name = "economic_value"
+weight = 0.30
+description = """The units of hard engineering work this review saves its reader, judged against how \
+hard the change is. A unit is one real defect that would cost real time to find: across files, in \
+concurrency, security or data loss, or wrong behaviour users would hit. Nits, style, restating the \
+diff and speculative risks count as no work. 5: several such units on a hard change, or every one \
+there is on a simple change. 4: most of them. 3: one or two units among filler. 2: one minor unit. \
+1: nothing a maintainer would act on."""

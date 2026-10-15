@@ -8,6 +8,7 @@ repository whose history holds the base and head commits, and the shipped skills
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -238,7 +239,11 @@ def test_the_judges_details_reach_the_platform_unwrapped(made, tmp_path):
 def test_an_intent_that_gives_the_answer_away_is_refused(tmp_path, case_dir, source):
     """An intent naming the PR or the bug fails generation."""
     (case_dir / "intent.md").write_text("Fix the bug from PR #12.\n")
-    args = type("A", (), {"bundle": GENERATOR / "bundle.toml", "cases": case_dir.parent,
+    # The shipped llm_judge table names the real cases, which this cases folder does not hold.
+    bundle = tmp_path / "bundle.toml"
+    shipped = (GENERATOR / "bundle.toml").read_text()
+    bundle.write_text(re.sub(r"(?m)^cases = \[.*\]$", "cases = []", shipped))
+    args = type("A", (), {"bundle": bundle, "cases": case_dir.parent,
                           "only": [], "out": tmp_path / "o", "work": tmp_path / "w",
                           "archives": None})()  # fmt: skip
     with pytest.raises(GEN.GenerationError, match="fails its lint"):
@@ -269,3 +274,186 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path):
     assert not stale, f"run generator/generate.py; stale: {stale[:5]}"
     with tarfile.open(committed / "ge-x766" / "environment" / "repo.tar.gz") as tar:
         assert "repo/.git/index" not in tar.getnames()
+
+
+@pytest.mark.parametrize(("machine", "build"), [("x86_64", "x64"), ("aarch64", "arm64")])
+def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
+    tmp_path, monkeypatch, machine, build
+):
+    """The installer picks the build pinned for the image's machine, so an arm64 image never
+    gets the x64 agy."""
+    import hashlib
+    import io
+    import platform
+    import urllib.request
+
+    gen = _load("generate_agy", GENERATOR / "generate.py")
+    tars = {}
+    for name in ("x64", "arm64"):
+        payload = io.BytesIO()
+        with tarfile.open(fileobj=payload, mode="w:gz") as tar:
+            body = f"agy {name}".encode()
+            info = tarfile.TarInfo("antigravity")
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+        tars[f"https://example.test/{name}.tar.gz"] = payload.getvalue()
+    row = {
+        "version": "1.2.14",
+        "builds": {
+            key: {
+                "url": f"https://example.test/{name}.tar.gz",
+                "digest": "sha256:"
+                + hashlib.sha256(tars[f"https://example.test/{name}.tar.gz"]).hexdigest(),
+                "member": "antigravity",
+            }
+            for key, name in (("x86_64", "x64"), ("arm64", "arm64"))
+        },
+    }
+    script = gen.install_agy_py(row)
+    dest = tmp_path / "agy"
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(tars[url]))
+
+    exec(compile(script.replace("/usr/local/bin/agy", str(dest)), "install_agy", "exec"))
+
+    assert dest.read_bytes() == f"agy {build}".encode()
+
+
+def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_path, monkeypatch):
+    """A download whose bytes do not hash to the pinned digest stops the image build."""
+    import io
+    import platform
+    import urllib.request
+
+    gen = _load("generate_agy_bad", GENERATOR / "generate.py")
+    row = {
+        "version": "1.2.14",
+        "builds": {
+            "x86_64": {
+                "url": "https://example.test/x64.tar.gz",
+                "digest": "sha256:" + "0" * 64,
+                "member": "antigravity",
+            }
+        },
+    }
+    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(b"x"))
+
+    with pytest.raises(SystemExit, match="digest"):
+        exec(compile(gen.install_agy_py(row), "install_agy", "exec"))
+
+
+@pytest.mark.parametrize(
+    ("machine", "release"),
+    [("x86_64", "linux_x64"), ("amd64", "linux_x64"), ("aarch64", "linux_arm64")],
+)
+def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
+    monkeypatch, machine, release
+):
+    """The real bundle pins, not a fixture: each machine fetches its own arch's release asset."""
+    import platform
+    import urllib.request
+
+    agy = BUNDLE["images"]["agy"]
+    fetched: list[str] = []
+
+    def urlopen(url, timeout):
+        """Record the asked URL and stop before any download."""
+        fetched.append(url)
+        raise ConnectionAbortedError
+
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    script = _load("generate_agy_pins", GENERATOR / "generate.py").install_agy_py(agy)
+    with pytest.raises(ConnectionAbortedError):
+        exec(compile(script, "install_agy", "exec"))
+
+    version = agy["version"]
+    assert fetched == [
+        "https://github.com/google-antigravity/antigravity-cli/releases/download/"
+        f"{version}/agy_cli_{release}.tar.gz"
+    ]
+    digests = [build["digest"] for build in agy["builds"].values()]
+    assert len(set(digests)) == len(digests)
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", digest) for digest in digests)
+
+
+@pytest.fixture
+def judged(made):
+    """The case's -llm-judge copy, written beside its team task."""
+    task, _, rows = made
+    case, _, _ = GEN.load_case(task.parents[1] / "cases" / "ge-x001")
+    return GEN.write_llm_judge_task(task, case=case, bundle=BUNDLE, rows=rows), rows
+
+
+def test_an_llm_judge_task_keeps_the_team_and_grades_on_scales_summing_to_one(made, judged):
+    """<slug>-llm-judge runs the same steps, graded on the bundle's 1-5 scales at their weights."""
+    task, _, _ = made
+    copy, rows = judged
+    assert copy.name == "ge-x001-llm-judge"
+    conf = tomllib.loads((copy / "task.toml").read_text())
+    assert conf["task"]["name"].endswith("/ge-x001-llm-judge")
+    assert [s["name"] for s in conf["steps"]] == [
+        s["name"] for s in tomllib.loads((task / "task.toml").read_text())["steps"]
+    ]
+    tests = copy / "steps/validator/tests"
+    assert [p.name for p in (tests / "rubric").iterdir()] == ["review"]
+    judge = tomllib.loads((tests / "rubric/review/judge.toml").read_text())
+    scales = {s["name"]: s["weight"] for s in BUNDLE["llm_judge"]["scale"]}
+    assert {c["name"]: c["weight"] for c in judge["criterion"]} == scales
+    assert all(c["type"] == "likert" and c["points"] == 5 for c in judge["criterion"])
+    assert json.loads((tests / "workspace/known_issues.json").read_text()) == rows
+    # The answers sit only in the grader's folder, never where an agent step can read them.
+    graded = copy / "steps" / "validator" / "tests"
+    agent_side = [p for p in copy.rglob("*") if p.is_file() and p.suffix not in (".gz", ".whl")
+                  and graded not in p.parents and "solution" not in p.parts]  # fmt: skip
+    assert not [p for p in agent_side if SECRET in p.read_text(errors="replace")]
+
+
+def test_an_empty_review_on_an_llm_judge_task_scores_zero_under_review_without_a_judge(
+    judged, tmp_path
+):
+    """The score is named after the task's one rubric folder, review/, even when no judge runs."""
+    copy, _ = judged
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text("[]")
+    called = []
+    code = FINISH.finish(artifacts, copy / "steps/validator/tests", tmp_path / "v", tmp_path / "w",
+                         judge=lambda *a: called.append(a))  # fmt: skip
+    reward = json.loads((tmp_path / "v" / "reward.json").read_text())
+    assert code == 0 and not called
+    assert reward["reward"] == 0.0 and reward["review"] == 0.0 and "recall" not in reward
+
+
+def test_the_llm_judge_reads_the_known_issues_and_the_code_beside_the_findings(judged, tmp_path):
+    """The judge's workspace holds the findings, known_issues.json and the unpacked repo/."""
+    copy, _ = judged
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    (artifacts / "findings.json").write_text(json.dumps([{"body": "a bug"}]))
+    seen = {}
+
+    def judge(_rubric: Path, workspace: Path, output: Path) -> None:
+        """Record the workspace and score it as Reward Kit would."""
+        seen["names"] = sorted(p.name for p in workspace.iterdir())
+        output.write_text(json.dumps({"review": 0.6}))
+        output.with_name("reward-details.json").write_text(json.dumps({"review": {"criteria": []}}))
+
+    code = FINISH.finish(artifacts, copy / "steps/validator/tests", tmp_path / "v", tmp_path / "w",
+                         judge=judge)  # fmt: skip
+    assert code == 0
+    assert {"findings.json", "known_issues.json", "repo"} <= set(seen["names"])
+    assert json.loads((tmp_path / "v" / "reward.json").read_text())["review"] == 0.6
+
+
+def test_the_llm_judge_table_needs_weights_summing_to_one_and_known_cases():
+    """The shipped table passes; halved weights or a case with no folder are refused."""
+    cases = {p.name for p in (GENERATOR / "cases").iterdir() if (p / "case.toml").is_file()}
+    GEN.check_llm_judge(BUNDLE, cases)
+    lj = BUNDLE["llm_judge"]
+    halved = {**BUNDLE, "llm_judge": {**lj, "scale": [{**s, "weight": 0.5} for s in lj["scale"]]}}
+    with pytest.raises(GEN.GenerationError, match="sum to"):
+        GEN.check_llm_judge(halved, cases)
+    with pytest.raises(GEN.GenerationError, match="nope"):
+        GEN.check_llm_judge({**BUNDLE, "llm_judge": {**lj, "cases": ["nope"]}}, cases)

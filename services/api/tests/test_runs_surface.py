@@ -1153,9 +1153,10 @@ async def test_batch_serializes_reads_for_one_principal(monkeypatch) -> None:
     maximum_active = 0
     task_id = uuid4()
 
-    async def list_runs(_session, _principal, *, task_ids, limit):
+    async def list_runs(_session, _principal, *, task_ids, limit, offset):
+        """Track simultaneous calls with the page request contract."""
         nonlocal calls, active, maximum_active
-        assert (task_ids, limit) == ([task_id], 20)
+        assert (task_ids, limit, offset) == ([task_id], 20, 0)
         calls += 1
         active += 1
         maximum_active = max(maximum_active, active)
@@ -1204,7 +1205,8 @@ async def test_batch_deadline_includes_slot_wait(monkeypatch) -> None:
 async def test_batch_query_has_a_deadline(monkeypatch) -> None:
     task_id = uuid4()
 
-    async def list_runs(_session, _principal, *, task_ids, limit):
+    async def list_runs(_session, _principal, *, task_ids, limit, offset):
+        """Hold the page request beyond the route deadline."""
         await asyncio.sleep(1)
 
     monkeypatch.setattr(runs_router, "list_graded_runs_by_tasks", list_runs)

@@ -622,7 +622,7 @@ def test_runner_owned_oauth_paths_are_admitted_only_for_the_matching_route(
         ),
     ),
 )
-def test_masked_runner_oauth_path_requires_matching_bound_credential(
+def test_masked_runner_oauth_path_needs_the_harness_own_provider(
     harness: str,
     version: str,
     provider_name: str,
@@ -632,6 +632,7 @@ def test_masked_runner_oauth_path_requires_matching_bound_credential(
     wrong_provider: CredentialProvider,
     masked_path: str,
 ) -> None:
+    """A deleted binding means the harness's one provider; another provider refuses."""
     trial = {
         "agent_info": {
             "name": harness,
@@ -649,7 +650,8 @@ def test_masked_runner_oauth_path_requires_matching_bound_credential(
     }
 
     assert (
-        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH) is None
+        evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH)
+        is not None
     )
     assert (
         evaluation_config(

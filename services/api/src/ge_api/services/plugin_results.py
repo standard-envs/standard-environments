@@ -19,6 +19,7 @@ from ge_api.services.analyses import (
     MAX_ANALYSIS_UNPACKED_BYTES,
     check_report_readable,
 )
+from ge_api.services.analysis_deletion import remember_deleted_analysis_trees
 from ge_api.services.authoring import MAX_MANIFEST_BYTES
 from ge_api.services.task_tree import TaskFileUnsupported
 from ge_api.services.upload_secrets import UploadRefused, check_written_files
@@ -61,6 +62,10 @@ async def file_plugin_result(
         sa.select(Analysis).where(Analysis.analysis_id == analysis_id).with_for_update()
     )
     if analysis is None or analysis.status != AnalysisStatus.QUEUED:
+        discarded = {outcome.manifest_digest} if outcome.manifest_digest else set()
+        if result is not None and result.report:
+            discarded.add(result.report)
+        await remember_deleted_analysis_trees(session, discarded)
         return analysis
     analysis.ended_at = datetime.now(UTC)
     usage = (result.usage if result else None) or {}

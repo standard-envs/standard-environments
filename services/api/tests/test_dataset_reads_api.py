@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import ge_api.routers.datasets as datasets_router
 import ge_api.services.completed_rounds as completed_rounds_service
+from ge_api import leaderboard_admission
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -1184,7 +1185,7 @@ async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
 
     monkeypatch.setattr(datasets_router, "publication_exists", exists)
     monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
-    monkeypatch.setattr(datasets_router, "_LEADERBOARD_DEADLINE_SECONDS", 0.01)
+    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
     principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
 
     with pytest.raises(HTTPException) as caught:
@@ -1201,8 +1202,8 @@ async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
 async def test_leaderboard_deadline_includes_slot_wait(monkeypatch) -> None:
     principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
     occupied_slot = asyncio.Semaphore(0)
-    datasets_router._LEADERBOARD_PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
-    monkeypatch.setattr(datasets_router, "_LEADERBOARD_DEADLINE_SECONDS", 0.01)
+    leaderboard_admission.PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
+    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
 
     with pytest.raises(HTTPException) as caught:
         await datasets_router.get_dataset_leaderboard(

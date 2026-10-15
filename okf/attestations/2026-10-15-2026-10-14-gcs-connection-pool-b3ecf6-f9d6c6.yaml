@@ -1,0 +1,7 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/gcs-connection-pool"
+  at: "2026-10-15T14:58:24Z"
+  kind: reread
+  status: pass
+  method: "Read pool paragraph against gcs_http.gcs_client, the shared API plugin_run_files provider and build_plugin_run_deps; verified default and override regressions. Other storage claims were not re-verified."
+  details: "Shared API provider forwards capacity; worker client preserves explicit credentials with configured pool."

@@ -1,8 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as leaderboardApi from "@/data/custom-benchmark-leaderboard";
 import * as roundsApi from "@/data/custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
@@ -1336,13 +1337,12 @@ function gradedRun(taskId: string): Run {
 it("expands a member's graded runs into the completed runs table", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);
-  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
-  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [gradedRun(first.task.id)],
-    total: 1,
+    hasMore: false,
     limit: 20,
     offset: 0,
-  });
+  }]]));
   const user = userEvent.setup();
 
   renderDetail();
@@ -1355,9 +1355,8 @@ it("expands a member's graded runs into the completed runs table", async () => {
     "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
   );
   expect(within(table).getByText("0.75")).toBeInTheDocument();
-  expect(fetchRuns).toHaveBeenCalledWith(
-    expect.objectContaining({ taskId: first.task.id, gradedOnly: true, limit: 20 }),
-    expect.anything(),
+  expect(batch).toHaveBeenCalledWith(
+    [first.task.id], 20, expect.anything(),
   );
   await user.click(screen.getByRole("button", { name: "2 graded runs" }));
   expect(screen.queryByRole("table", { name: "Completed graded runs" })).not.toBeInTheDocument();
@@ -1366,19 +1365,18 @@ it("expands a member's graded runs into the completed runs table", async () => {
 it("lists the runs of every version of a member, each marked with its version", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);
-  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
   const earlier = {
     ...gradedRun("0b5e8d1c-7a2f-4c3b-9d6e-5f4a3b2c1d0e"),
     jobId: "7c2d9e41-5b3a-4f6c-8d1e-2a9b8c7d6e5f",
     taskVersion: 1,
     trialIds: ["4e3d2c1b-0a9f-4e8d-9c7b-6a5f4e3d2c1b"],
   };
-  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }, earlier],
-    total: 2,
+    hasMore: false,
     limit: 20,
     offset: 0,
-  });
+  }]]));
   const user = userEvent.setup();
 
   renderDetail();
@@ -1390,32 +1388,29 @@ it("lists the runs of every version of a member, each marked with its version", 
   // The principal: a row pinned to v1 marked "this version" beside newer runs read as wrong.
   expect(within(table).queryByText(/this version/)).not.toBeInTheDocument();
   expect(within(table).getByText("v1")).toBeInTheDocument();
-  expect(fetchRuns).toHaveBeenCalledWith(
-    expect.objectContaining({ taskId: first.task.id, allVersions: true }),
-    expect.anything(),
+  expect(batch).toHaveBeenCalledWith(
+    [first.task.id], 20, expect.anything(),
   );
 });
 
 it("keeps asking for every version on later pages", async () => {
   const first = { ...member(1), runCount: 25 };
   serve([first, member(2)]);
-  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map());
-  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) => new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
-    total: 25,
+    hasMore: offset === 0,
     limit: 20,
-    offset: 0,
-  });
+    offset,
+  }]]));
   const user = userEvent.setup();
 
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "25 graded runs" }));
-  await user.click(await screen.findByRole("button", { name: "Next graded runs" }));
+  fireEvent.scroll(await screen.findByRole("region", { name: /Graded runs for task/ }));
 
   await waitFor(() =>
-    expect(fetchRuns).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: first.task.id, allVersions: true, offset: 20 }),
-      expect.anything(),
+    expect(batch).toHaveBeenCalledWith(
+      [first.task.id], 20, expect.anything(), 20,
     ),
   );
 });
@@ -1424,7 +1419,7 @@ it("shows every graded task's runs from one batch read", async () => {
   const first = { ...member(1), runCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 5, offset: 0 }]]),
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
   );
   const user = userEvent.setup();
 
@@ -1432,7 +1427,7 @@ it("shows every graded task's runs from one batch read", async () => {
   await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
   expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
-  expect(batch).toHaveBeenCalledWith([first.task.id], 5, expect.anything());
+  expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything());
 });
 
 it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", async () => {
@@ -1483,8 +1478,7 @@ it("shows a Prompts tab only on a benchmark a repository keeps", async () => {
       default_branch: "main",
       manifest_path: "ge.toml",
       created_at: "2026-10-11T00:00:00Z",
-      benchmark_id: BENCHMARK_ID,
-      current_import_id: null,
+      benchmarks: [{ manifest_path: "ge.toml", benchmark_id: BENCHMARK_ID, current_import_id: null }],
     },
   ]);
   vi.spyOn(repoSourcesApi, "fetchRepoImports").mockResolvedValue([]);
@@ -1699,4 +1693,66 @@ it("says the delete failed for runs whose cleanup failed", async () => {
 
   expect(await screen.findByText(/1 run failed to delete; Delete again to retry/)).toBeInTheDocument();
   expect(screen.queryByText(/held back/)).toBeNull();
+});
+
+
+// Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
+it("loads Leaderboard lazily after Task QA and mirrors its tab in the URL", async () => {
+  serve([member(1)]);
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const fetchLeaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+  });
+  renderDetail();
+  const tab = await screen.findByRole("tab", { name: "Leaderboard" });
+  const tabs = screen.getAllByRole("tab").map((item) => item.textContent);
+  expect(tabs.indexOf("Leaderboard")).toBe(tabs.indexOf("Task QA") + 1);
+  expect(fetchLeaderboard).not.toHaveBeenCalled();
+  await userEvent.setup().click(tab);
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(routerReplace).toHaveBeenCalledWith("/?view=leaderboard", { scroll: false });
+});
+
+it("opens the Leaderboard deep link for a benchmark owner", async () => {
+  serve([member(1)]);
+  vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+  });
+  renderDetail("leaderboard");
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Leaderboard" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("refreshes an open leaderboard when its watched run settles", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve([member(1)]);
+    const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([runGroupWith(1)]));
+    const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
+      items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [],
+    });
+    renderDetail("leaderboard");
+    await screen.findByText(/No configuration has completed/);
+    await waitFor(() => expect(groups).toHaveBeenCalled());
+    const before = leaderboard.mock.calls.length;
+    groups.mockResolvedValue(groupPage([runGroupWith(0)]));
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(before + 1));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("refreshes an in-flight leaderboard when the first group read is already settled", async () => {
+  serve([member(1)]);
+  let finishGroups!: (value: ReturnType<typeof groupPage>) => void;
+  vi.spyOn(runGroupsApi, "fetchRunGroups").mockImplementationOnce(() => new Promise((resolve) => { finishGroups = resolve; }));
+  const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard")
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [] });
+  renderDetail("leaderboard");
+  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
+  await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
+  await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
 });

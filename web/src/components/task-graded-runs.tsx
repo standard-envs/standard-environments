@@ -1,36 +1,45 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
 import { GRADED_RESULTS_POLL_INTERVAL_MS } from "@/data/hooks";
-import type { TaskRunBatchPage } from "@/data/runs-client";
-import { useRuns, useTaskRunBatch } from "@/data/runs-hooks";
+import { fetchTaskRunBatch, type TaskRunBatchPage } from "@/data/runs-client";
+import { useTaskRunBatch } from "@/data/runs-hooks";
+import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run-page-loader";
 
 const GRADED_RUN_PAGE_SIZE = 20;
-const BATCH_GRADED_RUN_PAGE_SIZE = 5;
+const MAX_BATCH_GRADED_RUN_ROWS = 2_500;
 
-/** Which task rows show their graded runs, and how each expansion fetches its first page.
- * `gradedTaskIds` are the page's tasks known to have runs; "Show all" batches them. */
-export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly string[]) {
-  const [expansion, setExpansion] = useState<Map<string, "individual" | "batch">>(
-    () => new Map(),
-  );
+/** Batch the first pages of all expanded tasks, including individually opened rows.
+ * `gradedTaskIds` are the page's tasks known to have runs for "Show all". */
+export function useGradedRunExpansion(
+  userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
+) {
+  const [expansion, setExpansion] = useState<Set<string>>(() => new Set());
+  const [pageLoader, setPageLoader] = useState(() => ({ userId, load: createTaskRunPageLoader() }));
+  if (pageLoader.userId !== userId) {
+    setPageLoader({ userId, load: createTaskRunPageLoader() });
+  }
   const allExpanded =
     gradedTaskIds.length > 0 && gradedTaskIds.every((taskId) => expansion.has(taskId));
-  const batchTaskIds = gradedTaskIds.filter((taskId) => expansion.get(taskId) === "batch");
-  const batchRuns = useTaskRunBatch(userId, batchTaskIds, BATCH_GRADED_RUN_PAGE_SIZE, {
+  const batchTaskIds = visibleTaskIds.filter((taskId) => expansion.has(taskId)).sort();
+  const batchPageSize = Math.min(
+    GRADED_RUN_PAGE_SIZE, Math.floor(MAX_BATCH_GRADED_RUN_ROWS / Math.max(1, batchTaskIds.length)),
+  );
+  const batchRuns = useTaskRunBatch(userId, batchTaskIds, batchPageSize, {
     refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
   });
 
-  /** Opens every graded task's runs in one batch, or closes them all. */
+  /** Opens every graded task's runs in one batch, or closes every visible expansion. */
   function toggleAll() {
     setExpansion((current) => {
-      const next = new Map(current);
-      for (const taskId of gradedTaskIds) {
+      const next = new Set(current);
+      for (const taskId of allExpanded ? visibleTaskIds : gradedTaskIds) {
         if (allExpanded) next.delete(taskId);
-        else next.set(taskId, "batch");
+        else next.add(taskId);
       }
       return next;
     });
@@ -39,9 +48,9 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
   /** Opens or closes one task's graded runs. */
   function toggleTask(taskId: string) {
     setExpansion((current) => {
-      const next = new Map(current);
+      const next = new Set(current);
       if (next.has(taskId)) next.delete(taskId);
-      else next.set(taskId, "individual");
+      else next.add(taskId);
       return next;
     });
   }
@@ -51,19 +60,17 @@ export function useGradedRunExpansion(userId: string, gradedTaskIds: readonly st
     if (!expansion.has(taskId)) return null;
     return (
       <TaskRunExpansion
-        key={`${userId}:${expansion.get(taskId)}`}
+        key={`${userId}:${taskId}`}
         taskId={taskId}
         devUserId={userId}
-        batchResult={
-          batchTaskIds.includes(taskId)
-            ? {
-                page: batchRuns.data?.get(taskId),
-                unavailable: batchRuns.data === null,
-                error: batchRuns.error,
-                isFetching: batchRuns.isFetching,
-              }
-            : undefined
-        }
+        loadPage={pageLoader.load}
+        batchResult={{
+          page: batchRuns.data?.get(taskId),
+          unavailable: batchRuns.data === null,
+          error: batchRuns.error,
+          updatedAt: batchRuns.dataUpdatedAt,
+          retry: batchRuns.refetch,
+        }}
       />
     );
   }
@@ -105,71 +112,118 @@ export function GradedRunsToggle({
   );
 }
 
-/** One task's completed graded runs, paged; the first page may come from the batch read. */
+/** One task's graded runs, loaded as the user scrolls through its expansion. */
 export function TaskRunExpansion({
   taskId,
   devUserId,
   batchResult,
+  loadPage,
 }: {
   taskId: string;
   devUserId: string;
+  loadPage?: TaskRunPageLoader;
   batchResult?: {
     page?: TaskRunBatchPage;
     unavailable: boolean;
     error: Error | null;
-    isFetching: boolean;
+    updatedAt?: number;
+    retry?: () => unknown;
   };
 }) {
-  const [offset, setOffset] = useState(0);
-  const usesBatchPage = batchResult !== undefined && offset === 0;
-  const runs = useRuns(devUserId, {
-    taskId,
-    allVersions: true,
-    gradedOnly: true,
-    sort: "submitted_at",
-    order: "desc",
-    limit: GRADED_RUN_PAGE_SIZE,
-    offset,
-  }, {
-    enabled: !usesBatchPage,
-    refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS,
+  const viewport = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const previousBatch = useRef({ page: batchResult?.page, updatedAt: batchResult?.updatedAt });
+  const runs = useInfiniteQuery({
+    queryKey: ["runs", "task-scroll", devUserId, taskId, batchResult !== undefined],
+    initialPageParam: 0,
+    /** Reuse the batch first page, then fetch older graded runs by offset. */
+    queryFn: async ({ pageParam, signal }): Promise<TaskRunBatchPage | null> => {
+      if (pageParam === 0 && batchResult) return batchResult.page ?? null;
+      const page = loadPage
+        ? await loadPage(taskId, GRADED_RUN_PAGE_SIZE, signal, pageParam)
+        : (await fetchTaskRunBatch(
+            [taskId], GRADED_RUN_PAGE_SIZE, signal, pageParam,
+          ))?.get(taskId);
+      if (!page && pageParam > 0) throw new Error("Graded runs unavailable.");
+      return page ?? null;
+    },
+    /** Continue at the next offset only while the last page reports more runs. */
+    getNextPageParam: (page) => {
+      if (!page || page.items.length === 0) return undefined;
+      return page.hasMore ? page.offset + page.limit : undefined;
+    },
+    enabled: !batchResult || batchResult.page !== undefined,
+    // Refresh every loaded page so older rows stay current in both expansion modes.
+    // Disabling polls after scrolling or retaining only the first page would break that contract.
+    refetchInterval: batchResult ? false : GRADED_RESULTS_POLL_INTERVAL_MS,
   });
-  const error = usesBatchPage ? batchResult.error : runs.error;
-  const page = usesBatchPage
-    ? batchResult.unavailable
-      ? null
-      : batchResult.page
-    : runs.data;
-  const isFetching = usesBatchPage ? batchResult.isFetching : runs.isFetching;
-  if (error) return <p role="alert" className="text-err">{error.message}</p>;
-  if (page === undefined) return <p className="text-faint">loading…</p>;
-  if (page === null) return <p className="text-faint">Graded runs unavailable.</p>;
-  const isBatchPage = "hasMore" in page;
-  const hasNextPage = isBatchPage
-    ? page.hasMore
-    : page.offset + page.limit < page.total;
-  const pageSummary = isBatchPage
-    ? `${page.items.length === 0 ? "0" : `${page.offset + 1}–${page.offset + page.items.length}`}${page.hasMore ? "+" : ""} graded runs`
-    : `${page.items.length === 0 ? `0 of ${page.total}` : `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`} graded runs`;
+  const { refetch, fetchNextPage, hasNextPage, isFetching, isError } = runs;
+
+  useEffect(() => {
+    if (batchResult?.page && (previousBatch.current.page !== batchResult.page
+      || previousBatch.current.updatedAt !== batchResult.updatedAt)) {
+      previousBatch.current = { page: batchResult.page, updatedAt: batchResult.updatedAt };
+      void refetch({ cancelRefetch: false });
+    }
+  }, [batchResult?.page, batchResult?.updatedAt, refetch]);
+
+  useEffect(() => {
+    if (!viewport.current || !sentinel.current || !hasNextPage || isFetching || isError) return;
+    if (typeof IntersectionObserver === "undefined") {
+      if (viewport.current.clientHeight > 0
+        && viewport.current.scrollHeight <= viewport.current.clientHeight) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) void fetchNextPage({ cancelRefetch: false });
+    }, { root: viewport.current, rootMargin: "0px 0px 100px 0px" });
+    observer.observe(sentinel.current);
+    return () => observer.disconnect();
+  }, [fetchNextPage, hasNextPage, isFetching, isError]);
+
+  const pages = runs.data?.pages;
+  const error = batchResult?.error ?? runs.error;
+  if (error && !pages) return <p role="alert" className="text-err">{error.message}</p>;
+  if (batchResult?.unavailable || pages?.[0] === null) {
+    return <p className="text-faint">Graded runs unavailable.</p>;
+  }
+  if (!pages) return <p className="text-faint">loading…</p>;
+  const items = Array.from(new Map(pages.flatMap((page) => page?.items ?? [])
+    .map((run) => [run.jobId, run])).values());
 
   return (
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
       <h3 className="section-label">completed graded runs</h3>
-      {page.items.length === 0 ? (
-        <p className="text-faint">No completed graded runs on this page.</p>
-      ) : (
-        <CompletedRunsTable
-          runs={page.items}
-          ariaLabel="Completed graded runs"
-          showVersion
-        />
-      )}
-      <div className="flex items-center gap-3 text-faint">
-        <span>{pageSummary}</span>
-        <Button size="sm" aria-label="Previous graded runs" disabled={offset === 0 || isFetching}
-          onClick={() => setOffset(Math.max(0, offset - page.limit))}>Previous</Button>
-        <Button size="sm" aria-label="Next graded runs" disabled={!hasNextPage || isFetching}
-          onClick={() => setOffset(offset + page.limit)}>Next</Button>
+      <div
+        ref={viewport}
+        role="region"
+        aria-label={`Graded runs for task ${taskId}`}
+        tabIndex={0}
+        className="max-h-[min(32rem,60vh)] overflow-auto"
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          if (element.scrollHeight - element.scrollTop - element.clientHeight <= 100
+            && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });
+        }}
+      >
+        {items.length === 0 ? (
+          <p className="text-faint">No completed graded runs.</p>
+        ) : (
+          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained />
+        )}
+        <div ref={sentinel} aria-hidden="true" className="h-px" />
+        {runs.isFetchingNextPage && <p role="status" className="text-faint">Loading older runs…</p>}
+        {error && (
+          <div role="alert" className="text-err">
+            <span>{error.message}</span>
+            <Button size="sm" disabled={isFetching} onClick={() => {
+              if (batchResult?.error) { void batchResult.retry?.(); return; }
+              void (runs.isFetchNextPageError ? fetchNextPage({ cancelRefetch: false }) : refetch());
+            }}>Retry</Button>
+          </div>
+        )}
       </div>
     </section>
   );

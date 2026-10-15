@@ -1246,7 +1246,9 @@ async def test_original_project_survives_referenced_sync_after_generation_purge(
     restored = tmp_path / "restored-original"
     await target.materialise_dir(original.digest, restored)
     assert snapshot_digest(restored) == original.digest
-    await sweep_content_store(session, bundle_storage, delete=True)
+    await sweep_content_store(
+        session, bundle_storage, delete=True, writers_stopped=True
+    )
     assert await bundle_storage.exists(original.digest)
     after_purge = tmp_path / "after-purge"
     await bundle_storage.materialise_dir(original.digest, after_purge)

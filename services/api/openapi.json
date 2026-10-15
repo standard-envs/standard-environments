@@ -930,6 +930,57 @@
         "title": "AgyModelJobEnvSelectors",
         "type": "object"
       },
+      "AnalysisDeletionPreviewRead": {
+        "description": "What one delete confirmation removes: the analysis, the comparisons built on\nit, and how many follow-ups keep their report but lose the link to it.",
+        "properties": {
+          "analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Analysis Ids",
+            "type": "array"
+          },
+          "cleared_followups": {
+            "title": "Cleared Followups",
+            "type": "integer"
+          },
+          "comparisons": {
+            "title": "Comparisons",
+            "type": "integer"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token",
+          "analysis_ids",
+          "comparisons",
+          "cleared_followups"
+        ],
+        "title": "AnalysisDeletionPreviewRead",
+        "type": "object"
+      },
+      "AnalysisDeletionRead": {
+        "description": "The analyses one confirmation deleted.",
+        "properties": {
+          "deleted_analysis_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Deleted Analysis Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deleted_analysis_ids"
+        ],
+        "title": "AnalysisDeletionRead",
+        "type": "object"
+      },
       "AnalysisDetailRead": {
         "description": "One analysis with its target's benchmark and every file in its tree.",
         "properties": {
@@ -980,6 +1031,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
             "type": "boolean"
           },
           "config_digest": {
@@ -1280,6 +1336,11 @@
           "can_cancel": {
             "default": false,
             "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_delete": {
+            "default": false,
+            "title": "Can Delete",
             "type": "boolean"
           },
           "created_at": {
@@ -2593,6 +2654,228 @@
           "outcome"
         ],
         "title": "BenchmarkDeletionRead",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardEvidence": {
+        "description": "One original fractional grade and its pooled round membership.",
+        "properties": {
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "included": {
+            "title": "Included",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "round_number": {
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_name",
+          "trial_id",
+          "job_id",
+          "group_id",
+          "round_number",
+          "score",
+          "included"
+        ],
+        "title": "BenchmarkLeaderboardEvidence",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardPage": {
+        "description": "Ranked configurations with revision selection and unranked coverage.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "incomplete": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRow"
+            },
+            "title": "Incomplete",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unresolved_group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Unresolved Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "benchmark_id",
+          "revision",
+          "revisions",
+          "incomplete",
+          "unresolved_group_ids"
+        ],
+        "title": "BenchmarkLeaderboardPage",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardRevision": {
+        "description": "An immutable exact task set available for comparison.",
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "digest",
+          "task_count",
+          "current"
+        ],
+        "title": "BenchmarkLeaderboardRevision",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardRow": {
+        "description": "One distinct configuration's balanced complete rounds and supporting grades.",
+        "properties": {
+          "completed_rounds": {
+            "title": "Completed Rounds",
+            "type": "integer"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "configuration_id": {
+            "title": "Configuration Id",
+            "type": "string"
+          },
+          "covered_tasks": {
+            "title": "Covered Tasks",
+            "type": "integer"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "mean_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Score"
+          },
+          "next_round_covered_tasks": {
+            "title": "Next Round Covered Tasks",
+            "type": "integer"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configuration_id",
+          "configuration",
+          "mean_score",
+          "completed_rounds",
+          "task_count",
+          "covered_tasks",
+          "next_round_covered_tasks",
+          "pass_at_k",
+          "evidence"
+        ],
+        "title": "BenchmarkLeaderboardRow",
         "type": "object"
       },
       "Body_ingest": {
@@ -6446,6 +6729,22 @@
           "decision"
         ],
         "title": "DecisionCreate",
+        "type": "object"
+      },
+      "DeletionConfirm": {
+        "description": "The preview token one delete confirmation consumes.",
+        "properties": {
+          "preview_token": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Preview Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preview_token"
+        ],
+        "title": "DeletionConfirm",
         "type": "object"
       },
       "DeletionConfirmation": {
@@ -11370,6 +11669,258 @@
         "title": "NotMeasured",
         "type": "object"
       },
+      "ObservabilitySnapshotRead": {
+        "description": "Authorized indexed records and current numeric trace projections.",
+        "properties": {
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jobs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ObservedJobRead"
+            },
+            "title": "Jobs",
+            "type": "object"
+          },
+          "lineage": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupAttemptExecutionRead"
+            },
+            "title": "Lineage",
+            "type": "array"
+          },
+          "projections": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TraceProjectionRead"
+            },
+            "title": "Projections",
+            "type": "object"
+          },
+          "tasks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ObservedTaskRead"
+            },
+            "title": "Tasks",
+            "type": "object"
+          },
+          "trials": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrialDetail"
+            },
+            "title": "Trials",
+            "type": "object"
+          }
+        },
+        "required": [
+          "group",
+          "lineage",
+          "jobs",
+          "trials",
+          "tasks",
+          "projections"
+        ],
+        "title": "ObservabilitySnapshotRead",
+        "type": "object"
+      },
+      "ObservedJobRead": {
+        "description": "Indexed job fields needed for metrics and frozen configuration identity.",
+        "properties": {
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "judge_model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Quantization"
+          },
+          "judge_model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Sampling"
+          },
+          "model_load_settings": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "title": "Model Load Settings",
+            "type": "object"
+          },
+          "model_parallel_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Parallel Slots"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
+          },
+          "model_sampling": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Sampling"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "environment",
+          "trial_ids"
+        ],
+        "title": "ObservedJobRead",
+        "type": "object"
+      },
+      "ObservedTaskRead": {
+        "description": "Visible task identity for executions that have no trial label.",
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org",
+          "name"
+        ],
+        "title": "ObservedTaskRead",
+        "type": "object"
+      },
       "OpenRouterJudgeJobEnvSelectors": {
         "additionalProperties": false,
         "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL or effort; the route IS the model pick.",
@@ -12851,6 +13402,11 @@
             ],
             "title": "Display Name"
           },
+          "profile_complete": {
+            "default": true,
+            "title": "Profile Complete",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -12988,6 +13544,12 @@
             ],
             "title": "Linkedin Url"
           },
+          "profile_complete": {
+            "description": "Whether the account can enter the authenticated application.",
+            "readOnly": true,
+            "title": "Profile Complete",
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -13011,24 +13573,18 @@
           "website_url",
           "display_name",
           "email",
-          "role"
+          "role",
+          "profile_complete"
         ],
         "title": "ProfileRead",
         "type": "object"
       },
       "ProfileWrite": {
-        "description": "The fields an account types into its own profile; an empty field clears it.",
+        "description": "Required identity fields and optional links an account saves in its profile.",
         "properties": {
           "first_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Name"
+            "title": "First Name",
+            "type": "string"
           },
           "github_username": {
             "anyOf": [
@@ -13042,26 +13598,12 @@
             "title": "Github Username"
           },
           "last_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Name"
+            "title": "Last Name",
+            "type": "string"
           },
           "linkedin_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Linkedin Url"
+            "title": "Linkedin Url",
+            "type": "string"
           },
           "website_url": {
             "anyOf": [
@@ -13075,6 +13617,11 @@
             "title": "Website Url"
           }
         },
+        "required": [
+          "first_name",
+          "last_name",
+          "linkedin_url"
+        ],
         "title": "ProfileWrite",
         "type": "object"
       },
@@ -13997,12 +14544,25 @@
         "type": "object"
       },
       "RepoBenchmarkLink": {
-        "description": "The caller's custom benchmark to keep on this repository's imports.",
+        "description": "The caller's custom benchmark to keep on one eval set's imports.",
         "properties": {
           "benchmark_id": {
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
           }
         },
         "required": [
@@ -14012,7 +14572,7 @@
         "type": "object"
       },
       "RepoBenchmarkRead": {
-        "description": "A repository's benchmark and the import it holds.",
+        "description": "An eval set's benchmark and the import it holds.",
         "properties": {
           "benchmark_id": {
             "format": "uuid",
@@ -14031,6 +14591,17 @@
             ],
             "title": "Import Id"
           },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          },
           "source_id": {
             "format": "uuid",
             "title": "Source Id",
@@ -14043,6 +14614,26 @@
           "import_id"
         ],
         "title": "RepoBenchmarkRead",
+        "type": "object"
+      },
+      "RepoImportCreate": {
+        "description": "Which eval set to import; it may be left out when the repository has one.",
+        "properties": {
+          "manifest_path": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          }
+        },
+        "title": "RepoImportCreate",
         "type": "object"
       },
       "RepoImportRead": {
@@ -14073,6 +14664,17 @@
             "format": "uuid",
             "title": "Import Id",
             "type": "string"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
           },
           "reason": {
             "anyOf": [
@@ -14175,7 +14777,7 @@
         "type": "object"
       },
       "RepoManifestRead": {
-        "description": "A source's `ge.toml` at a commit, or why it could not be read.",
+        "description": "A source's eval sets at a commit, or why the repository could not be read.",
         "properties": {
           "commit": {
             "anyOf": [
@@ -14230,6 +14832,14 @@
             ],
             "title": "Reason"
           },
+          "sets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RepoSetRead"
+            },
+            "title": "Sets",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "found",
@@ -14248,6 +14858,93 @@
           "default_branch"
         ],
         "title": "RepoManifestRead",
+        "type": "object"
+      },
+      "RepoSetBenchmarkRead": {
+        "description": "One eval set's benchmark and the import it holds.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "current_import_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Import Id"
+          },
+          "manifest_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Path"
+          }
+        },
+        "required": [
+          "manifest_path",
+          "benchmark_id",
+          "current_import_id"
+        ],
+        "title": "RepoSetBenchmarkRead",
+        "type": "object"
+      },
+      "RepoSetRead": {
+        "description": "One eval set: its `ge.toml`, found, missing (so `evals/` is read) or invalid.",
+        "properties": {
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "found",
+              "missing",
+              "invalid"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status"
+        ],
+        "title": "RepoSetRead",
         "type": "object"
       },
       "RepoSourceCreate": {
@@ -14298,6 +14995,14 @@
               }
             ],
             "title": "Benchmark Id"
+          },
+          "benchmarks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RepoSetBenchmarkRead"
+            },
+            "title": "Benchmarks",
+            "type": "array"
           },
           "created_at": {
             "format": "date-time",
@@ -14352,6 +15057,33 @@
           "created_at"
         ],
         "title": "RepoSourceRead",
+        "type": "object"
+      },
+      "RepositoryImport": {
+        "description": "A user-selected connected repository and immutable-or-branch reference.",
+        "properties": {
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "RepositoryImport",
         "type": "object"
       },
       "RetainedGradingRead": {
@@ -18647,6 +19379,69 @@
         "title": "SortOrder",
         "type": "string"
       },
+      "SourceTree": {
+        "description": "A repository tree and the commit every file read must use.",
+        "properties": {
+          "entrypoints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entrypoints",
+            "type": "array"
+          },
+          "kind": {
+            "default": "github",
+            "enum": [
+              "github",
+              "harbor",
+              "ge",
+              "private"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "sizes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sizes",
+            "type": "object"
+          },
+          "view": {
+            "enum": [
+              "original",
+              "adapter",
+              "private"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "revision",
+          "paths",
+          "entrypoints",
+          "view"
+        ],
+        "title": "SourceTree",
+        "type": "object"
+      },
       "SpendLimitRead": {
         "description": "461: the caller's own cap on one run's gateway spend; null is no cap.",
         "properties": {
@@ -20212,13 +21007,20 @@
       },
       "TaskRunBatchRequest": {
         "additionalProperties": false,
-        "description": "A bounded first page for several task result groups.\n\nThe product limit caps hydration independently of either input's own limit.",
+        "description": "A bounded page per task; the task-by-row product caps total hydration.",
         "properties": {
           "limit": {
             "default": 20,
             "maximum": 50.0,
             "minimum": 1.0,
             "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Offset",
             "type": "integer"
           },
           "task_ids": {
@@ -20537,6 +21339,295 @@
           "definition"
         ],
         "title": "TaxonomyTermRead",
+        "type": "object"
+      },
+      "TraceMeasurementRead": {
+        "description": "A trace measurement with its source and observed versus eligible coverage.",
+        "properties": {
+          "covered": {
+            "minimum": 0.0,
+            "title": "Covered",
+            "type": "integer"
+          },
+          "eligible": {
+            "minimum": 0.0,
+            "title": "Eligible",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "covered",
+          "eligible"
+        ],
+        "title": "TraceMeasurementRead",
+        "type": "object"
+      },
+      "TraceMetadataRead": {
+        "description": "Recorded trajectory format and agent identity without transcript content.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "schema_version",
+          "agent",
+          "version",
+          "model"
+        ],
+        "title": "TraceMetadataRead",
+        "type": "object"
+      },
+      "TraceMetricsRead": {
+        "description": "State and source revision of a compact trace projection.",
+        "properties": {
+          "projection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceProjectionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "const": "projection_limit",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "unavailable",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "revision"
+        ],
+        "title": "TraceMetricsRead",
+        "type": "object"
+      },
+      "TraceProjectionRead": {
+        "description": "Compact trace fields shared by cold reads and cached snapshot entries.",
+        "properties": {
+          "commands": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Commands",
+            "type": "object"
+          },
+          "inner_tools": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Inner Tools",
+            "type": "object"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TraceMeasurementRead"
+            },
+            "title": "Metrics",
+            "type": "object"
+          },
+          "step_metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TraceStepMetricsRead"
+            },
+            "title": "Step Metrics",
+            "type": "object"
+          },
+          "tools": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Tools",
+            "type": "object"
+          },
+          "trace_metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceMetadataRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trace_status": {
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Trace Status",
+            "type": "string"
+          },
+          "trace_steps": {
+            "items": {
+              "$ref": "#/components/schemas/TraceTurnRead"
+            },
+            "title": "Trace Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trace_status"
+        ],
+        "title": "TraceProjectionRead",
+        "type": "object"
+      },
+      "TraceStepMetricsRead": {
+        "description": "Observed turn and tool-call counts for a retained task step.",
+        "properties": {
+          "tool_calls": {
+            "minimum": 0.0,
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "turns": {
+            "minimum": 0.0,
+            "title": "Turns",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turns",
+          "tool_calls"
+        ],
+        "title": "TraceStepMetricsRead",
+        "type": "object"
+      },
+      "TraceTurnRead": {
+        "description": "Recorded numeric usage for one agent turn; missing measurements stay null.",
+        "properties": {
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "turn": {
+            "minimum": 1.0,
+            "title": "Turn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turn",
+          "input_tokens",
+          "output_tokens",
+          "cached_tokens",
+          "cost_usd"
+        ],
+        "title": "TraceTurnRead",
         "type": "object"
       },
       "TrialAnalysisRead": {
@@ -22923,6 +24014,85 @@
         "title": "VersionCheck",
         "type": "string"
       },
+      "VersionRead": {
+        "description": "Private version identity and metadata, with no mutable source reference.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "entrypoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entrypoint"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "upstream_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Revision"
+          },
+          "upstream_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Url"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "name",
+          "digest",
+          "parent",
+          "entrypoint",
+          "upstream_url",
+          "upstream_revision",
+          "created_at"
+        ],
+        "title": "VersionRead",
+        "type": "object"
+      },
       "VisibilityUpdate": {
         "description": "Move a task along D17's ladder.\n\nTyped as the full `TaskVisibility` rather than a restricted subset so the\nthree curation-only values produce a *reasoned* 403 -- \"that value records\nan accepted review, not a preference\" -- instead of an enum validation\nerror listing three values with no explanation of why they are missing.",
         "properties": {
@@ -23935,6 +25105,104 @@
           }
         },
         "summary": "Cancel the plugin run writing an analysis",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/delete": {
+      "post": {
+        "description": "Deletes the previewed set; refused (409) once the set has changed.",
+        "operationId": "confirmDeleteAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDeletionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a previewed analysis, its comparisons and their files",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/analyses/{analysis_id}/delete/preview": {
+      "post": {
+        "description": "Lists what one confirmation deletes; nothing changes until confirmed.",
+        "operationId": "previewDeleteAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "analysis_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Analysis Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDeletionPreviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview deleting an analysis and the comparisons built on it",
         "tags": [
           "datasets"
         ]
@@ -25003,6 +26271,90 @@
           }
         },
         "summary": "Preview deleting a custom benchmark and its runs",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard": {
+      "get": {
+        "description": "Compare complete rounds within one exact private benchmark revision.",
+        "operationId": "readBenchmarkLeaderboard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          },
+          "503": {
+            "description": "Leaderboard query deadline or capacity exceeded"
+          }
+        },
+        "summary": "Read Benchmark Leaderboard",
         "tags": [
           "custom-benchmarks"
         ]
@@ -28452,6 +29804,674 @@
         ]
       }
     },
+    "/harnesses/imports": {
+      "post": {
+        "description": "Import a repository commit through the same packaging path as CLI push.",
+        "operationId": "importRepository",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Repository",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions": {
+      "get": {
+        "description": "Page through the caller's snapshots, optionally filtering names literally.",
+        "operationId": "versions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/VersionRead"
+                  },
+                  "title": "Response Versions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Versions",
+        "tags": [
+          "harnesses"
+        ]
+      },
+      "post": {
+        "description": "Bound body ingress separately, then admit archive work without waiting.",
+        "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}": {
+      "get": {
+        "description": "Read owner-scoped metadata without upstream I/O, like the version list.",
+        "operationId": "version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Version",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}/archive": {
+      "get": {
+        "description": "Download the exact version the caller owns.",
+        "operationId": "download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download",
+        "tags": [
+          "harnesses"
+        ]
+      },
+      "head": {
+        "description": "Verify private archive access and return GET headers without a response body.",
+        "operationId": "downloadHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Head",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}/file": {
+      "get": {
+        "description": "Preview text or download exact file bytes after the same source authorization.",
+        "operationId": "privateFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Private File",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/versions/{version_id}/tree": {
+      "get": {
+        "description": "List immutable source files for the same browser used by upstream harnesses.",
+        "operationId": "privateTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Private Tree",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/{name}/archive": {
+      "get": {
+        "description": "Download the displayed source revision, separately from its Harbor adapter.",
+        "operationId": "sourceArchive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Archive",
+        "tags": [
+          "harnesses"
+        ]
+      },
+      "head": {
+        "description": "Validate the same archive and return its GET headers without a response body.",
+        "operationId": "sourceArchiveHead",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Archive Head",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/{name}/file": {
+      "get": {
+        "description": "Preview text or download bounded commit bytes as an opaque attachment.",
+        "operationId": "file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "raw",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Raw",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
+    "/harnesses/{name}/tree": {
+      "get": {
+        "description": "Expose source files independently of runtime availability.",
+        "operationId": "tree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "original",
+              "enum": [
+                "original",
+                "adapter"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTree"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tree",
+        "tags": [
+          "harnesses"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "description": "Liveness. Deliberately dependency-free apart from settings.",
@@ -28992,6 +31012,107 @@
         ]
       }
     },
+    "/observability/trials/{trial_id}/trace-metrics": {
+      "get": {
+        "description": "Authorize cached numeric metrics; cold reads return no transcript text.",
+        "operationId": "readTraceMetrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceMetricsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Trace Metrics",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
+    "/observability/{kind}/{target_id}": {
+      "get": {
+        "description": "Return indexed observations independently of expensive trace extraction.",
+        "operationId": "readObservability",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "run_group",
+                "round"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilitySnapshotRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Observability",
+        "tags": [
+          "observability"
+        ]
+      }
+    },
     "/orgs": {
       "get": {
         "description": "The caller's orgs and the GitHub Organizations they could link one to.",
@@ -29477,7 +31598,7 @@
     },
     "/repo-sources/{source_id}/benchmark": {
       "put": {
-        "description": "The benchmark takes the newest finished import now, and each later one.",
+        "description": "The benchmark takes the set's newest finished import now, and each later one.",
         "operationId": "putBenchmark",
         "parameters": [
           {
@@ -29523,7 +31644,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Keep a custom benchmark on this repository's imports",
+        "summary": "Keep a custom benchmark on one eval set's imports",
         "tags": [
           "repo-sources"
         ]
@@ -29531,7 +31652,7 @@
     },
     "/repo-sources/{source_id}/imports": {
       "get": {
-        "description": "Newest first, each with its task folders.",
+        "description": "Newest first, of one eval set when *manifest_path* names it, each with its\ntask folders.",
         "operationId": "readImports",
         "parameters": [
           {
@@ -29554,6 +31675,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "manifest_path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Manifest Path"
             }
           }
         ],
@@ -29589,7 +31728,7 @@
         ]
       },
       "post": {
-        "description": "Always the newest commit; the task folders are read after this returns.",
+        "description": "The newest commit of one eval set; its folders are read after this returns.",
         "operationId": "createImport",
         "parameters": [
           {
@@ -29603,6 +31742,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RepoImportCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -29741,7 +31897,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The repository's ge.toml at a commit",
+        "summary": "The repository's eval sets, each a ge.toml, at a commit",
         "tags": [
           "repo-sources"
         ]
@@ -31604,6 +33760,7 @@
     },
     "/runs/by-tasks": {
       "post": {
+        "description": "Read bounded graded-run pages with one deadline for queueing and hydration.",
         "operationId": "listGradedRunsByTasksRoute",
         "requestBody": {
           "content": {

@@ -17,6 +17,8 @@ from ge_api.db.tables.analyses import (
     Analysis,
     AnalysisJob,
     AnalysisSource,
+    DeletedAnalysisRun,
+    DeletedAnalysisTree,
     PluginSettings,
 )
 from ge_api.db.tables.authoring import (
@@ -97,9 +99,11 @@ from ge_api.db.tables.harbor import (
     Model,
     Trial,
     TrialAnalysis,
+    TrialMetricProjection,
     TrialReward,
     TrialTranscriptProjection,
 )
+from ge_api.db.tables.harness_library import HarnessVersion
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.identity import (
     Contributor,
@@ -140,6 +144,7 @@ from ge_api.db.tables.market import (
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.review import Review, ReviewComment, Submission
 from ge_api.db.tables.run_groups import (
+    BenchmarkMembershipSnapshot,
     GcpZoneStockout,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -183,6 +188,8 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "HarnessVersion",
+    "BenchmarkMembershipSnapshot",
     "TaskQaSession",
     "TaskQaTurn",
     "TaskQaEvent",
@@ -190,6 +197,8 @@ __all__ = [
     "Analysis",
     "AnalysisJob",
     "AnalysisSource",
+    "DeletedAnalysisTree",
+    "DeletedAnalysisRun",
     "AnalysisTarget",
     "CompletedRound",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
@@ -336,6 +345,7 @@ __all__ = [
     "Trial",
     "TrialAnalysis",
     "TrialCriterionResult",
+    "TrialMetricProjection",
     "TrialReward",
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",

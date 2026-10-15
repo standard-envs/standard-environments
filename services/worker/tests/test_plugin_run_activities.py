@@ -77,6 +77,7 @@ class FakeJobs:
     async def cancel(self, name: str) -> None:
         """Stop the execution."""
         self.cancelled.append(name)
+        self.state = ExecutionState.CANCELLED
 
 
 class FakeSecrets:
@@ -105,6 +106,10 @@ class FakeSecrets:
     async def read_secret_version(self, name: str) -> bytes:
         """One version, `latest` the newest."""
         secret_id, version = name.split("/secrets/")[1].split("/versions/")
+        from ge_core.ports.secrets import SecretNotFound
+
+        if secret_id not in self.versions:
+            raise SecretNotFound(secret_id)
         versions = self.versions[secret_id]
         return versions[-1] if version == "latest" else versions[int(version) - 1]
 
@@ -124,6 +129,15 @@ def sessions(isolated_engine):
 def store(tmp_path) -> LocalFileSecretStore:
     """A file secret store under the test directory."""
     return LocalFileSecretStore(tmp_path / "vault")
+
+
+def _producer() -> str:
+    """The producer the shipped run-analysis plugin stamps, as a launch writes it."""
+    from ge_core.run_plugins import plugin, plugins_root
+
+    root = plugins_root()
+    assert root is not None
+    return f"run-analysis@{plugin('run-analysis', root).version}"
 
 
 def _deps(sessions, store, tmp_path: Path, jobs: FakeJobs, secrets: FakeSecrets):  # noqa: ANN001, ANN202
@@ -185,7 +199,7 @@ async def _seed(
         )
         analysis = Analysis(
             target_kind=AnalysisTarget.JOBS,
-            producer="run-analysis@0.4.1",
+            producer=_producer(),
             submitted_by=LAUNCHER,
             status=status,
             agent="codex",
@@ -911,8 +925,8 @@ async def test_staging_holds_no_transaction_while_it_reads_and_uploads(
 async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
     sessions, store, tmp_path
 ) -> None:
-    """CodeRabbit (PR 827): when looking at the run failed, finish cancels the
-    execution without looking again, so the CLI does not keep the credential."""
+    """A polling outage requests cancellation but retains the secret until finish
+    can verify shutdown and complete the credential hand-back."""
     analysis_id = await _seed(sessions, store)
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
@@ -923,14 +937,16 @@ async def test_a_run_whose_following_failed_is_stopped_before_its_secret_goes(
         raise RuntimeError("503 Service Unavailable")
 
     jobs.get = outage  # type: ignore[method-assign]
-    await activities.finish(
-        str(analysis_id),
-        Seen(state=ExecutionState.FAILED, message="503 Service Unavailable"),
-        launched,
-    )
+    with pytest.raises(RuntimeError, match="503 Service Unavailable"):
+        await activities.finish(
+            str(analysis_id),
+            Seen(state=ExecutionState.FAILED, message="503 Service Unavailable"),
+            launched,
+        )
 
     assert jobs.cancelled == [EXECUTION]
-    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+    assert secrets.deleted == []
+    assert f"ge-plugin-{analysis_id}" in secrets.versions
 
 
 async def test_an_execution_the_launch_could_not_record_is_stopped(
@@ -958,8 +974,12 @@ async def test_an_execution_the_launch_could_not_record_is_stopped(
 
     launched = await activities.launch(str(analysis_id), "cas:x/y")
 
-    assert launched.execution == ""
+    assert launched.execution == EXECUTION
     assert jobs.cancelled == [EXECUTION]
+    await activities.finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED), launched
+    )
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
 
 
 async def test_a_cancelled_run_is_stopped_before_its_secret_goes(
@@ -1224,7 +1244,7 @@ async def test_comparison_stage_checks_actual_source_states(
         sources = [
             Analysis(
                 target_kind="jobs",
-                producer="run-analysis@0.4.1",
+                producer=_producer(),
                 agent="codex",
                 submitted_by=LAUNCHER,
                 status=state,
@@ -1275,7 +1295,7 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
     row = SimpleNamespace(
         status=AnalysisStatus.QUEUED,
         target_kind=AnalysisTarget.ROUND,
-        producer="run-analysis@0.4.1",
+        producer=_producer(),
         round_id=uuid4(),
         submitted_by=LAUNCHER,
         public_inputs=False,

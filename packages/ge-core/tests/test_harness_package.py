@@ -1,0 +1,534 @@
+"""Portable harness package safety and identity."""
+
+import io
+import tarfile
+
+import pytest
+
+from ge_core.harness_package import manifest, pack, safe_path, unpack
+
+
+def test_package_round_trip_is_deterministic():
+    """Both upload paths preserve source bytes and yield the same archive."""
+    files = {
+        "main.py": b"print('hello')\n",
+        "ge.toml": b'[harness]\nname="hello"\nentrypoint="main:Harness"\n',
+    }
+    archive = pack(files)
+    assert pack(dict(reversed(list(files.items())))) == archive
+    assert unpack(archive) == files
+    assert manifest(files).entrypoint == "main:Harness"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../escape",
+        "/escape",
+        "a/../escape",
+        "a//b",
+        "a\\b",
+        ".git/config",
+        "a/.git/config",
+        "",
+    ],
+)
+def test_unsafe_paths_are_rejected(path):
+    """No archive member may leave the destination or replace Git configuration."""
+    with pytest.raises(ValueError):
+        safe_path(path)
+
+
+@pytest.mark.parametrize("kind", [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE])
+def test_links_and_special_files_are_rejected(kind):
+    """Only ordinary source files are admitted from archives."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        entry = tarfile.TarInfo("source.py")
+        entry.type = kind
+        entry.linkname = "/etc/passwd"
+        archive.addfile(entry)
+    with pytest.raises(ValueError, match="non-regular"):
+        unpack(data.getvalue())
+
+
+def test_manifest_checks_entrypoint_and_dependency_pins():
+    """A file reference or a dependency range cannot masquerade as a runnable pin."""
+    files = {"ge.toml": b'[harness]\nname="hello"\nentrypoint="missing:Harness"\n'}
+    with pytest.raises(ValueError, match="absent"):
+        manifest(files)
+    files["missing.py"] = b""
+    files["ge.toml"] += b'requirements="requirements.txt"\n'
+    files["requirements.txt"] = b"httpx>=0.28\n"
+    with pytest.raises(ValueError, match="exact"):
+        manifest(files)
+    files["requirements.txt"] = b"httpx==0.28.1\n"
+    assert manifest(files).requirements == "requirements.txt"
+
+
+def test_executable_mode_survives_source_round_trip():
+    """A native executable remains executable after upload and pull."""
+    from ge_core.harness_package import SourceFiles
+
+    files = SourceFiles()
+    files["run.sh"] = b"#!/bin/sh\necho hello\n"
+    files.executables.add("run.sh")
+    archive = pack(files)
+    restored = unpack(archive)
+    assert restored.executables == {"run.sh"}
+    assert pack(restored) == archive
+    assert pack(dict(files)) != archive
+
+
+def test_source_scan_refuses_platform_keys():
+    """Uploaded source cannot embed a GE API credential."""
+    from ge_core.harness_package import scan_source
+
+    with pytest.raises(ValueError, match="credentials"):
+        scan_source({"main.py": b'KEY="ge-sk-' + b"a" * 48 + b'"'})
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_directory_members_count_towards_archive_limit(monkeypatch, repository):
+    """Metadata-only archives cannot bypass the member budget."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_DIRECTORY_HEADERS", 2)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for index in range(3):
+            entry = tarfile.TarInfo(("root/" if repository else "") + f"folder-{index}")
+            entry.type = tarfile.DIRTYPE
+            archive.addfile(entry)
+    read = harness_package.unpack_repository if repository else harness_package.unpack
+    with pytest.raises(ValueError, match="count"):
+        read(data.getvalue())
+
+
+def test_requirements_comments_and_hashes_are_exact_pins():
+    """pip annotations do not change an exact package version."""
+    files = {
+        "ge.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
+        "requirements.txt": b"httpx==0.28.1 --hash=sha256:abc # pinned\n",
+    }
+    assert manifest(files).requirements == "requirements.txt"
+
+
+def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
+    """PAX headers cannot allocate unbounded decompressed metadata."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 1024)
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 10)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        entry = tarfile.TarInfo("source.py")
+        entry.pax_headers = {"comment": "x" * 20000}
+        archive.addfile(entry, io.BytesIO(b""))
+    with pytest.raises(ValueError, match="metadata"):
+        unpack(data.getvalue())
+
+
+@pytest.mark.parametrize("setting", ["MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES"])
+def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
+    """Compressed bytes, expanded bytes and regular files each enforce their cap."""
+    from ge_core import harness_package
+
+    data = pack({"first.py": b"1234", "second.py": b"5678"})
+    monkeypatch.setattr(harness_package, setting, 1)
+    with pytest.raises(ValueError, match="exceeds"):
+        unpack(data)
+
+
+def test_unpack_does_not_require_temporary_disk(monkeypatch):
+    """Source ingestion works without an operating-system temporary directory."""
+    import tempfile
+
+    def refuse_disk(*args, **kwargs):
+        """Simulate a deployment without writable temporary disk."""
+        raise OSError("no temporary disk")
+
+    data = pack({"main.py": b"print(1)"})
+    monkeypatch.setattr(tempfile, "TemporaryFile", refuse_disk)
+    assert unpack(data) == {"main.py": b"print(1)"}
+
+
+def test_small_pax_headers_share_one_expansion_budget(monkeypatch):
+    """Individually small metadata fields cannot reset the cumulative tar budget."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_METADATA_BYTES", 20 * 1024)
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for index in range(3):
+            entry = tarfile.TarInfo(f"source{index}.py")
+            entry.pax_headers = {"comment": "x" * 8000}
+            archive.addfile(entry, io.BytesIO(b""))
+    with pytest.raises(ValueError, match="metadata"):
+        unpack(data.getvalue())
+
+
+def test_source_scan_uses_configured_platform_prefix():
+    """Custom installation keys receive the same credential refusal as defaults."""
+    from ge_core.harness_package import scan_source
+
+    with pytest.raises(ValueError, match="credentials"):
+        scan_source(
+            {"main.py": b'KEY="acme-key-012345abcdef.' + b"a" * 32 + b'"'},
+            platform_key_prefix="acme-key-",
+        )
+
+
+def test_nested_source_archives_share_one_inspection_budget(monkeypatch):
+    """Separately admissible nested archives cannot each reset upload inspection."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 100_000)
+    archive = pack({"plain.txt": b"ordinary source"})
+    harness_package.scan_source({"one.tar.gz": archive})
+    harness_package.scan_source({"two.tar.gz": archive})
+    with pytest.raises(ValueError, match="inspection"):
+        harness_package.scan_source({"one.tar.gz": archive, "two.tar.gz": archive})
+
+
+@pytest.mark.parametrize(
+    "parent", ["a" * 81, "https://example.com/source", "line\\nbreak"]
+)
+def test_manifest_parent_is_a_bounded_catalog_or_version_identity(parent):
+    """Untrusted parent metadata cannot become arbitrarily large list output."""
+    with pytest.raises(ValueError):
+        manifest({"ge.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()})
+
+
+@pytest.mark.parametrize("path", ["a" * 256, "é" * 128, "/".join(["a" * 250] * 17)])
+def test_package_paths_fit_portable_filesystem_limits(path):
+    """Both byte-sized components and total paths must remain extractable."""
+    with pytest.raises(ValueError, match="path"):
+        safe_path(path)
+
+
+@pytest.mark.parametrize(
+    "field,value", [("entrypoint", "main:" + "A" * 1024), ("requirements", "a" * 1025)]
+)
+def test_manifest_file_metadata_is_bounded(field, value):
+    """All stored file references stay small, including an oversized class name."""
+    with pytest.raises(ValueError):
+        manifest(
+            {
+                "ge.toml": f'[harness]\nname="child"\n{field}="{value}"\n'.encode(),
+                "main.py": b"",
+            }
+        )
+
+
+def test_manifest_parent_accepts_catalog_and_version_identities():
+    """Parent references accept catalog slugs and immutable version UUIDs."""
+    for parent in ("terminus-2", "01234567-89ab-cdef-0123-456789abcdef"):
+        assert (
+            manifest(
+                {"ge.toml": f'[harness]\nname="child"\nparent="{parent}"\n'.encode()}
+            ).parent
+            == parent
+        )
+
+
+def test_valid_component_byte_boundary_remains_usable():
+    """ASCII and Unicode filenames use byte limits without rejecting valid edges."""
+    for path in ("a" * 255, "é" * 127 + "a"):
+        assert safe_path(path) == path
+
+
+def test_manifest_byte_limit_precedes_toml_parsing(monkeypatch):
+    """Oversized configuration never reaches the TOML parser."""
+    from unittest.mock import Mock
+
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_MANIFEST_BYTES", 32, raising=False)
+    parse = Mock(side_effect=AssertionError("parser must not run"))
+    monkeypatch.setattr(harness_package.tomllib, "loads", parse)
+    with pytest.raises(ValueError, match="ge.toml.*limit"):
+        manifest({"ge.toml": b"x" * 33})
+    parse.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "limit,contents",
+    [
+        ("MAX_REQUIREMENTS_BYTES", b"a" * 33),
+        ("MAX_REQUIREMENT_LINE_BYTES", b"pkg==1 " + b"\\\n" * 20 + b"a" * 30),
+        ("MAX_REQUIREMENT_LINES", b"pkg==1\n" * 33),
+    ],
+)
+def test_requirement_limits_precede_requirement_parsing(monkeypatch, limit, contents):
+    """Bound bytes, joined lines and line count before parsing any requirement."""
+    from unittest.mock import Mock
+
+    import packaging.requirements
+
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, limit, 32, raising=False)
+    parse = Mock(side_effect=AssertionError("parser must not run"))
+    monkeypatch.setattr(packaging.requirements, "Requirement", parse)
+    with pytest.raises(ValueError, match="requirements.*limit"):
+        manifest(
+            {
+                "ge.toml": (
+                    b'[harness]\nname="bounds"\nrequirements="requirements.txt"\n'
+                ),
+                "requirements.txt": contents,
+            }
+        )
+    parse.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "config,requirements",
+    [
+        (b'[harness]\nname="okay"\nunexpected="DO_NOT_ECHO"\n', None),
+        (b'[harness]\nname="DO_NOT_ECHO', None),
+        (
+            b'[harness]\nname="okay"\nrequirements="requirements.txt"\n',
+            b"DO_NOT_ECHO !!!",
+        ),
+        (b"\xffDO_NOT_ECHO", None),
+        (
+            b'[harness]\nname="okay"\nrequirements="requirements.txt"\n',
+            b"\xffDO_NOT_ECHO",
+        ),
+    ],
+)
+def test_configuration_errors_do_not_echo_uploaded_input(config, requirements):
+    """Parser refusals expose bounded guidance instead of uploaded configuration."""
+    files = {"ge.toml": config}
+    if requirements is not None:
+        files["requirements.txt"] = requirements
+    with pytest.raises(ValueError) as refused:
+        manifest(files)
+    assert "DO_NOT_ECHO" not in str(refused.value)
+    assert len(str(refused.value)) < 200
+    assert refused.value.__suppress_context__
+
+
+def test_requirement_continuations_keep_exact_hash_pins():
+    """Bounded logical lines retain ordinary pip hash and continuation support."""
+    assert (
+        manifest(
+            {
+                "ge.toml": b'[harness]\nname="pins"\nrequirements="requirements.txt"\n',
+                "requirements.txt": (
+                    b"httpx==0.28.1 \\\r\n --hash=sha256:abc # pinned\n"
+                ),
+            }
+        ).requirements
+        == "requirements.txt"
+    )
+
+
+@pytest.mark.parametrize("operation", ["pack", "unpack"])
+@pytest.mark.parametrize("paths", [("a", "a/b.py"), ("a/b.py", "a")])
+def test_package_refuses_file_directory_collisions(paths, operation):
+    """Member order cannot admit a file that must also be a parent directory."""
+    files = {path: b"source" for path in paths}
+    if operation == "pack":
+        with pytest.raises(ValueError, match="collid"):
+            pack(files)
+        return
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, content in files.items():
+            member = tarfile.TarInfo(path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    with pytest.raises(ValueError, match="collid"):
+        unpack(data.getvalue())
+
+
+@pytest.mark.parametrize("operation", ["unpack", "unpack_repository", "source_archive"])
+def test_corrupt_deflate_is_a_package_validation_error(operation):
+    """A real gzip header with a reserved deflate block yields a bounded refusal."""
+    from ge_core import harness_package
+
+    corrupted = bytes.fromhex("1f8b0800000000000003") + b"\x07" + b"\0" * 8
+    with pytest.raises(ValueError, match="complete .tar.gz"):
+        if operation == "source_archive":
+            with harness_package.source_archive(corrupted) as archive:
+                list(archive)
+        else:
+            getattr(harness_package, operation)(corrupted)
+
+
+def test_repository_wrapper_does_not_consume_relative_path_budget():
+    """The same 1024-byte source path is accepted via CLI and repository import."""
+    from ge_core.harness_package import unpack_repository
+
+    path = "/".join(["a" * 255] * 3 + ["b" * 254, "c"])
+    assert len(path.encode()) == 1024
+    files = {path: b"executable source"}
+    assert unpack(pack(files)) == files
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        member = tarfile.TarInfo("repository-commit/" + path)
+        member.size = len(files[path])
+        member.mode = 0o755
+        archive.addfile(member, io.BytesIO(files[path]))
+    imported = unpack_repository(data.getvalue())
+    assert imported == files
+    assert imported.executables == {path}
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["../main.py"],
+        ["/root/main.py"],
+        ["./main.py"],
+        ["root/main.py", "other/next.py"],
+        ["root/" + "/".join(["a" * 255] * 5)],
+    ],
+)
+def test_repository_root_and_relative_paths_remain_validated(paths):
+    """Removing transport wrapping does not admit traversal or oversized paths."""
+    from ge_core.harness_package import unpack_repository
+
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path in paths:
+            member = tarfile.TarInfo(path)
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    with pytest.raises(ValueError):
+        unpack_repository(data.getvalue())
+
+
+@pytest.mark.parametrize("separator", [b" ", b" \\\n", b" \\\r\n"])
+def test_all_requirement_hash_annotations_preserve_exact_pin_validation(separator):
+    """Multiple hashes work on one line or continuations without admitting ranges."""
+    requirements = separator.join(
+        [
+            b"httpx==0.28.1",
+            b"--hash=sha256:" + b"a" * 64,
+            b"--hash=sha256:" + b"b" * 64,
+            b"--hash=sha256:" + b"c" * 64,
+        ]
+    )
+    files = {
+        "ge.toml": b'[harness]\nname="hashes"\nrequirements="requirements.txt"\n',
+        "requirements.txt": requirements,
+    }
+    assert manifest(files).requirements == "requirements.txt"
+    files["requirements.txt"] = requirements.replace(b"==", b">=")
+    with pytest.raises(ValueError, match="exact == versions"):
+        manifest(files)
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ("Foo.py", "foo.py"),
+        ("caf\u00e9.py", "cafe\u0301.py"),
+        ("Foo", "foo/main.py"),
+    ],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("operation", ["pack", "unpack"])
+def test_package_refuses_portable_path_collisions(paths, reverse, operation):
+    """Case and canonical Unicode aliases cannot overwrite files on extraction."""
+    files = {path: b"source" for path in (reversed(paths) if reverse else paths)}
+    if operation == "pack":
+        with pytest.raises(ValueError, match="collid"):
+            pack(files)
+        return
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, content in files.items():
+            member = tarfile.TarInfo(path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    with pytest.raises(ValueError, match="collid") as refused:
+        unpack(data.getvalue())
+    assert len(str(refused.value)) < 200
+
+
+def test_portable_collision_check_preserves_distinct_original_paths():
+    """Canonical comparison preserves filenames and does not apply NFKC folding."""
+    files = {
+        "caf\u00e9.py": b"accented",
+        "cafe.py": b"plain",
+        "\u2460.py": b"circled",
+        "1.py": b"digit",
+    }
+    assert unpack(pack(files)) == files
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_directory_headers_do_not_spend_regular_file_budget(monkeypatch, repository):
+    """Upload and GitHub archives admit the same files despite explicit directories."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 3)
+    files = {f"folder{index}/source.py": b"x" for index in range(3)}
+    data = io.BytesIO()
+    prefix = "repository-commit/" if repository else ""
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        if repository:
+            root = tarfile.TarInfo("repository-commit")
+            root.type = tarfile.DIRTYPE
+            archive.addfile(root)
+        for path, content in files.items():
+            directory = tarfile.TarInfo(prefix + path.split("/", 1)[0])
+            directory.type = tarfile.DIRTYPE
+            archive.addfile(directory)
+            member = tarfile.TarInfo(prefix + path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    read = harness_package.unpack_repository if repository else harness_package.unpack
+    assert read(data.getvalue()) == files
+    assert unpack(pack(files)) == files
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, repository):
+    """A larger header allowance never admits more than MAX_FILES regular files."""
+    from ge_core import harness_package
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 2)
+    prefix = "repository-commit/" if repository else ""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for number in range(3):
+            member = tarfile.TarInfo(f"{prefix}{number}.py")
+            member.size = 1
+            archive.addfile(member, io.BytesIO(b"x"))
+    read = harness_package.unpack_repository if repository else harness_package.unpack
+    with pytest.raises(ValueError, match="file count"):
+        read(data.getvalue())
+
+
+@pytest.mark.parametrize("repository", [False, True])
+def test_many_nested_directory_headers_preserve_source_tree(repository):
+    """Explicit ancestors do not reject a small valid tree accepted by CLI packing."""
+    from ge_core.harness_package import unpack_repository
+
+    files = {f"tree{i}/" + "d/" * 200 + "source.py": b"x" for i in range(101)}
+    assert unpack(pack(files)) == files
+    data = io.BytesIO()
+    prefix = "repo/" if repository else ""
+    with tarfile.open(fileobj=data, mode="w:gz", format=tarfile.GNU_FORMAT) as archive:
+        if repository:
+            member = tarfile.TarInfo("repo")
+            member.type = tarfile.DIRTYPE
+            archive.addfile(member)
+        for path, content in files.items():
+            parts = path.split("/")
+            for depth in range(1, len(parts)):
+                member = tarfile.TarInfo(prefix + "/".join(parts[:depth]))
+                member.type = tarfile.DIRTYPE
+                archive.addfile(member)
+            member = tarfile.TarInfo(prefix + path)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    read = unpack_repository if repository else unpack
+    assert read(data.getvalue()) == files

@@ -112,6 +112,8 @@ control-plane clients; it must be positive. Standalone plugin and phase
 processes use the same 100-connection default. This is an idle connection
 cache, not job admission: bursts above it can still run, but excess connections
 are closed on return. SDK retries and existing operation limits are unchanged.
+The shared API plugin-file provider forwards the configured capacity. Plugin
+workers use that capacity with their explicit worker credentials.
 
 Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
 backoff. Provider 5xx and 429 answers, and transport failures (a requests

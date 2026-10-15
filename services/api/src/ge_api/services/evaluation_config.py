@@ -18,6 +18,7 @@ from ge_core.harbor.continuation import (
     admit_continuation_kwargs,
     split_continuation_kwargs,
 )
+from ge_core.harbor.harness_hosts import offered_setup_hosts, runner_route_hosts
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.launch_options import (
@@ -30,6 +31,7 @@ from ge_core.harbor.source_approval import image_digest
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
+    CredentialKind,
     CredentialProvider,
 )
 from ge_core.models.job_env import (
@@ -95,6 +97,10 @@ _TOP_LEVEL_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_instructions": [],
     "user_agent": None,
 }
+#: Time limits on getting ready (agent install, image build): they leave the task alone.
+_PREPARATION_TIME_CONTROLS = frozenset(
+    {"agent_setup_timeout_multiplier", "environment_build_timeout_multiplier"}
+)
 _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
     "type": "docker",
     "import_path": None,
@@ -111,6 +117,7 @@ _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
     "extra_docker_compose": [],
     "kwargs": {},
     "extra_allowed_hosts": [],
+    "stream": False,
 }
 _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
@@ -159,14 +166,11 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def judge_credential_exposed_to_agent(
-    environment: str,
-    submitted_at: datetime,
-    harbor_job_config: Mapping[str, object],
-    *,
-    has_distinct_judge_credential: bool,
+def predates_gcp_role_isolation(
+    environment: str, submitted_at: datetime, harbor_job_config: Mapping[str, object]
 ) -> bool:
-    """Whether a GCP run predates the agent-container isolation boundary."""
+    """Whether a GCP run with an agent phase predates the agent-container isolation
+    boundary, so its agent could have reached judge material."""
     source_jobs = harbor_job_config.get("source_jobs")
     grading_only = (
         isinstance(source_jobs, list)
@@ -175,9 +179,21 @@ def judge_credential_exposed_to_agent(
     )
     return (
         environment == "gcpbatch"
-        and has_distinct_judge_credential
         and submitted_at < GCP_ROLE_ISOLATION_ENFORCED_AT
         and not grading_only
+    )
+
+
+def judge_credential_exposed_to_agent(
+    environment: str,
+    submitted_at: datetime,
+    harbor_job_config: Mapping[str, object],
+    *,
+    has_distinct_judge_credential: bool,
+) -> bool:
+    """Whether a distinct judge credential sat in a run before GCP role isolation."""
+    return has_distinct_judge_credential and predates_gcp_role_isolation(
+        environment, submitted_at, harbor_job_config
     )
 
 
@@ -211,8 +227,17 @@ def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
     )
 
 
+#: `harbor.utils.env.redact_sensitive_value`: `****`, or 4 + `****` + 3 characters.
+_HARBOR_MASKED_VALUE = re.compile(r"\*{4}|.{4}\*{4}.{3}", re.S)
+
+
 def _safe_secret_value(name: str, value: str) -> bool:
-    return value == f"${{{name}}}" or _REDACTED_VALUE.fullmatch(value) is not None
+    """A retained secret Harbor or we redacted, or its unexpanded `${NAME}` template."""
+    return (
+        value == f"${{{name}}}"
+        or _REDACTED_VALUE.fullmatch(value) is not None
+        or _HARBOR_MASKED_VALUE.fullmatch(value) is not None
+    )
 
 
 #: Harbor before 0.24 (#2925) also treated a `..._TOKENS` name as sensitive, so runs
@@ -260,11 +285,15 @@ def _safe_runner_oauth_path(
     if credential_file is None or credential_source is not CredentialSource.BYO_OAUTH:
         return False
     provider = provider_row_for_harness(harness)
-    if (
-        agent_credential_provider is not None
-        and provider is not None
-        and provider.credential_provider is agent_credential_provider
-        and _is_harbor_redacted_absolute_path(value)
+    # A harness signs in to one subscription provider; a deleted binding still means it.
+    own_provider = (
+        provider is not None
+        and (agent_credential_provider or provider.credential_provider)
+        is provider.credential_provider
+    )
+    # Harbor's unexpanded `${NAME}` template names the file and holds no path.
+    if own_provider and (
+        value == f"${{{name}}}" or _is_harbor_redacted_absolute_path(value)
     ):
         return True
     path = PurePath(value)
@@ -523,6 +552,46 @@ def _compaction_context_length(
     return length if applied and isinstance(length, int) else None
 
 
+def _without_runner_hosts(
+    harness: str, config: Mapping[str, Any], *, routed: bool
+) -> Mapping[str, Any]:
+    """The config without the allowlists `local_runner` derives for this agent; a host
+    it would not add stays, so the default checks leave the run unresolved."""
+    agent = config.get("agent")
+    environment = config.get("environment")
+    if not isinstance(agent, Mapping) or not isinstance(environment, Mapping):
+        return config
+    hosts = agent.get("extra_allowed_hosts")
+    setup = environment.get("extra_allowed_hosts", [])
+    if (
+        type(hosts) is not list
+        or not hosts
+        or any(type(host) is not str for host in hosts)
+    ):
+        return config
+    derived = runner_route_hosts(
+        harness, _text(agent.get("model_name")), hosts, routed=routed
+    )
+    # Runs ingested before setup hosts were recorded (2026-10-12) carry an empty list;
+    # a job with several agents shares one environment holding each agent's setup hosts.
+    if derived is None or not (
+        setup in ([], list(derived.setup))
+        or (
+            type(setup) is list
+            and all(type(host) is str for host in setup)
+            and set(derived.setup) <= set(setup) <= offered_setup_hosts()
+        )
+    ):
+        return config
+    return {
+        **config,
+        "agent": {k: v for k, v in agent.items() if k != "extra_allowed_hosts"},
+        "environment": {
+            k: v for k, v in environment.items() if k != "extra_allowed_hosts"
+        },
+    }
+
+
 def _safe_options(
     harness: str,
     config: Mapping[str, Any],
@@ -532,32 +601,40 @@ def _safe_options(
     agent_credential_provider: CredentialProvider | None,
     compaction_context_length: int | None = None,
     compaction_settings: Mapping[str, Any] | None = None,
+    agent_routed: bool | None = None,
+    judge_env: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
+    agent_routed = uses_gateway_route if agent_routed is None else agent_routed
     if any(
         not isinstance(name, str) or name not in _CONFIG_METADATA_KEYS
         for name in config
     ):
         return None
     for name, default in _TOP_LEVEL_CONTROL_DEFAULTS.items():
+        if name in _PREPARATION_TIME_CONTROLS:
+            continue  # time to install or build, never time on the task
         if name in config and (
             type(config[name]) is not type(default) or config[name] != default
         ):
             return None
+    config = _without_runner_hosts(harness, config, routed=agent_routed)
     environment_identity = _safe_environment(config.get("environment", {}))
     if environment_identity is None:
         return None
     agent_channel: GatewayChannel | None = None
     verifier_channel: GatewayChannel | None = None
-    if uses_gateway_route:
-        try:
+    # A regrade's agent ran under its source job's route, its grader under its own.
+    try:
+        if agent_routed:
             agent_channel = gateway_channel_for(harness)
+        if uses_gateway_route:
             verifier_channel = gateway_protocol_definition(
                 GatewayProtocol.OPENAI_COMPATIBLE
             )
-        except (KeyError, ValueError):
-            return None
+    except (KeyError, ValueError):
+        return None
     if "verifier" in config:
         verifier = config["verifier"]
         if not isinstance(verifier, Mapping):
@@ -572,6 +649,7 @@ def _safe_options(
                 harness=harness,
                 credential_source=credential_source,
                 channel=verifier_channel,
+                own_env=judge_env,
             )
         ):
             return None
@@ -753,22 +831,24 @@ def _model_identity(
         provider = provider_row_for_harness(harness)
         if provider is None:
             return None
-        expected_prefix = f"{provider.harbor_model_prefix}/"
-        if not requested.startswith(expected_prefix):
-            return None
-        model_name = requested.removeprefix(expected_prefix)
-        if (
-            not provider.admits_model(model_name)
-            or observed_name != model_name
-            or observed_provider != provider.harbor_model_prefix
-        ):
-            return None
-        resolved = _provider_model_name(
-            provider.harbor_model_prefix, resolved_model_name, model_name
+        # A run launched under an earlier prefix is the same provider's model.
+        prefix = next(
+            (
+                name
+                for name in (provider.harbor_model_prefix, *provider.earlier_prefixes)
+                if requested.startswith(f"{name}/") and observed_provider == name
+            ),
+            None,
         )
-        return (
-            (provider.harbor_model_prefix, resolved) if resolved is not None else None
-        )
+        if prefix is None:
+            return None
+        model_name = requested.removeprefix(f"{prefix}/")
+        if not provider.admits_model(model_name) or observed_name != model_name:
+            return None
+        resolved = _provider_model_name(prefix, resolved_model_name, model_name)
+        if resolved is None:
+            return None
+        return provider.harbor_model_prefix, resolved
     gateway_model = requested
     prefix = channel.harbor_model_prefix
     if prefix is not None:
@@ -824,6 +904,35 @@ def _skill_overlay(skills: object) -> str | None:
     return digests.pop() if len(digests) == 1 else None
 
 
+def _recorded_judge_env(config: Mapping[str, Any]) -> dict[str, str]:
+    """The judge selectors a trial's grader env carries, empty ones (unset) left out."""
+    verifier = config.get("verifier")
+    env = verifier.get("env") if isinstance(verifier, Mapping) else None
+    if not isinstance(env, Mapping):
+        return {}
+    return {
+        name: value
+        for name, value in env.items()
+        if name in JUDGE_ENV_NAMES and isinstance(value, str) and value
+    }
+
+
+def _grader_judge_env(
+    config: Mapping[str, Any], judge_env: Mapping[str, str]
+) -> dict[str, str]:
+    """Grader env judge selectors that agree with the judge identity, or are unset in
+    both: an empty one beside a job row naming a value means the grader lacked it."""
+    verifier = config.get("verifier")
+    env = verifier.get("env") if isinstance(verifier, Mapping) else None
+    if not isinstance(env, Mapping):
+        return {}
+    return {
+        name: value
+        for name, value in env.items()
+        if name in JUDGE_ENV_NAMES and judge_env.get(name, "") == value
+    }
+
+
 def evaluation_config(
     trial_payload: Mapping[str, Any],
     *,
@@ -841,9 +950,11 @@ def evaluation_config(
     uses_gateway_route: bool = False,
     judge_credential_exposed: bool = False,
     judge_model_exposed: bool = False,
+    agent_uses_gateway_route: bool | None = None,
+    judge_isolation_unproven: bool = False,
 ) -> tuple[dict[str, object], str] | None:
     """Return comparable configuration identity; unresolved input returns None. A
-    routed run passes what its job froze: parameters and each agent's compaction."""
+    routed run passes what its job froze; a regrade names its agent job's route."""
     if not isinstance(trial_payload, Mapping):
         return None
     if (
@@ -869,6 +980,10 @@ def evaluation_config(
 
     config = trial_payload.get("config")
     config = config if isinstance(config, Mapping) else {}
+    recorded_judge = _recorded_judge_env(config)
+    if not any(name in JUDGE_ENV_NAMES for name in judge_env or {}):
+        # Runs before the job kept its judge rows name the judge in the grader's env.
+        judge_env = {**(judge_env or {}), **recorded_judge}
     identity = _model_identity(
         harness, config, model_info, resolved_model_name, self_hosted_model
     )
@@ -885,6 +1000,8 @@ def evaluation_config(
         # `compact_at` is on a route's parameters only when it applied compaction.
         _compaction_context_length(model_parameters),
         compaction_settings,
+        agent_uses_gateway_route,
+        judge_env=_grader_judge_env(config, judge_env or {}),
     )
     if safe_options is None:
         return None
@@ -949,6 +1066,16 @@ def evaluation_config(
         and bool(judge_provider.credential_kinds)
         and not judge_provider.judge_via_platform_gateway
     )
+    if (
+        direct_judge
+        and not judge_isolation_unproven
+        and judge_provider is not None
+        and judge_credential_source in (None, CredentialSource.UNKNOWN)
+        and judge_provider.credential_kinds == (CredentialKind.OAUTH_SUBSCRIPTION,)
+    ):
+        # Its one sign-in kind is what it ran on, though the job's binding is gone.
+        judge_credential_source = CredentialSource.BYO_OAUTH
+        judge_credential_provider = judge_provider.credential_provider
     if judge_provider is None and judge_credential_source is CredentialSource.UNKNOWN:
         return None
     if (

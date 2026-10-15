@@ -164,11 +164,20 @@ async def test_a_tarball_task_in_a_run_group_is_refused_by_name_not_a_500(
         )
 
 
+@pytest.mark.parametrize("mirrored", [False, True])
 async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, mirrored
 ) -> None:
+    """Freeze grouped source images with optional mirrors without reading world data."""
     from ge_api.services.sandbox import resolve_run_group_sandboxes
 
+    settings = _source_settings()
+    expected = APPROVED
+    if mirrored:
+        settings.runner.source_image_mirrors = {
+            "registry.example": "mirror.example/cache"
+        }
+        expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
     storage = LocalFileStorage(tmp_path / "cas")
     digest = await _stored(storage, _source_root(tmp_path / "source"))
     world = await _world_digest(storage, digest)
@@ -185,21 +194,31 @@ async def test_gcpbatch_run_group_source_build_reads_only_admission_files(
 
     [held] = await resolve_run_group_sandboxes(
         SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-        settings=_source_settings(),
+        settings=settings,
         tasks=[task],
         session=AsyncMock(scalars=AsyncMock(return_value=[])),
         storage=guard,
     )
 
-    assert held.environment_kwargs["images"] == {"alpine:3.22": APPROVED}
+    assert held.environment_kwargs["images"] == {"alpine:3.22": expected}
     assert world not in guard.reads
 
 
-async def test_gcpbatch_single_submit_reads_only_admission_files(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+async def test_single_submit_reads_only_admission_files(
+    tmp_path, monkeypatch, mirrored, provider
 ) -> None:
+    """Freeze single source images with optional mirrors without reading world data."""
     from ge_api.services.sandbox import resolve_sandbox
 
+    settings = _source_settings()
+    expected = APPROVED
+    if mirrored:
+        settings.runner.source_image_mirrors = {
+            "registry.example": "mirror.example/cache"
+        }
+        expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
     storage = LocalFileStorage(tmp_path / "cas")
     digest = await _stored(storage, _source_root(tmp_path / "source"))
     world = await _world_digest(storage, digest)
@@ -209,16 +228,62 @@ async def test_gcpbatch_single_submit_reads_only_admission_files(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
 
+    liveness = AsyncMock(return_value=set())
     _, kwargs = await resolve_sandbox(
-        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-        settings=_source_settings(),
+        SandboxSelection(provider="docker")
+        if provider == "docker"
+        else SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=settings,
         storage=guard,
         task=task,
         session=AsyncMock(scalars=AsyncMock(return_value=[])),
+        image_liveness=liveness,
     )
 
-    assert kwargs["images"] == {"alpine:3.22": APPROVED}
+    assert kwargs["images"] == {"alpine:3.22": expected}
     assert world not in guard.reads
+    if provider == "gcpbatch":
+        liveness.assert_awaited_once_with({expected})
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+async def test_single_submit_refuses_an_unavailable_mirror(
+    tmp_path, monkeypatch, malformed
+):
+    """Refuse malformed mirror configuration or a missing mirror digest at admission."""
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_sandbox
+
+    settings = _source_settings()
+    settings.runner.source_image_mirrors = {
+        "registry.example": "https://bad/path" if malformed else "mirror.example/cache"
+    }
+    expected = APPROVED.replace("registry.example/", "mirror.example/cache/")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = await _stored(storage, _source_root(tmp_path / "source"))
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    liveness = AsyncMock(return_value={expected})
+
+    reason = (
+        "source image mirror:"
+        if malformed
+        else "source image approval is no longer available"
+    )
+    with pytest.raises(JobSubmissionRefused, match=reason):
+        await resolve_sandbox(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=settings,
+            storage=storage,
+            task=_indexed(digest, "terminal-fixture"),
+            session=AsyncMock(scalars=AsyncMock(return_value=[])),
+            image_liveness=liveness,
+        )
+    if malformed:
+        liveness.assert_not_awaited()
+    else:
+        liveness.assert_awaited_once_with({expected})
 
 
 async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> None:

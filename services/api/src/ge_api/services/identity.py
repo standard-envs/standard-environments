@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -14,19 +15,33 @@ from ge_api.db.tables.identity import (
     User,
     UserCapability,
 )
+from ge_api.profile_schemas import profile_complete
 from ge_api.services.identity_lifecycle import identity_lock
+from ge_api.services.workos_users import WorkOSUsers
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 
 
 class DatabasePrincipalRepository:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        *,
+        workos_users: WorkOSUsers | None = None,
+    ) -> None:
+        """Keep account storage and optional authoritative WorkOS profile recovery."""
         self._sessions = sessions
+        self._workos_users = workos_users
 
     async def resolve(
         self, provider: str, subject: str, *, email: str | None = None
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
+        # Keep transaction ownership visible: claim recovery with account writes,
+        # commit before HTTP, and reopen only to persist a returned profile.
+        # A recovery helper owning a transaction would add a checkout to this path.
+        lookup_due = False
+        lookup_email = None
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
                 return None
@@ -56,12 +71,76 @@ class DatabasePrincipalRepository:
                 await session.flush()
             user_id = identity.user_id
             if email is not None:
-                # WorkOS signs the token's email: it is the account's email of record.
+                # The signed token supplies the account email before optional recovery.
                 await session.execute(
                     sa.update(User)
                     .where(User.user_id == user_id, User.email.is_distinct_from(email))
                     .values(email=email)
                 )
+            if self._workos_users:
+                stored = await session.get(User, user_id)
+                if stored is None:
+                    return None
+                if not (
+                    (email or stored.email) and stored.first_name and stored.last_name
+                ):
+                    lookup_email = stored.email
+                    now = datetime.now(UTC)
+                    lookup_due = (
+                        await session.scalar(
+                            sa.update(Identity)
+                            .where(
+                                Identity.provider == provider,
+                                Identity.subject == subject,
+                                sa.or_(
+                                    Identity.profile_lookup_at.is_(None),
+                                    Identity.profile_lookup_at
+                                    <= now - timedelta(minutes=5),
+                                ),
+                            )
+                            .values(profile_lookup_at=now)
+                            .returning(Identity.subject)
+                        )
+                        is not None
+                    )
+        profile = (
+            await self._workos_users.get(provider, subject)
+            if lookup_due and self._workos_users
+            else None
+        )
+        if profile is None:
+            return await self.principal_for(user_id)
+        async with self._sessions() as session, session.begin():
+            if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                return None
+            if email is None:
+                await session.execute(
+                    sa.update(User)
+                    .where(
+                        User.user_id == user_id,
+                        User.email.is_distinct_from(profile.email),
+                        User.email.is_not_distinct_from(lookup_email),
+                    )
+                    .values(email=profile.email)
+                )
+            first = sa.func.coalesce(User.first_name, profile.first_name)
+            last = sa.func.coalesce(User.last_name, profile.last_name)
+            display = sa.func.coalesce(
+                User.display_name,
+                sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
+            )
+            await session.execute(
+                sa.update(User)
+                .where(
+                    User.user_id == user_id,
+                    sa.or_(
+                        User.first_name.is_distinct_from(first),
+                        User.last_name.is_distinct_from(last),
+                        User.display_name.is_distinct_from(display),
+                    ),
+                )
+                .values(first_name=first, last_name=last, display_name=display)
+            )
         return await self.principal_for(user_id)
 
     async def principal_for(self, user_id: str) -> Principal | None:
@@ -120,4 +199,7 @@ class DatabasePrincipalRepository:
             role=user.role,
             capabilities=frozenset(capabilities),
             display_name=user.display_name,
+            profile_complete=profile_complete(
+                user.first_name, user.last_name, user.linkedin_url
+            ),
         )

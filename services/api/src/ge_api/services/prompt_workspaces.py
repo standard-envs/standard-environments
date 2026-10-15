@@ -3,7 +3,6 @@ the imported commit, and the edits the owner keeps on the platform before commit
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import tarfile
 import zlib
@@ -74,10 +73,12 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
     require_live,
 )
+from ge_api.services.repo_imports import name_import
 from ge_api.services.repo_sources import (
     SourceUnavailable,
     authorize_source,
     commit_tree,
+    eval_sets,
     manifest_at,
 )
 from ge_api.services.skill_overlays import store_skill_overlay
@@ -94,7 +95,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.repo_manifest import Prompts
 from ge_core.repo_tasks import REGULAR_MODES
-from ge_core.storage_stream import STREAM_CHUNK_BYTES, TooLarge
+from ge_core.storage_stream import TooLarge, stored_chunks
 
 __all__ = [
     "ArchiveMember",
@@ -202,7 +203,20 @@ async def open_repo(
     except SourceUnavailable as exc:
         raise WorkspaceRefused(str(exc)) from exc
     commit = base.imported.commit_sha
-    report = await manifest_at(base.source, github, token, commit)
+    path = base.imported.manifest_path
+    if path is not None:
+        report = await manifest_at(base.source, github, token, commit, path)
+    else:
+        # An import from before eval sets: name its set from the folders it read, and
+        # only it, since its commit's sets may differ from the default branch's.
+        reports = await eval_sets(base.source, github, token, commit)
+        await name_import(session, base.imported, reports)
+        named = [r for r in reports if r.path == base.imported.manifest_path]
+        if not named:
+            raise WorkspaceRefused(
+                "this import's eval set cannot be told from its folders; import again"
+            )
+        report = named[0]
     if report.status == "invalid":
         raise WorkspaceRefused(f"ge.toml at {commit[:7]}: {report.reason}")
     try:
@@ -784,18 +798,6 @@ async def _once(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
-async def _stored(
-    storage: ObjectStorage, digest: str, size: int
-) -> AsyncGenerator[bytes]:
-    """A stored object's bytes, verified at the end and never held whole."""
-    reader = storage.open_reader(digest, expected_size=size)
-    try:
-        while chunk := await asyncio.to_thread(reader.read, STREAM_CHUNK_BYTES):
-            yield chunk
-    finally:
-        reader.close()
-
-
 async def read_prompt_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -819,7 +821,7 @@ async def read_prompt_file(
     workspace = await synchronize_workspace(session, storage, principal, base)
     edit = (await _edited_files(session, workspace)).get(path)
     if edit is not None:
-        return _stored(storage, edit.digest, edit.size_bytes)
+        return stored_chunks(storage, edit.digest, edit.size_bytes)
     return github.blob(repo.token, base.source.full_name, entry.sha)
 
 
@@ -892,7 +894,7 @@ def _skill_members(
         for entry in files:
             edit = edits.get(entry.path)
             source = (
-                partial(_stored, storage, edit.digest, edit.size_bytes)
+                partial(stored_chunks, storage, edit.digest, edit.size_bytes)
                 if edit
                 else partial(github.blob, repo.token, full_name, entry.sha)
             )
@@ -1214,7 +1216,7 @@ def _blob_id(data: bytes) -> str:
 async def _stored_blob_id(storage: ObjectStorage, digest: str, size: int) -> str:
     """Git's blob id of a stored object, hashed as it streams."""
     git = hashlib.sha1(b"blob %d\0" % size)
-    async for chunk in _stored(storage, digest, size):
+    async for chunk in stored_chunks(storage, digest, size):
         git.update(chunk)
     return git.hexdigest()
 
@@ -1319,7 +1321,7 @@ async def push_pull_request(
             for path in pending:
                 stored = edits.get(path)
                 chunks = (
-                    _stored(storage, stored.digest, stored.size_bytes)
+                    stored_chunks(storage, stored.digest, stored.size_bytes)
                     if stored is not None
                     else _once(texts[path])
                 )

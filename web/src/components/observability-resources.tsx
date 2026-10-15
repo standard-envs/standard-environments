@@ -18,7 +18,7 @@ type BarFormat = { money?: boolean; scale?: number; unit?: string; show?: (value
     number-plus-unit label, and the tooltip keeps the exact value beside it. */
 function statBars(groups: Group[], stat: (rows: ExecutionMetrics[]) => { value: number | null; covered: number; eligible: number }, { money = false, scale = 1, unit = "", show }: BarFormat = {}) {
   return <Bars money={money} maximum={scale === 100 ? 100 : undefined} rows={groups.flatMap((g) => { const m = stat(g.executions); if (m.value == null) return []; const v = m.value * scale; return [{
-    label: g.label, value: v, color: g.color ?? COLORS[0],
+    id: g.id, label: g.label, value: v, color: g.color ?? COLORS[0],
     display: `${show ? show(v) : `${format(v, money)}${unit}`} · ${covered(m)}`, detail: `${g.label}: ${show ? `${show(v)} (${v}${unit})` : `${v}${unit}`} · ${covered(m)}`,
   }]; })} />;
 }
@@ -30,7 +30,7 @@ function statBars(groups: Group[], stat: (rows: ExecutionMetrics[]) => { value: 
 export function ResourcePanels({ groups, unit }: { groups: Group[]; unit: "task" | "run" }) {
   const per = unit === "task" ? "per task" : "per run · configuration";
   const mean = "Mean over executions that recorded the measurement; missing values are excluded, never zero. n/N shows coverage.";
-  return <div className="grid gap-5 lg:grid-cols-2 2xl:grid-cols-3">
+  return <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2 2xl:grid-cols-3">
     <Tabbed title={`Cost ${per}`} tabs={[
       { key: "run", label: "Cost to run", detail: `Mean reported cost per execution, ${per}.`, method: `${mean} Uses the recorded cost source (often a harness estimate); excludes analyst and infrastructure cost.`, render: () => statBars(groups, (rows) => metricMean(rows, "cost_usd"), { money: true }) },
       { key: "distribution", label: "Cost distribution", detail: "Box spans p25–p75 with the median marked; whiskers reach min and max. Each dot is one execution.", render: () => <Distribution groups={groups} value={(e) => completeValue(e, "cost_usd")} label="Cost" money /> },
@@ -40,9 +40,9 @@ export function ResourcePanels({ groups, unit }: { groups: Group[]; unit: "task"
       { key: "time", label: "Execution time", detail: `Mean agent time per execution (m:ss, h:mm:ss past an hour), ${per}.`, method: `${mean} Agent time is Harbor's agent_execution phase (summed over steps for multi-step tasks); it excludes environment setup and grading.`, render: () => statBars(groups, (rows) => metricMean(rows, "agent_execution_seconds"), { unit: " s", show: formatSeconds }) },
       { key: "turns", label: "Turns", detail: `Mean agent turns per execution, ${per}.`, method: "Agent turns are model steps in the readable primary trace, excluding copied context. Coverage counts executions with a readable trace.", render: () => statBars(groups, meanTurns) },
     ]} />
-    <div className="lg:col-span-2 2xl:col-span-1"><Tabbed title={`Tokens ${per}`} tabs={[
+    <div className="min-w-0 lg:col-span-2 2xl:col-span-1"><Tabbed title={`Tokens ${per}`} tabs={[
       { key: "usage", label: "Token usage", detail: `Mean input (not cached), cached input and output tokens per execution, ${per}.`, method: "Input includes cached tokens, so not-cached input = input − cached. Means use executions that recorded input and output; the cached split appears only when every one of them also recorded cached tokens.", render: () => <Stacked segments={TOKEN_SEGMENTS} rows={groups.map((g) => { const m = tokenMix(g.executions); return {
-        label: g.label, values: m.cachedInput == null ? [null, null, m.input, m.output] : [m.uncachedInput, m.cachedInput, null, m.output],
+        id: g.id, label: g.label, values: m.cachedInput == null ? [null, null, m.input, m.output] : [m.uncachedInput, m.cachedInput, null, m.output],
         detail: `${g.label}: ${format(m.total)} tokens per execution · ${covered(m)}${m.cachedInput == null && m.input != null ? " · cached split not reported" : ""}`,
       }; })} /> },
       { key: "distribution", label: "Token distribution", detail: "Total tokens (input + output) per execution: box spans p25–p75, whiskers reach min and max, dots are executions.", render: () => <Distribution groups={groups} value={executionTokens} label="Total tokens" /> },

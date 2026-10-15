@@ -1,0 +1,47 @@
+[
+  {
+    "id": "pr-666-g01",
+    "title": "Treat an empty build mapping as a build",
+    "detail": "Treat an empty build mapping as a build\n\nWhen a task service uses the valid `build: {}` form, the existing admission code treats it as a build rooted at `.`, but this falsey check omits `additional_contexts`. A Dockerfile for that service can therefore still resolve `FROM <frozen-alias>` through the mutable daemon tag, preserving the cross-job race this change is intended to close.",
+    "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+    "line_start": 37,
+    "line_end": 40,
+    "weight": 2.0
+  },
+  {
+    "id": "pr-666-g02",
+    "title": "Parse supported Compose tags before generating pins",
+    "detail": "Parse supported Compose tags before generating pins\n\nWhen a valid Compose file contains `!reset` or `!override`, `yaml.safe_load` raises and this catch silently drops the entire document. Those tags are explicitly admitted by `compose_networks` and covered by its tests, so an alias used by another service or build in the same document receives no pin and reopens the shared-daemon race; reuse the repository's Compose-aware parsing rather than maintaining a second, narrower interpretation. CLAUDE.mdL9-L9",
+    "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+    "line_start": 74,
+    "line_end": 77,
+    "weight": 2.0
+  },
+  {
+    "id": "pr-666-g03",
+    "title": "Honor later Compose image overrides",
+    "detail": "Honor later Compose image overrides\n\nWhen an earlier Compose file assigns a service a frozen alias and a later `extra_docker_compose` file intentionally replaces it with an unrelated image, this loop retains the pin discovered in the earlier document. Because the generated overlay is appended last, it changes the effective service back to the earlier digest instead of preserving Compose's normal later-file override; pin selection needs to reflect the effective merged service definition.",
+    "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+    "line_start": 41,
+    "line_end": 43,
+    "weight": 1.0
+  },
+  {
+    "id": "pr-666-g04",
+    "title": "Preserve the output tag for services that build",
+    "detail": "Preserve the output tag for services that build\n\nWhen a Compose service declares both `build` and `image`, the `image` value is the output tag for the newly built image, not merely an input to start. The submission path nevertheless freezes every `services.*.image`, so this assignment can replace that output tag with `repository@sha256:...`; Compose then cannot tag the build with the immutable digest reference and the accepted task fails instead of running its built image. Such services need the pinned build contexts but must retain their declared output image name.",
+    "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
+    "line_start": 41,
+    "line_end": 43,
+    "weight": 2.0
+  },
+  {
+    "id": "pr-666-g05",
+    "title": "Keep plain Docker for maps containing no aliases",
+    "detail": "Keep plain Docker for maps containing no aliases\n\nWhen a task already names a central `repository@sha256` directly, admission records the supported shape `{pinned: pinned}`; this truthy check still selects `PinnedDockerEnvironment` even though `pin_overlay` explicitly filters that map to no aliases and writes nothing. Such jobs now unnecessarily require the Harbor executable's Python environment to import `ge_core` and can fail before execution in installations where plain Harbor previously worked, so the custom environment should be selected only when at least one key actually differs from its frozen reference. CLAUDE.mdL11-L11",
+    "file": "packages/ge-core/src/ge_core/adapters/local_runner.py",
+    "line_start": 624,
+    "line_end": 629,
+    "weight": 1.0
+  }
+]

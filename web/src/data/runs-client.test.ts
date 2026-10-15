@@ -402,7 +402,7 @@ describe("fetchTaskRunBatch", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toContain("/runs/by-tasks");
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
       method: "POST",
-      body: JSON.stringify({ task_ids: [TASK_ID, secondTaskId], limit: 20 }),
+      body: JSON.stringify({ task_ids: [TASK_ID, secondTaskId], limit: 20, offset: 0 }),
     });
     expect(result?.get(TASK_ID)?.items[0]?.taskId).toBe(TASK_ID);
     expect(result?.get(TASK_ID)?.hasMore).toBe(true);

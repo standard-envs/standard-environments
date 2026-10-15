@@ -298,7 +298,24 @@ async def get_current_user(request: Request) -> Principal:
             detail="no valid identity on request",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    require_complete_profile(request, principal)
     return principal
+
+
+def require_complete_profile(request: Request, principal: Principal) -> None:
+    """Require complete profiles for browser and API-key application requests."""
+    if (
+        get_services(request).settings.identity.backend == "oidc"
+        and not principal.profile_complete
+        and request.url.path not in {"/identity/current", "/settings/profile"}
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Complete your first name, last name, and LinkedIn "
+                "in Settings → Profile to continue."
+            ),
+        )
 
 
 async def get_optional_user(request: Request) -> Principal | None:
@@ -313,6 +330,8 @@ async def get_optional_user(request: Request) -> Principal | None:
             detail="no valid identity on request",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if principal is not None:
+        require_complete_profile(request, principal)
     return principal
 
 
@@ -479,6 +498,31 @@ async def _hold_slot(
             held_by[user_id] = left
         else:
             held_by.pop(user_id, None)
+
+
+async def analysis_delete_slot(
+    request: Request, config: ApiConfig
+) -> AsyncIterator[None]:
+    """Admit confirmation before auth/DB, reserving pool capacity for other requests."""
+    capacity = config.database_pool_size + config.database_max_overflow
+    unlimited = config.database_pool_size == 0 or config.database_max_overflow == -1
+    limit = 2 if unlimited else min(2, capacity - 1)
+    if limit < 1:
+        raise HTTPException(
+            503, "analysis deletion is unavailable; contact an administrator"
+        )
+    held = getattr(request.app.state, "analysis_deletions_in_flight", 0)
+    if held >= limit:
+        raise HTTPException(
+            429,
+            "analysis deletion is busy; retry shortly",
+            headers={"Retry-After": "30"},
+        )
+    request.app.state.analysis_deletions_in_flight = held + 1
+    try:
+        yield
+    finally:
+        request.app.state.analysis_deletions_in_flight -= 1
 
 
 async def upload_slot(principal: CurrentUser) -> AsyncIterator[None]:

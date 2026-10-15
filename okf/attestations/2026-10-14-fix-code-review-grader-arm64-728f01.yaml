@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/code-review-grader-arm64"
+  at: "2026-10-14T14:15:29Z"
+  kind: reread
+  status: pass
+  method: "Read the new grader-architecture bullet against install_agy_py and the [images.agy] table in generate.py and bundle.toml, the regenerated ge-x632 install_agy.py, and a local arm64 docker build of its tests image (agy --version printed 1.2.14). The rest of the note was not re-read."
+  details: "The grader image installs the agy build for its architecture, so the validator step builds on arm64 Docker."

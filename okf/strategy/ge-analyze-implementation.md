@@ -98,11 +98,10 @@ shows resource totals side by side and plots paired task-score deltas around zer
 The existing narrative analysis remains separately accessible.
 
 Older analyses do not need regeneration for these charts: the dashboard can read
-existing run-group lineage, jobs and indexed trials. Four concurrent job reads bound
-fan-out. Trace metrics load automatically for every selected run through the existing authorized primary
-trace reader and ATIF projection. Missing or unreadable traces remain unknown.
-The richer visual component is enabled on custom benchmarks only, per the user's
-requested rollout scope; standard benchmark reporting remains the reference.
+one batched indexed snapshot per run or round. Compact trace metrics load
+automatically through the shared authorized artifact reader and ATIF projection.
+Missing or unreadable traces remain unknown. Public and private benchmarks now
+share the visual component.
 
 Browser validation used Haiku group `5414046e` and DeepSeek group `7bc32c0b`.
 Both have six scored zeroes and six execution failures. Haiku's recorded cost is
@@ -222,6 +221,20 @@ metadata, and the results view can display it. No historical findings are invent
 This plugin change is local and requires the normal release before hosted analyses
 use it. The existing task/capability/master narrative structure is retained.
 
+Run-analysis 0.4.2 keeps the grader's answers out of suggestions. The task brief's
+"Keep the grader's answers out" section forbids any `change`, `expect` or
+`improvement` that names, lists or paraphrases what a hidden criterion checks;
+each suggestion must read the same for another task of the benchmark. A grader
+suggestion is allowed only when the grader scores a correct output wrong or two
+criteria check the same thing. The brief also forbids hand-made counts and asks the
+analyst to open every locator it cites. The suggestion rules are stated once, in
+`scripts/templates/SUGGESTION-RULES.md`: `ra_common.render` fills them into the task,
+group and master briefs, and `ra_compare.prepare` appends them to the comparison
+brief, so every brief carries the same text. Cause: four of six recorded 0.4.1 analyses of the
+Code Review Evals runs restated hidden criteria (the ge-x666 Compose rules, the
+ge-d07 fourth-row defect). These are prompt rules only; nothing refuses a leaking
+suggestion yet.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and
@@ -260,8 +273,7 @@ or errored grading is not filled with these values.
 Telemetry is cached independently of status polling. Comparisons use supported hosted
 reports, retain history and source IDs, bound source waits, align file limits, preserve
 coverage in charts, and use a shared paired-score fixture. Trace
-loading remains automatic as requested; four trial reads run at once across all
-selected runs, and cancellation stops queued reads after the bounded in-flight work.
+loading remains automatic as requested; four compact requests per run and two retained reads per API process run at once, and cancellation stops queued reads after the bounded in-flight work.
 
 
 PR feedback fixes preserve each distinct trial when lineage slots share a job, and
@@ -320,8 +332,8 @@ separate. Since Harbor 0.24, `ra_metrics.criterion_scores` walks RewardKit 0.2's
 without them remain readable but are excluded from aggregation with an availability
 count. GE Analyze chooses hosted run-analysis reports before newest/ready selection,
 so uploaded reports cannot replace its master or enable unsupported comparisons.
-Standard benchmark copy describes indexed and saved metrics; automatic trace
-enrichment and the richer dashboard remain custom-benchmark features. A staging
+Public rounds and private run groups now share the dashboard and automatic compact
+trace enrichment. A staging
 regression materializes the published skill and verifies predecessor recommendations
 and the authoritative source report ID; removing that bundle entry fails the test.
 
@@ -368,6 +380,61 @@ n/N coverage. Agent time is Harbor's `agent_execution` phase, summed over
 grading. Turns count model steps in readable primary traces. Durations read as milliseconds
 under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour (`formatDuration` in
 `web/src/lib/utils.ts`); a bar's tooltip keeps the exact seconds beside the clock value.
+
+## Deleting an analysis
+
+An analysis's launcher or an admin deletes a finished one (ready, failed or
+cancelled; a queued one must be cancelled first) from the ⋯ menu on its page header or
+on a Saved comparisons row (`AnalysisDeleteMenu`). `POST /analyses/{id}/delete/preview`
+lists what goes and returns a token that digests that exact set. Deleting a saved
+comparison clears the selected `comparison` URL parameter when the API reports
+that ID removed, including dependent comparisons; unrelated selections remain.
+Deleting from the detail page returns without that comparison parameter; its normal
+breadcrumb still selects the report while it exists. After a failed confirmation,
+the menu re-previews: a 404 reconciles the full confirmed deletion set and refreshes
+analysis lists; other errors preserve the failure without removing rows. `POST
+/analyses/{id}/delete` re-reads the set under row locks and refuses (409 `stale`) when
+it changed. Confirmation admits at most two requests per API process before
+authentication or database access, reserving at least one configured pool slot
+for other traffic; excess requests receive 429 and may retry. Preview is unchanged.
+Deletion planning caps analyses plus follow-ups at 1,000 rows and dependency links at
+1,000, limiting database result expansion before materialization. Larger graphs refuse
+with 409; delete smaller groups first. Cycles refuse without deleting a partial graph.
+Topological depth calculation visits each edge once, then sorts by depth and UUID.
+Observed result roots are read in batches of at most eight downloads before deletion;
+a failed or cancelled batch drains its reads before propagating the error.
+Deletion rules:
+
+- Every comparison built on it, as a source or baseline, directly or through another
+  comparison, goes with it.
+- The delete is refused (403) when one of those comparisons is another user's,
+  unless the viewer is an admin. Preview and confirmation use a generic refusal
+  message so private comparison ownership and dependency metadata are not disclosed.
+- A follow-up that named it as `previous_analysis_id` keeps its report; only that
+  link is cleared, including across authors. Confirmation states that link loss;
+  follow-up ownership and report content remain unchanged. A queued follow-up refuses the delete (409 `running`) until it
+  finishes, since it reads its predecessor's recommendations when it starts
+  (`plugin_inputs`). Benchmark and task deletion still refuse a surviving follow-up
+  instead (see "Follow-up references survive source deletion" below).
+- Deletion retains `deleted_analysis_runs`: the deleting actor, launcher, credential
+  UUID, agent, status and known token counts at deletion, plus deployment and
+  execution for shutdown recovery. The agent also identifies the sign-in format
+  when finish publishes a credential rotation before removing the run secret. These fields contain no credential values or report
+  content; unknown usage remains null, not a claim of zero spend. Audit fields are
+  immutable; a late launch may fill a previously absent execution handle once.
+- Files go too: each run's `plugin-runs/<id>/` result and analyst traces are deleted
+  immediately. Shared CAS report files remain until an operator runs
+  `ge-ingest content-store-sweep --delete --writers-stopped` after stopping all CAS
+  writers across deployments, as described in run-submission. Deleting an analysis
+  does not start a sweep. Each recorded root is expanded even when another tree
+  already names its digest as a leaf. A
+  cancelled run whose container is still stopping may upload traces after the delete; the
+  worker's `plugin_run_finish` verifies the execution has ended before removing
+  `plugin-runs/<id>/` when no row names it. A cancellation acknowledgment alone is
+  insufficient: the activity retries while the execution is running or its state
+  cannot be read. Retryable finish failures retain the secret until rotation hand-back
+  and filing/cleanup succeed. The benchmark run's
+  trajectories and trials are never part of an analysis (`ra_publish` leaves out `raw/`).
 
 ## Indexed and saved measurement parity
 
@@ -419,8 +486,8 @@ unchanged, and its temporary workspace is removed on exit.
 Saved configurations retain the API-projected reasoning effort even when original
 trial artifacts are unavailable. Reward scatter plots, trends and reward bars include
 negative values; other metric bars keep their nonnegative scales.
-Custom benchmark deletion refuses saved comparisons that pin its source reports in
-preview, confirmation and the final cascade; it does not silently remove comparisons.
+Custom benchmark deletion refuses while its groups have saved analyses, in preview,
+confirmation and the final cascade; analyses must go through explicit cleanup first.
 Comparison synthesis refuses more than 1,024 configuration pairs or 10,000 matched
 task rows before constructing the matrix, and bounds metrics/CSV output at the existing
 16 MiB/2 MiB publication limits. These are explicit failures, not truncated comparisons.
@@ -436,10 +503,9 @@ environment mode, with trial values taking precedence over job and target metada
 The group runner setting is not substituted for an unavailable Harbor environment type.
 Paired dashboard changes require one explicit configuration from each mixed run.
 Recommendation admission requires a suggestions list, matching the plugin reader.
-Follow-up references survive source deletion: benchmark and task deletion refuse
-references from analyses outside their actual cascade set before purging runs and
-recheck before final deletion. A deferred foreign key permits complete internal
-chains to be removed atomically while retaining every surviving predecessor link.
+Benchmark and task deletion refuse when their cascade would remove any analysis,
+including internal follow-up chains, before purging runs and again before final deletion.
+Task deletion preserves analyses on groups that survive removal of the task.
 
 Saved and indexed configuration identity now also retains the job API's frozen
 execution lane, agent/judge quantization and sampling, model load settings, and
@@ -538,12 +604,67 @@ Saved `metrics.json` rows have no requested target and keep keying on recorded f
 
 A trial of a task that declares steps, even one, keeps its trajectories at
 `steps/<step>/agent/trajectory.json` and has no root one (Harbor runs any such task as
-`MultiStepTrial`). `trajectoryArtifactPaths` reads one per recorded step, so turns and
-tool calls fill for them in the dashboard and `steps.csv`. A saved `metrics.json`
-records no steps, so the dashboard takes each saved row's steps from the live projection's
-row for the same trial (`withIndexedSteps`) before it loads traces; that live read is
-best-effort, and the trace cache key adds that live read's time when it supplied the steps,
-so a refresh with newer step records reloads the traces. A failed slot's `auth_route` is
+`MultiStepTrial`). The compact metrics reader reads each recorded step in order, so turns and
+tool calls fill for them in the dashboard and `steps.csv`. The indexed snapshot supplies
+step records; a saved metrics fallback retains only the step records it contains.
+A failed slot's `auth_route` is
 its launch target's credential route when one target is unambiguous. A harness that folds a
 whole run into one agent step (goose) is re-folded from its raw transcript only for a root
-trajectory (`/artifacts/projected-transcript`); a step trajectory is read as recorded.
+trajectory through the shared native projector; a step trajectory is read as recorded.
+
+
+## Batched comparison reads
+
+The Metrics workspace caps selection at eight runs for both benchmark kinds; oversized
+URL selections show a refusal before any metric requests and retain the selection.
+The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
+`run_group` or `round`. It returns authorized indexed trials, task names, job settings,
+lineage and current compact trace projections together. Public round readers receive
+the same public-safe quantization, sampling and parallelism as the run surface;
+private load arguments become fingerprints for nonowners. Both observability routes use
+private, no-store responses with principal variation headers. Saved-analysis files are a
+fallback for failed indexed requests, except explicit size refusals; Metrics does not
+load those files first or replace refused live data with stale saved measurements.
+Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
+fetch full trajectory bodies. Both responses share a typed compact projection contract,
+preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
+Cold reads of the same trial serialize through a fixed-size lock pool per API process
+and recheck the cache; successful cache writes commit before waiters proceed.
+Completed traces with deterministic reader or projection refusals cache a small refusal
+tied to source revision and extractor version; changed evidence can be retried.
+When readable siblings survive permanent parse refusals, their partial projection is
+cached with coverage unchanged. Missing or transient siblings prevent that admission.
+Running traces remain uncached. Retained coverage counters are normalized to bounded
+nonnegative integers before projection.
+Missing or temporarily unreadable traces remain retryable without a permanent negative
+cache, since files can become readable without a database revision change.
+Public-round trials without jobs retain indexed measurements and unavailable trace
+coverage; the client skips their cold trace requests instead of showing retry errors.
+The browser coalesces trace progress over 100 ms before rebuilding chart reports;
+completion publishes the full result immediately, and cancellation clears queued updates.
+Public rounds and private run groups omit copied job-wide gateway counters unless the
+full job has one trial; per-trial counters remain, and sibling trial IDs are not exposed.
+
+GE Analyze status reads report metadata without live snapshots or metric-file downloads;
+the Metrics fallback alone reads saved metric files after ordinary live-read failures.
+Charts derive differing configuration fields across the whole selected run set.
+Charts show model, harness/version, effort and submission time. Configuration rows
+name the recorded fields that differ rather than assigning config ordinals. Task
+names come from the batched task map when the trial has none. Full labels are
+available on hover or keyboard focus; raw identifiers remain in evidence controls.
+
+Owner deletion and admin run purge also remove `trial_metric_projections` rows;
+keeping a trial audit row does not retain its derived metrics.
+
+Compact chart projections are limited to 1 MiB of encoded JSON, 256 UTF-8 bytes per
+map key, and 1,024 entries per tool, command, metric, or step map. Both public and
+private reads reject oversized projections without caching their oversized payload or
+publishing partial counts; the UI explains the limit and raw evidence remains available.
+
+A typed metrics-source result carries the trajectory and original per-source final
+metrics; the general artifact reader still returns only the trajectory document.
+The metrics layer extracts `final_metrics.total_cost_usd` from those source records,
+never from artifact-supplied extras or synthesized playback totals.
+Readable source names retain measured zero turns and tool calls for empty or copied-only
+steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
+not an infinite measurement. Extractor version 4 invalidates older projections.

@@ -11,6 +11,10 @@ tags:
 timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/leaderboard_budget.py"
+  - "services/api/src/ge_api/leaderboard_admission.py"
+  - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
@@ -177,6 +181,10 @@ related:
   - "okf/datasets/dataset-taxonomy-publication.md"
   - "okf/architectures/ui-lab-consoles.md"
 covers:
+  - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
+  - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
+  - "web/src/components/custom-benchmark-leaderboard.tsx"
+  - "web/src/data/custom-benchmark-leaderboard.ts"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -267,7 +275,7 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
-A repository benchmark (`repo_benchmarks`) is moved by its repository's imports: `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees the repository for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
+A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `ge.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
 
 Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 
@@ -431,6 +439,9 @@ column existed, or whose stored launch the launch form no longer accepts, is ref
 
 ## Deleting a benchmark
 
+The confirmation body retains the `BenchmarkDeletionConfirm` OpenAPI component
+name and its required preview token of 1–100 characters.
+
 `POST /custom-benchmarks/{id}/delete/preview` then `POST /custom-benchmarks/{id}/delete` (`services/benchmark_deletion.py`) delete a benchmark and every run launched from it, graded runs included; task versions, drafts, forks and the connected repository stay. The principal set these rules on 2026-10-12 (plan `2026-10-12-delete-custom-benchmark-plan.md`):
 
 - Who may delete (`can_delete`): the owner deletes a private benchmark; an admin deletes someone else's private one only after 30 days with no edit and no run group (`ABANDONED_AFTER`, `last_activity`); a public benchmark only an admin deletes. Anyone else gets 404, as on archive.
@@ -507,9 +518,9 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
   the page aborts a pending create, so it never navigates. All three create flows (New task,
   the benchmark, and a selection's benchmark) are held while any runs.
-  The create form's Repository choice lists the caller's connected repositories with
-  no benchmark yet; creating with one links it (`PUT /repo-sources/{id}/benchmark`)
-  and starts its first import. A link or start that fails keeps the form, says which
+  The create form's Repository choice lists each eval set (each `ge.toml`) of the
+  caller's connected repositories with no benchmark yet; creating with one links that
+  set (`PUT /repo-sources/{id}/benchmark`) and starts its first import. A link or start that fails keeps the form, says which
   of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
 - **Benchmarks**: the public catalog only; private collections are neither fetched
   nor displayed here. They remain available under My tasks.
@@ -528,7 +539,11 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   both tables). Both offer it on private versions only, since the delete API refuses any other
   visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell is its graded-run count and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
-  "Show all graded runs" for the page). The Runs tab lists the groups, the in-flight strip
+  "Show all graded runs" for the page). Initial and continuation pages use the bounded
+  task-run batch endpoint, with an offset for older rows. Individually opened
+  tasks share the same first-page batch and refresh as Show all. Each expansion scrolls independently and
+  appends older runs automatically, retaining loaded rows without pagination buttons.
+  Without IntersectionObserver, a measured short list fills until it can scroll or reaches the end. The Runs tab lists the groups, the in-flight strip
   and every individual run of the members, group children included (unlike a dataset's tab,
   which lists runs outside groups), through `GET /runs?custom_benchmark=`. A member's
   Runs cell and its expansion count and list the runs of every version of its task, each
@@ -536,8 +551,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   so a member repointed to a newer version takes its older runs out of that tab. An empty benchmark says to fork into it, unless the reader cannot edit it
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
-  A repository benchmark also shows its repository, Import newest commit, and each
-  import with Make current; a finished import rereads the members.
+  A repository benchmark also shows its repository and eval set, Import newest commit,
+  and each import of that set with Make current; a finished import rereads the members.
   The launcher mounts on first use and is hidden, not unmounted,
   while the order is unsaved or the selection empty, so its settings survive. A
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view
@@ -621,3 +636,64 @@ conversation; `?view=qa` opens it directly for admins and falls back to Tasks fo
 exact-diff approval; comparisons use the existing launcher with fixed model and
 judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
+
+## Overall leaderboard
+
+The Leaderboard tab after Task QA reads `GET /custom-benchmarks/{id}/leaderboard`.
+It pools the owner's eligible task attempts across launches, including subsets,
+only within an identical full membership snapshot and evaluation configuration.
+The snapshot ignores task display order but includes each task id and exact content
+digest. New launches store full membership once per benchmark and digest in
+`benchmark_membership_snapshots`; `run_groups.benchmark_snapshot_digest` references it,
+with executed revision overrides applied before hashing. `TaskSelection` names
+the frozen source digest, selected tasks, total membership and snapshot. Repeated launches and
+changes to display order reuse the same document. New revisions share an atomic
+per-owner retention quota of 256 MiB of uncompressed JSON and 10,000 snapshots
+across all owned benchmarks. Existing revisions remain reusable at the quota;
+new revisions are refused explicitly before submission commits, on every execution
+lane. Deleting a benchmark releases its snapshots. Stored computed byte counts
+avoid decoding retained documents for quota accounting. The writer and reader share
+`snapshot_digest` for this identity. Historical membership is reconstructed
+only when the stored source digest matches current membership or a retained full
+launch, using typed run-group task slots collected by `_snapshot_evidence`; unresolved groups are disclosed and remain available in Run scores.
+
+The current revision opens by default; historical revisions remain selectable.
+Choosing Current resumes tracking live membership, and an out-of-range page keeps
+its Previous action. A first observation of settled runs cancels stale in-flight
+member and score reads before refreshing them.
+An empty or unknown revision maps to 404; other aggregation errors remain failures.
+Reads share public leaderboard admission: one request per principal, four per process,
+and a ten-second deadline including the queue and ownership read. A timeout returns
+503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
+8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
+read statement. An empty size probe returns immediately at that read snapshot.
+Snapshot reconstruction and scoring each allow at most 250,000
+actual reconstructed membership cells, independent of later benchmark growth. Serialization stays inside admission and responses cap at 8 MiB.
+Exceeding capacity returns 503 without Retry-After, never partial rankings; individual
+Run scores remain available. These limits apply to every private execution lane.
+Cross-launch sample ranking is opt-in; public leaderboard
+and Run scores queries do not compute that extra ordering window.
+Model, harness/version, reasoning, sampling, quantization, load settings and other
+retained evaluation identity fields stay distinct. Judges are disclosed separately,
+as in Run scores. Retry replacements and regrades retain their root sample identity.
+A configuration qualifies when each task has one eligible grade. Its nth eligible
+sample per task forms round n, in the shared eligible-trial ordering. Incomplete
+configurations appear unranked, and extra samples in an unfinished round are shown
+in evidence but excluded from both metrics. This applies to every execution lane.
+
+Rank is descending mean of unchanged fractional scores over all complete rounds;
+means equal to twelve decimal places share a rank. The UI shows twelve decimals
+when four-decimal labels on a page would conceal distinct ranks; every mean also
+exposes twelve decimals in its title. Pass@k is secondary: full marks (score >= 1) supplies a
+separate binary indicator to Harbor's pass@k estimator and supported k selection.
+No fractional reward is overwritten and no pass/fail task status is introduced.
+Unavailable k values remain absent. Rows expose configuration details and per-task
+round grades linked to their trials and groups. The API paginates ranked rows and
+returns incomplete coverage and unresolved group references separately. The view
+polls every 10 seconds while observed runs are active and every 30 seconds otherwise
+while open, so older active groups outside the watched page cannot leave it stale.
+It also refreshes when runs settle or membership changes. Pagination uses the API
+response limit, including when the server clamps the requested page size.
+
+Public leaderboard, Run scores and overall leaderboard share pure configuration
+formatters in `web/src/lib/leaderboard-format.ts`, without page component imports.

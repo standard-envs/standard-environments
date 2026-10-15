@@ -20,6 +20,7 @@ export function EvidencePicker({
   taskIds,
   availableTasks,
   disabled,
+  saving,
   onSave,
 }: {
   row: QaSession;
@@ -27,6 +28,7 @@ export function EvidencePicker({
   taskIds: string[];
   availableTasks: TaskOption[];
   disabled: boolean;
+  saving: boolean;
   onSave: (context: QaContext) => Promise<void>;
 }) {
   const { identity } = useIdentity();
@@ -263,7 +265,7 @@ export function EvidencePicker({
             })
           }
         >
-          Apply selection
+          {saving ? "Saving selection…" : "Apply selection"}
         </button>
       </fieldset>
     </details>

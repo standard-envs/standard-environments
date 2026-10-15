@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agy-historic-model-names"
+  at: "2026-10-14T16:50:27Z"
+  kind: reread
+  status: pass
+  method: "Read the comparability paragraph against _safe_runner_oauth_path, _safe_secret_value, _PREPARATION_TIME_CONTROLS, the earlier_prefixes branch of _model_identity, _recorded_judge_env/_grader_judge_env and the direct-judge inference in evaluation_config.py. Nothing else in the note re-read."
+  details: "Old agy runs: earlier vendor prefixes, setup-time limits, deleted bindings, Harbor-masked grader secrets and grader-env judges no longer make them not comparable."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/agy-historic-model-names"
+  at: "2026-10-14T16:50:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: model_providers.py gained ModelProvider.earlier_prefixes (set only on the antigravity row). Searched the note for harbor_model_prefix, antigravity and provider-row fields; it describes none of them. Note body not otherwise read."
+  details: "Dependency only: a new provider-row field this note does not describe."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/agy-historic-model-names"
+  at: "2026-10-14T16:50:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: model_providers.py gained ModelProvider.earlier_prefixes (set only on the antigravity row). Searched the note for harbor_model_prefix, antigravity and provider-row fields; it describes none of them. Note body not otherwise read."
+  details: "Dependency only: a new provider-row field this note does not describe."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "claude/agy-historic-model-names"
+  at: "2026-10-14T16:50:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: model_providers.py gained ModelProvider.earlier_prefixes (set only on the antigravity row). Searched the note for harbor_model_prefix, antigravity and provider-row fields; it describes none of them. Note body not otherwise read."
+  details: "Dependency only: a new provider-row field this note does not describe."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agy-historic-model-names"
+  at: "2026-10-14T17:34:50Z"
+  kind: reread
+  status: pass
+  method: "Codex security round: read the judge-inference sentence against predates_gcp_role_isolation, judge_credential_exposed_to_agent and the judge_isolation_unproven guard in evaluation_config.py, results.py and evaluation_config_backfill.py. Nothing else re-read."
+  details: "The one-sign-in judge inference never applies to a pre-isolation GCP agent run."
