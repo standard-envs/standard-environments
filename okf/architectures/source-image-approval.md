@@ -97,6 +97,21 @@ only when it preserves the approved digest; foreign targets or unavailable diges
 are refused before allocation. Placement and grader relocation preserve the
 frozen reference. There is no mutable-tag fallback or source catalog lookup.
 
+`GE_RUNNER__SOURCE_IMAGE_MIRRORS` maps an upstream registry host to an owned
+repository prefix at admission, for individual and grouped Docker and GCP Batch
+runs. The mapping preserves aliases, repository paths and approved digests;
+invalid targets and host keys are refused, and equivalent Docker Hub host keys
+must select the same prefix. Both environment and verifier closures use the
+frozen mapping. Existing jobs retain their original selections.
+Local Docker source builds retain operator credentials for configured mirror hosts
+in their isolated Docker configuration; task-provided hosts cannot extend that scope.
+Private GCP Batch mirrors require the runner's configured Artifact Registry host
+and reader access; the mapping does not add authentication for other private hosts.
+The deployed Docker Hub prefix is `us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-source-mirror`.
+This Artifact Registry remote repository caches requested upstream content and
+serves subsequent pulls from GCP; it does not resolve a newer tag or approve a
+new image. Its first request for uncached content still needs upstream access.
+
 The phase manifest freezes task archive digests, the skill overlays its agent injects
 (`skill_overlay_digests`), and selected image references.
 The VM validates those mappings against each materialized task before staging

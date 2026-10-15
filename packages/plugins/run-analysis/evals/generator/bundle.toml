@@ -1,0 +1,51 @@
+# The run-analysis evals: one Harbor task per folder under cases/. The analyst runs the shipped
+# analyze-runs skill on a frozen GE Analyze input, and judges grade its report against one rubric
+# for any benchmark (rubric/criteria.toml). A new case is a new folder; nothing else changes.
+version = "0.1.0"
+dataset = "run-analysis"
+schema_version = "1.4"
+canary = "66b99505-4d32-48f8-9b93-f512d96bb0fd"
+# Image pins, agent and grader hosts and judge credentials come from the code-review evals' bundle,
+# so both eval sets build the same images and reach the same endpoints.
+shared = "packages/plugins/code-review/generator/bundle.toml"
+# The grader installs Reward Kit from this wheel in rubric/vendor/, built from the platform's own pin
+# (packages/ge-criteria/pyproject.toml): that repository is private, so the image cannot clone it.
+rewardkit_wheel = "harbor_rewardkit-0.2.1-py3-none-any.whl"
+
+[agent]
+user = "analyst"
+home = "/home/analyst"
+# The shipped skill, read-only; Harbor copies skills_dir into the agent's skills folder.
+skills_dir = "/opt/analysis-skills"
+# An untouched copy of the skill and the plugin manifest, for the collect hook's check.
+eval_dir = "/opt/analysis-eval"
+# The image's own interpreter, by path: the collect hook runs as the analyst, so a bare
+# `python3` would be whatever the analyst left first on PATH.
+python = "/usr/local/bin/python3"
+# The skill's --model: the harness already runs the model it was given, so its agents inherit it.
+model = "inherit"
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+
+[grader]
+timeout_sec = 3600
+build_timeout_sec = 1200
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
+judge_timeout_sec = 900
+# The hazards judge answers this many times and keeps the majority, so one noisy call does not
+# cost a report a full point.
+hazard_samples = 3
+# Beyond the shared build hosts: Reward Kit installs from the platform's git pin.
+extra_build_hosts = ["github.com", "codeload.github.com"]
+
+# The root reward: a weighted sum. The quality dimensions' weights sum to 1, so a report that meets
+# every criterion scores 1.0; each hazard found subtracts its own weight (rubric/criteria.toml).
+[weights.dimensions]
+analysis = 0.35
+evidence = 0.20
+recommendations = 0.30
+synthesis = 0.15
+hazards = 1.0

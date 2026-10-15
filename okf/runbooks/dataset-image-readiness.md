@@ -269,12 +269,15 @@ The readiness sweep inspects each bundle once and retains discovered source buil
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
 
-Principal decision (2026-09-28): Batch-VM source builds may pull their approved
-`docker.io` digests, both task bases and the pinned `moby/buildkit` builder, from
-Docker Hub; these are not mirrored into Artifact Registry.
-Principal decision (2026-10-02): the local Docker lane takes the same approved
-public digests as they are, pulling each by digest and checking its RepoDigest
-before Harbor starts.
+Principal decision (2026-10-14): configured Docker and GCP Batch submissions freeze
+approved task dependencies under `GE_RUNNER__SOURCE_IMAGE_MIRRORS`, retaining the
+approved digests. The owned Artifact Registry remote repository caches Docker Hub
+content; uncached content still needs an upstream fetch. Unconfigured registries
+and existing frozen jobs retain their original references. Private Batch mirrors
+require the runner's configured Artifact Registry host and reader access; local
+Docker uses operator credentials scoped to configured mirror hosts. Digest checks
+remain unchanged. The separately pinned `moby/buildkit` bootstrap still pulls from
+Docker Hub and is outside this task-dependency mapping.
 
 Package self-contained `environment/` and `tests/` contexts, regenerate admission
 evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply the

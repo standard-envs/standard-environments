@@ -124,6 +124,30 @@ def approved_mirrors(
     return result
 
 
+def mirror_source_images(
+    approved: dict[str, str], registries: dict[str, str]
+) -> dict[str, str]:
+    """Select operator-owned registry copies while preserving each approved digest."""
+    canonical: dict[str, str] = {}
+    for host, configured_prefix in registries.items():
+        if "/" in host:
+            raise ImageSourceError("source mirror keys must be registry hosts")
+        probe = f"{host}/probe@sha256:{'0' * 64}"
+        image_digest(probe)
+        host = normalized_image(probe).partition("/")[0]
+        if host in canonical and canonical[host] != configured_prefix:
+            raise ImageSourceError("conflicting mirrors for equivalent registry hosts")
+        canonical[host] = configured_prefix
+    selected = {}
+    for alias, original in approved.items():
+        host, _, path = normalized_image(original).partition("/")
+        prefix = canonical.get(host)
+        selected[alias] = (
+            f"{prefix.rstrip('/')}/{path}" if prefix is not None else original
+        )
+    return approved_mirrors(approved, selected)
+
+
 def build_source_policy(images: dict[str, str], layouts: list[str]) -> dict:
     allowed = ["local://*", *layouts]
     conversions: dict[str, str] = {}

@@ -1,0 +1,163 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
+
+const ID = "11111111-0000-4000-8000-0000000000aa";
+const CURRENT = `sha256:${"a".repeat(64)}`;
+const OLD = `sha256:${"b".repeat(64)}`;
+
+/** A ranked configuration with two complete rounds and retained fractional evidence. */
+function row(overrides: Record<string, unknown> = {}) {
+  return {
+    configuration_id: CURRENT, configuration: roundWire().configuration, rank: 1,
+    mean_score: 0.14, completed_rounds: 2, covered_tasks: 10, task_count: 10,
+    next_round_covered_tasks: 1, pass_at_k: { "2": 0.1 },
+    evidence: [{ task_id: ID, task_name: "ge-d02", trial_id: ID, job_id: ID, group_id: ID, round_number: 1, score: 0.14, included: true }],
+    ...overrides,
+  };
+}
+
+/** The endpoint's default current-revision response. */
+function page(overrides: Record<string, unknown> = {}) {
+  return { items: [row()], total: 1, limit: 50, offset: 0, revision: CURRENT,
+    revisions: [{ digest: CURRENT, current: true, task_count: 10 }, { digest: OLD, current: false, task_count: 10 }],
+    incomplete: [], unresolved_group_ids: [], ...overrides };
+}
+
+/** Mount a live query against the supplied response handler. */
+function mount(handler: (url: string) => object | Promise<object> = () => page()) {
+  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(await handler(String(url)))));
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>);
+  return Object.assign(fetch, { client });
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+// Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
+it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {
+  mount();
+  expect(await screen.findAllByText("0.1400")).toHaveLength(2);
+  expect(screen.getByText("pass@2")).toBeInTheDocument();
+  expect(screen.getByText("10.00%")).toBeInTheDocument();
+  expect(screen.getByText("Next: 1/10")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
+  expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
+});
+
+it("shows unranked coverage and excluded historical runs", async () => {
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: {} })], unresolved_group_ids: [ID] }));
+  expect(await screen.findByText("In progress · unranked")).toBeInTheDocument();
+  expect(screen.getByText(/9\/10 tasks/)).toBeInTheDocument();
+  expect(screen.getByText(/historical runs have no verifiable/)).toBeInTheDocument();
+  expect(screen.queryByText("pass@2")).not.toBeInTheDocument();
+});
+
+it("selects history and resets pagination to its first page", async () => {
+  const fetch = mount(() => page({ total: 51 }));
+  await screen.findAllByText("0.1400");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=0") && url.includes(encodeURIComponent(OLD)))).toBe(true));
+});
+
+it("keeps an unavailable pass@k distinct from a measured zero", async () => {
+  mount(() => page({ items: [row({ pass_at_k: { "2": 0 } }), row({ configuration_id: OLD, completed_rounds: 1, pass_at_k: {} })], total: 2 }));
+  expect(await screen.findByText("0.00%")).toBeInTheDocument();
+  expect(screen.getByText("—")).toBeInTheDocument();
+});
+
+it("reports fetch errors with a retry action", async () => {
+  mount(() => { throw new Error("offline"); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+});
+
+it("recovers to the current revision after a historical fetch fails", async () => {
+  mount((url) => {
+    if (url.includes(encodeURIComponent(OLD))) throw new Error("revision unavailable");
+    return page();
+  });
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Show current revision" }));
+  expect(await screen.findByLabelText("Benchmark revision")).toHaveValue(CURRENT);
+});
+
+it("keeps navigation and evidence mounted while a new page loads", async () => {
+  let finish!: (value: object) => void;
+  mount((url) => url.includes("offset=50") ? new Promise<object>((resolve) => { finish = resolve; }) : page({ total: 51 }));
+  const next = await screen.findByRole("button", { name: "Next" });
+  const details = screen.getByText("Details", { selector: "summary" }).closest("details")!;
+  details.open = true;
+  next.focus();
+  fireEvent.click(next);
+  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "true"));
+  expect(next).toHaveFocus();
+  expect(details).toBeInTheDocument();
+  expect(details.open).toBe(true);
+  finish(page({ total: 51, offset: 50 }));
+  await waitFor(() => expect(screen.getByRole("region", { name: "Overall leaderboard" })).toHaveAttribute("aria-busy", "false"));
+});
+
+it("refreshes the current leaderboard when repository membership changes", async () => {
+  let reads = 0;
+  const fetch = mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
+  await screen.findAllByText("0.1400");
+  await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
+  expect(await screen.findByText("0.4200")).toBeInTheDocument();
+});
+
+it("returns to a live Current selection after browsing history", async () => {
+  const fetch = mount();
+  fireEvent.change(await screen.findByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes(encodeURIComponent(OLD)))).toBe(true));
+  fireEvent.change(screen.getByLabelText("Benchmark revision"), { target: { value: CURRENT } });
+  await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).not.toContain("revision="));
+});
+
+it("can return from an out-of-range page after membership changes", async () => {
+  let total = 51;
+  const fetch = mount((url) => page({ total, items: url.includes("offset=50") && total < 51 ? [] : [row()] }));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=50"));
+  total = 1;
+  await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
+  fireEvent.click(await screen.findByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=0"));
+});
+
+it("shows extra mean precision when rounded scores have distinct ranks", async () => {
+  mount(() => page({ items: [row({ mean_score: 0.140002, rank: 1 }), row({ configuration_id: OLD, mean_score: 0.140001, rank: 2 })], total: 2 }));
+  expect(await screen.findByText("0.140002000000")).toBeInTheDocument();
+  expect(screen.getByText("0.140001000000")).toBeInTheDocument();
+});
+
+it("uses the server page size for navigation and displayed ranges", async () => {
+  const fetch = mount(() => page({ limit: 20, total: 45 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=20"));
+  expect(screen.getByText("21–40 of 45")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain("offset=0"));
+});
+
+it("refreshes even when no active group is visible on the first group page", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let reads = 0;
+    mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
+    await screen.findAllByText("0.1400");
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(await screen.findByText("0.4200")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});

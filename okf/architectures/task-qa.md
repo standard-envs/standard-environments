@@ -24,6 +24,7 @@ covers:
   - "services/api/src/ge_api/db/tables/skill_refinements.py"
   - "services/api/migrations/versions/20261014_skill_refinement.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_metrics.py"
+  - "services/api/migrations/versions/20261015_merge_refinement_and_benchmark_snapshots.py"
   - "web/src/components/task-qa/refinement.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
@@ -273,7 +274,9 @@ inspect the completed evaluations before using the existing manual PR flow.
 ## Skill refinement
 
 The no-op merge revision `e947d6a3f218` joins refinement revision `d912f46ac830`
-and metrics/evaluation revision `d6a3f2189b07`; both schema histories remain required.
+and metrics/evaluation revision `d6a3f2189b07`. The later no-op merge `e947f6b8a02d`
+joins that head with benchmark membership snapshot revision `f6b8a02d913c`;
+all histories remain required and runtime expects the single merged head.
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;

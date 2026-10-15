@@ -1,0 +1,63 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T20:26:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/services/prompt_workspaces.py changed: its private _stored helper moved unchanged to ge_core.storage_stream.stored_chunks for the repository import to share. Searched both notes for _stored and stored_chunks: neither names it. The notes' other claims were not re-read."
+  details: "No behaviour change in prompt_workspaces.py; a helper moved to ge-core"
+- note: "okf/architectures/task-qa.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T20:26:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/services/prompt_workspaces.py changed: its private _stored helper moved unchanged to ge_core.storage_stream.stored_chunks for the repository import to share. Searched both notes for _stored and stored_chunks: neither names it. The notes' other claims were not re-read."
+  details: "No behaviour change in prompt_workspaces.py; a helper moved to ge-core"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T20:26:42Z"
+  kind: reread
+  status: pass
+  method: "Read the new pointer paragraph against StorePointer, parse_pointer and pointed_files in ge_core/repo_tasks.py and against _pointed and import_task in services/repo_imports.py; tests test_a_pointer_file_imports_the_files_it_names_from_the_content_store and test_a_pointer_to_a_digest_the_store_lacks_refuses_the_folder fail before the change and pass after, test_a_pointer_naming_a_committed_path_refuses_the_folder and three ge-core pointer tests pass. The rest of the note was not re-read."
+  details: "Task folders may name content-store files with <name>.cas.toml pointers; the import streams them into the bundle"
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T20:58:17Z"
+  kind: reread
+  status: pass
+  method: "New note (2026-10-14). Each section read against the files it names: cases against snapshot.py (snapshot, _write_files, case_toml), generate.py (load_case, POINTER, SCAN, LOCAL_INPUTS, write_scan, load_scan) and the committed cases; tasks against generate.py (agent_dockerfile, task_toml, write_task, generate), collect_report.py (_fill) and bundle.toml [agent] python; grading against rubric/finish.py (finish, workspace_for) and rubric/criteria.toml; the digest sentence against ge.toml [pipeline]. tests/test_eval_generator.py passes, including the tests for each review fix."
+  details: "New note for the run-analysis evals"
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T20:58:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/plugins/code-review/generator/generate.py and bundle.toml changed: the grader's uv is pinned from a new [images] uv row, and test_sh's Codex login block moved to the CODEX_LOGIN_SH constant with byte-identical output (regenerating evals/team-tasks changed only the uv line in 10 Dockerfiles). Searched the note for uv and the Codex login: it names neither. The rest was not re-read."
+  details: "uv pinned; Codex login block shared with the run-analysis evals"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:00:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: [tool.ruff] extend-exclude gains packages/plugins/run-analysis/evals/tasks (generated eval tasks). Searched both note bodies for ruff, extend-exclude and lint: neither names them. The notes' other claims were not re-read."
+  details: "Ruff skips the generated run-analysis eval tasks; nothing these notes describe changed"
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:00:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed: [tool.ruff] extend-exclude gains packages/plugins/run-analysis/evals/tasks (generated eval tasks). Searched both note bodies for ruff, extend-exclude and lint: neither names them. The notes' other claims were not re-read."
+  details: "Ruff skips the generated run-analysis eval tasks; nothing these notes describe changed"
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:26:29Z"
+  kind: reread
+  status: pass
+  method: "PR 950 review round (gitar, Codex): read the changed sentences against repo_imports._pointed_chunks and _pointed (the MAX_BUNDLE_ENTRIES check), collect_report.recorded/too_large/collect, generate.report_limits/scan_input_digest/load_case and snapshot.input_digest/clear_oracle/case_toml. Each fix has a test that failed on the previous code and passes now: test_a_pointed_file_the_store_lost_refuses_the_folder, test_pointers_past_the_bundle_entry_cap_refuse_the_folder, and six in test_eval_generator.py. The rest of each note was not re-read."
+  details: "Lost pointed files and the entry cap fail the folder; the collect hook applies the app's caps, no links and the integrity digest; comparison cases"
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/run-analysis-evals"
+  at: "2026-10-14T21:26:29Z"
+  kind: reread
+  status: pass
+  method: "PR 950 review round (gitar, Codex): read the changed sentences against repo_imports._pointed_chunks and _pointed (the MAX_BUNDLE_ENTRIES check), collect_report.recorded/too_large/collect, generate.report_limits/scan_input_digest/load_case and snapshot.input_digest/clear_oracle/case_toml. Each fix has a test that failed on the previous code and passes now: test_a_pointed_file_the_store_lost_refuses_the_folder, test_pointers_past_the_bundle_entry_cap_refuse_the_folder, and six in test_eval_generator.py. The rest of each note was not re-read."
+  details: "Lost pointed files and the entry cap fail the folder; the collect hook applies the app's caps, no links and the integrity digest; comparison cases"

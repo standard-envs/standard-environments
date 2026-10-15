@@ -2904,6 +2904,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
     assert sorted(offenders) == [
+        # Immutable full-membership document, captured and hashed whole;
+        # selected slots remain relational and SQL never queries this JSON.
+        ("benchmark_membership_snapshots", "members"),
         ("endpoint_models", "requested_load_options"),
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),

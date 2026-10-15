@@ -1140,8 +1140,9 @@ async def test_docker_lane_falls_back_only_for_a_reference_the_version_never_bou
     assert resolved == [("docker", {"images": {"apex-agents-env:0.2.0": pinned}})]
 
 
+@pytest.mark.parametrize("mirrored", [False, True])
 async def test_docker_lane_stages_an_on_demand_source_approved_on_docker_hub(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, mirrored: bool
 ) -> None:
     """bun-sourcemap-leak (2026-10-02): an approved docker.io digest is frozen
     as approved; the worker pulls exactly that digest and verifies it."""
@@ -1149,6 +1150,10 @@ async def test_docker_lane_stages_an_on_demand_source_approved_on_docker_hub(
 
     from ge_core.models.review import ReviewState
 
+    if mirrored:
+        monkeypatch.setenv(
+            "GE_RUNNER__SOURCE_IMAGE_MIRRORS", '{"docker.io":"mirror.example/cache"}'
+        )
     external = "docker.io/library/alpine@sha256:" + "b" * 64
     root = tmp_path / "bundle"
     root.mkdir()
@@ -1171,7 +1176,12 @@ async def test_docker_lane_stages_an_on_demand_source_approved_on_docker_hub(
     resolved = await _docker_resolve(
         monkeypatch, root, AsyncMock(scalars=AsyncMock(return_value=[])), task=task
     )
-    assert resolved == [("docker", {"images": {"alpine:3": external}})]
+    expected = (
+        external.replace("docker.io/", "mirror.example/cache/")
+        if mirrored
+        else external
+    )
+    assert resolved == [("docker", {"images": {"alpine:3": expected}})]
 
 
 async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(

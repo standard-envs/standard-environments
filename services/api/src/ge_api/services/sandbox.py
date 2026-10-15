@@ -48,6 +48,7 @@ from ge_core.harbor.source_approval import (
     approved_mirrors,
     approved_source_images,
     image_digest,
+    mirror_source_images,
 )
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
@@ -234,6 +235,16 @@ def _approved_sources(
         raise JobSubmissionRefused(f"{provider} source image approval: {exc}") from exc
 
 
+def _mirrored_sources(
+    approved: dict[str, str], registries: dict[str, str]
+) -> dict[str, str]:
+    """Refuse invalid operator mirror mappings before a job is allocated."""
+    try:
+        return mirror_source_images(approved, registries)
+    except ImageSourceError as exc:
+        raise JobSubmissionRefused(f"source image mirror: {exc}") from exc
+
+
 async def _live_source_images(
     mapping: dict[str, str], liveness: ImageLiveness | None
 ) -> dict[str, str]:
@@ -383,6 +394,7 @@ async def resolve_sandbox(
             session=session,
             trusted_runtime=_trusted_runtime(task, trusted_ids),
             egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+            source_image_mirrors=settings.runner.source_image_mirrors,
         )
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_or_hold(
@@ -392,6 +404,7 @@ async def resolve_sandbox(
             session=session,
             trusted_runtime=_trusted_runtime(task, trusted_ids),
             egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+            source_image_mirrors=settings.runner.source_image_mirrors,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -446,7 +459,10 @@ async def resolve_sandbox(
             )
             local_refs = [] if sources is not None else local_image_references(root)
         if approved is not None:
-            kwargs["images"] = await _live_source_images(approved, image_liveness)
+            kwargs["images"] = await _live_source_images(
+                _mirrored_sources(approved, settings.runner.source_image_mirrors),
+                image_liveness,
+            )
             _require_source_build_bootstrap(settings)
         if local_refs and session is None:
             reasons.append("image mapping needs a database session")
@@ -614,6 +630,7 @@ async def _docker_frozen_images(
     trusted_runtime: bool = False,
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
+    source_image_mirrors: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
@@ -646,6 +663,7 @@ async def _docker_frozen_images(
             trusted_runtime=trusted_runtime,
             egress_sidecar_image=egress_sidecar_image,
             bootstrap_pins=bootstrap_pins,
+            source_image_mirrors=source_image_mirrors,
         )
 
 
@@ -702,6 +720,7 @@ async def _docker_images_from(
     trusted_runtime: bool = False,
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
+    source_image_mirrors: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The Docker lane's image map from the task's Compose files; images with no
     recorded digest raise `UnrecordedImages`, which a publish can fix."""
@@ -724,6 +743,7 @@ async def _docker_images_from(
         approved = _approved_sources(
             root, sources, task, "docker", trusted_runtime=trusted_runtime
         )
+        approved = _mirrored_sources(approved, source_image_mirrors or {})
         if trusted_runtime:
             egress_sidecar_image = await _trusted_egress_image(
                 egress_sidecar_image, bootstrap_pins
@@ -827,6 +847,7 @@ async def resolve_run_group_sandboxes(
                     session=session,
                     trusted_runtime=_trusted_runtime(task, trusted_ids),
                     egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+                    source_image_mirrors=settings.runner.source_image_mirrors,
                     bootstrap_pins=bootstrap_pins,
                 )
             except UnrecordedImages as refusal:
@@ -908,7 +929,9 @@ async def resolve_run_group_sandboxes(
             sources, live_refs = found.sources, found.refs
             if found.approved is not None:
                 # 427: frozen now; their liveness is probed at claim, not here.
-                task_images[task.archive_digest or ""] = found.approved
+                task_images[task.archive_digest or ""] = _mirrored_sources(
+                    found.approved, settings.runner.source_image_mirrors
+                )
                 _require_source_build_bootstrap(settings)
             if mode is None or has_steps is None or refs is None:
                 mode, has_steps, refs = found.runtime

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -24,6 +25,7 @@ from ge_core.adapters.factory import (
     build_cost_meter,
     build_identity_provider,
     build_job_queue,
+    build_job_runner,
 )
 from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.config import (
@@ -39,7 +41,7 @@ from ge_core.config import (
 from ge_core.ports.identity import IdentityProvider
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.queue import JobQueue
-from ge_core.ports.runner import JobRunner
+from ge_core.ports.runner import JobRunner, JobSpec
 
 
 @pytest.fixture
@@ -131,6 +133,43 @@ def test_factory_builds_the_local_adapters(local_settings: Settings) -> None:
     assert isinstance(services.runner, LocalHarborRunner)
     assert isinstance(services.queue, InMemoryQueue)
     assert isinstance(services.meter, NoopCostMeter)
+
+
+@pytest.mark.parametrize(
+    ("mirrors", "hosts"),
+    [
+        ({}, []),
+        (
+            {
+                "docker.io": "us-east1-docker.pkg.dev/project/mirror",
+                "ghcr.io": "us-east1-docker.pkg.dev/project/other/",
+                "quay.io": "registry.example:5000/mirror",
+            },
+            ["registry.example:5000", "us-east1-docker.pkg.dev"],
+        ),
+    ],
+)
+def test_factory_grants_only_configured_mirror_credentials_to_source_builds(
+    hermetic: Path, mirrors: dict[str, str], hosts: list[str]
+) -> None:
+    """Configured mirror hosts survive trusted source-build credential scoping."""
+    runner = build_job_runner(
+        Settings(data_dir=hermetic, runner={"source_image_mirrors": mirrors})
+    )
+    assert isinstance(runner, LocalHarborRunner)
+    config = runner._render_config(
+        JobSpec(
+            job_id=uuid4(),
+            environment_kwargs={"source_build_images": {}},
+            harbor_job_config={
+                "environment": {
+                    "kwargs": {"source_build_registry_hosts": ["untrusted.test"]}
+                }
+            },
+        )
+    )
+
+    assert config["environment"]["kwargs"]["source_build_registry_hosts"] == hosts
 
 
 def test_retired_litellm_gateways_keep_their_own_admin_keys(tmp_path: Path) -> None:

@@ -3509,6 +3509,52 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     )
 
 
+class BenchmarkLeaderboardEvidence(BaseModel):
+    """One original fractional grade and its pooled round membership."""
+
+    task_id: UUID
+    task_name: str
+    trial_id: UUID
+    job_id: UUID
+    group_id: UUID
+    round_number: int
+    score: float
+    included: bool
+
+
+class BenchmarkLeaderboardRevision(BaseModel):
+    """An immutable exact task set available for comparison."""
+
+    digest: str
+    task_count: int
+    current: bool
+
+
+class BenchmarkLeaderboardRow(BaseModel):
+    """One distinct configuration's balanced complete rounds and supporting grades."""
+
+    configuration_id: str
+    configuration: DatasetLeaderboardConfigurationRead
+    rank: int | None = None
+    mean_score: float | None
+    completed_rounds: int
+    task_count: int
+    covered_tasks: int
+    next_round_covered_tasks: int
+    pass_at_k: dict[str, float]
+    evidence: list[BenchmarkLeaderboardEvidence]
+
+
+class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
+    """Ranked configurations with revision selection and unranked coverage."""
+
+    benchmark_id: UUID
+    revision: str
+    revisions: list[BenchmarkLeaderboardRevision]
+    incomplete: list[BenchmarkLeaderboardRow]
+    unresolved_group_ids: list[UUID]
+
+
 class CompletedRoundMemberRead(BaseModel):
     """One trial counted in a completed round, with the job and run group it ran in."""
 
