@@ -806,7 +806,9 @@ do not become retryable. This adds no credential substitution or budget authorit
   multi-step trial as a regrade when every step's agent recorded a result
   (`round_completion._regradable` reads `step_results`, `agent_outputs_recorded`),
   and the run-group Regrade offers a job graded in place when it kept its trial
-  (2026-10-15). A trial's evidence is complete only when each container state
+  (2026-10-15). Both apply Harbor's rule to the trial's own version first
+  (`regrade.own_version_regrade_refusal`), so a legacy shared trial with no record
+  is rerun by the round and offered only Retry by the panel. A trial's evidence is complete only when each container state
   folder its result names holds its `manifest.json` (`recorded_trial_complete`). The
   trial page names the grading version whenever the task has several. The digest no longer has to
   match: Harbor matches a recorded trial to a task by name, steps and artifact

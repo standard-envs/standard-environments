@@ -122,6 +122,17 @@ async def regrade_task_choices(
     return choices
 
 
+async def own_version_regrade_refusal(
+    task: Task, trial: Trial, storage: ObjectStorage
+) -> str | None:
+    """Harbor's reason *task* (the trial's own version) cannot regrade *trial*, or
+    None: the rule `retry-grading` applies, for callers that pick candidates."""
+    reasons = await stored_task_regrade_reasons(
+        task, storage=storage, recorded=trial.harbor_payload
+    )
+    return task_regrade_refusal_reason(reasons)
+
+
 def default_regrade_choice(
     choices: Sequence[RegradeTaskChoice], trial: Trial
 ) -> RegradeTaskChoice | None:

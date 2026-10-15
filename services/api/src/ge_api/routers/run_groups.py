@@ -900,10 +900,13 @@ async def list_run_group_lineage(
 async def read_run_group_retry_state_route(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     group_id: UUID,
 ) -> RunGroupOperatorRetryStateRead:
     try:
-        state = await read_run_group_operator_retry_state(session, group_id, principal)
+        state = await read_run_group_operator_retry_state(
+            session, group_id, principal, services.storage
+        )
         return RunGroupOperatorRetryStateRead.model_validate(
             state, from_attributes=True
         )

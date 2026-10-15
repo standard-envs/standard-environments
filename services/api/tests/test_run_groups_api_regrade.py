@@ -263,6 +263,39 @@ async def test_a_job_graded_in_place_regrades_through_its_trial(
     assert not regrade.sandbox_graded_in_place
 
 
+async def test_an_in_place_trial_harbor_refuses_is_not_offered_regrade(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """Codex review, PR 978: a legacy in-place trial whose shared steps kept no
+    container record is refused by Harbor's rule, so the panel offers Retry only."""
+    root = write_bundle(tmp_path / "shared-bundle")
+    (root / "task.toml").write_text(
+        (root / "task.toml").read_text()
+        + '\n[[steps]]\nname = "security"\n[steps.verifier]\n'
+        'environment_mode = "shared"\n'
+    )
+    contributor = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    stored = (await ingest_bundle(session, bundle_storage, contributor, root)).task
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=1,
+        key="regrade-in-place-legacy",
+        archive=stored.archive_digest or "",
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    jobs[0].sandbox_graded_in_place = True
+    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial.harbor_payload = {
+        "agent_result": None,
+        "step_results": [{"step_name": "security", "agent_result": {}}],
+    }
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+
+
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
     client, session, users, tmp_path
 ) -> None:

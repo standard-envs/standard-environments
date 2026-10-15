@@ -466,6 +466,7 @@ async def get_round_completion(
                     incomplete_offset=incomplete_offset,
                     page_size=settings.max_page_size,
                     harness_versions_enabled=services.settings.harness_versions_enabled,
+                    storage=services.storage,
                     judge=override,
                 )
     except JudgeRouteRefused as exc:

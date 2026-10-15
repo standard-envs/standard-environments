@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupTask,
+    Task,
     Trial,
     User,
 )
@@ -63,7 +64,10 @@ from ge_api.services.platform_spend import (
     PLATFORM_SPEND_REFUSAL,
     group_spends_platform,
 )
-from ge_api.services.regrade import RegradeEligibilityUnavailable
+from ge_api.services.regrade import (
+    RegradeEligibilityUnavailable,
+    own_version_regrade_refusal,
+)
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
@@ -71,6 +75,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
@@ -219,6 +224,42 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
             sa.exists().where(Trial.job_id == JobSubmission.job_id),
         ),
     )
+
+
+async def _refused_in_place_regrades(
+    session: AsyncSession,
+    group: RunGroup,
+    group_id: UUID,
+    current_join: sa.ColumnElement[bool],
+    storage: ObjectStorage,
+) -> int:
+    """How many in-place slots the Regrade count holds whose trial Harbor's rule
+    refuses (a shared step with no record), so the panel offers none of them."""
+    kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
+    rows = await session.execute(
+        sa.select(kept, Task)
+        .select_from(RunGroupAttemptCurrentExecution)
+        .join(RunGroupAttemptExecution, current_join)
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .join(kept, kept.job_id == JobSubmission.job_id)
+        .join(Task, Task.task_id == kept.task_id)
+        .where(
+            RunGroupAttemptExecution.group_id == group_id,
+            JobSubmission.sandbox_graded_in_place,
+            _operator_regrade_candidates(group),
+        )
+    )
+    refused = 0
+    for trial, task in rows.tuples():
+        try:
+            if await own_version_regrade_refusal(task, trial, storage) is not None:
+                refused += 1
+        except (RegradeEligibilityUnavailable, TaskStorageUnreachable):
+            continue  # unreadable now: offered, and the press names the reason
+    return refused
 
 
 @dataclass(frozen=True, slots=True)
@@ -578,6 +619,7 @@ async def read_run_group_operator_retry_state(
     session: AsyncSession,
     group_id: UUID,
     principal: Principal,
+    storage: ObjectStorage,
 ) -> GroupOperatorRetryStateRead:
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
@@ -625,6 +667,9 @@ async def read_run_group_operator_retry_state(
         recoverable_count,
         regradable_count,
     ) = (int(value) for value in row)
+    regradable_count -= await _refused_in_place_regrades(
+        session, group, group_id, current_join, storage
+    )
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
         job_id: count

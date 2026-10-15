@@ -103,3 +103,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for graded_in_place, GRADED_IN_PLACE and regrade; no claim rests on the comment. The rest was not read."
   details: "Named only because gcp_batch/manifest.py changed: the GRADED_IN_PLACE comment now says the trial regrades later; no code changed there."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:32:46Z"
+  kind: reread
+  status: pass
+  method: "Read against round_completion._regradable and run_group_retries._refused_in_place_regrades; test_a_legacy_shared_step_trial_is_run_again_not_regraded and test_an_in_place_trial_harbor_refuses_is_not_offered_regrade fail before and pass after. The rest was not re-read."
+  details: "Round planning and the run-group Regrade count apply Harbor's rule to the trial's own version first (own_version_regrade_refusal)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/shared-step-regrade"
+  at: "2026-10-15T19:33:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for completion, regrade and round; the note does not describe the round-completion route's internals. The rest was not read."
+  details: "Named only because routers/datasets.py now passes services.storage to round_completion; the route's request, response and refusals are unchanged."

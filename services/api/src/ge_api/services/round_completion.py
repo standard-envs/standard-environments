@@ -39,6 +39,7 @@ from ge_api.services.jobs import (
     grading_replacement_is_active,
     grading_replacement_order,
 )
+from ge_api.services.regrade import own_version_regrade_refusal
 from ge_api.services.run_groups import RunGroupRefused, execution_snapshot
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.skill_overlays import own_overlay_like
@@ -60,6 +61,7 @@ from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 
 _KEY_PREFIX = "complete-round:"
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
@@ -116,6 +118,7 @@ async def round_completion(
     incomplete_offset: int,
     page_size: int,
     harness_versions_enabled: bool,
+    storage: ObjectStorage,
     judge: JudgeOverride | None = None,
 ) -> RoundCompletion:
     """Requests that run every missing task with the round's own model configuration
@@ -141,7 +144,7 @@ async def round_completion(
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)
     regrades, regrading = await _regradable(
-        session, principal, progress.configuration.stored_digest, remaining
+        session, principal, progress.configuration.stored_digest, remaining, storage
     )
     remaining = [task for task in remaining if task not in regrades.keys() | regrading]
     if not remaining and not regrades:
@@ -198,7 +201,11 @@ async def round_completion(
 
 
 async def _regradable(
-    session: AsyncSession, principal: Principal, config_digest: str, tasks: list[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    config_digest: str,
+    tasks: list[UUID],
+    storage: ObjectStorage,
 ) -> tuple[dict[UUID, UUID], set[UUID]]:
     """Each task whose agent finished in this configuration under the caller's own run
     but went ungraded, mapped to the newest trial `retry-grading` would take; and the
@@ -206,7 +213,7 @@ async def _regradable(
     if not tasks:
         return {}, set()
     rows = await session.execute(
-        sa.select(Trial, JobSubmission)
+        sa.select(Trial, JobSubmission, Task)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .join(Task, Task.task_id == Trial.task_id)
         .where(
@@ -226,10 +233,13 @@ async def _regradable(
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
     candidates: dict[UUID, UUID] = {}
-    for trial, source in rows.tuples():
+    for trial, source, stored in rows.tuples():
         if trial.task_id is None or trial.task_id in candidates:
             continue
         if not agent_outputs_recorded(trial.harbor_payload):
+            continue
+        # Harbor's own rule (a shared step needs its record), as retry-grading applies.
+        if await own_version_regrade_refusal(stored, trial, storage) is not None:
             continue
         if grading_evidence_refusal(source, trial) is None:
             candidates[trial.task_id] = trial.trial_id
