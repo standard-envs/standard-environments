@@ -264,7 +264,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     ) : null;
 
   return (
-    <div className="surface-neutral h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         eyebrow={
           head ? (
@@ -378,7 +378,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
                 // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
                 // is capped at 2 MiB, and the transcript viewer renders agent-written
                 // Markdown the same way; truncating would hide part of the report.
-                <Markdown images={false}>{withoutComments(file.data.content)}</Markdown>
+                <div className="paper paper-report report rounded-xl border px-6 py-6"><div className="max-w-[85ch]"><Markdown images={false}>{withoutComments(file.data.content)}</Markdown></div></div>
               )
             ) : null}
           </section>

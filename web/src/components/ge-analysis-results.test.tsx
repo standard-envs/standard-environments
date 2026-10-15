@@ -18,6 +18,12 @@ it("reuses existing report findings without counting missing classifications as 
   expect(screen.getByRole("link", { name: "Open complete GE Analyze report" })).toHaveAttribute("href", "/benchmarks/analyses/saved-report");
 });
 
+it("leads the report with the pass count and the most common error cause", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
+  const lead = await screen.findByText(/scored executions passed/);
+  expect(lead).toHaveTextContent("1 of 2 scored executions passed. The most common error cause is infra error, recorded on 1 of 3 executions.");
+});
+
 it("counts each exact weakness at most once per execution", () => {
   expect(findingCounts([{ weaknesses: "Timeout; Timeout; Poor search" }, { weaknesses: "Timeout" }, {}], "weaknesses")).toEqual([["Timeout", 2], ["Poor search", 1]]);
 });

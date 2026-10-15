@@ -126,31 +126,110 @@
   --entity-rose: oklch(0.55 0.15 355);
 }
 
-/* Reading surfaces (GE Analyze): neutral grays, so blue marks only links and selection
-   and color elsewhere means state. Same lightness steps as the app's own tokens. */
-.surface-neutral {
-  --bg: oklch(0.225 0.003 260);
-  --panel: oklch(0.255 0.003 260);
-  --elev: oklch(0.29 0.004 260);
-  --elev2: oklch(0.325 0.004 260);
-  --border: oklch(0.42 0.005 260);
-  --border-soft: oklch(0.34 0.004 260);
-  --text: oklch(0.955 0.002 260);
-  --muted: oklch(0.84 0.003 260);
-  --faint: oklch(0.74 0.004 260);
-  background-color: var(--bg);
+/* Chart series, in DESIGN.md's order (first = one-series charts). Green and red stay
+   reserved for pass and fail, so they are not in this list. */
+:root {
+  --chart-1: var(--entity-aqua);
+  --chart-2: var(--entity-teal);
+  --chart-3: var(--entity-lime);
+  --chart-4: var(--entity-rose);
+  --chart-5: var(--entity-coral);
+  --chart-6: var(--model);
+  --chart-7: var(--entity-amber);
 }
-[data-theme="light"] .surface-neutral {
-  --bg: oklch(1 0 0);
-  --panel: oklch(0.99 0.001 260);
-  --elev: oklch(0.97 0.002 260);
-  --elev2: oklch(0.94 0.003 260);
-  --border: oklch(0.86 0.004 260);
-  --border-soft: oklch(0.92 0.003 260);
-  --text: oklch(0.2 0.005 260);
-  --muted: oklch(0.38 0.005 260);
-  --faint: oklch(0.47 0.005 260);
+
+/* The mat around white paper: a few steps lighter than the page (darker in light mode). */
+:root { --paper-mat: oklch(0.3 0.013 242); --paper-mat-size: 4px; }
+[data-theme="light"] { --paper-mat: oklch(0.955 0.01 235); --paper-mat-size: 2px; }
+/* Light mode: paper is baby blue on the white page, with blue-tinted tracks and rules. */
+[data-theme="light"] .paper {
+  --panel: oklch(1 0 0);
+  --elev: oklch(0.955 0.013 235);
+  --elev2: oklch(0.935 0.016 235);
+  --border: oklch(0.86 0.02 235);
+  --border-soft: oklch(0.91 0.016 235);
+  --text: oklch(0.27 0.06 248);
+  --muted: oklch(0.35 0.05 248);
+  --faint: oklch(0.41 0.045 248);
 }
+
+/* The Paper Rule (DESIGN.md): evidence a reader studies sits on white paper with ink
+   text, in either theme. Every token a descendant reads is restated here. */
+.paper {
+  --bg: oklch(0.975 0.004 240);
+  --panel: oklch(1 0 0);
+  --elev: oklch(0.965 0.004 240);
+  --elev2: oklch(0.94 0.005 240);
+  --border: oklch(0.86 0.01 240);
+  --border-soft: oklch(0.9 0.006 240);
+  --text: oklch(0.14 0.012 250);
+  --muted: oklch(0.22 0.012 250);
+  --faint: oklch(0.3 0.012 250);
+  --accent: oklch(0.48 0.13 235);
+  --accent-dim: oklch(0.48 0.13 235 / 0.1);
+  --accent-fg: oklch(1 0 0);
+  --ok: #197a35;
+  --ok-dim: #1a7f3712;
+  --err: #cd222e;
+  --err-dim: #cf222e12;
+  --warn: #8f6000;
+  --warn-dim: #9a670012;
+  --model: #7048b8;
+  --model-dim: #7048b812;
+  --cost: #08748a;
+  --cost-dim: #08799012;
+  --chart-1: oklch(0.76 0.1 220);
+  --chart-2: oklch(0.78 0.1 170);
+  --chart-3: oklch(0.86 0.1 140);
+  --chart-4: oklch(0.78 0.1 355);
+  --chart-5: oklch(0.82 0.08 50);
+  --chart-6: oklch(0.75 0.1 295);
+  --chart-7: oklch(0.84 0.11 80);
+  --background: oklch(0.955 0.005 240);
+  --foreground: var(--text);
+  --surface: var(--panel);
+  --surface-foreground: var(--text);
+  --default: var(--elev2);
+  --default-foreground: var(--text);
+  --field-background: var(--panel);
+  --field-foreground: var(--text);
+  --field-border: oklch(0.7 0.01 240);
+  --link: var(--accent);
+  --focus: var(--accent);
+  --separator: var(--border-soft);
+  background-color: var(--panel);
+  box-shadow: 0 0 0 var(--paper-mat-size) var(--paper-mat);
+  color: var(--text);
+  color-scheme: light;
+}
+
+
+/* A paper card's own edge is the mat colour, so edge and mat read as one band. */
+.paper.paper { border-color: var(--paper-mat); }
+
+/* Code on paper keeps the app's dark editor surface (the harness source viewer's look),
+   so a fenced block reads as code rather than as more white page. */
+.paper pre { background: oklch(0.235 0.012 242); color: oklch(0.93 0.012 232); border: 0; border-radius: 8px; padding: 12px 16px; font-size: 13px; line-height: 1.6; }
+
+/* Report paper (GE Analyze): white like every paper card; only its tables and rows
+   take a blue tint, so a report reads as a document with blue-ruled tables. */
+.paper.paper-report {
+  --elev: oklch(0.965 0.016 235);
+  --elev2: oklch(0.93 0.026 235);
+  --border: oklch(0.86 0.025 235);
+  --border-soft: oklch(0.91 0.018 235);
+}
+.report .markdown-heading { margin-top: 1.4em; margin-bottom: 0.4em; font-weight: 600; color: var(--text); }
+.report h1.markdown-heading { font-size: 1.125rem; }
+.report h2.markdown-heading { font-size: 1rem; }
+.report :is(p, li) { font-size: 15px; line-height: 1.65; }
+.report table { border: 1px solid var(--border); border-radius: 8px; border-collapse: separate; border-spacing: 0; overflow: hidden; font-size: 14px; }
+.report th { background: var(--elev2); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600; padding: 8px 12px; }
+.report td { padding: 7px 12px; border-color: var(--border-soft); font-variant-numeric: tabular-nums; }
+.report tbody tr:nth-child(even) td { background: var(--elev); }
+.report tbody tr:last-child td { border-bottom: 0; }
+.report-rows > li + li { border-top: 1px solid var(--border-soft); }
+.report-rows > li:nth-child(even) { background: var(--elev); }
 
 /* Map tokens into Tailwind's theme so `bg-panel` / `text-faint` /
    `border-border-soft` exist as first-class utilities. `inline` keeps the

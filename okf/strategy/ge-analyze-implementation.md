@@ -207,12 +207,18 @@ out of that list. The list holds every analysis: `GET /analyses` and
 `GET /rounds/{round_id}/analyses` return all of a target's analyses unless a `limit`
 is given (the old 50 default and 200 ceiling are gone). Deleting from the list also
 clears the pick and any comparison the delete removed, and a failed relaunch keeps the
-pick. The report itself opens with a header naming its date, plugin
-version and model; a "Task analyses" list above the master analysis gives one row per
-`results.csv` row and opens that task's own report from its `analysis_path`. The
-Analyze surfaces render on a neutral palette (`.surface-neutral` in `globals.css`):
-blue marks links and selection, green, red and amber mark state, and bars and box
-plots with no color of their own are neutral. A pick holds until GE Analyze is
+pick. The report itself opens with a sticky header naming its date, plugin version and
+model, and "Viewing analysis N of M" when the run has several; the matching row in the
+list is marked Viewing. The report renders as one white sheet (`.paper.paper-report` in
+`globals.css`): a lead sentence with the pass count and most common error cause, a
+key-figures band, then Patterns, Task analyses (one row per `results.csv` row, opening
+that task's own report from its `analysis_path`), Recommendations and the master
+analysis under ruled headings; its tables have pale-blue header rows and striped rows,
+and fenced code keeps the dark editor surface. The full report page uses the same
+sheet. Metrics cards and charts are `.paper` too: white in both themes, inside a mat
+one step lighter than the page. Chart series take the pastel `--chart-1..7` palette
+(aqua, teal, light green, rose, peach, violet, amber), chosen to stay distinct under
+deuteranopia; green and red still mark pass and fail. A pick holds until GE Analyze is
 launched again, which clears it so the new report shows. Criterion performance and Tool activity scroll within a
 fixed height, like the run tables.
 
