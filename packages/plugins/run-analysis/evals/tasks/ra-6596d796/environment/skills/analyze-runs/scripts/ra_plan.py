@@ -15,6 +15,19 @@ import ra_metrics
 import ra_report
 from ra_common import EXIT_OK, cli, emit
 
+#: What a task analysis may suggest. In a run of several tasks, how the agent works is left to
+#: the master summary, which sees which habits recur; one job has no master, so it keeps all four.
+SCOPE_TASK = (
+    "`where` is `grader` or `environment`: a change to this task itself. Changes to how the agent"
+    " works are not suggested here: record them as habits in `misses`, and the master summary turns"
+    " the habits two or more tasks share into suggestions for the whole run."
+)
+SCOPE_ONE_JOB = (
+    "`where` is one of `task_prompt` (the instruction the agent reads), `grader`, `environment` or"
+    " `agent_setup`. A `task_prompt` or `agent_setup` suggestion is one imperative line, ready to"
+    " paste into the instruction it names, that says what to add, remove or reword in how the agent"
+    ' works; it never says what the agent should find (see "Keep the grader\'s answers out").'
+)
 MAX_JSON_BYTES = 16_000_000
 TAIL_BYTES = 1500
 MAX_LISTED_FILES = 60
@@ -216,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     for stale in (out / "briefs").glob("tasks-*.md"):
         stale.unlink()
     error_types = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in registry.items())
+    causes = ra_common.load_config("miss-causes.toml")
+    miss_causes = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in causes.items())
+    scope = SCOPE_ONE_JOB if ra_common.single_task(run.index) else SCOPE_TASK
     briefs: list[str] = []
     planned: set[str] = set()
     # One agent per capability group works its tasks one at a time (principal, 2026-10-07).
@@ -236,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
                     "capability_label": run.label(capability),
                     "out": str(out),
                     "error_types": error_types,
+                    "miss_causes": miss_causes,
+                    "suggestion_scope": scope,
                     "tasks": "\n\n".join(task_section(run, task_id) for task_id in todo),
                 },
             ),

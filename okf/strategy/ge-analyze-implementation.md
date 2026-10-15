@@ -10,6 +10,8 @@ sources:
   - resource: "web/src/data/run-observability.ts"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_metrics.py"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_compare.py"
+  - resource: "packages/plugins/run-analysis/src/scripts/ra_check.py"
+  - resource: "packages/plugins/run-analysis/src/config/miss-causes.toml"
 related:
   - "okf/architectures/run-submission.md"
   - "okf/architectures/prompt-workspaces.md"
@@ -234,6 +236,23 @@ brief, so every brief carries the same text. Cause: four of six recorded 0.4.1 a
 Code Review Evals runs restated hidden criteria (the ge-x666 Compose rules, the
 ge-d07 fourth-row defect). These are prompt rules only; nothing refuses a leaking
 suggestion yet.
+
+Run-analysis 0.5.0 moves agent advice from the task analyses to the master summary.
+Every task block now lists `misses`: each thing the grader expected and the executions
+did not deliver, with a cause from `config/miss-causes.toml` (not examined, examined
+but not tested, found then lost, unreachable, unknown) and, for the first three, one
+general habit line. In a run of several tasks a task analysis may suggest only
+`grader` and `environment` changes (`ra_common.TASK_SUGGESTION_WHERE`); one job, which
+has no master, keeps all four kinds. The master brief lists every recorded habit by
+task and ends `SUMMARY.md` with a json block of run suggestions (`agent_setup` or
+`task_prompt`), each citing two or more tasks that recorded the habit
+(`ra_check.check_run_block`), plus verdicts on earlier run suggestions. `finish`
+writes them to `recommendations.json` as `run:N`, listed under the tasks they cite.
+A master summary whose block fails the check is briefed again. Cause: in the six
+0.4.1 analyses of the GE code-review runs (2026-10-14), 93 of 150 suggestions were
+`agent_setup` and most restated one task's missed defect; the per-task analyst sees
+only that task's misses, while the habits worth adopting were the ones several tasks
+and several models shared.
 
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals

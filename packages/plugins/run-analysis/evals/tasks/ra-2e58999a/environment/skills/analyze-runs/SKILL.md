@@ -63,7 +63,7 @@ If either is missing, stop and point the user at the plugin README. An app job u
 
 6. **Master summary.** `python3 S/ra_report.py master --out <out> --json`, then one agent for its `brief` when it is not null.
 
-7. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. Report its `problems`, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
+7. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. If any of its `problems` start with `SUMMARY.md:` and step 6 now returns a brief, send that brief and those problems to the master agent once (resume it), then run finish again. Report what `problems` remain, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
 
 8. **Publish.** Skip this step in an app job: the app records the report from `<out>`. Otherwise, when the run was fetched with `--round`, exactly one `--group`, or `--job`, and step 7 found no problems, ask whether to publish it to the platform (with `--yes`, publish without asking). `python3 S/ra_publish.py --out <out> --model <model> --json` sends only the report (`SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json`, `sections/`); downloaded run files never leave this machine. Give the user the `url` it prints.
 
@@ -74,5 +74,8 @@ If either is missing, stop and point the user at the plugin README. An app job u
 - Never write a count, a rate or a CSV cell yourself. The scripts own every number.
 - Suggestions never carry the grader's expected answers: the briefs forbid naming what a hidden
   criterion checks, so a suggestion helps any task of its kind instead of teaching one task's key.
+- A task analysis records each miss with its cause and the habit that would have caught it, and
+  suggests changes only to its own task. Changes to how the agent works come from the master
+  summary, from habits two or more tasks recorded; one job, with no master, keeps every kind.
 - Running the skill again on the same `<out>` continues from what is complete. Adding a run group to the same folder redoes only the tasks that gained an attempt, their capability-group reports and the master summary.
 - A host without subagents works the briefs one at a time in the session, in the same order.

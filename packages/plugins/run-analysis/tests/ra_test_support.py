@@ -135,6 +135,7 @@ def block_for(index, task_id):
         ],
         "what_changed": "The rerun pulled the image and the agent finished.",
         "improvement": "Retry image pulls before failing the job.",
+        "misses": [],
     }
 
 

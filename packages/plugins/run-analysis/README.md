@@ -67,7 +67,8 @@ to pass; by default any reward above 0 passes.
   sections/<capability>/summary.md
   SUMMARY.md
   results.csv
-  recommendations.json   each task's suggestions, and verdicts on the previous analysis's
+  recommendations.json   each task's suggestions, the master summary's run suggestions (`run:N`,
+                         citing the tasks whose habit they merge), and verdicts on the previous analysis's
   previous/       the earlier recommendations.json ra_previous.py fetched, when one was given
   report.tar.gz   the packed report ra_publish.py sends
 ```
@@ -77,6 +78,7 @@ to pass; by default any reward above 0 passes.
 - **Outcome** is `scored` or `failed`. A trial with an exception, an errored reward or no scored reward is `failed`, and so is a failed job that never produced a trial. A cancelled job with no trial is ignored.
 - **Rounds** order a task's attempts for one harness and model by run-group creation time, then attempt number. Task status is one of: passed in the first round, passed after a rerun, never passed, never ran.
 - **Error types** come from `config/error-types.toml`. An attempt that did not pass must carry one of its keys; `unknown` needs a written reason. Adding a cause is one table in that file.
+- **Misses** come from `config/miss-causes.toml`: every task analysis lists what its executions missed, each with a cause and, where the cause carries one, the habit that would have caught it. In a run of several tasks a task analysis suggests only `grader` and `environment` changes; `agent_setup` and `task_prompt` changes come from the master summary's json block, and each cites two or more tasks that recorded the habit. A master summary whose block fails that check is briefed again.
 - **Left on the platform:** names ending in a suffix from `config/fetch-rules.toml`, and files the platform marks not downloadable. Each is listed in `run.json` with its path and size.
 - **Reuse:** a task analysis is kept only while it names exactly the executions the index holds. A capability-group report or `SUMMARY.md` is kept only while its first line carries the fingerprint of its current inputs.
 - Agents write judgment only. Every count, rate and fact column comes from a script.
