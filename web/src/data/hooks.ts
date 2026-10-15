@@ -1386,8 +1386,11 @@ function withRecordedVersion(
   recorded: Transcript | undefined,
 ): Transcript | undefined {
   if (!live || !recorded) return live;
+  // A finished row's stream is a replay: its "running" previews are history, not the trial's state.
+  const replaying = live.status === "running" && (recorded.status === "complete" || recorded.status === "error");
   return {
     ...live,
+    ...(replaying ? { status: recorded.status, phase: null } : {}),
     ...(recorded.retainedMetrics ? { retainedMetrics: recorded.retainedMetrics, costUsd: recorded.costUsd, costMeasurementSource: recorded.costMeasurementSource, tokens: recorded.tokens } : {}),
     agentVersion: recorded.agentVersion,
     reportedAgentVersion: recorded.reportedAgentVersion,
