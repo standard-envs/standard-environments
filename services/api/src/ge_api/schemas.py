@@ -3536,11 +3536,11 @@ class LeaderboardComparisonGroup(BaseModel):
     """A saved, bounded comparison over task families and allowed run settings."""
 
     group_id: UUID
-    name: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1)
     legacy: bool = False
     unavailable: bool = False
-    task_ids: list[UUID] = Field(default_factory=list, max_length=100_000)
-    run_group_ids: list[UUID] | None = Field(default=None, max_length=100_000)
+    task_ids: list[UUID] = Field(default_factory=list)
+    run_group_ids: list[UUID] | None = None
     task_version_from: int = Field(default=1, ge=1)
     task_version_to: int = Field(default=1, ge=1)
     harness_versions: dict[str, list[str]] = Field(default_factory=dict)
@@ -3553,7 +3553,7 @@ class LeaderboardGroupsWrite(BaseModel):
     """Replace saved groups using the settings token read by this editor."""
 
     version: str
-    groups: list[LeaderboardComparisonGroup] = Field(min_length=1, max_length=100)
+    groups: list[LeaderboardComparisonGroup] = Field(min_length=1)
 
 
 class LeaderboardGroupPartition(BaseModel):

@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Overall leaderboard section against leaderboard_groups.py, custom_benchmark_leaderboard.py, leaderboard-groups.tsx and custom-benchmark-leaderboard.tsx; updated saved groups and partition behavior. Other sections were not reverified."
   details: "Saved groups, fixed ranges, explicit contributing runs, independent partitions, provenance and unavailable evidence handling."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-comparison-groups"
+  at: "2026-10-15T21:32:08Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-group endpoint, storage and migration documentation against the router, table and migration. Shared ranking and availability helpers now serve legacy/saved-group paths. Existing eligibility/privacy tests and new allow-list tests cover these rules."
+  details: "Named the group API parameters and JSONB storage, removed unmeasured group/name/list size caps, shared ranking/availability rules and documented unique-name/legacy/evidence safety rationale."

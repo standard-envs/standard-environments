@@ -29,6 +29,7 @@ from ge_api.schemas import (
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
     aggregate_configuration,
+    rank_rows,
 )
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.custom_benchmarks import (
@@ -125,21 +126,51 @@ async def _evidence(
     return rows, slots, runs
 
 
-async def read_groups(
-    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
-) -> LeaderboardGroupsRead:
-    """Expose visible task families and observed allowed-value choices with a token."""
-    budget = ReadBudget()
-    rows, slots, runs = await _evidence(session, benchmark, principal, budget)
+async def _visible_tasks(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    slots: list[Any],
+    budget: ReadBudget,
+) -> list[Task]:
+    """Read the task families visible through current membership or authorized slots."""
     current = await budget.read(
         session,
         sa.select(Task)
         .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
         .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id),
     )
+    return [r[0] for r in current] + [r[1] for r in slots]
+
+
+def group_unavailable(
+    group: LeaderboardComparisonGroup,
+    selected: dict[UUID, tuple[str, str]],
+    visible: set[tuple[str, str]],
+    run_ids: set[UUID],
+) -> bool:
+    """Apply one family/run availability rule to editor masking and score reads."""
+    if group.legacy:
+        return False
+    families = [selected.get(task_id) for task_id in group.task_ids]
+    # Dropping unavailable required tasks could rank an incomplete comparison.
+    # The same rule masks private identifiers before serializing editor settings.
+    return (
+        None in families
+        or len(set(families)) != len(group.task_ids)
+        or not set(families) <= visible
+        or (group.run_group_ids is not None and not set(group.run_group_ids) <= run_ids)
+    )
+
+
+async def read_groups(
+    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
+) -> LeaderboardGroupsRead:
+    """Expose visible task families and observed allowed-value choices with a token."""
+    budget = ReadBudget()
+    rows, slots, runs = await _evidence(session, benchmark, principal, budget)
     families: dict[tuple[str, str], dict[str, Any]] = {}
     saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
-    visible_tasks = [r[0] for r in current] + [r[1] for r in slots]
+    visible_tasks = await _visible_tasks(session, benchmark, slots, budget)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
         await budget.read(session, sa.select(Task).where(Task.task_id.in_(saved_ids)))
@@ -147,10 +178,8 @@ async def read_groups(
         else []
     )
     saved = [r for r in saved_rows if (r[0].org, r[0].name) in visible_families]
-    visible_ids = {task.task_id for task in visible_tasks} | {
-        r[0].task_id for r in saved
-    }
-    for task in [r[0] for r in saved] + [r[0] for r in current] + [r[1] for r in slots]:
+    selected_families = {r[0].task_id: (r[0].org, r[0].name) for r in saved_rows}
+    for task in [r[0] for r in saved] + visible_tasks:
         family = families.setdefault(
             (task.org, task.name),
             {
@@ -183,13 +212,8 @@ async def read_groups(
                     "unavailable": True,
                 }
             )
-            if not g.legacy
-            and (
-                not set(g.task_ids) <= visible_ids
-                or (
-                    g.run_group_ids is not None
-                    and not set(g.run_group_ids) <= {r[0].group_id for r in runs}
-                )
+            if group_unavailable(
+                g, selected_families, visible_families, {r[0].group_id for r in runs}
             )
             else g
             for g in groups
@@ -220,7 +244,7 @@ async def write_groups(
     current = await read_groups(session, benchmark, principal)
     if current.version != body.version:
         raise CustomBenchmarkConflict(
-            "leaderboard groups or choices changed; reload settings and try again"
+            "leaderboard settings changed; reload settings and try again"
         )
     validate_groups(current, body.groups)
     retained = {g.group_id: g for g in saved_groups(benchmark)}
@@ -237,6 +261,7 @@ def validate_groups(
     current: LeaderboardGroupsRead, groups: list[LeaderboardComparisonGroup]
 ) -> None:
     """Refuse foreign choices and malformed comparisons without changing evidence."""
+    # Case-insensitive names keep the group dropdown unambiguous.
     if len({g.group_id for g in groups}) != len(groups) or len(
         {g.name.strip().casefold() for g in groups}
     ) != len(groups):
@@ -255,6 +280,8 @@ def validate_groups(
         if not group.name:
             raise CustomBenchmarkInvalid("group name must not be blank")
         if group.legacy:
+            # The legacy flag selects the old scorer, which ignores explicit filters.
+            # Customizing replaces the flag so edited filters take effect.
             if not any(
                 group.model_dump(exclude={"name", "group_id"})
                 == before.model_dump(exclude={"name", "group_id"})
@@ -310,22 +337,11 @@ async def comparison_leaderboard(
         session, sa.select(Task).where(Task.task_id.in_(group.task_ids))
     )
     families = {(r[0].org, r[0].name): str(r[0].task_id) for r in chosen}
-    current_tasks = await budget.read(
-        session,
-        sa.select(Task)
-        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
-        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id),
-    )
-    visible_families = {(r[1].org, r[1].name) for r in slots} | {
-        (r[0].org, r[0].name) for r in current_tasks
-    }
-    if (
-        len(families) != len(group.task_ids)
-        or not set(families) <= visible_families
-        or (
-            group.run_group_ids is not None
-            and not set(group.run_group_ids) <= {r[0].group_id for r in runs}
-        )
+    visible_tasks = await _visible_tasks(session, benchmark, slots, budget)
+    visible_families = {(task.org, task.name) for task in visible_tasks}
+    selected_families = {r[0].task_id: (r[0].org, r[0].name) for r in chosen}
+    if group_unavailable(
+        group, selected_families, visible_families, {r[0].group_id for r in runs}
     ):
         raise BenchmarkRevisionNotFound(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
@@ -478,18 +494,7 @@ async def comparison_leaderboard(
                 )
         row.configuration.digest = row.configuration_id
         aggregated.append(row)
-    ranked = sorted(
-        (r for r in aggregated if r.mean_score is not None),
-        key=lambda r: (-round(r.mean_score or 0, 12), r.configuration_id),
-    )
-    previous = None
-    rank = 0
-    for index, row in enumerate(ranked, 1):
-        score = round(row.mean_score or 0, 12)
-        if score != previous:
-            rank = index
-        row.rank = rank
-        previous = score
+    ranked = rank_rows(aggregated)
     exclusions["Runs without eligible graded attempts"] = sum(
         not any(r["round_pool"] == str(run[0].group_id) for r in rows)
         for run in runs

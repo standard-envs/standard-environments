@@ -431,6 +431,26 @@ async def _matching_trials(
     return grouped
 
 
+def rank_rows(rows: list[BenchmarkLeaderboardRow]) -> list[BenchmarkLeaderboardRow]:
+    """Rank fractional means with shared precision and competition ties."""
+    ranked = sorted(
+        (row for row in rows if row.mean_score is not None),
+        key=lambda row: (
+            -round(row.mean_score if row.mean_score is not None else 0.0, 12),
+            row.configuration_id,
+        ),
+    )
+    previous = None
+    rank = 0
+    for index, row in enumerate(ranked, 1):
+        mean_key = round(row.mean_score, 12) if row.mean_score is not None else None
+        if mean_key != previous:
+            rank = index
+        row.rank = rank
+        previous = mean_key
+    return ranked
+
+
 async def benchmark_leaderboard(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -488,21 +508,7 @@ async def benchmark_leaderboard(
     if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
-    ranked = sorted(
-        (row for row in rows if row.mean_score is not None),
-        key=lambda row: (
-            -round(row.mean_score if row.mean_score is not None else 0.0, 12),
-            row.configuration_id,
-        ),
-    )
-    previous = None
-    rank = 0
-    for index, row in enumerate(ranked, 1):
-        mean_key = round(row.mean_score, 12) if row.mean_score is not None else None
-        if mean_key != previous:
-            rank = index
-        row.rank = rank
-        previous = mean_key
+    ranked = rank_rows(rows)
     progress = sorted(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),

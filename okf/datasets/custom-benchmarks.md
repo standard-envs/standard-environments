@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
@@ -189,6 +190,7 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
   - "services/api/migrations/versions/20261014_310_benchmark_snapshot.py"
   - "web/src/components/custom-benchmark-leaderboard.tsx"
@@ -671,11 +673,17 @@ judge settings. Public benchmark pages are unchanged. See
 
 ## Overall leaderboard
 
+`GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
+groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
+`GET /custom-benchmarks/{id}/leaderboard` accepts `group_id` and `partition_id`.
+The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
+null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.
+
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL
 parameters and query-cache identities. Create, rename, edit and duplicate operate
 on a settings snapshot; saving detects concurrent edits, and archived benchmarks
-are read-only. The initial Group 1 preserves the legacy task-source settings and
+are read-only. Group names are unique ignoring case so the dropdown is unambiguous. The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
 
 Explicit groups select task families across versions, all benchmark runs or named

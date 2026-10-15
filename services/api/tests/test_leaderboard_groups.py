@@ -322,3 +322,87 @@ async def test_unlaunched_representative_survives_a_visible_new_version(
     assert (await _read(client, benchmark, group_id=group["group_id"])).json()["items"][
         0
     ]["task_count"] == 1
+
+
+async def test_saved_allow_lists_exclude_new_harness_versions_and_task_families(
+    client, session, users
+):
+    """Future runs cannot broaden saved harness, version or task-family selections."""
+    from ge_api.services.run_groups import canonical_run_group_digest
+
+    benchmark, versions, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings,
+        task_ids=[str(versions[1][0].task_id)],
+        harness_versions={"codex": ["2.0.0"]},
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    before = (await _read(client, benchmark, group_id=group["group_id"])).json()
+    for harness, version in (("codex", "9.9.9"), ("goose", "1.0.0")):
+        run = await _launch(session, benchmark, versions[2], versions[2])
+        for task in versions[2]:
+            _, trial = await _trial(session, run, task, reward=1)
+            trial.evaluation_config = {
+                **trial.evaluation_config,
+                "harness": harness,
+                "harness_version": version,
+            }
+            trial.evaluation_config_digest = canonical_run_group_digest(
+                trial.evaluation_config
+            )
+    await session.flush()
+    after = (await _read(client, benchmark, group_id=group["group_id"])).json()
+    assert after["items"] == before["items"]
+    assert {r["mean_score"] for r in after["items"]} == {0.8, 0.4}
+    assert after["exclusions"]["Harness version not allowed"] == 2
+    assert after["exclusions"]["Harness not allowed"] == 2
+    assert after["exclusions"]["Task family not selected"] == 7
+
+
+async def test_group_names_and_legacy_filters_preserve_navigation_and_compatibility(
+    client, session, users
+):
+    """Keep group choices unambiguous and legacy filters effective."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    assert (
+        await _save(
+            client, benchmark, settings, comparison_document(settings, name="gRoUp 1")
+        )
+    ).status_code == 422
+    assert (
+        await _save(
+            client,
+            benchmark,
+            settings,
+            comparison_document(settings, group_id=settings["groups"][0]["group_id"]),
+        )
+    ).status_code == 422
+    legacy = {**settings["groups"][0], "name": "Edited legacy", "task_version_to": 3}
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": settings["version"], "groups": [legacy]},
+    )
+    assert response.status_code == 422
+    assert "preserve their original settings" in response.text
+
+
+async def test_comparison_group_count_and_names_have_no_unmeasured_size_caps(
+    client, session, users
+):
+    """Owners can save more than one hundred groups with descriptive names."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    groups = [
+        comparison_document(settings, name=f"Group {index} " + "x" * 101)
+        for index in range(101)
+    ]
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": settings["version"], "groups": [*settings["groups"], *groups]},
+    )
+    assert response.status_code == 200, response.text
+    assert len(response.json()["groups"]) == 102
