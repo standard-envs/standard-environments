@@ -29,3 +29,9 @@
   kind: reread
   status: pass
   method: "Read trace admission wording against analysis_trace_entries and measured-metadata regression: minimum metadata is checked before open; measured metadata after open/seek, before upload. Other sections not reread; documentation-only correction, no suites rerun."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/refinement-evidence-inventory"
+  at: "2026-10-15T19:10:00Z"
+  kind: reread
+  status: pass
+  method: "Read inventory version note against plugin.toml0.2.0, stage_plugin_run admitted-producer check, worker producer check and active_plugin_overlay target-version check. Current launch identity tests fail before version bump and pass after; historical fixtures retained. Other sections not reread."

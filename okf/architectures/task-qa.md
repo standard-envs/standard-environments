@@ -314,7 +314,8 @@ file paths and byte counts, full source artifacts, the complete baseline bundle 
 The plugin publisher combines retained and synthesized input directories without
 duplicate paths, preserving file modes and empty folders.
 A linked revision also receives the prior candidate as a proposal, not evidence.
-New packets inventory evidence without downloading prefixes or limiting the file count to 499.
+Trace-to-skill `0.2.0` packets inventory evidence without downloading prefixes or limiting the file count to 499.
+The version change fences queued `0.1.0` executions and excludes overrides for that older contract.
 The serialized packet remains capped at 16 MiB, including the editable baseline and objective.
 Construction and retained packet reads use the same size limit.
 Report files, receipts and prior proposals consume the same inventory byte budget as analyst traces.

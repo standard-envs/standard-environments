@@ -1,6 +1,6 @@
 name = "trace-to-skill"
 title = "Skill refinement"
-version = "0.1.0"
+version = "0.2.0"
 description = "Refine existing skills from Task QA evidence and human feedback; review and evaluate candidates before adoption."
 targets = ["refinement"]
 agent_timeout_sec = 1800
