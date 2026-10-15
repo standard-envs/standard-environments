@@ -118,6 +118,8 @@ messages; sequence numbers replay events without duplicating text. Stop interrup
 the native turn and preserves the conversation. A closed SSE transport reconnects
 from the last delivered event; older history responses cannot rewind streamed text. A saved scope revision belongs to
 each turn. Changing the task, run, report or editable-file selection requires Apply.
+Open questions can be sent with no selected evidence. The composer and message API
+accept an empty scope; ownership, revision and credential checks still apply.
 Tasks need not be runnable to be discussed. Opening QA loads benchmark member
 choices on any tab; unopened Runs and Prompts views keep their lazy loading.
 Blocked browser storage does not prevent creating or selecting a conversation;
@@ -347,7 +349,10 @@ The picker offers private benchmarks only; a benchmark-overlay revision is restr
 to its target benchmark, while plugin revisions can select another private benchmark.
 For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
 skills can run on separately authored analysis eval tasks. The evaluator is not
-rewritten by refinement. Model, judge, effort, repetition and lane settings must
+rewritten by refinement. Harbor empties each injected skill folder before copying
+the complete overlay. Evaluation tasks must keep case inputs and trusted checker
+files outside that folder and reference those stable paths; data baked inside the
+replaced folder is removed. Model, judge, effort, repetition and lane settings must
 match between arms. Configuration share-locks the evaluation benchmark and requires
 every selected task to be a current member before retaining a proposal. A skill proposal has `evaluation_ready` status and can lack a
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T11:54:07Z"
+  kind: reread
+  status: pass
+  method: "Read conversation and runtime sections against submit_message, composer state, regression tests and live browser chat; did not re-audit unrelated refinement lifecycle code."
+  details: "Document optional evidence selection for open questions; preserve scope authorization and revision checks."

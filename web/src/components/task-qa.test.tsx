@@ -356,3 +356,19 @@ it.each([
   expect(await screen.findByRole("link", { name: `NATIVE trace 1 (${label})` }))
     .toHaveAttribute("href", expect.stringContaining("/artifacts/0"));
 });
+
+it("sends an open question without selected evidence", async () => {
+  row = { ...row, context: { ...context, task_ids: [] }, turns: [] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), "How can I improve an analysis skill?");
+  const send = screen.getByRole("button", { name: "Send" });
+  expect(send).toBeEnabled();
+  await user.click(send);
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/messages", "POST", expect.objectContaining({
+      message: "How can I improve an analysis skill?", context_revision: 1,
+    }),
+  ));
+});

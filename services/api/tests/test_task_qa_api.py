@@ -964,3 +964,18 @@ async def test_claude_session_freezes_settings_and_preserves_existing_codex(
     await session.commit()
     response = await client.post(path + "/next", headers=headers)
     assert response.status_code == (403 if restriction == "off" else 409)
+
+
+async def test_open_question_without_selected_evidence(client, qa):
+    """A configured conversation accepts an open question without granting evidence."""
+    row, _ = qa
+    response = await client.put(
+        f"/task-qa/sessions/{row['session_id']}/context",
+        headers=as_user(ADMIN),
+        json={"expected_revision": row["context_revision"], "context": {}},
+    )
+    assert response.status_code == 200, response.text
+    updated = response.json()
+    sent, _ = await message(client, updated)
+    assert sent["status"] == "queued"
+    assert not sent["evidence"]

@@ -545,8 +545,6 @@ async def submit_message(
     ):
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
     context = await authorize_context(db, principal, row.benchmark_id, row.context)
-    if not context.get("task_ids") and not context.get("group_ids"):
-        raise HTTPException(422, "Select tasks or completed runs before asking Task QA")
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
         .where(TaskQaTurn.session_id == row.session_id)

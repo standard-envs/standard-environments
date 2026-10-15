@@ -26,7 +26,9 @@ or replace an imported skill with a fixed document template.
 
 Analysis skills use the separately authored analysis evaluation tasks. Benchmark
 agent skills, including code review, use the corresponding benchmark evaluations.
-The plugin does not author or alter either evaluator.
+The plugin does not author or alter either evaluator. Harbor replaces the complete
+named skill folder, so evaluation inputs and trusted checkers must live outside
+that folder. Analyst tasks pass their stable input path through `--recorded`.
 
 ## Contract
 
@@ -50,3 +52,5 @@ continues to mean image skills.
 Already queued work retains its original revision. Plugin updates use the shipped bundle until a compatible revision is prepared.
 Settings shows active revisions and can reset them without opening their evidence. Public entry points and automatic promotion are
 outside this release.
+
+[Live acceptance](ACCEPTANCE.md) records the exercised workflow and remaining gates.

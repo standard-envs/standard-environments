@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-refinement"
+  at: "2026-10-15T12:05:11Z"
+  kind: reread
+  status: pass
+  method: "Read evaluation section against experiment configuration and pinned Harbor _upload_injected_skills; inspected the analysis evaluation Dockerfile and instruction paths in the isolated acceptance task."
+  details: "Record full replacement semantics and the required independent location of case inputs and trusted checker files."

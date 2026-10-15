@@ -174,8 +174,7 @@ export function Conversation({
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
-    isSendDisabled:
-      !row || (!row.context.task_ids.length && !row.context.group_ids.length),
+    isSendDisabled: !row,
     onNew: async (message) => {
       await send(
         message.content
@@ -218,7 +217,7 @@ export function Conversation({
         <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
-              <p>Select evidence above to begin.</p>
+              <p>Ask a question, or select evidence for a grounded review.</p>
               {[
                 "Which failures are caused by the prompt, and which by the environment?",
                 "Where are we spending tokens without improving quality?",
