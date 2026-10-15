@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T17:06:30Z"
+  kind: reread
+  status: pass
+  method: "Read the new subsection against build-images.yml and migrate-database.yml run titles, deploy.yml run 38770024366's log (\"commit\":\"2575234d0...\"), migrate-database.yml line 23 conditions, this section's own rollback and Build-failure text, mise.toml migrate:status and isolated-worktree-dev-stack.md; the rest of the runbook was not re-read."
+  details: "Automatic builds and releases gains 'Tracing a merge's release' (tie each stage to the merge commit, proof from logs, failure routing, localhost schema lag, local IAM error); sources add the three release workflows."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T17:06:30Z"
+  kind: reread
+  status: pass
+  method: "Read only the Implementation Protocol list against CLAUDE.md on this branch; the rest of the note was not re-read."
+  details: "Implementation Protocol items 13 and 14 added for CLAUDE.md Code rule 9 (no band-aids, #965) and the After merge section; no other text changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T17:11:28Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against scripts/deploy_decide.py DEPLOYABLE (lines 15-23) and its prefix match at line 33; the rest was not re-read."
+  details: "Tracing subsection: 'nothing to release' is tied to deploy_decide.DEPLOYABLE, noting Markdown under packages/ still releases (review)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-runbook"
+  at: "2026-10-15T17:18:14Z"
+  kind: reread
+  status: pass
+  method: "Read against deploy.yml's pending job (deploy_decide.py pending --since --head, --retry when the newest attempt failed) and apply's needs.pending.outputs.deploy gate, and this section's Build-failure and hand-deploy text (dispatch decides like a merge; Deploy builds on registry not-found); the rest was not re-read."
+  details: "Tracing subsection: Deploy's no-op is its pending job deciding deploy=false, never inferred from the merge's paths; a chain stopped at CI or Build images restarts with a dispatched Migrate (review round 5)."
