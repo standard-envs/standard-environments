@@ -179,6 +179,9 @@ describe("BenchmarksPage", () => {
   });
 
   it("shows only the aggregate leaderboard on a benchmark card", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { height: this.tagName === "THEAD" ? 30 : 60 } as DOMRect;
+    });
     const user = userEvent.setup();
     vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
       plugin: "run-analysis",
@@ -345,12 +348,20 @@ describe("BenchmarksPage", () => {
       "href",
       "/tasks/d0be0102-a79e-4db0-aea4-c4017e65d3c7",
     );
+    leaderboardPage.items = Array.from({ length: 5 }, (_, index) => ({
+      ...leaderboardPage.items[0], roundId: `round-${index}`, roundNumber: index + 1,
+    }));
     await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
     expect(leaderboard).toHaveBeenLastCalledWith(
       APEX_AGENTS.id,
       expect.any(AbortSignal),
       expect.objectContaining({ incompleteOffset: 1, missingOffset: 0 }),
     );
+    const viewport = screen.getByRole("region", { name: "Benchmark leaderboard rounds" });
+    await waitFor(() => expect(within(viewport).getAllByRole("row")).toHaveLength(6));
+    expect(viewport).toHaveAttribute("tabindex", "0");
+    expect(viewport).toHaveStyle({ maxHeight: "270px" });
+    expect(within(viewport).getByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
     expect(activity).not.toHaveBeenCalled();
   });
 
