@@ -539,7 +539,7 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE);
-  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
+  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
 
   /** Moves one member up or down in the local order. */
@@ -746,7 +746,7 @@ function MemberTable({
             domainColumn(),
             capabilityColumn(),
             {
-              heading: "Runs",
+              heading: "Trials",
               cell: ({ task, gradedTrialCount }) => (
                 <GradedRunsToggle
                   count={gradedTrialCount}

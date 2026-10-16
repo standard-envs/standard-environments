@@ -1415,6 +1415,22 @@ it("keeps asking for every version on later pages", async () => {
   );
 });
 
+it("batches custom trial counts independently of zero or unknown job counts", async () => {
+  const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
+  serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
+  );
+  const user = userEvent.setup();
+  renderDetail();
+  expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+  expect(screen.getByText("0 graded trials")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything()));
+  expect(screen.getAllByRole("table", { name: "Completed graded runs" })).toHaveLength(1);
+  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(2);
+});
+
 it("shows every graded task's runs from one batch read", async () => {
   const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);

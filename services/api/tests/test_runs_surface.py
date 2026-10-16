@@ -2788,3 +2788,35 @@ async def test_trial_count_excludes_a_superseded_sibling_in_a_still_graded_job(
         )
     ).one()
     assert counts == (2, 2)
+
+
+@pytest.mark.parametrize("older_public", [False, True])
+async def test_trial_count_uses_each_versions_visibility(session, users, older_public):
+    """Both pinned versions count trials by the visibility of the task each ran."""
+    older = await _task(
+        session,
+        name="mixed-visibility-history",
+        visibility=TaskVisibility.BENCHMARK if older_public else TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE
+        if older_public
+        else TaskProvenance.CONTRIBUTED,
+    )
+    newer = await _version(session, older, owner=RUNNER)
+    if not older_public:
+        newer.provenance = TaskProvenance.BENCHMARK_REFERENCE
+    newer.visibility = (
+        TaskVisibility.PRIVATE if older_public else TaskVisibility.BENCHMARK
+    )
+    await _graded(session, older, by=RUNNER)
+    await _graded(session, newer, by=RUNNER)
+    for principal, expected in [
+        (None, 1),
+        (Principal(user_id=STRANGER, role=Role.CONTRIBUTOR), 1),
+        (Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), 2),
+    ]:
+        rows = await session.execute(
+            sa.select(Task.task_id, task_graded_trial_count(principal))
+            .where(Task.task_id.in_([older.task_id, newer.task_id]))
+            .order_by(Task.version)
+        )
+        assert rows.all() == [(older.task_id, expected), (newer.task_id, expected)]

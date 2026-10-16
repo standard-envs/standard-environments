@@ -131,6 +131,8 @@ def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
 
 def task_graded_trial_count(principal: Principal | None) -> sa.ScalarSelect[int]:
     """Visible authoritative trials from the same completed graded jobs as run_count."""
+    # Review: the public-task EXISTS keeps Task local and matches the trial's task.
+    # Only these enclosing count/job selects correlate to the membership Task.
     jobs = (
         sa.select(JobSubmission.job_id)
         .where(*_task_graded_job_conditions(principal))

@@ -242,11 +242,11 @@ export function CompletedRunsTable({
             // Review: one row renderer keeps optional columns and their order identical.
             // Trial evidence replaces individual metrics and identity; task/configuration
             // metadata stays with its owner. Separate row trees would duplicate this contract.
-            const rows = [{ run, trialId: null as string | null }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
+            const rows = [{ run, trialId: null as string | null, detailsAvailable: true }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
               const owner = trials.get(trialId)!;
               const evidence = owner.trialSummaries?.[trialId];
-              return { trialId, run: {
-                ...owner, reward: owner.trialRewards?.[trialId] ?? null,
+              return { trialId, detailsAvailable: evidence !== undefined, run: {
+                ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
                 model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
                 reasoningEfforts: evidence?.reasoning_efforts ?? [],
@@ -254,7 +254,7 @@ export function CompletedRunsTable({
                 inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
               } };
             }) : [])];
-            return <Fragment key={groupKey}>{rows.map(({ run: row, trialId }, index) => {
+            return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsAvailable }, index) => {
               const child = trialId !== null;
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
@@ -326,7 +326,7 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2">
                   {child ? <div className="flex flex-col items-start gap-1">
-                      <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link>
+                      {detailsAvailable ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">Trial details unavailable</span>}
                       {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
                     </div> : <div className="flex flex-col items-start gap-1">
                       {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}

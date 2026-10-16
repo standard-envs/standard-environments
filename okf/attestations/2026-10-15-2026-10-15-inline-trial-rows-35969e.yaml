@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: Searched the note body for generator, case_rows, reviewed_paths and archive; formatter changes only declaration wrapping and one blank line, so the body was not re-read."
   details: "Baseline-only Ruff formatting repairs; generator behavior and source archive rules are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
+  details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
+  details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
+  details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."

@@ -794,7 +794,7 @@ responses derive their configuration digests from only the fields each response
 publishes; persisted environment and judge-provider values cannot be recovered
 from the public digest, and hidden-only variants collapse to one public identity.
 
-Inline trial history (2026-10-15) uses one table header and the existing outer
+Inline trial history uses one table header and the existing outer
 four-row viewport. A collapsed summary keeps aggregate tokens and costs; its
 Trials count and chevron expand one sibling row per unique retained trial,
 with the same columns, a contrasting background and an indented left border.
@@ -810,7 +810,9 @@ action is synthesized.
 `RunRead.trial_summaries` contains lightweight retained evidence keyed by trial
 ID, hydrated only for the selected jobs and only for visible authoritative
 trials, on every lane. Restricted trial IDs retain the existing ID-only contract;
-their summaries and rewards are withheld. Missing individual usage stays unknown:
+their summaries and rewards are withheld. A child without a summary says
+"Trial details unavailable" and shows no trial link or individual grade, including
+responses from older APIs without summaries. Missing individual usage stays unknown:
 job totals are never allocated to children. Historical promoted job and trial token counters
 remain visible when no retained trajectory projection exists, without invented
 trajectory coverage; job counters remain on summaries. Mixed groups add historical

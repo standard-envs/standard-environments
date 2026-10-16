@@ -567,7 +567,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   both tables). Both offer it on private versions only, since the delete API refuses any other
   visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
-  "Show all graded runs" for the page). Initial and continuation pages use the bounded
+  "Show all graded runs" for the page). The Trials column and Show all use the
+  same graded-trial count; zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
@@ -576,7 +577,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   Matching task versions and resolved evaluation configurations aggregate in the task history.
   The Trials count and chevron expand sibling trial rows under the same header,
   using the existing four-row viewport. Each child carries its own readable score,
-  usage, timing and identity; missing or restricted evidence stays unknown.
+  usage, timing and identity; a missing summary says "Trial details unavailable"
+  and offers no trial link or individual grade.
   Summaries retain aggregate tokens and costs with partial coverage; only actual
   jobs offer deletion, on their first child row for grouped histories and on the
   summary for a single job. Opening a trial expansion loads remaining history

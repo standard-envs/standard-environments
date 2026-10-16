@@ -579,6 +579,8 @@ rows join the same batch and refresh as the other visible expanded rows. The res
 completed graded runs of every version of each task (same `org/name`, each run
 marked with its version) back under those tasks. Membership adds an explicit
 `graded_trial_count` beside the job `run_count`; the task toggle labels graded trials.
+The Graded trials column and Show all use that same count; zero-count tasks stay
+collapsed, and missing counts are checked only when the membership read is truncated.
 Trial counts apply completed-job eligibility plus authoritative-trial visibility.
 The response exposes whether an individual
 task has more runs. Each task expansion scrolls independently and loads those

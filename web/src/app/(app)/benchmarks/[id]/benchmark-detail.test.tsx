@@ -1241,6 +1241,32 @@ describe("BenchmarkDetail", () => {
     await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Completed graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
+  it.each([false, true])("batches visible trial counts independently of job counts (truncated %s)", async (truncated) => {
+    const tasks = [task(1), task(2), task(3)];
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: tasks, total: 3, limit: 50, offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(), names: new Set(tasks.map(qualifiedTaskName)),
+      runCounts: new Map(tasks.map((item, index) => [qualifiedTaskName(item), index === 0 ? 0 : 7])),
+      gradedTrialCounts: new Map([[qualifiedTaskName(tasks[0]), 5], [qualifiedTaskName(tasks[1]), 0]]),
+      truncated,
+    });
+    const expected = truncated ? [tasks[0], tasks[2]] : [tasks[0]];
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map(expected.map((item) => [
+      item.id, { items: [run({ taskId: item.id })], hasMore: false, limit: 20, offset: 0 },
+    ])));
+    const user = userEvent.setup();
+    renderDetail(APEX_AGENTS_ID);
+    expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+    expect(screen.getByText("0 graded trials")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
+    await waitFor(() => expect(batch).toHaveBeenCalledWith(expected.map((item) => item.id), 20, expect.anything()));
+    expect(screen.getAllByRole("table", { name: "Completed graded runs" })).toHaveLength(expected.length);
+    expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
+  });
+
   it("checks visible tasks omitted from a truncated run-count walk", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const visibleTask = task(2001);
