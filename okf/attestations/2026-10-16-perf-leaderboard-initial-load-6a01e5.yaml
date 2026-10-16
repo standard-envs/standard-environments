@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:08:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard loading and editor paragraphs against the summary route, shared visibility projection, and web query/editor lifecycle. Verified real-data summary parity and editor flows in the browser. Other sections were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:09:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI, schema and leaderboard references. Generated contract adds only the private leaderboard summary read; these dependency notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:09:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI, schema and leaderboard references. Generated contract adds only the private leaderboard summary read; these dependency notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:09:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI, schema and leaderboard references. Generated contract adds only the private leaderboard summary read; these dependency notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:09:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI, schema and leaderboard references. Generated contract adds only the private leaderboard summary read; these dependency notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:09:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI, schema and leaderboard references. Generated contract adds only the private leaderboard summary read; these dependency notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/perf-leaderboard-initial-load"
+  at: "2026-10-16T05:09:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI, schema and leaderboard references. Generated contract adds only the private leaderboard summary read; these dependency notes were not re-read."

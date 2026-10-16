@@ -9,7 +9,7 @@ import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
-import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, type ComparisonGroup, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
+import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, type LeaderboardGroups, type ComparisonGroup, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 
 /** Show the model and its uniform or mixed execution-setting labels. */
 function modelLabel(configuration: BenchmarkLeaderboardRow["configuration"]) {
@@ -73,15 +73,22 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const [editing, setEditing] = useState<ComparisonGroup>();
   const [editorRevision, setEditorRevision] = useState(0);
   const editorSession = useRef(0);
+  const [editorSettings, setEditorSettings] = useState<LeaderboardGroups>();
+  const [editorLoading, setEditorLoading] = useState(false);
+  const [editorError, setEditorError] = useState<string>();
   const groupsQuery = useQuery({
-    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups"],
-    queryFn: /** Load saved groups and their edit token. */ ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
+    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary"],
+    queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
     refetchOnWindowFocus: false,
   });
+  useEffect(/** Ignore editor requests after leaving this view. */ () => {
+    return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
+  }, []);
   useEffect(/** Follow shared comparison links and browser history. */ () => {
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
       const params = new URLSearchParams(window.location.search);
+      openEditor();
       setGroupId(params.get("leaderboard_group")); setPartitionId(params.get("leaderboard_partition"));
       setRevision(null); setOffset(0); setNavigationRestored(true);
     }
@@ -90,6 +97,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   }, []);
   /** Keep comparison identities in the URL and reset pagination together. */
   function chooseComparison(id: string | null, partition: string | null = null) {
+    openEditor();
     setGroupId(id); setPartitionId(partition); setRevision(null); setOffset(0);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
@@ -101,15 +109,49 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   function openEditor(group?: ComparisonGroup) {
     editorSession.current += 1;
     setEditing(group);
+    setEditorError(undefined);
+    setEditorLoading(false);
     setEditorRevision(/** Advance the editor key for a new settings snapshot. */ (value) => value + 1);
   }
-  /** Apply refreshed settings only while the requesting editor is still open. */
-  async function reloadEditor() {
-    if (!editing) return;
-    const session = editorSession.current;
-    const result = await groupsQuery.refetch();
-    if (result.data && editorSession.current === session) {
-      openEditor(result.data.groups.find(/** Find the refreshed version of the edited group. */ (g) => g.group_id === editing.group_id) ?? newComparisonGroup(result.data, editing.name));
+  /** Load current editor choices only when an editing action needs them. */
+  async function prepareEditor(mode: "create" | "edit" | "duplicate" | "reload", group?: ComparisonGroup) {
+    const session = ++editorSession.current;
+    setEditorLoading(true); setEditorError(undefined);
+    try {
+      const settings = await queryClient.fetchQuery({
+        queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups"],
+        queryFn: /** Read choices with a current optimistic save token. */ ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
+        staleTime: 0,
+      });
+      if (editorSession.current !== session) return;
+      const current = settings.groups.find(/** Resolve the selected group in the fresh snapshot. */ (g) => g.group_id === group?.group_id);
+      let nextGroup: ComparisonGroup;
+      switch (mode) {
+        case "create":
+          nextGroup = newComparisonGroup(settings, `Group ${settings.groups.length + 1}`);
+          break;
+        case "reload":
+          nextGroup = current ?? newComparisonGroup(settings, group?.name ?? "New group");
+          break;
+        case "edit":
+        case "duplicate":
+          if (!current) {
+            void groupsQuery.refetch();
+            throw new Error("This group was removed. Choose another group from the refreshed list.");
+          }
+          nextGroup = current;
+          if (mode === "duplicate") {
+            nextGroup = current.legacy ? newComparisonGroup(settings, `${current.name} copy`)
+              : { ...current, group_id: crypto.randomUUID(), name: `${current.name} copy` };
+          }
+          break;
+      }
+      setEditorSettings(settings);
+      openEditor(nextGroup);
+    } catch (error) {
+      if (editorSession.current === session) setEditorError(error instanceof Error ? error.message : "Could not load editor choices.");
+    } finally {
+      if (editorSession.current === session) setEditorLoading(false);
     }
   }
 
@@ -128,10 +170,12 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void groupsQuery.refetch()}>Retry groups</button></p>}
     {groupSettings && <>
       <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
-      <button disabled={groupSettings.archived} onClick={/** Open a new group with current allowed values. */ () => openEditor(newComparisonGroup(groupSettings, `Group ${groupSettings.groups.length + 1}`))}>Create group</button>
-      <button disabled={!selectedGroup} onClick={/** Open the selected group for editing. */ () => openEditor(selectedGroup)}>Edit group</button>
-      <button disabled={groupSettings.archived || !selectedGroup} onClick={/** Copy the selected group under a new identity. */ () => selectedGroup && openEditor(selectedGroup.legacy ? newComparisonGroup(groupSettings, `${selectedGroup.name} copy`) : { ...selectedGroup, group_id: crypto.randomUUID(), name: `${selectedGroup.name} copy` })}>Duplicate group</button></div>
-      {editing && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={groupSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void reloadEditor()} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
+      <button disabled={groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+      <button disabled={!selectedGroup || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+      <button disabled={groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button></div>
+      {editorLoading && <p role="status">Loading editor choices…</p>}
+      {editorError && <p role="alert">{editorError}</p>}
+      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
         openEditor(); chooseComparison(id);
         await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
         // Groups extend this prefix, so this refreshes their list and save token too.

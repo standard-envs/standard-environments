@@ -101,6 +101,11 @@ export async function fetchLeaderboardGroups(benchmarkId: string, signal?: Abort
   return groupsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups`, { signal }));
 }
 
+/** Read visible saved groups without loading editor choices. */
+export async function fetchLeaderboardGroupsSummary(benchmarkId: string, signal?: AbortSignal) {
+  return groupsSchema.pick({ archived: true, groups: true }).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/summary`, { signal }));
+}
+
 /** Replace saved groups against the editor's optimistic token. */
 export async function saveLeaderboardGroups(benchmarkId: string, version: string, groups: ComparisonGroup[]) {
   return groupsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups`, { method: "PUT", body: JSON.stringify({ version, groups }) }));

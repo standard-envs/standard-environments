@@ -689,6 +689,9 @@ judge settings. Public benchmark pages are unchanged. See
 
 ## Overall leaderboard
 
+`GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
+metadata without scanning eligible trials or computing editor choices and save tokens.
+It uses the full settings read's task-family and source-run visibility masking.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 A validated legacy group preview uses the same legacy scorer as an ordinary
@@ -719,6 +722,8 @@ A failed partition lookup offers Show available partitions, clearing the partiti
 from state and the URL while keeping the selected group. If a saved group was
 removed, Show available groups clears both group and partition URL parameters
 and loads the first remaining group.
+The group selector reads the summary; create, edit and duplicate fetch full choices
+and a fresh save token on demand. Their query caches remain scoped to user and benchmark.
 Saving refreshes the group list and its concurrency token through their shared
 leaderboard query prefix, so a second edit uses the newly saved version.
 The group editor's Hide group settings / Show group settings toggle keeps the

@@ -12114,15 +12114,37 @@
           }
         },
         "required": [
-          "version",
           "archived",
           "groups",
+          "version",
           "tasks",
           "run_groups",
           "task_versions",
           "harness_versions"
         ],
         "title": "LeaderboardGroupsRead",
+        "type": "object"
+      },
+      "LeaderboardGroupsSummary": {
+        "description": "Visible saved comparison metadata without editor choices.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardComparisonGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "archived",
+          "groups"
+        ],
+        "title": "LeaderboardGroupsSummary",
         "type": "object"
       },
       "LeaderboardGroupsWrite": {
@@ -27821,6 +27843,50 @@
           }
         },
         "summary": "Preview Leaderboard Group",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/groups/summary": {
+      "get": {
+        "description": "Read visible comparison metadata without computing editor choices.",
+        "operationId": "readLeaderboardGroupsSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardGroupsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Leaderboard Groups Summary",
         "tags": [
           "custom-benchmarks"
         ]

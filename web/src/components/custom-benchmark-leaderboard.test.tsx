@@ -226,7 +226,7 @@ it("keeps group and partition navigation in requests and URLs without stale comp
   const group = { group_id: ID, name: "Group 1", legacy: false, task_ids: [ID], run_group_ids: null, task_version_from: 1, task_version_to: 3, harness_versions: { codex: ["1.0"] }, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
   let finish!: (value: object) => void;
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) return { version: "groups", archived: false, groups: [group, { ...group, group_id: second, name: "Group 2" }], tasks: [], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
+    if (/\/groups(?:\/summary)?$/.test(url)) return { version: "groups", archived: false, groups: [group, { ...group, group_id: second, name: "Group 2" }], tasks: [], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
     if (url.includes(`group_id=${second}`)) return new Promise<object>((resolve) => { finish = resolve; });
     return page();
   });
@@ -261,14 +261,14 @@ function partitionPage(url: string) {
 
 it("restores the group and partition from an initial shared URL", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
-  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : partitionPage(url));
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : partitionPage(url));
   await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND));
   await waitFor(() => expect(screen.getByLabelText("Comparison partition")).toHaveValue(OLD));
   expect(fetch.mock.calls.some(([url]) => { const params = new URL(url, "http://localhost").searchParams; return params.get("group_id") === SECOND && params.get("partition_id") === OLD; })).toBe(true);
 });
 
 it("restores group and partition requests after browser history navigation", async () => {
-  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : partitionPage(url));
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : partitionPage(url));
   await screen.findByLabelText("Leaderboard group");
   await act(async () => {
     window.history.pushState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
@@ -283,12 +283,13 @@ it.each([false, true])("ignores an editor reload after cancel or replacement (%s
   let finish!: (value: object) => void;
   let reads = 0;
   const fetch = mount((url, init) => {
-    if (url.endsWith("/groups") && init?.method === "PUT") throw new Error("settings changed; reload");
-    if (url.endsWith("/groups")) return ++reads === 1 ? groupSettings() : new Promise<object>((resolve) => { finish = resolve; });
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    if (/\/groups(?:\/summary)?$/.test(url) && init?.method === "PUT") throw new Error("settings changed; reload");
+    if (/\/groups(?:\/summary)?$/.test(url)) return ++reads === 1 ? groupSettings() : new Promise<object>((resolve) => { finish = resolve; });
     return page();
   });
   fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByText(/settings changed; reload/);
   fireEvent.click(screen.getByRole("button", { name: "Reload settings (discard edits)" }));
   await waitFor(() => expect(fetch.mock.calls.filter(([url, init]) => url.endsWith("/groups") && init?.method !== "PUT")).toHaveLength(2));
@@ -296,7 +297,7 @@ it.each([false, true])("ignores an editor reload after cancel or replacement (%s
   if (replace) fireEvent.click(screen.getByRole("button", { name: "Create group" }));
   await act(async () => { finish({ ...groupSettings(), version: "new-token" }); });
   await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toBeInTheDocument());
-  if (replace) expect(screen.getByLabelText("Group name")).toHaveValue("Group 3");
+  if (replace) expect(await screen.findByLabelText("Group name")).toHaveValue("Group 3");
   else expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument();
 });
 
@@ -304,7 +305,7 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
   let settings = groupSettings();
   const versions: string[] = [];
   mount((url, init) => {
-    if (!url.endsWith("/groups")) return page();
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       versions.push(body.version);
@@ -313,14 +314,14 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
     return settings;
   });
   fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
-  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Added comparison" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Added comparison" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByRole("option", { name: "Added comparison" });
   await waitFor(() => expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Edit group" }));
-  expect(screen.getByLabelText("Group name")).toHaveValue("Added comparison");
-  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Renamed comparison" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Added comparison");
+  fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Renamed comparison" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByRole("option", { name: "Renamed comparison" });
   expect(versions).toEqual(["token-0", "token-1"]);
 });
@@ -329,7 +330,7 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
 it("recovers from a stale partition link without changing the selected group", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=missing`);
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) return groupSettings();
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
     const params = new URL(url, "http://localhost").searchParams;
     if (params.get("partition_id") === "missing") throw new Error("unknown comparison partition");
     return partitionPage(url);
@@ -353,7 +354,7 @@ it.each([null, OLD])("recovers a removed group link with a sole remaining group 
   if (partition) params.set("leaderboard_partition", partition);
   window.history.replaceState(null, "", `/?${params}`);
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) return { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
+    if (/\/groups(?:\/summary)?$/.test(url)) return { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
     const request = new URL(url, "http://localhost");
     if (request.searchParams.get("group_id") === SECOND) throw new Error("unknown comparison group");
     return partitionPage(url);
@@ -373,9 +374,9 @@ it.each([null, OLD])("recovers a removed group link with a sole remaining group 
 
 
 it("keeps saved scores while group edits are hidden and discards them only on cancel", async () => {
-  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : page());
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page());
   fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
-  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved comparison" } });
+  fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Unsaved comparison" } });
   fireEvent.change(screen.getByLabelText("Task versions To"), { target: { value: "2" } });
   fireEvent.click(screen.getByRole("button", { name: "Hide group settings" }));
   await act(async () => { await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }); });
@@ -384,12 +385,12 @@ it("keeps saved scores while group edits are hidden and discards them only on ca
   expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
   expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Show group settings" }));
-  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved comparison");
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Unsaved comparison");
   expect(screen.getByLabelText("Task versions To")).toHaveValue("2");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("button", { name: "Show group settings" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Edit group" }));
-  expect(screen.getByLabelText("Group name")).toHaveValue("Group 1");
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Group 1");
   expect(screen.getByLabelText("Task versions To")).toHaveValue("3");
 });
 
@@ -398,7 +399,7 @@ it("preserves saved groups when creating and saving a second comparison", async 
   let settings = { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
   const writes: string[][] = [];
   const fetch = mount((url, init) => {
-    if (!url.endsWith("/groups")) return page();
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       expect(body.version).toBe(settings.version);
@@ -409,8 +410,8 @@ it("preserves saved groups when creating and saving a second comparison", async 
   });
   for (const name of ["First comparison", "Second comparison"]) {
     fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
-    fireEvent.change(screen.getByLabelText("Group name"), { target: { value: name } });
-    fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+    fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: name } });
+    fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
     await screen.findByRole("option", { name });
     await waitFor(() => expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument());
   }
@@ -426,7 +427,7 @@ it("preserves saved groups when creating and saving a second comparison", async 
 
 
 it("describes model and reasoning aggregation and labels mixed execution settings", async () => {
-  mount((url) => url.endsWith("/groups") ? groupSettings() : page({ items: [row({
+  mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page({ items: [row({
     configuration: { ...roundWire().configuration, model_quantization: "Mixed (q4, q8)", model_parameters: null, model_load_settings: null, agent_options: { max_steps: "Mixed" } },
     original_configurations: [{ configuration_id: CURRENT, model_parameters: { temperature: 0.1 } }, { configuration_id: OLD, model_parameters: { temperature: 0.8 } }],
   })] }));
@@ -441,7 +442,7 @@ it("describes model and reasoning aggregation and labels mixed execution setting
 
 
 it("shows single-comparison coverage and pass@1 without a partition selector", async () => {
-  mount((url) => url.endsWith("/groups") ? groupSettings() : page({
+  mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page({
     partition_id: CURRENT,
     partitions: [{ partition_id: CURRENT, label: "All allowed values combined", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 }],
     items: [row({ completed_rounds: 1, pass_at_k: { "1": 0.5 } })],
@@ -456,12 +457,12 @@ it("shows single-comparison coverage and pass@1 without a partition selector", a
 it("waits for group metadata before requesting restored comparison scores", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}`);
   let finish!: (value: object) => void;
-  const fetch = mount((url) => url.endsWith("/groups") ? new Promise<object>((resolve) => { finish = resolve; }) : page());
-  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("/groups"))).toBe(true));
-  expect(fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"))).toHaveLength(0);
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? new Promise<object>((resolve) => { finish = resolve; }) : page());
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => /\/groups(?:\/summary)?$/.test(url))).toBe(true));
+  expect(fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url))).toHaveLength(0);
   await act(async () => { finish(groupSettings()); });
   await screen.findByRole("table", { name: "Ranked configurations" });
-  const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
+  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
   expect(scores).toHaveLength(1);
   expect(new URL(scores[0][0], "http://localhost").searchParams.get("group_id")).toBe(SECOND);
 });
@@ -471,13 +472,13 @@ it("restores a cached comparison link before requesting or displaying scores", a
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const prefix = customBenchmarkKeys.leaderboard("owner", ID);
-  client.setQueryData([...prefix, "groups"], groupSettings());
+  client.setQueryData([...prefix, "groups-summary"], groupSettings());
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(page({ items: [row({ mean_score: 0.99 })] })))));
   const cachedScores = await fetchBenchmarkLeaderboard(ID, { groupId: ID, revision: null, offset: 0 });
   client.setQueryData([...prefix, ID, null, null, 0], cachedScores);
   let finishGroups!: (value: Response) => void;
   let finishScores!: (value: Response) => void;
-  const fetch = vi.fn(async (url: string) => url.endsWith("/groups")
+  const fetch = vi.fn(async (url: string) => /\/groups(?:\/summary)?$/.test(url)
     ? new Promise<Response>((resolve) => { finishGroups = resolve; })
     : new URL(url, "http://localhost").searchParams.get("group_id") === SECOND
       ? new Promise<Response>((resolve) => { finishScores = resolve; })
@@ -495,7 +496,7 @@ it("restores a cached comparison link before requesting or displaying scores", a
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url, "http://localhost").searchParams.get("group_id") === SECOND)).toBe(true));
     expect.soft(showedWrongComparison).toBe(false);
     expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
-    const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
+    const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
     expect.soft(scores).toHaveLength(1);
     const params = new URL(scores[0][0], "http://localhost").searchParams;
     expect.soft(params.get("group_id")).toBe(SECOND);
@@ -515,13 +516,13 @@ it("restores a cached comparison link before requesting or displaying scores", a
 it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (group) => {
   if (group) window.history.replaceState(null, "", `/?leaderboard_group=${group}&leaderboard_partition=${encodeURIComponent(OLD)}`);
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) throw new Error("group metadata offline");
+    if (/\/groups(?:\/summary)?$/.test(url)) throw new Error("group metadata offline");
     return page();
   });
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
   expect(screen.getByRole("status")).toHaveTextContent("Could not load comparison groups: group metadata offline");
   expect(screen.getByRole("button", { name: "Retry groups" })).toBeInTheDocument();
-  const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
+  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
   expect(scores).toHaveLength(1);
   const params = new URL(scores[0][0], "http://localhost").searchParams;
   expect(params.get("group_id")).toBe(group);
