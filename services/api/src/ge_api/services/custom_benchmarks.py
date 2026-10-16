@@ -163,6 +163,7 @@ async def load_owned(
     if edit is not None:
         query = query.where(benchmark_access(principal, edit=edit))
     elif not principal.is_admin:
+        # Fork targets use this owner-only default; Edit grants require explicit opt-in.
         query = query.where(CustomBenchmark.owner_id == principal.user_id)
     if for_update:
         query = query.with_for_update()
@@ -475,10 +476,10 @@ async def _append_members(
 
 
 async def repoint_members(
-    session: AsyncSession, owner_id: str, old: Task, new: Task
+    session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """Move the owner's live benchmarks from a superseded version to its successor.
-    Archived ones keep the version they held, since archiving freezes them."""
+    """Move the task owner's live benchmarks only where the caller may edit.
+    Archived and deleting benchmarks retain their pinned versions."""
     moved = (
         await session.scalars(
             sa.select(CustomBenchmark.benchmark_id)
@@ -487,8 +488,10 @@ async def repoint_members(
                 CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
             )
             .where(
-                CustomBenchmark.owner_id == owner_id,
+                CustomBenchmark.owner_id == old.contributor_id,
+                benchmark_access(principal, edit=True),
                 CustomBenchmark.archived_at.is_(None),
+                CustomBenchmark.deletion_started_at.is_(None),
                 CustomBenchmarkTask.task_id == old.task_id,
             )
             # By id, whatever the plan, so saves sharing benchmarks lock them alike.

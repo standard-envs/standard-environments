@@ -1703,6 +1703,8 @@ runs once however many of its versions were asked for, then pages them per asked
 
 `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
 
+Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
+
 Benchmark View grants authorize task and evaluation reads only. Job admission and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job rechecks task execution access, so downgrading that grant to View prevents a new attempt. This boundary applies across execution lanes.
 
 ## Execution lane registry

@@ -236,7 +236,7 @@ tasks retain their own provenance and licensing.
 
 The benchmark header's Share action grants View or Edit access by the exact email of an existing, active GE account. The owner and existing operators manage recipients; an editor cannot re-share the benchmark. A recipient must sign in before receiving a grant. Missing or duplicate email matches are refused rather than selecting an arbitrary account.
 
-My tasks keeps My benchmarks owner-scoped and adds Shared with me. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards and task-source choices alongside the owner's runs. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
+My tasks keeps My benchmarks owner-scoped and adds Shared with me. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards and task-source choices alongside the owner's runs. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
 
 Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
 
@@ -371,8 +371,8 @@ refused for review (409), since its approval could not mint it again. The mint r
 through the taxonomy registry, as ingest does, so the version stores labels. It inherits the base's image bindings for the references
 it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
-save answers 409 and the next version is edited from the saved task's own draft. Each of the owner's live benchmarks holding the old
-version moves to the new one and gets a fresh `updated_at`; an archived one keeps
+save answers 409 and the next version is edited from the saved task's own draft. Each live benchmark holding the old version that the saver owns or may edit
+moves to the new one and gets a fresh `updated_at`; an archived one keeps
 the version it held.
 A push of the owner's next version (`ge push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed

@@ -100,6 +100,8 @@ from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
+from ge_core.models.load_settings import published_load_settings
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
@@ -110,10 +112,13 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 async def _read(
     session: DbSession,
     job: JobSubmission,
+    principal: Principal,
     *,
     live_relay_store: LiveRelayStore | None = None,
 ) -> JobSubmissionRead:
-    raw_env = {row.name: row.value for row in job.env}
+    """Project job evidence with the run list's owner-only operational fields."""
+    owns = viewer_owns(job, principal)
+    raw_env = {row.name: row.value for row in job.env} if owns else {}
     selector_env = safe_job_env_selectors(raw_env)
     refused_env_names = sorted(refused_job_env_selector_names(raw_env))
     trial_ids = list(
@@ -167,17 +172,17 @@ async def _read(
             gateway_route.judge_model_quantization if gateway_route else None
         ),
         model_sampling=gateway_route.model_sampling if gateway_route else None,
-        # Review (argument text on an admin's read): every route that returns this
-        # read admits the job's submitter or an admin, the same pair `viewer_owns`
-        # gives a run's owner-only fields to. An admin operates the platform and reads
-        # what an owner reads; anyone else gets no job read at all.
         model_load_settings=(
             {
                 name: value if isinstance(value, str) else list(value)
                 for name, value in gateway_route.model_load_settings.items()
             }
-            if gateway_route
-            else {}
+            if gateway_route and owns
+            else {
+                **published_load_settings(
+                    gateway_route.model_load_settings if gateway_route else None
+                )
+            }
         ),
         model_parallel_slots=(
             gateway_route.model_parallel_slots if gateway_route else None
@@ -188,7 +193,7 @@ async def _read(
         env=JobEnvSelectors.from_mapping(selector_env),
         refused_env_names=refused_env_names,
         refused_env_count=len(refused_env_names),
-        external_ref=job.external_ref,
+        external_ref=job.external_ref if owns else None,
         attempts=job.attempts,
         last_error=job.last_error,
         failure_stage=job.failure_stage,
@@ -414,7 +419,7 @@ async def create_job(
             detail=f"no credential {exc}",
         ) from exc
 
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.get(
@@ -455,7 +460,7 @@ async def get_active_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="no active job for this principal and run subject",
         )
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.get(
@@ -466,12 +471,7 @@ async def get_active_job(
 async def get_job(
     principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
 ) -> JobSubmissionRead:
-    """Poll one job.
-
-    Submitter or admin. A job row carries `last_error` and the external
-    reference to a running process, which are operational details about someone
-    else's spend rather than anything the catalog publishes.
-    """
+    """Poll readable job evidence, keeping operational fields with its owner/admin."""
     job = await session.get(JobSubmission, job_id)
     if job is None or not (
         viewer_owns(job, principal)
@@ -487,7 +487,7 @@ async def get_job(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
-    return await _read(session, job, live_relay_store=live_relays)
+    return await _read(session, job, principal, live_relay_store=live_relays)
 
 
 @router.post(
@@ -510,7 +510,7 @@ async def cancel_job(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
     await request_job_cancellation(session, job)
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.post("/{job_id}/operator-cancel", status_code=status.HTTP_202_ACCEPTED)
@@ -577,7 +577,7 @@ async def retry_agent(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
         ) from exc
-    return await _read(session, job)
+    return await _read(session, job, principal)
 
 
 @router.get(

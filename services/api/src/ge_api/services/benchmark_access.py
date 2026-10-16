@@ -64,6 +64,12 @@ def shared_task(
         )
         .where(
             CustomBenchmarkTask.task_id == task_id,
+            sa.and_(
+                CustomBenchmark.archived_at.is_(None),
+                CustomBenchmark.deletion_started_at.is_(None),
+            )
+            if edit
+            else sa.true(),
             ~sa.select(1)
             .where(
                 Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,

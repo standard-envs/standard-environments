@@ -37,8 +37,8 @@ from ge_core.ports.storage import ObjectStorage
 async def _follow(
     session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """The author's live benchmarks move from *old* to *new*, which keeps the image
-    bindings it still names, so a moved benchmark runs the digests it ran before."""
+    """Move editable live benchmarks from *old* to *new*, retaining image bindings
+    so a moved benchmark runs the digests it ran before."""
     # Reviewed (2026-09-30): a reference the base never bound stays unbound and runs
     # on the newest image of that name, on purpose; the principal: a task should
     # change when its image changes.
@@ -48,7 +48,7 @@ async def _follow(
         new.task_id,
         references=new.runtime_image_references or [],
     )
-    await repoint_members(session, old.contributor_id, old, new)
+    await repoint_members(session, principal, old, new)
 
 
 async def follow_pushed_version(
@@ -79,7 +79,7 @@ async def save_private_version(
     expected_revision_id: UUID,
 ) -> Task:
     """Mints the draft's revision as the next private version, or a new draft's first.
-    The owner's benchmarks holding the old version move to it."""
+    Editable live benchmarks holding the old version move to it."""
     owned = sa.select(TaskDraft).where(
         TaskDraft.draft_id == draft_id,
         sa.or_(

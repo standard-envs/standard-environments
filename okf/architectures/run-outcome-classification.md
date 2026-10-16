@@ -1495,15 +1495,16 @@ The transcript read model retains the API's task name for trial-page orientation
 
 ## Analyses on a run (2026-10-11)
 
-Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible to their launcher, operators, or benchmark recipients with explicit access to every source, subject to the sources' owner-only restrictions. A private previous report keeps a follow-up report private. Owner-only predecessors
+Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher and operators, subject to the sources' owner-only restrictions; sharing source reports does not share a comparison report. A private previous report keeps a follow-up report private. Owner-only predecessors
 set the same durable marker on recommendation follow-ups, independent of the current
 active override and retained even when predecessor lineage is removed. Scored means and execution failures remain separate; missing telemetry is not zero.
 
 The in-app plugin's button reads "GE analyze" everywhere (2026-10-12); Harbor's trial analysis
 keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id` on
-`GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. That read 404s for anyone but
-the run's submitter or an admin, so other viewers see no button, as the analysis would not find
-the run. A task's finished run offers it in its workbench. The run's newest ready
+`GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. Benchmark recipients
+can read that job state with the same non-owner projection as run reads: environment
+selectors and process references stay hidden, and raw model arguments are fingerprinted.
+Analysis launch still checks its own target authorization. A task's finished run offers it in its workbench. The run's newest ready
 analysis shows that task's suggestions beside its outputs: the file the report's own
 `run.json` names for the task (`tasks[<id>].report`), or the summary when it names none, so
 the plugin's folder layout stays its own. The runs list's
