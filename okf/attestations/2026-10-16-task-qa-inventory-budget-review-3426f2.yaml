@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T05:02:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read inventory capacity passage against configured-agent normalization and _execution_choices matching loops; inspected real-schema endpoint regression and bounded group projection."
+  details: "Matching cells accumulate across all job batches for one inventory request; per-job batches no longer reset the allowance."

@@ -1,0 +1,251 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { expect, it, vi } from "vitest";
+import {
+  GroupPicker,
+  executionContext,
+  filterExecutions,
+  type EvidenceChoices,
+} from "./group-picker";
+import { type QaContext } from "@/data/task-qa-client";
+vi.mock("@/lib/identity", () => ({
+  useIdentity: () => ({ identity: { userId: "owner" } }),
+}));
+vi.mock("@/data/task-qa-client", () => ({ qaRequest: async () => data }));
+const context: QaContext = {
+  group_ids: [],
+  task_ids: [],
+  job_ids: [],
+  analysis_ids: [],
+  editable_paths: [],
+};
+const data: EvidenceChoices = {
+  groups: [
+    {
+      id: "group",
+      name: "Code review",
+      unavailable: false,
+      choices: [0, 1, 2],
+    },
+  ],
+  executions: [
+    {
+      run_id: "run-a",
+      job_id: "shared",
+      task_id: "task",
+      task_name: "Review",
+      trial_id: "trial-a",
+      model: "model-a",
+      harness: "codex",
+      version: "1",
+      status: "succeeded",
+      created_at: "2026-10-15T12:00:00Z",
+    },
+    {
+      run_id: "run-a",
+      job_id: "shared",
+      task_id: "task",
+      task_name: "Review",
+      trial_id: "trial-b",
+      model: "model-b",
+      harness: "claude-code",
+      version: "2",
+      status: "failed",
+      created_at: "2026-10-15T12:00:00Z",
+    },
+    {
+      run_id: "run-b",
+      job_id: "other",
+      task_id: "task",
+      task_name: "Review",
+      trial_id: null,
+      model: "model-a",
+      harness: "codex",
+      version: "2",
+      status: "cancelled",
+      created_at: "2026-10-15T13:00:00Z",
+    },
+  ],
+};
+/** Retain staged context exactly as the surrounding evidence picker does. */
+function Harness() {
+  const [draft, setDraft] = useState(context);
+  return (
+    <>
+      <GroupPicker benchmarkId="benchmark" draft={draft} onChange={setDraft} />
+      <output data-testid="selection">{JSON.stringify(draft)}</output>
+    </>
+  );
+}
+/** Model and harness narrowing preserves exact identities within shared jobs. */
+it("starts with a named group and narrows through model, harness version and one run", async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("Evidence group"), {
+    target: { value: "group" },
+  });
+  expect(screen.getByText("2 runs · 1 task · 2 trials")).toBeInTheDocument();
+  expect(
+    screen.getByText("Narrow selection").closest("details"),
+  ).not.toHaveAttribute("open");
+  fireEvent.change(screen.getByLabelText("Evidence model"), {
+    target: { value: "model-a" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence harness"), {
+    target: { value: "codex" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence harness version"), {
+    target: { value: "1" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence run"), {
+    target: { value: "run-a" },
+  });
+  const saved = JSON.parse(screen.getByTestId("selection").textContent!);
+  expect(saved.group_ids).toEqual(["run-a"]);
+  expect(saved.selected_jobs).toEqual({ "run-a": ["shared"] });
+  expect(saved.trial_ids).toEqual(["trial-a"]);
+  expect(saved.evidence_filter.run_id).toBe("run-a");
+  fireEvent.click(screen.getByText("Use whole group"));
+  expect(
+    JSON.parse(screen.getByTestId("selection").textContent!).trial_ids,
+  ).toEqual(["trial-a", "trial-b"]);
+});
+/** Changing scope drops reports instead of carrying them into another comparison. */
+it("keeps empty results empty and removes reports belonging to the previous scope", () => {
+  const filter = {
+    comparison_id: "group",
+    model: "absent",
+    harness: "",
+    version: "",
+    run_id: "",
+  };
+  const selected = executionContext(
+    { ...context, analysis_ids: ["old"] },
+    filterExecutions(data, filter),
+    filter,
+  );
+  expect(selected.selected_jobs).toEqual({});
+  expect(selected.trial_ids).toEqual([]);
+  expect(selected.analysis_ids).toEqual([]);
+  expect(data.groups[0].choices).toEqual([0, 1, 2]);
+});
+
+/** Clearing runs retains task choices for open-ended source questions. */
+it("clears run evidence while preserving task-only context", async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("Evidence group"), {
+    target: { value: "group" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  expect(
+    JSON.parse(screen.getByTestId("selection").textContent!),
+  ).toMatchObject({
+    group_ids: [],
+    job_ids: [],
+    task_ids: ["task"],
+    selected_jobs: null,
+    trial_ids: null,
+    evidence_filter: null,
+  });
+});
+
+/** Broad groups must be narrowed before any run context can be staged. */
+it("refuses oversized group expansion without silently selecting a subset", () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ ...data.executions[0], run_id: `run-${i}` }));
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const next = executionContext(context, rows, filter);
+  expect(next.group_ids).toEqual([]);
+  expect(next.selected_jobs).toEqual({});
+  expect(next.trial_ids).toEqual([]);
+  expect(next.evidence_filter).toEqual(filter);
+  expect(executionContext(context, rows.slice(0, 100), filter).group_ids).toHaveLength(100);
+});
+
+/** Server-published capacity drives guidance while a narrower single run still works. */
+it("uses the published run limit and supports narrowing an oversized group", async () => {
+  data.max_selected_runs = 1;
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Select at most 1 runs");
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a"]);
+  } finally { delete data.max_selected_runs; }
+});
+
+
+/** A new task scope cannot inherit permissions for the previous task files. */
+it("clears prompt permissions only when the derived task scope changes", () => {
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const previous = { ...context, task_ids: ["previous"], editable_paths: ["previous/instruction.md"] };
+  expect(executionContext(previous, data.executions, filter).editable_paths).toEqual([]);
+  const same = { ...previous, task_ids: ["task"] };
+  expect(executionContext(same, data.executions, filter).editable_paths).toEqual(previous.editable_paths);
+});
+
+/** A single run cannot bypass the execution admission budget. */
+it("bounds identities within a single run before staging the selection", () => {
+  const rows = Array.from({ length: 501 }, (_, index) => ({ ...data.executions[0], trial_id: `trial-${index}` }));
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const result = executionContext(context, rows, filter);
+  expect(result.group_ids).toEqual([]);
+  expect(result.selected_jobs).toEqual({});
+  expect(result.trial_ids).toEqual([]);
+});
+
+
+/** Server limits remain visible while users narrow a group into an admissible scope. */
+it("uses the server identity budget and permits narrowing an oversized group", async () => {
+  data.max_selected_execution_identities = 2;
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("2 jobs and trials combined");
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Evidence model"), { target: { value: "model-a" } });
+    fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).selected_jobs).toEqual({ "run-a": ["shared"] });
+  } finally {
+    delete data.max_selected_execution_identities;
+  }
+});
+
+/** Global model/harness filters retain exact matching evidence in every run. */
+it("freezes matching jobs and trials across multiple runs", () => {
+  const executions = ["run-a", "run-b"].flatMap((run_id) =>
+    ["model-a", "model-b"].map((model) => ({
+      ...data.executions[0],
+      run_id,
+      model,
+      job_id: `${run_id}-${model}`,
+      trial_id: `${run_id}-${model}-trial`,
+      harness: model === "model-a" ? "codex" : "claude-code",
+    })),
+  );
+  const choices = {
+    ...data,
+    groups: [{ ...data.groups[0], choices: [0, 1, 2, 3] }],
+    executions,
+  };
+  const filter = {
+    comparison_id: "group", model: "model-a", harness: "codex",
+    version: "1", run_id: "",
+  };
+  const saved = executionContext(context, filterExecutions(choices, filter), filter);
+  expect(saved.group_ids).toEqual(["run-a", "run-b"]);
+  expect(saved.selected_jobs).toEqual({
+    "run-a": ["run-a-model-a"], "run-b": ["run-b-model-a"],
+  });
+  expect(saved.trial_ids).toEqual(["run-a-model-a-trial", "run-b-model-a-trial"]);
+});

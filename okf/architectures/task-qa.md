@@ -90,6 +90,8 @@ covers:
   - "web/src/components/task-qa/conversation.tsx"
   - "web/src/components/task-qa/transcript.tsx"
   - "web/src/components/task-qa/evidence-picker.tsx"
+  - "web/src/components/task-qa/group-picker.tsx"
+  - "services/api/src/ge_api/services/task_qa_choices.py"
   - "web/src/components/task-qa/experiment.tsx"
   - "web/src/components/task-qa/types.ts"
   - "web/src/data/client.ts"
@@ -150,6 +152,69 @@ a changed or missing binding refuses the read instead of falling back to publish
 bytes. Explicit task selections without runs continue to read the published bundle.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
+
+Private benchmark evidence starts with a saved leaderboard group or all benchmark
+runs. Model, harness, harness version and individual-run controls narrow that
+selection without editing the leaderboard. The shared comparison predicate applies
+task families, fixed version ranges and allowed harness versions; legacy groups
+retain their task-source and exact-digest rules; an unreadable source disables its group. Completed, failed and cancelled
+executions are selectable, including jobs without indexed trials. Running jobs are
+excluded. Partially indexed failed/cancelled jobs retain configured agents that never
+produced a trial; historical malformed agent entries do not break other choices.
+Agent/model and reasoning projections share the historical agent-entry filter.
+A terminal job with neither indexed trials nor valid configured agents remains selectable
+with an unknown identity, unless trial privacy excludes it.
+Job and trial privacy predicates apply even for admins. Visible sibling trials remain
+selectable, but any hidden indexed trial disables inferred job-agent choices for that
+job so its identity cannot return as a trial-less fallback.
+Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
+limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
+Configured-agent matching shares its 250,000-cell allowance across all run/job
+batches in one inventory request; small individual jobs cannot reset that allowance.
+Legacy settings, saved-group metadata, eligible trials, execution inventory and final
+legacy projection share one ReadBudget; legacy settings are loaded only once.
+Oversized history returns 413 instead of a partial selection. Interactive selections
+are limited to 100 runs and 500 distinct job plus trial identities; larger saved
+groups remain browsable and must be narrowed, never silently truncated. Capacity is
+checked on creation, selection changes, new turns and new refinement preparation or
+artifact collection, not retained-history reads. The 500-identity budget bounds synchronous
+execution work, independently of inventory size and packet byte limits. Direct jobs,
+selected jobs and frozen jobs_by_group are deduplicated; implicit run membership and
+all-trial selections use bounded database probes before starting new work. Explicit
+trial selections count only their selected IDs. The same admission policy applies to
+private benchmarks and My Tasks; oversized scopes return 413 with narrowing guidance. Older
+oversized chats remain readable and can clear or narrow evidence; all current and
+historical source privacy checks still apply. Admission counts only visible implicit
+executions after checking selected run visibility; an implicit run containing a
+private job is refused before expansion.
+Session ownership is checked before context-update admission. Clear run evidence remains available
+while inventory is loading or has failed, and can be applied even after prior report
+discovery fails or is cancelled. Report discovery
+runs four requests at a time and stops on cancellation. The inventory publishes both
+limits; retained clients use the same compatibility defaults. The My Tasks picker remains
+task-based and also offers Clear run evidence. Switching derived task scope clears old
+prompt editing permissions; clearing only runs preserves task and prompt choices.
+An empty or over-budget group preview retains the current task and prompt choices,
+so Clear followed by Apply cannot erase them while recovering from rejected staging.
+
+The evidence-choices response publishes typed group and execution schemas in OpenAPI.
+Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
+Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
+Explicit trial authorization applies the same visibility predicate as inventory,
+including owner-only restrictions for admins, both on admission and retained reads.
+Implicit all-trial tool listings use that predicate before pagination, retaining visible
+siblings without attempting forbidden detail reads.
+Trial IDs select artifacts globally; one model/harness filter spans all selected runs,
+so shared job membership does not imply independently filtered views of the same trial.
+A shared job cannot expose an unselected model's trial through QA tools or refinement
+staging. Narrowed refinement job responses retain identity, task, status, timestamps,
+selected trial IDs and job-level failure diagnostics (last_error, failure_stage,
+failure_reason and failure_retryable), including failed/cancelled jobs without trials.
+Whole-job costs, configurations and future aggregate fields are
+excluded by an allowlist. Subsequent runs and group edits do not expand the saved selection. Whole-run
+summaries remain available for context; reports are attached separately and may cover
+other executions in those runs. Tasks, reports and prompt permissions are collapsed
+by default. A filter change clears attached reports before the next explicit Apply.
 
 The trial API and QA tools share `services/trial_projection.py` for authorized
 trial detail, including reward authority, redaction and grading-retry eligibility.
@@ -531,3 +596,15 @@ nested task report and results CSV all opened inside the viewer. See
 [`packages/plugins/trace-to-skill/ACCEPTANCE.md`](../../packages/plugins/trace-to-skill/ACCEPTANCE.md)
 for the retained identities and deployment evidence; the earlier local checks
 remain separate.
+
+The composer displays a pending question immediately for Enter and Send, then uses the
+accepted turn returned by the API while history catches up. History and optimistic turns
+are reconciled by durable request ID, so SSE-before-POST delivery cannot duplicate a
+question or collapse separate identical questions. A rejected submission restores
+the draft through assistant-ui and retains its request ID for retry; the panel displays the
+error and retry guidance. Evidence saves block submission until the revision refreshes.
+
+Early indexed failures recover missing harness pins only from a uniquely matching recorded
+job agent. Unindexed jobs use the retained slot revision digest, falling back to the frozen run
+task digest when no draft override exists. Clear run evidence
+returns to task-only context; the picker height is capped to leave the transcript visible.

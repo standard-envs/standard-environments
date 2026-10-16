@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-review-coverage"
+  at: "2026-10-16T03:04:30Z"
+  kind: reread
+  status: pass
+  method: "Checked the evidence selection paragraphs against the HTTP admin route, terminal-job filter and refinement_inputs recorder path. Added boundary tests; unrelated architecture sections were not revalidated."
+  details: "HTTP serialization and access, active-job exclusion, and selected-trial staging have focused regression coverage."

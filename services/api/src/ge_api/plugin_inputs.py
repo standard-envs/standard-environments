@@ -125,14 +125,40 @@ class _Recorder:
         self.responses[route] = body
         return body
 
-    async def job(self, job_id: str) -> dict[str, Any] | None:
-        """One job and every trial and task it names."""
+    async def job(
+        self, job_id: str, selected_trials: set[str] | None = None
+    ) -> dict[str, Any] | None:
+        """Record a job and task, limiting trials to selected_trials when given."""
         p, s = self.principal, self.session
         job = await self.read(
             f"/jobs/{job_id}", get_job(p, s, self.reads.live_relays, UUID(job_id))
         )
         if job is None:
             return None
+        if selected_trials is not None:
+            job = {
+                key: job[key]
+                for key in (
+                    "job_id",
+                    "task_id",
+                    "draft_revision_id",
+                    "kind",
+                    "status",
+                    "last_error",
+                    "failure_stage",
+                    "failure_reason",
+                    "failure_retryable",
+                    "submitted_at",
+                    "started_at",
+                    "finished_at",
+                    "trial_ids",
+                )
+                if key in job
+            }
+            self.responses[f"/jobs/{job_id}"] = job
+            job["trial_ids"] = [
+                t for t in job["trial_ids"] if str(t) in selected_trials
+            ]
         for trial_id in job["trial_ids"]:
             await self.read(
                 f"/trials/{trial_id}",
@@ -186,6 +212,7 @@ async def record_inputs(
     found: Plugin,
     *,
     seen: dict[str, Any] | None = None,
+    selected_trials: set[str] | None = None,
 ) -> list[LayerEntry]:
     """Record *spec*'s responses as *principal* (copied into *seen* when given) and
     stage each served run file; returns the inputs folder's entries, all in the CAS."""
@@ -210,7 +237,7 @@ async def record_inputs(
         job_ids = [str(job_id) for job_id in spec.job_ids]
     trial_ids: list[str] = []
     for job_id in dict.fromkeys(job_ids):
-        job = await recorder.job(job_id)
+        job = await recorder.job(job_id, selected_trials)
         trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
     entries: list[LayerEntry] = []
     for trial_id in dict.fromkeys(trial_ids):

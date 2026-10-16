@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:48:38Z"
+  kind: reread
+  status: pass
+  method: "Read the selection-capacity section against create_session, context update, submit_message and session_for; checked legacy recovery and unchanged historical privacy regression."
+  details: "Separate new-work capacity admission from retained source authorization so old oversized conversations can reopen and clear scope."

@@ -3940,3 +3940,185 @@ async def test_refinement_execution_delete_preview_is_actionable(
         session, [analysis], Principal(user_id=ADMIN, role=Role.ADMIN)
     )
     assert analysis.analysis_id not in facts.deletable
+
+
+async def test_refinement_stages_only_selected_trials_from_a_shared_job(
+    client, session, api_app, refinement, tmp_path
+):
+    """Refinement inputs retain trial scope in recorded responses and stored files."""
+    from test_plugin_inputs import _batch_trial, _reads, _responses
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.task_qa import authorize_context
+    from ge_core.models.market import CredentialSource
+
+    _, record, _ = refinement
+    trial, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=ADMIN)
+    job.estimated_usd = 123.0
+    sibling = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name="unselected_model",
+        task_id=trial.task_id,
+        task_name=trial.task_name,
+        task_digest=trial.task_digest,
+        agent_name=trial.agent_name,
+        model_name="unselected-model",
+        submitted_by=ADMIN,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(sibling)
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    context = {
+        **row.context,
+        "job_ids": [str(job.job_id)],
+        "task_ids": [*row.context["task_ids"], str(job.task_id)],
+        "trial_ids": [str(trial.trial_id)],
+    }
+    context.pop("task_sources", None)
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    row.context = await authorize_context(session, principal, None, context)
+    await session.commit()
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        row.refinement_id,
+    )
+    recorded = await _responses(api_app.state.services.storage, entries)
+    scoped_job = recorded[f"/jobs/{job.job_id}"]
+    assert scoped_job["trial_ids"] == [str(trial.trial_id)]
+    assert scoped_job["job_id"] == str(job.job_id)
+    assert scoped_job["task_id"] == str(job.task_id)
+    assert "estimated_usd" not in scoped_job
+    assert "model_sampling" not in scoped_job
+    assert "live_trial_ids" not in scoped_job
+    assert f"/trials/{trial.trial_id}" in recorded
+    assert f"/trials/{sibling.trial_id}" not in recorded
+    paths = [entry.path for entry in entries]
+    assert any(path.startswith(f"files/{trial.trial_id}/") for path in paths)
+    assert not any(str(sibling.trial_id) in path for path in paths)
+
+
+@pytest.mark.parametrize("scope", ["jobs", "implicit_trials"])
+async def test_refinement_execution_budget_preserves_reads_but_blocks_new_work(
+    client,
+    session,
+    api_app,
+    refinement,
+    monkeypatch,
+    scope,
+):
+    """Keep legacy reads available while bounding preparation and staging."""
+    from fastapi import HTTPException
+    from test_plugin_inputs import _reads
+
+    from ge_api import plugin_inputs
+    from ge_api.services import task_qa
+
+    base, record, body = refinement
+    if scope == "implicit_trials":
+        from ge_api.db.tables import Job, Task, Trial
+        from ge_core.models.market import CredentialSource
+
+        stored = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+        task = await session.get(Task, UUID(stored.context["task_ids"][0]))
+        session.add(
+            Job(
+                job_id=UUID(stored.context["job_ids"][0]),
+                n_total_trials=2,
+                n_completed_trials=2,
+                harbor_payload={},
+            )
+        )
+        await session.flush()
+        session.add_all(
+            Trial(
+                trial_id=uuid4(),
+                job_id=UUID(stored.context["job_ids"][0]),
+                trial_name=f"trial-{index}",
+                task_id=task.task_id,
+                task_name=task.name,
+                task_digest=task.digest,
+                agent_name="codex",
+                model_name="model",
+                submitted_by=ADMIN,
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload={},
+            )
+            for index in range(2)
+        )
+        await session.commit()
+    monkeypatch.setattr(
+        task_qa,
+        "MAX_SELECTED_EXECUTION_IDENTITIES",
+        2 if scope == "implicit_trials" else 0,
+    )
+    assert (await client.get(base, headers=as_user(ADMIN))).status_code == 200
+    replay = await client.post(base, headers=as_user(ADMIN), json=body)
+    assert replay.status_code == 200, replay.text
+    response = await client.post(
+        base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
+    )
+    assert response.status_code == 413, response.text
+    called = False
+
+    async def recording(*args, **kwargs):
+        """Oversized scope must be refused before any evidence reader starts."""
+        nonlocal called
+        called = True
+        raise AssertionError("Evidence recording must not begin")
+
+    monkeypatch.setattr(plugin_inputs, "record_inputs", recording)
+    with pytest.raises(HTTPException) as error:
+        await service.refinement_inputs(
+            session,
+            _reads(api_app, None),
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            UUID(record["refinement_id"]),
+        )
+    assert error.value.status_code == 413
+    assert not called
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+async def test_refinement_retains_trialless_job_failure_diagnostics(
+    session,
+    api_app,
+    refinement,
+    status,
+):
+    """Failed jobs without trials retain diagnostics without whole-job aggregates."""
+    from test_plugin_inputs import _reads, _responses
+
+    from ge_api.db.tables import JobSubmission
+
+    _, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    job = await session.get(JobSubmission, UUID(row.context["job_ids"][0]))
+    job.status = status
+    job.last_error = "Worker boot failed"
+    job.failure_stage = "agent"
+    job.failure_reason = "runner_transport"
+    job.failure_retryable = True
+    job.estimated_usd = 123.0
+    row.context = {**row.context, "trial_ids": []}
+    await session.commit()
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, None),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        row.refinement_id,
+    )
+    recorded = await _responses(api_app.state.services.storage, entries)
+    scoped = recorded[f"/jobs/{job.job_id}"]
+    assert scoped["trial_ids"] == []
+    assert scoped["status"] == status
+    assert scoped["last_error"] == "Worker boot failed"
+    assert scoped["failure_stage"] == "agent"
+    assert scoped["failure_reason"] == "runner_transport"
+    assert scoped["failure_retryable"] is True
+    assert "estimated_usd" not in scoped
+    assert "model_sampling" not in scoped
+    assert "live_trial_ids" not in scoped

@@ -888,6 +888,9 @@ and a ten-second deadline including the queue and ownership read. A timeout retu
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
 read statement. An empty size probe returns immediately at that read snapshot.
+The comparison-group metadata reader accepts a caller-owned budget and previously
+loaded legacy settings; Task QA shares both across its inventory request, while
+standalone comparison-group reads retain their own request budget.
 Exact task/version and namespace/name matching use separate keyed joins over JSON
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.
@@ -944,3 +947,8 @@ response limit, including when the server clamps the requested page size.
 
 Public leaderboard, Run scores and overall leaderboard share pure configuration
 formatters in `web/src/lib/leaderboard-format.ts`, without page component imports.
+
+Task QA reuses the saved comparison task-family, version, harness and run predicate
+for its evidence picker. It includes retained failed and cancelled executions without
+changing leaderboard scoring or writing comparison settings. Chat selections freeze
+matching jobs and trials; model and harness drill-down affect only that chat.

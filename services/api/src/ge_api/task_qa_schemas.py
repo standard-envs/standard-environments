@@ -7,11 +7,60 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+MAX_SELECTED_RUNS = 100
+MAX_SELECTED_EXECUTION_IDENTITIES = 500
+
 
 class QaModel(BaseModel):
     """Strict inputs prevent silent widening of an evidence or edit request."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class QaEvidenceExecution(QaModel):
+    """A retained execution and the configuration used to filter its evidence."""
+
+    run_id: UUID
+    created_at: str
+    job_id: UUID
+    task_id: UUID
+    task_name: str
+    task_org: str
+    task_version: int
+    task_digest: str
+    trial_id: UUID | None
+    model: str
+    harness: str
+    version: str
+    status: str
+
+
+class QaEvidenceGroup(QaModel):
+    """A saved comparison and indices into the shared execution inventory."""
+
+    id: str
+    name: str
+    unavailable: bool
+    choices: list[int]
+
+
+class QaEvidenceChoices(QaModel):
+    """Typed comparison choices for the private benchmark evidence picker."""
+
+    max_selected_runs: int = MAX_SELECTED_RUNS
+    max_selected_execution_identities: int = MAX_SELECTED_EXECUTION_IDENTITIES
+    groups: list[QaEvidenceGroup]
+    executions: list[QaEvidenceExecution]
+
+
+class QaEvidenceFilter(QaModel):
+    """Display choices for the frozen execution selection, not live group settings."""
+
+    comparison_id: str
+    model: str = ""
+    harness: str = ""
+    version: str = ""
+    run_id: str = ""
 
 
 class QaContext(QaModel):
@@ -23,11 +72,17 @@ class QaContext(QaModel):
     analysis_ids: list[UUID] = Field(default_factory=list)
     editable_paths: list[str] = Field(default_factory=list, max_length=200)
 
+    selected_jobs: dict[UUID, list[UUID]] | None = None
+    trial_ids: list[UUID] | None = None
+    evidence_filter: QaEvidenceFilter | None = None
+
     @model_validator(mode="after")
     def unique(self) -> QaContext:
         """Deduplicate sources without changing their display order."""
         for name in type(self).model_fields:
-            setattr(self, name, list(dict.fromkeys(getattr(self, name))))
+            value = getattr(self, name)
+            if isinstance(value, list):
+                setattr(self, name, list(dict.fromkeys(value)))
         return self
 
 

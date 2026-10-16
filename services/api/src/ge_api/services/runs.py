@@ -261,6 +261,16 @@ async def trial_reward_summaries(
 # --------------------------------------------------------------------------
 
 
+def config_agent_entries(config: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Read object entries from historical Harbor agent arrays."""
+    entries = (config or {}).get("agents")
+    return (
+        [entry for entry in entries if isinstance(entry, dict)]
+        if isinstance(entries, list)
+        else []
+    )
+
+
 def config_agents(config: dict[str, Any] | None) -> tuple[list[str], list[str]]:
     """`(agents, models)` from a Harbor `JobConfig`, deduplicated, order kept.
 
@@ -274,14 +284,10 @@ def config_agents(config: dict[str, Any] | None) -> tuple[list[str], list[str]]:
     before the key existed and a `TypeError` here would take out the whole
     list rather than one field of one row.
     """
-    entries = (config or {}).get("agents")
-    if not isinstance(entries, list):
-        return ([], [])
+    entries = config_agent_entries(config)
     agents: list[str] = []
     models: list[str] = []
     for entry in entries:
-        if not isinstance(entry, dict):
-            continue
         name = entry.get("name")
         if isinstance(name, str) and name and name not in agents:
             agents.append(name)
@@ -296,13 +302,8 @@ def config_reasoning_efforts(config: dict[str, Any] | None) -> list[str]:
 
     Malformed historical values remain absent rather than becoming public strings.
     """
-    entries = (config or {}).get("agents")
-    if not isinstance(entries, list):
-        return []
     efforts: list[str] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
+    for entry in config_agent_entries(config):
         effort = public_reasoning_effort(
             harness=entry.get("name"), kwargs=entry.get("kwargs")
         )

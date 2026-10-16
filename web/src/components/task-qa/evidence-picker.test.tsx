@@ -1,0 +1,214 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { qaRequest, type QaSession } from "@/data/task-qa-client";
+import { fetchAnalyses } from "@/data/analyses-client";
+import { EvidencePicker } from "./evidence-picker";
+
+vi.mock("@/lib/identity", () => ({
+  useIdentity: () => ({ identity: { userId: "owner" } }),
+}));
+vi.mock("@/data/analyses-client", () => ({ fetchAnalyses: vi.fn(async () => []) }));
+vi.mock("@/data/task-qa-client", () => ({
+  qaRequest: vi.fn(async (path: string) =>
+    path.endsWith("/evidence-choices")
+      ? {
+          groups: [
+            {
+              id: "empty",
+              name: "Empty group",
+              unavailable: false,
+              choices: [],
+            },
+          ],
+          executions: [],
+        }
+      : path.includes("/task-runs") ? { items: [], next_offset: null } : []),
+}));
+
+/** An empty preset cannot replace saved evidence, and the user can leave it. */
+it("blocks an empty group selection and lets the user recover to task-only evidence", async () => {
+  const onSave = vi.fn();
+  const row: QaSession = {
+    session_id: "chat",
+    title: "Chat",
+    status: "idle",
+    model: "codex",
+    error: null,
+    turns: [],
+    proposals: [],
+    cursor: 0,
+    artifacts: [],
+    context_revision: 1,
+    context: {
+      task_ids: ["task"],
+      group_ids: [],
+      job_ids: [],
+      analysis_ids: [],
+      editable_paths: [],
+    },
+  };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <EvidencePicker
+        row={row}
+        benchmarkId="benchmark"
+        taskIds={[]}
+        availableTasks={[]}
+        disabled={false}
+        saving={false}
+        onSave={onSave}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText(/^Evidence ·/));
+  fireEvent.change(await screen.findByLabelText("Evidence group"), {
+    target: { value: "empty" },
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Apply selection" }),
+    ).toBeDisabled(),
+  );
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "Apply selection" }),
+    ).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+  expect(onSave).toHaveBeenCalledWith(
+    expect.objectContaining({ evidence_filter: null, trial_ids: null }),
+  );
+});
+
+/** Restored oversized scopes cannot start report discovery or be reapplied. */
+it.each(["runs", "executions"])("blocks oversized retained %s before fetching reports", async (kind) => {
+  vi.mocked(fetchAnalyses).mockClear();
+  const onSave = vi.fn();
+  const row = { session_id: "large", context_revision: 1, context: {
+    group_ids: kind === "runs" ? Array.from({ length: 101 }, (_, i) => `run-${i}`) : ["run"],
+    selected_jobs: kind === "executions" ? { run: Array.from({ length: 501 }, (_, i) => `job-${i}`) } : null,
+    task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: ["task/instruction.md"],
+  } } as unknown as QaSession;
+  render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
+    row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={onSave}
+  /></QueryClientProvider>);
+  fireEvent.click(screen.getByText(/^Evidence ·/));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select at most 100 runs");
+  expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+    group_ids: [], job_ids: [], selected_jobs: null, trial_ids: null,
+    task_ids: ["task"], editable_paths: ["task/instruction.md"],
+  }));
+});
+
+/** Report discovery never fans out beyond four requests and stops after cancellation. */
+it("bounds report concurrency and stops batches after abort", async () => {
+  vi.mocked(fetchAnalyses).mockClear();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => { await pending; return []; });
+  const row = { session_id: "bounded", context_revision: 1, context: {
+    group_ids: Array.from({ length: 8 }, (_, i) => `run-${i}`),
+    task_ids: [], job_ids: [], analysis_ids: [], editable_paths: [],
+  } } as unknown as QaSession;
+  const view = render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
+    row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={vi.fn()}
+  /></QueryClientProvider>);
+  await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledTimes(4));
+  view.unmount();
+  release();
+  await pending;
+  expect(fetchAnalyses).toHaveBeenCalledTimes(4);
+  vi.mocked(fetchAnalyses).mockResolvedValue([]);
+});
+
+/** Recovery does not depend on inventory or report requests succeeding. */
+it.each(["pending", "capacity", "network", "direct"])("clears evidence while inventory is %s", async (state) => {
+  const previous = vi.mocked(qaRequest).getMockImplementation()!;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const groups = Array.from({ length: state === "capacity" ? 101 : state === "direct" ? 0 : 2 }, (_, i) => `run-${i}`);
+  const row = { session_id: "recovery", context_revision: 1, context: {
+    group_ids: groups, task_ids: ["task"], job_ids: state === "direct" ? ["job"] : [], analysis_ids: ["report"],
+    editable_paths: [], selected_jobs: {}, trial_ids: ["trial"],
+  } } as unknown as QaSession;
+  vi.mocked(qaRequest).mockImplementation(async (path, ...args) => {
+    if (!path.endsWith("/evidence-choices")) return previous(path, ...args);
+    if (state === "pending") return new Promise(() => {});
+    throw new Error(state === "capacity" ? "413 inventory capacity" : "Network unavailable");
+  });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => {
+    if (state === "network") return new Promise(() => {});
+    throw new Error("Report discovery failed");
+  });
+  const onSave = vi.fn();
+  try {
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
+      disabled={false} saving={false} onSave={onSave}
+    /></QueryClientProvider>);
+    fireEvent.click(screen.getByText(/^Evidence ·/));
+    if (state !== "pending") await screen.findByText(/Could not load groups:/);
+    else await screen.findByText("Report discovery failed");
+    fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      group_ids: [], job_ids: [], analysis_ids: [], task_ids: ["task"],
+      selected_jobs: null, trial_ids: null, evidence_filter: null,
+    }));
+  } finally {
+    queryClient.clear();
+    vi.mocked(qaRequest).mockImplementation(previous);
+    vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  }
+});
+
+
+/** Rejected group previews must not erase the task-only scope used by recovery. */
+it.each(["empty", "runs", "executions"])("preserves tasks and permissions after rejecting %s staging", async (kind) => {
+  const previous = vi.mocked(qaRequest).getMockImplementation()!;
+  const rows = kind === "empty" ? [] : [0, 1].map((index) => ({
+    run_id: kind === "runs" ? `run-${index}` : "run", job_id: `job-${index}`,
+    trial_id: `trial-${index}`, task_id: "new-task", task_name: "New task",
+    model: "model", harness: "codex", version: "1", status: "succeeded", created_at: "today",
+  }));
+  vi.mocked(qaRequest).mockImplementation(async (path, ...args) =>
+    path.endsWith("/evidence-choices") ? {
+      max_selected_runs: kind === "runs" ? 1 : 100,
+      max_selected_execution_identities: kind === "executions" ? 1 : 500,
+      groups: [{ id: "rejected", name: "Rejected group", unavailable: false, choices: rows.map((_, i) => i) }],
+      executions: rows,
+    } : previous(path, ...args));
+  const row = { session_id: "preserve", context_revision: 1, context: {
+    group_ids: ["old-run"], task_ids: ["old-task"], job_ids: [], analysis_ids: ["old-report"],
+    editable_paths: ["old-task/instruction.md"],
+  } } as unknown as QaSession;
+  const onSave = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
+      disabled={false} saving={false} onSave={onSave}
+    /></QueryClientProvider>);
+    fireEvent.click(screen.getByText(/^Evidence ·/));
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "rejected" } });
+    expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      task_ids: ["old-task"], editable_paths: ["old-task/instruction.md"],
+      group_ids: [], job_ids: [], analysis_ids: [], selected_jobs: null, trial_ids: null,
+    }));
+  } finally {
+    queryClient.clear();
+    vi.mocked(qaRequest).mockImplementation(previous);
+  }
+});

@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA architecture against bounded inventory visibility, private-job and sticky-trial regressions, and explicit context request serialization."
+  details: "Document admin privacy exclusions and suppression of inferred agent identities when private indexed trials exist; focused DB tests preserve visible siblings and owner access."

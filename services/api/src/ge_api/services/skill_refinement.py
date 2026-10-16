@@ -25,7 +25,7 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
-from ge_api.services.task_qa import authorize_context
+from ge_api.services.task_qa import authorize_context, validate_execution_capacity
 from ge_api.services.task_tree import (
     TaskTreeError,
     TaskTreeUnavailable,
@@ -324,9 +324,11 @@ async def create_refinement(
         raise HTTPException(
             409, "Evidence changed; refresh before preparing refinement"
         )
+    await validate_execution_capacity(db, conversation.context, principal)
     context = await authorize_context(
         db, principal, conversation.benchmark_id, conversation.context
     )
+    await validate_execution_capacity(db, context, principal)
     if (
         not context.get("job_ids")
         and not context.get("jobs_by_group")
@@ -503,6 +505,7 @@ async def _collect_refinement_evidence(
 
     storage = reads.services.storage
     context = row.context
+    await validate_execution_capacity(db, context, principal)
     jobs = sorted(
         {UUID(j) for j in context.get("job_ids", [])}
         | {
@@ -518,6 +521,9 @@ async def _collect_refinement_evidence(
         principal,
         AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(jobs)),
         plugin(PLUGIN, root),
+        selected_trials=set(context["trial_ids"])
+        if context.get("trial_ids") is not None
+        else None,
     )
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
     baseline_entries = await read_manifest(storage, baseline.manifest_digest)

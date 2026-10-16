@@ -44,6 +44,7 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_projection import load_trial_detail
+from ge_api.services.visibility import trial_visible_to
 from ge_core.conversation_tools import EVIDENCE_TOOLS
 from ge_core.ports.identity import Principal
 
@@ -217,7 +218,15 @@ class QaTools:
         ids = list(
             await self.db.scalars(
                 sa.select(Trial.trial_id)
-                .where(Trial.job_id.in_(await self.job_ids()))
+                .where(
+                    Trial.job_id.in_(await self.job_ids()),
+                    trial_visible_to(self.principal),
+                    sa.true()
+                    if self.turn.context.get("trial_ids") is None
+                    else Trial.trial_id.in_(
+                        [UUID(value) for value in self.turn.context["trial_ids"]]
+                    ),
+                )
                 .order_by(Trial.trial_id)
                 .offset(offset)
                 .limit(PAGE_SIZE + 1)
@@ -393,7 +402,12 @@ class QaTools:
         """Authorize retained artifacts independently of their indexed score rows."""
         trial_id = UUID(args["trial_id"])
         trial = await self.db.get(Trial, trial_id)
-        if trial is None or trial.job_id not in await self.job_ids():
+        selected = self.turn.context.get("trial_ids")
+        if (
+            trial is None
+            or trial.job_id not in await self.job_ids()
+            or (selected is not None and str(trial_id) not in selected)
+        ):
             raise HTTPException(404, "Trial is outside this turn's selection")
         resolved = await resolve_trial_artifacts(
             self.db,

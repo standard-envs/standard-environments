@@ -1,0 +1,350 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import {
+  qaRequest,
+  type QaContext,
+  type QaEvidenceFilter,
+} from "@/data/task-qa-client";
+import { useIdentity } from "@/lib/identity";
+import { displayModelName } from "@/lib/self-hosted";
+
+// Compatibility default for retained sessions; fresh inventory publishes this server limit.
+export const MAX_SELECTED_RUNS = 100;
+export const MAX_SELECTED_EXECUTION_IDENTITIES = 500;
+
+export interface EvidenceExecution {
+  run_id: string;
+  created_at: string;
+  job_id: string;
+  task_id: string;
+  task_name: string;
+  trial_id: string | null;
+  model: string;
+  harness: string;
+  version: string;
+  status: string;
+}
+export interface EvidenceChoices {
+  max_selected_runs?: number;
+  max_selected_execution_identities?: number;
+  groups: {
+    id: string;
+    name: string;
+    unavailable: boolean;
+    choices: number[];
+  }[];
+  executions: EvidenceExecution[];
+}
+const emptyFilter: QaEvidenceFilter = {
+  comparison_id: "",
+  model: "",
+  harness: "",
+  version: "",
+  run_id: "",
+};
+
+/** Narrow a saved group's executions without changing its comparison settings. */
+export function filterExecutions(
+  data: EvidenceChoices,
+  filter: QaEvidenceFilter,
+) {
+  const group = data.groups.find((group) => group.id === filter.comparison_id);
+  return (group?.choices ?? [])
+    .map((index) => data.executions[index])
+    .filter(
+      (row) =>
+        (!filter.model || row.model === filter.model) &&
+        (!filter.harness || row.harness === filter.harness) &&
+        (!filter.version || row.version === filter.version) &&
+        (!filter.run_id || row.run_id === filter.run_id),
+    );
+}
+
+/** Count distinct jobs and trials, including repeated executions across runs. */
+export function executionIdentityCount(context: QaContext): number {
+  return new Set([
+    ...context.job_ids,
+    ...Object.values(context.selected_jobs ?? {}).flat(),
+  ]).size + new Set(context.trial_ids ?? []).size;
+}
+
+/** Preserve task and prompt choices while removing execution and report evidence. */
+export function clearRunEvidence(context: QaContext): QaContext {
+  return { ...context, group_ids: [], job_ids: [], analysis_ids: [],
+    selected_jobs: null, trial_ids: null, evidence_filter: null };
+}
+
+/** Drop stale editing permissions only when the task scope changes. */
+export function taskScope(context: QaContext, taskIds: string[]) {
+  const unchanged = new Set(context.task_ids).size === new Set(taskIds).size &&
+    taskIds.every((id) => context.task_ids.includes(id));
+  return { task_ids: taskIds, editable_paths: unchanged ? context.editable_paths : [] };
+}
+
+/** Measure execution work independently of the number of containing runs. */
+function rowIdentityCount(rows: EvidenceExecution[]) {
+  return new Set(rows.map((row) => row.job_id)).size +
+    new Set(rows.flatMap((row) => row.trial_id ? [row.trial_id] : [])).size;
+}
+
+/** Freeze exact job and trial identities when a user stages a group or drill-down. */
+export function executionContext(
+  context: QaContext,
+  rows: EvidenceExecution[],
+  filter: QaEvidenceFilter,
+  limit = MAX_SELECTED_RUNS,
+  executionLimit = MAX_SELECTED_EXECUTION_IDENTITIES,
+): QaContext {
+  if (new Set(rows.map((row) => row.run_id)).size > limit ||
+      rowIdentityCount(rows) > executionLimit) rows = [];
+  const jobs: Record<string, string[]> = {};
+  for (const row of rows)
+    jobs[row.run_id] = [...new Set([...(jobs[row.run_id] ?? []), row.job_id])];
+  // Apply copies request fields explicitly; staged server snapshots are never resubmitted.
+  return {
+    ...context,
+    evidence_filter: filter,
+    selected_jobs: jobs,
+    group_ids: Object.keys(jobs),
+    ...(rows.length
+      ? taskScope(context, [...new Set(rows.map((row) => row.task_id))])
+      : {}),
+    job_ids: [],
+    analysis_ids: [],
+    trial_ids: [
+      ...new Set(rows.flatMap((row) => (row.trial_id ? [row.trial_id] : []))),
+    ],
+  };
+}
+
+/** Show shared named groups first, with optional model, harness and run choices. */
+export function GroupPicker({
+  benchmarkId,
+  draft,
+  onChange,
+}: {
+  benchmarkId: string;
+  draft: QaContext;
+  onChange: (next: QaContext) => void;
+}) {
+  const { identity } = useIdentity();
+  const query = useQuery({
+    queryKey: ["task-qa-evidence-choices", identity.userId, benchmarkId],
+    queryFn: ({ signal }) =>
+      qaRequest<EvidenceChoices>(
+        `/benchmarks/${benchmarkId}/evidence-choices`,
+        "GET",
+        undefined,
+        signal,
+      ),
+    refetchOnWindowFocus: false,
+  });
+  const filter = draft.evidence_filter ?? emptyFilter;
+  /** Apply one filter change to the loaded snapshot and clear narrower choices. */
+  function change(patch: Partial<QaEvidenceFilter>) {
+    if (!query.data) return;
+    const next = { ...filter, ...patch };
+    onChange(executionContext(
+      draft, filterExecutions(query.data, next), next, query.data.max_selected_runs,
+      query.data.max_selected_execution_identities,
+    ));
+  }
+  const clear = (draft.group_ids.length > 0 || draft.job_ids.length > 0 || filter.comparison_id) && (
+    <button
+      onClick={() => onChange(clearRunEvidence(draft))}
+    >
+      Clear run evidence
+    </button>
+  );
+  if (query.isPending) return (
+    <>{clear}<p role="status">Loading groups…</p></>
+  );
+  if (query.error) return (
+    <>
+      {clear}
+      <p role="alert">
+        Could not load groups: {query.error.message}{" "}
+        <button onClick={() => void query.refetch()}>Retry</button>
+      </p>
+    </>
+  );
+  const data = query.data!;
+  const matching = filterExecutions(data, filter);
+  const oversized =
+    new Set(matching.map((row) => row.run_id)).size >
+    (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
+    rowIdentityCount(matching) >
+    (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES);
+  const group = data.groups.find((group) => group.id === filter.comparison_id);
+  const base = filterExecutions(data, {
+    ...filter,
+    model: "",
+    harness: "",
+    version: "",
+    run_id: "",
+  });
+  const modelRows = base.filter(
+    (row) => !filter.model || row.model === filter.model,
+  );
+  const harnessRows = modelRows.filter(
+    (row) => !filter.harness || row.harness === filter.harness,
+  );
+  const versionRows = harnessRows.filter(
+    (row) => !filter.version || row.version === filter.version,
+  );
+  const runs = [
+    ...new Map(versionRows.map((row) => [row.run_id, row])).values(),
+  ];
+  /** Keep the selection summary grammatical for a single run or task. */
+  const count = (n: number, noun: string) =>
+    `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return (
+    <div className="space-y-3">
+      <label className="flex items-center gap-3">
+        Group
+        <select
+          aria-label="Evidence group"
+          value={filter.comparison_id}
+          className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
+          onChange={(event) =>
+            change({ ...emptyFilter, comparison_id: event.target.value })
+          }
+        >
+          <option value="" disabled>
+            {draft.group_ids.length ? "Current selection" : "Choose a group"}
+          </option>
+          {data.groups.map((g) => (
+            <option key={g.id} value={g.id} disabled={g.unavailable}>
+              {g.name}
+              {g.unavailable ? " (unavailable)" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {clear}
+      <p>
+        {count(draft.group_ids.length, "run")} ·{" "}
+        {count(draft.task_ids.length, "task")}
+        {draft.trial_ids != null
+          ? ` · ${count(draft.trial_ids.length, "trial")}`
+          : ""}
+      </p>
+      {oversized && (
+        <p role="alert">
+          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs and {data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES} jobs and trials combined.
+          Narrow by model, harness or individual run before applying.
+        </p>
+      )}
+      {group && (
+        <details>
+          <summary className="cursor-pointer">Narrow selection</summary>
+          <div className="grid gap-3 py-3 sm:grid-cols-2">
+            <label>
+              Model{" "}
+              <select
+                aria-label="Evidence model"
+                value={filter.model}
+                onChange={(event) =>
+                  change({
+                    model: event.target.value,
+                    harness: "",
+                    version: "",
+                    run_id: "",
+                  })
+                }
+              >
+                <option value="">All models</option>
+                {[...new Set(base.map((row) => row.model))].map((model) => (
+                  <option key={model} value={model}>
+                    {displayModelName(model) ?? model}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Harness{" "}
+              <select
+                aria-label="Evidence harness"
+                value={filter.harness}
+                onChange={(event) =>
+                  change({
+                    harness: event.target.value,
+                    version: "",
+                    run_id: "",
+                  })
+                }
+              >
+                <option value="">All harnesses</option>
+                {[...new Set(modelRows.map((row) => row.harness))].map(
+                  (harness) => (
+                    <option key={harness}>{harness}</option>
+                  ),
+                )}
+              </select>
+            </label>
+            <label>
+              Harness version{" "}
+              <select
+                aria-label="Evidence harness version"
+                value={filter.version}
+                onChange={(event) =>
+                  change({ version: event.target.value, run_id: "" })
+                }
+              >
+                <option value="">All versions</option>
+                {[...new Set(harnessRows.map((row) => row.version))].map(
+                  (version) => (
+                    <option key={version}>{version}</option>
+                  ),
+                )}
+              </select>
+            </label>
+            <label>
+              Run{" "}
+              <select
+                aria-label="Evidence run"
+                value={filter.run_id}
+                onChange={(event) => change({ run_id: event.target.value })}
+              >
+                <option value="">All matching runs</option>
+                {runs.map((run, i) => (
+                  <option
+                    key={run.run_id}
+                    value={run.run_id}
+                    title={run.run_id}
+                  >
+                    {new Date(run.created_at).toLocaleString()} · Run {i + 1}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <button
+            onClick={() =>
+              change({ ...emptyFilter, comparison_id: filter.comparison_id })
+            }
+          >
+            Use whole group
+          </button>
+        </details>
+      )}
+      {group && draft.group_ids.length === 0 && (
+        <p role="status">
+          No executions match. Choose another group or clear run evidence before
+          applying.
+        </p>
+      )}
+      {filter.comparison_id && !group && (
+        <p role="alert">
+          This saved group is unavailable. Your applied evidence is unchanged;
+          choose another group.
+        </p>
+      )}
+      <p className="text-xs text-muted">
+        Includes completed, failed and cancelled executions. Apply selection
+        freezes these sources for the chat.
+      </p>
+    </div>
+  );
+}

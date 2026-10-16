@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker-review"
+  at: "2026-10-16T02:51:19Z"
+  kind: reread
+  status: pass
+  method: "Read the evidence picker, empty-selection regression, response schema and global trial authorization against the changed selection paragraphs. Ran focused API and UI suites; other architecture sections and live execution were not revalidated in this review pass."
+  details: "Empty group selections block Apply with a clear recovery. OpenAPI describes groups and executions. Trial filters are global across selected runs."

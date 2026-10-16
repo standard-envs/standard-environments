@@ -1,7 +1,13 @@
 import { API_BASE_URL } from "@/lib/api-base";
 import { requestErrorDetail } from "./client";
 
+export interface QaEvidenceFilter {
+  comparison_id: string; model: string; harness: string; version: string; run_id: string;
+}
 export interface QaContext {
+  selected_jobs?: Record<string, string[]> | null;
+  trial_ids?: string[] | null;
+  evidence_filter?: QaEvidenceFilter | null;
   task_ids: string[];
   group_ids: string[];
   job_ids: string[];
@@ -9,6 +15,7 @@ export interface QaContext {
   editable_paths: string[];
 }
 export interface QaTurn {
+  request_id?: string;
   turn_id: string;
   message: string;
   answer: string;

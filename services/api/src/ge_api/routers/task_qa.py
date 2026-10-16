@@ -53,12 +53,14 @@ from ge_api.services.task_qa import (
     selected_context,
     session_for,
     submit_message,
+    validate_execution_capacity,
 )
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaContextUpdate,
     QaCreate,
+    QaEvidenceChoices,
     QaFeedback,
     QaMessage,
     QaRuntimeEvent,
@@ -119,6 +121,7 @@ def _turn(row: TaskQaTurn, error: str | None = None) -> dict[str, Any]:
         name: getattr(row, name)
         for name in (
             "turn_id",
+            "request_id",
             "message",
             "context_revision",
             "context",
@@ -157,6 +160,20 @@ def _proposal(row: TaskQaProposal) -> dict[str, Any]:
             "approved_at",
         )
     }
+
+
+@router.get(
+    "/benchmarks/{benchmark_id}/evidence-choices", response_model=QaEvidenceChoices
+)
+async def benchmark_evidence_choices(
+    benchmark_id: UUID,
+    principal: Admin,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Read saved comparison choices and retained failures without launching work."""
+    from ge_api.services.task_qa_choices import evidence_choices
+
+    return await evidence_choices(db, principal, benchmark_id)
 
 
 @router.get("/sessions")
@@ -266,6 +283,9 @@ async def update_context(
 ) -> dict[str, Any]:
     """Explicit selection changes affect future turns, never an in-flight question."""
     row = await session_for(db, principal, session_id, lock=True)
+    await validate_execution_capacity(
+        db, body.context.model_dump(mode="json"), principal
+    )
     if row.context_revision != body.expected_revision:
         raise HTTPException(409, "Evidence selection changed in another tab")
     if await db.scalar(
@@ -277,6 +297,7 @@ async def update_context(
     context = await authorize_context(
         db, principal, row.benchmark_id, body.context.model_dump(mode="json")
     )
+    await validate_execution_capacity(db, context, principal)
     await _validate_editable_paths(db, storage, principal, github, row, context)
     row.context, row.context_revision = context, row.context_revision + 1
     await append_event(

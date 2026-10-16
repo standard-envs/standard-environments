@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T05:37:47Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA evidence privacy and admission passages against every validate_execution_capacity caller, can_read_run_group, job_evidence_allowed and trial_visible_to. Other note sections were not reread."
+  details: "Admission validates selected run metadata, counts only visible implicit evidence, refuses private jobs before whole-run expansion, and follows session ownership on context updates."

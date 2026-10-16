@@ -1,0 +1,50 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-selection, context authorization, tool, recorder and composer code against the corresponding note sections; ran API and UI tests and exercised a real retained benchmark through the browser. Other architecture sections were not revalidated."
+  details: "Saved groups and drill-down freeze exact evidence. Pending and rejected chat submissions remain visible."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-selection, context authorization, tool, recorder and composer code against the corresponding note sections; ran API and UI tests and exercised a real retained benchmark through the browser. Other architecture sections were not revalidated."
+  details: "Saved groups and drill-down freeze exact evidence. Pending and rejected chat submissions remain visible."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only Task QA evidence-choices route and context filter fields changed. Searched impact coverage for OpenAPI consumers; these notes were not re-read and their unrelated endpoint contracts are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only Task QA evidence-choices route and context filter fields changed. Searched impact coverage for OpenAPI consumers; these notes were not re-read and their unrelated endpoint contracts are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only Task QA evidence-choices route and context filter fields changed. Searched impact coverage for OpenAPI consumers; these notes were not re-read and their unrelated endpoint contracts are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only Task QA evidence-choices route and context filter fields changed. Searched impact coverage for OpenAPI consumers; these notes were not re-read and their unrelated endpoint contracts are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only Task QA evidence-choices route and context filter fields changed. Searched impact coverage for OpenAPI consumers; these notes were not re-read and their unrelated endpoint contracts are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T02:33:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only Task QA evidence-choices route and context filter fields changed. Searched impact coverage for OpenAPI consumers; these notes were not re-read and their unrelated endpoint contracts are unchanged."

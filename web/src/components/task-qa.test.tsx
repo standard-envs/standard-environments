@@ -45,7 +45,7 @@ let notify: Parameters<typeof qa.qaStream>[2];
 afterEach(() => vi.restoreAllMocks());
 
 /** Render real assistant-ui primitives against retained server state. */
-function mount() {
+function mount(benchmarkId?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -53,6 +53,7 @@ function mount() {
   return render(
     <QueryClientProvider client={client}>
       <TaskQa
+        benchmarkId={benchmarkId}
         availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
       />
     </QueryClientProvider>,
@@ -94,6 +95,7 @@ beforeEach(() => {
     if (path === "/sessions") return { items: [row] };
     if (path.endsWith("/prompts")) return [];
     if (path.includes("/task-runs")) return { items: [], next_offset: null };
+    if (path.endsWith("/messages")) return { turn_id: "accepted", message: (body as { message: string }).message, answer: "", status: "queued", context_revision: row.context_revision, usage: {}, evidence: [], feedback: null };
     if (method === "PUT") {
       row = {
         ...row,
@@ -487,4 +489,163 @@ it("applies streamed evidence revisions before a history refresh completes", asy
   expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2);
   await act(async () => { finish(row); });
   expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context.task_ids).toEqual(["unrunnable"]);
+});
+
+
+/** Failed transport must return the draft for either submission gesture. */
+it.each(["Enter", "Send"])("restores a rejected %s submission for retry", async (trigger) => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const requests: string[] = [];
+  const retained = new Map<string, qa.QaTurn>();
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/messages")) {
+      const id = (args[1] as { request_id: string }).request_id;
+      requests.push(id);
+      if (!retained.has(id)) retained.set(id, {
+        ...(await previous(path, ...args) as qa.QaTurn), turn_id: id, request_id: id,
+      });
+      if (requests.length === 1) throw new Error("Service unavailable");
+      row = { ...row, turns: [...retained.values()] };
+      return retained.get(id);
+    }
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep my question");
+  if (trigger === "Enter") await user.keyboard("{Enter}");
+  else await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+  await waitFor(() => expect(input).toHaveValue("Keep my question"));
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]).toBe(requests[0]);
+  expect(retained.size).toBe(1);
+  await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.turns).toHaveLength(1));
+});
+
+/** Acknowledged turns remain visible while retained history catches up. */
+it("shows a pending question and acknowledgement before history catches up", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: (turn: qa.QaTurn) => void;
+  const response = new Promise<qa.QaTurn>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path.endsWith("/messages") ? response : previous(path, ...args),
+  );
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), "Review my tasks{Enter}");
+  expect(await screen.findByText("Sending your message…")).toBeInTheDocument();
+  expect(screen.getByText("Review my tasks")).toBeInTheDocument();
+  await act(async () => { finish({ turn_id: "accepted", message: "Review my tasks", answer: "", status: "queued", context_revision: 1, usage: {}, evidence: [], feedback: null }); });
+  expect(await screen.findByText("Waiting for the conversation runtime…")).toBeInTheDocument();
+  expect(screen.getByText("Review my tasks")).toBeInTheDocument();
+});
+
+
+/** Applying a narrowed group must preserve its exact jobs and trials in the request. */
+it("persists narrowed group evidence through the chat Apply request", async () => {
+  const frozen = { ...context, group_ids: ["run"], selected_jobs: { run: ["old-job"] },
+    trial_ids: ["old-trial"], jobs_by_group: { run: ["old-job"] } };
+  row = { ...row, turns: [], context: frozen };
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [row], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return {
+      groups: [{ id: "comparison", name: "Code review", unavailable: false, choices: [0, 1] }],
+      executions: ["model-a", "model-b"].map((model, index) => ({
+        run_id: "run", job_id: "shared-job", task_id: "task", task_name: "Review",
+        trial_id: `trial-${index}`, model, harness: "codex", version: "1", status: "succeeded",
+        created_at: "2026-10-15T12:00:00Z",
+      })),
+    };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.selectOptions(await screen.findByLabelText("Evidence group"), "comparison");
+  await user.click(screen.getByText("Narrow selection"));
+  await user.selectOptions(screen.getByLabelText("Evidence model"), "model-a");
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/context", "PUT", {
+    expected_revision: 1,
+    context: {
+      group_ids: ["run"], task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: [],
+      selected_jobs: { run: ["shared-job"] }, trial_ids: ["trial-0"],
+      evidence_filter: { comparison_id: "comparison", model: "model-a", harness: "", version: "", run_id: "" },
+    },
+  }));
+});
+
+/** Durable request IDs distinguish a repeated question from its optimistic duplicate. */
+it("reconciles SSE history before POST without collapsing repeated questions", async () => {
+  const question = "Review these tasks";
+  row = { ...row, turns: [{ ...row.turns[0], message: question, status: "completed", answer: "Previous answer" }] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: (turn: qa.QaTurn) => void;
+  let requestId = "";
+  const response = new Promise<qa.QaTurn>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) => {
+    if (path.endsWith("/messages")) {
+      requestId = (args[1] as { request_id: string }).request_id;
+      return response;
+    }
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), `${question}{Enter}`);
+  await screen.findByText("Sending your message…");
+  const accepted = { ...row.turns[0], turn_id: "accepted", request_id: requestId, answer: "", status: "queued" };
+  row = { ...row, cursor: 4, turns: [...row.turns, accepted] };
+  act(() => notify({ sequence: 4, kind: "user", turn_id: "accepted", payload: { message: question } }));
+  await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.turns).toHaveLength(2));
+  try {
+    expect(screen.getAllByText(question)).toHaveLength(2);
+    expect(screen.queryByText("Sending your message…")).not.toBeInTheDocument();
+  } finally {
+    await act(async () => { finish(accepted); });
+  }
+});
+
+/** Enter racing Apply must restore the question and explain the pending save. */
+it("explains a send that races the evidence-save render", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) => {
+    if (path.endsWith("/context") && method === "PUT") await saving;
+    return previous(path, method, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep this question during Apply");
+  try {
+    act(() => {
+      screen.getByRole("button", { name: "Apply selection" }).click();
+      input.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Enter", code: "Enter", bubbles: true,
+      }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Wait for the evidence selection to finish saving.",
+    );
+    await waitFor(() => expect(input).toHaveValue("Keep this question during Apply"));
+    expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(0);
+  } finally {
+    await act(async () => { finish(); });
+  }
 });

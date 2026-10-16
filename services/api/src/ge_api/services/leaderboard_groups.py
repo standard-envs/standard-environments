@@ -22,6 +22,7 @@ from ge_api.leaderboard_budget import MAX_AGGREGATION_CELLS, ReadBudget, capacit
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
+    BenchmarkLeaderboardSettings,
     LeaderboardComparisonGroup,
     LeaderboardGroupPartition,
     LeaderboardGroupRunChoice,
@@ -213,6 +214,8 @@ async def read_groups(
     principal: Principal,
     *,
     summary_only: Literal[False] = False,
+    budget: ReadBudget | None = None,
+    legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead:
     """Read editor choices and their optimistic write token."""
     ...
@@ -225,6 +228,8 @@ async def read_groups(
     principal: Principal,
     *,
     summary_only: Literal[True],
+    budget: ReadBudget | None = None,
+    legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsSummary:
     """Read visible group metadata without scoring or editor choices."""
     ...
@@ -236,9 +241,11 @@ async def read_groups(
     principal: Principal,
     *,
     summary_only: bool = False,
+    budget: ReadBudget | None = None,
+    legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
-    budget = ReadBudget()
+    budget = budget or ReadBudget()
     rows, slots, runs = await _evidence(
         session, benchmark, principal, budget, include_trials=not summary_only
     )
@@ -298,7 +305,7 @@ async def read_groups(
     harnesses: dict[str, set[str]] = defaultdict(set)
     for row in rows:
         harnesses[row["config"]["harness"]].add(row["config"]["harness_version"])
-    legacy = await read_settings(session, benchmark, principal, budget)
+    legacy = legacy or await read_settings(session, benchmark, principal, budget)
     groups = saved_groups(benchmark)
     return LeaderboardGroupsRead(
         version=canonical_run_group_digest(
@@ -488,6 +495,32 @@ async def _version_vectors(
     return vectors
 
 
+def comparison_exclusion(
+    source: dict[str, Any],
+    families: dict[tuple[str, str], str],
+    group: LeaderboardComparisonGroup,
+    selected_runs: set[str] | None,
+) -> str | None:
+    """Apply the saved task, version, harness and run boundaries to one execution."""
+    family = (source["task_org"], source["family_name"])
+    config = source["config"]
+    if selected_runs is not None and source["round_pool"] not in selected_runs:
+        return "Run group not selected"
+    if family not in families:
+        return "Task family not selected"
+    if (
+        not group.task_version_from
+        <= source["executed_version"]
+        <= group.task_version_to
+    ):
+        return "Task version outside range"
+    if config["harness"] not in group.harness_versions:
+        return "Harness not allowed"
+    if config["harness_version"] not in group.harness_versions[config["harness"]]:
+        return "Harness version not allowed"
+    return None
+
+
 def _partition_rows(
     rows: list[dict[str, Any]],
     families: dict[tuple[str, str], str],
@@ -502,21 +535,7 @@ def _partition_rows(
     for source in rows:
         family = (source["task_org"], source["family_name"])
         config = source["config"]
-        reason = None
-        if selected_runs is not None and source["round_pool"] not in selected_runs:
-            reason = "Run group not selected"
-        elif family not in families:
-            reason = "Task family not selected"
-        elif (
-            not group.task_version_from
-            <= source["executed_version"]
-            <= group.task_version_to
-        ):
-            reason = "Task version outside range"
-        elif config["harness"] not in group.harness_versions:
-            reason = "Harness not allowed"
-        elif config["harness_version"] not in group.harness_versions[config["harness"]]:
-            reason = "Harness version not allowed"
+        reason = comparison_exclusion(source, families, group, selected_runs)
         if reason:
             exclusions[reason] += 1
             continue

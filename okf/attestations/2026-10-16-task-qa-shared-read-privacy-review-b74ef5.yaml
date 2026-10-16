@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T05:17:27Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA inventory and explicit-trial scope passages plus the custom-benchmark capacity section against ReadBudget, leaderboard group/settings/source readers, execution projection and trial_visible_to. Other sections were not re-read."
+  details: "One budget spans Task QA metadata and execution reads; legacy settings are reused. Explicit trial selection and retained authorization enforce the same sticky visibility as inventory, including for admins."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T05:17:27Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA inventory and explicit-trial scope passages plus the custom-benchmark capacity section against ReadBudget, leaderboard group/settings/source readers, execution projection and trial_visible_to. Other sections were not re-read."
+  details: "One budget spans Task QA metadata and execution reads; legacy settings are reused. Explicit trial selection and retained authorization enforce the same sticky visibility as inventory, including for admins."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T05:19:39Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA inventory/privacy passages against shared metadata budget wiring, explicit trial authorization, and QaTools.trials visibility-before-pagination; checked private sibling and owning-principal regressions."
+  details: "Shared request budget and reused legacy settings; sticky trial visibility applies to explicit selections and implicit all-trial listings without removing visible siblings."

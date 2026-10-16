@@ -1,0 +1,49 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:02Z"
+  kind: reread
+  status: pass
+  method: "Read Task QA evidence selection and refinement sections against admission helpers, membership probes, preparation and recorder boundaries, and picker recovery; focused API/UI validation reviewed."
+  details: "Adds shared 500 distinct job plus trial admission budget, bounds implicit expansion, preserves old-history recovery, and resets prompt permissions only when task scope changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only QaEvidenceChoices max_selected_execution_identities default500 added. These dependent notes were not re-read."
+  details: "No changes to dependent contracts; generated schema adds the Task QA inventory admission budget."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only QaEvidenceChoices max_selected_execution_identities default500 added. These dependent notes were not re-read."
+  details: "No changes to dependent contracts; generated schema adds the Task QA inventory admission budget."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only QaEvidenceChoices max_selected_execution_identities default500 added. These dependent notes were not re-read."
+  details: "No changes to dependent contracts; generated schema adds the Task QA inventory admission budget."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only QaEvidenceChoices max_selected_execution_identities default500 added. These dependent notes were not re-read."
+  details: "No changes to dependent contracts; generated schema adds the Task QA inventory admission budget."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only QaEvidenceChoices max_selected_execution_identities default500 added. These dependent notes were not re-read."
+  details: "No changes to dependent contracts; generated schema adds the Task QA inventory admission budget."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected generated OpenAPI diff: only QaEvidenceChoices max_selected_execution_identities default500 added. These dependent notes were not re-read."
+  details: "No changes to dependent contracts; generated schema adds the Task QA inventory admission budget."
