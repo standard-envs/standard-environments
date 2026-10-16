@@ -612,3 +612,47 @@ async def test_attempt_only_retry_appears_in_endpoint_group_choices(
         for row in rows
         if row["job_id"] == str(retry.job_id)
     ] == [(str(retry.job_id), str(trial.trial_id), str(runs[0].group_id))]
+
+
+async def test_inventory_agent_matching_budget_is_shared_across_jobs(
+    client,
+    session,
+    users,
+    monkeypatch,
+):
+    """Small individual jobs cannot evade the inventory-wide matching budget."""
+    import sqlalchemy as sa
+
+    from ge_api import leaderboard_budget
+    from ge_api.db.tables import JobSubmission, RunGroupJob
+    from ge_api.testing import as_user
+
+    benchmark, _, runs = await seed_comparison_evidence(session)
+    jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .join(
+                RunGroupJob,
+                RunGroupJob.job_id == JobSubmission.job_id,
+            )
+            .where(RunGroupJob.group_id.in_([run.group_id for run in runs]))
+        )
+    )
+    for job in jobs:
+        job.harbor_job_config = {
+            "agents": [
+                {"name": "codex", "model_name": f"model-{index}", "kwargs": {}}
+                for index in range(8)
+            ]
+        }
+    await session.commit()
+    path = f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices"
+    baseline = await client.get(path, headers=as_user("dev-admin"))
+    assert baseline.status_code == 200, baseline.text
+    result = baseline.json()
+    maximum = len(result["groups"]) * len(result["executions"])
+    assert 8 < maximum < 8 * len(jobs)
+    monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", maximum)
+    response = await client.get(path, headers=as_user("dev-admin"))
+    assert response.status_code == 413, response.text
+    assert "executions" not in response.json()

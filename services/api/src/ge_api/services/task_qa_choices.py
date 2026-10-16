@@ -265,6 +265,7 @@ def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
 def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
     """Retain indexed trials and unmatched configured agents from terminal failures."""
     choices: list[dict[str, Any]] = []
+    matching_cells = 0
     for _, batch in groupby(records, key=lambda row: (row["run_id"], row["job_id"])):
         retained = list(batch)
         hidden_trials = any(
@@ -281,10 +282,8 @@ def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
         }:
             continue
         configured = _configured_agents(first["job_config"])
-        if (
-            len(rows) * max(len(configured), 1)
-            > leaderboard_budget.MAX_AGGREGATION_CELLS
-        ):
+        matching_cells += len(rows) * max(len(configured), 1)
+        if matching_cells > leaderboard_budget.MAX_AGGREGATION_CELLS:
             raise capacity_error()
         observed = []
         for row in rows:
