@@ -1,0 +1,14 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/imports-four-row-scroll"
+  at: "2026-10-16T16:50:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the benchmark-page import-list sentences in both notes against repo-imports.tsx and four-row-scroll.tsx; the rest of each note was not re-read."
+  details: "The import list fits four rows and scrolls for the rest."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/imports-four-row-scroll"
+  at: "2026-10-16T16:50:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the benchmark-page import-list sentences in both notes against repo-imports.tsx and four-row-scroll.tsx; the rest of each note was not re-read."
+  details: "The import list fits four rows and scrolls for the rest."
