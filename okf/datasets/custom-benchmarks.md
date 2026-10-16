@@ -602,7 +602,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   (archived or read-only), when it says only "No tasks."; an archived one is
   read-only; an archive that finishes after the reader left does not navigate.
   A repository benchmark also shows its repository and eval set, Import newest commit,
-  and each import of that set with Make current; a finished import rereads the members.
+  and each import of that set with Make current, four rows at a time with the rest
+  a scroll away; a finished import rereads the members.
   The launcher mounts on first use and is hidden, not unmounted,
   while the order is unsaved or the selection empty, so its settings survive. A
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view

@@ -273,4 +273,25 @@ describe("RepoBenchmarkPanel", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Make current" })).toBeNull();
   });
+
+  it("fits the header and the four newest imports, scrolling for the rest", async () => {
+    vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
+    vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue(
+      ["f", "e", "d", "c", "b", "a"].map((commit, index) =>
+        finished(index === 0 ? NEWER : `${index}${OLDER.slice(1)}`, commit),
+      ),
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return { height: this.tagName === "THEAD" ? 20 : 30 } as DOMRect;
+    });
+    mount();
+
+    const table = await screen.findByRole("table", { name: "Imports" });
+    expect(within(table).getAllByRole("row")).toHaveLength(7);
+    expect(screen.getByRole("region", { name: "Import history" })).toHaveStyle({
+      maxHeight: "140px",
+    });
+  });
 });
