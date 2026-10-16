@@ -27,7 +27,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
     let unsubscribeMutations = () => {};
     let channel: BroadcastChannel | undefined;
     let invalidating = false;
-    let invalidateAgain = false;
+    let pendingInvalidation: "local" | "remote" | null = null;
     let emittingInvalidation = false;
     const generations = new Map<string, number>();
     const setup = async () => {
@@ -42,7 +42,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
         const invalidate = async (remote: boolean) => {
           if (!cache) return;
-          if (invalidating) { invalidateAgain = true; return; }
+          if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
           invalidating = true;
           try {
             if (remote) await cache.open(); else await cache.clear();
@@ -54,7 +54,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
             await refreshed;
           } finally {
             invalidating = false;
-            if (invalidateAgain) { invalidateAgain = false; void invalidate(false); }
+            if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
           }
         };
         const purge = async (remote: boolean) => {
@@ -62,7 +62,10 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
           if (remote) await cache.open(); else await cache.clear();
           if (!remote) channel?.postMessage({ scope, purge: true });
           await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-          for (const query of client.getQueryCache().findAll({ predicate: (item) => cacheableKey(item.queryKey) })) query.setState({ data: undefined, dataUpdatedAt: 0 });
+          for (const query of client.getQueryCache().findAll({ predicate: (item) => cacheableKey(item.queryKey) })) {
+            query.setState({ data: undefined, dataUpdatedAt: 0, status: "error",
+              error: query.state.error ?? Object.assign(new Error("Benchmark access changed. Refresh to check access."), { status: 401 }) });
+          }
         };
         if (channel) channel.onmessage = (event) => {
           if (event.data.scope !== scope) {

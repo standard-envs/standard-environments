@@ -105,3 +105,45 @@ it("repeats invalidation when another mutation finishes during refresh", async (
   await waitFor(() => expect(fake.entries.get(hashKey(key))?.value).toBe("Second mutation scores"));
   expect(fake.clear).toHaveBeenCalledTimes(2);
 });
+
+/** Deliver broadcasts between separate query clients as browser tabs would. */
+class TestChannel {
+  static all: TestChannel[] = [];
+  static sent = 0;
+  onmessage?: (event: { data: unknown }) => void;
+  constructor() { TestChannel.all.push(this); }
+  postMessage(data: unknown) {
+    TestChannel.sent += 1;
+    for (const channel of TestChannel.all) if (channel !== this) setTimeout(() => channel.onmessage?.({ data }), 0);
+  }
+  close() { TestChannel.all = TestChannel.all.filter((channel) => channel !== this); }
+}
+
+it("does not rebroadcast remote invalidations when two tabs invalidate together", async () => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  const first = mount(), second = mount();
+  await screen.findAllByText("New scores");
+  query.mockImplementation(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); return "Updated scores"; });
+  await act(async () => {
+    await Promise.all([first.client.invalidateQueries({ queryKey: key }), second.client.invalidateQueries({ queryKey: key })]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  expect(TestChannel.sent).toBe(2);
+  expect(fake.clear).toHaveBeenCalledTimes(2);
+  expect(first.client.isFetching()).toBe(0);
+  expect(second.client.isFetching()).toBe(0);
+});
+
+it("gives purged successful queries an error state and allows explicit recovery", async () => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  const { client } = mount();
+  await screen.findByText("New scores");
+  await act(async () => { TestChannel.all[0].onmessage?.({ data: { scope: JSON.stringify(["owner", "contributor", false]), purge: true } }); });
+  await waitFor(() => expect(client.getQueryState(key)?.data).toBeUndefined());
+  expect(client.getQueryState(key)?.status).toBe("error");
+  expect(screen.getByRole("alert")).toHaveTextContent("access changed");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+  expect(await screen.findByText("New scores")).toBeInTheDocument();
+});
