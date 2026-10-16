@@ -29,9 +29,9 @@ from ge_api.services.authoring_criteria import (
     is_criteria_source,
     project_criteria_sources,
 )
-from ge_api.services.benchmark_access import may_save_private_task
 from ge_api.services.bundles import harbor_content_digest
-from ge_api.services.visibility import may_edit, runnable_to, visible_to
+from ge_api.services.task_capabilities import read_task_capabilities
+from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
     DIGEST_FILES,
     CorruptBundleObject,
@@ -276,19 +276,16 @@ async def read_task_workspace(
         _projection_task(storage, task.archive_digest, task.digest, cache_key)
     )
     instruction, task_toml, criteria = projection
+    validity_gate = await session.get(ValidityGateResult, task.task_id)
+    capabilities = await read_task_capabilities(session, task, principal)
     return TaskWorkspace(
         task=task,
-        validity_gate=await session.get(ValidityGateResult, task.task_id),
+        validity_gate=validity_gate,
         instruction=instruction,
         task_toml=task_toml,
         criteria=criteria,
-        can_run=bool(
-            await session.scalar(
-                sa.select(runnable_to(principal)).where(Task.task_id == task_id)
-            )
-        ),
-        can_save_private=task.superseded_by_task_id is None
-        and await may_save_private_task(session, task, principal),
+        can_run=capabilities.can_run,
+        can_save_private=capabilities.can_save_private,
         can_edit=(
             task.superseded_by_task_id is None
             and await may_edit(session, task, principal)

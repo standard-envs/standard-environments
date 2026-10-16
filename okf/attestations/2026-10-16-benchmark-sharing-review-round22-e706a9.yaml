@@ -1,0 +1,18 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T22:03:33Z"
+  kind: reread
+  status: pass
+  method: "Scoped shared task capability projection paragraph checked against detail/workspace callers and task_capabilities helper. SQL sequence and response parity evidence retained; no full-note or provider validation."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T22:03:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched tasks.py, capability, can_run, can_save_private and workspace references; dependency-only impact from projection extraction with unchanged authorization and SQL. Did not reread either full note."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T22:03:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched tasks.py, capability, can_run, can_save_private and workspace references; dependency-only impact from projection extraction with unchanged authorization and SQL. Did not reread either full note."

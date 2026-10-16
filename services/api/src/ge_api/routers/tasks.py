@@ -51,7 +51,6 @@ from ge_api.schemas import (
     VisibilityUpdate,
 )
 from ge_api.services.authored_runs import authored_task_run_status
-from ge_api.services.benchmark_access import may_save_private_task
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -68,6 +67,7 @@ from ge_api.services.gate import (
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.submission_eligibility import read_credential_provenance
+from ge_api.services.task_capabilities import read_task_capabilities
 from ge_api.services.task_reads import (
     attach_run_readiness,
     attach_task_taxonomy,
@@ -87,7 +87,6 @@ from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
     revoke_share,
-    runnable_to,
     set_visibility,
     visible_to,
 )
@@ -354,15 +353,9 @@ async def get_task(
 
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
-    detail.can_run = bool(
-        await session.scalar(
-            sa.select(runnable_to(principal)).where(Task.task_id == task_id)
-        )
-    )
-    detail.can_save_private = (
-        task.superseded_by_task_id is None
-        and await may_save_private_task(session, task, principal)
-    )
+    capabilities = await read_task_capabilities(session, task, principal)
+    detail.can_run = capabilities.can_run
+    detail.can_save_private = capabilities.can_save_private
     await attach_task_taxonomy(session, [detail])
     await attach_run_readiness(session, [task], [detail])
     detail.author_run_status = await authored_task_run_status(session, task)
