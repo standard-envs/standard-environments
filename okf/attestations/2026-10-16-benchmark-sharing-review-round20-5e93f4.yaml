@@ -1,0 +1,6 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T21:45:06Z"
+  kind: reread
+  status: pass
+  method: "Scoped run-group evidence authorization helper and four reader call sites checked against the sharing paragraph; bounded grant-query and revocation regression plus existing privacy tests passed. No full-note or provider validation."

@@ -72,7 +72,7 @@ from ge_api.schemas import (
     RunGroupTargetRead,
     RunSkillOverlayRead,
 )
-from ge_api.services.benchmark_access import may_read_shared_group, shared_group
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -165,6 +165,25 @@ def can_read_run_group(
         group.submitted_by == principal.user_id
         or (principal.is_admin and not group.owner_only)
     )
+
+
+async def _evidence_readable_group_ids(
+    session: AsyncSession, groups: Collection[RunGroup], principal: Principal
+) -> set[UUID]:
+    """Combine owner/operator access with one fresh lookup of benchmark grants."""
+    readable = {
+        group.group_id for group in groups if can_read_run_group(group, principal)
+    }
+    pending = {group.group_id for group in groups} - readable
+    if pending:
+        readable.update(
+            await session.scalars(
+                sa.select(RunGroup.group_id).where(
+                    RunGroup.group_id.in_(pending), shared_group(principal)
+                )
+            )
+        )
+    return readable
 
 
 class RunGroupCohortIneligible(RuntimeError):
@@ -1273,9 +1292,8 @@ async def read_run_group_attempt_slots(
 ) -> tuple[AttemptSlotRead, ...]:
     """Read logical slots for an owner, operator or authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if group is None or not (
-        can_read_run_group(group, principal)
-        or await may_read_shared_group(session, group, principal)
+    if group is None or group_id not in await _evidence_readable_group_ids(
+        session, (group,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
     slots = tuple(
@@ -1325,9 +1343,8 @@ async def read_run_group(
 ) -> RunGroupRead:
     """Read a group for its owner, an operator or an authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if group is None or not (
-        can_read_run_group(group, principal)
-        or await may_read_shared_group(session, group, principal)
+    if group is None or group_id not in await _evidence_readable_group_ids(
+        session, (group,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
@@ -1356,13 +1373,11 @@ async def read_run_groups(
             sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
         )
     }
+    readable = await _evidence_readable_group_ids(session, found.values(), principal)
     groups = []
     for group_id in group_ids:
         group = found.get(group_id)
-        if group is None or not (
-            can_read_run_group(group, principal)
-            or await may_read_shared_group(session, group, principal)
-        ):
+        if group is None or group_id not in readable:
             raise RunGroupNotFound(f"no run group {group_id}")
         groups.append(group)
     return await _run_group_reads(session, tuple(groups))
@@ -1390,9 +1405,8 @@ async def read_run_group_cohort(
 ) -> RunGroupCohortRead:
     """Page receipt-eligible comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
-    if anchor is None or not (
-        can_read_run_group(anchor, principal)
-        or await may_read_shared_group(session, anchor, principal)
+    if anchor is None or group_id not in await _evidence_readable_group_ids(
+        session, (anchor,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
     if (
