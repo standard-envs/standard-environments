@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -383,6 +384,7 @@ async def get_dataset_leaderboard(
     incomplete_offset: Annotated[int, Query(ge=0)] = 0,
     missing_limit: Annotated[int, Query(ge=1)] = 20,
     missing_offset: Annotated[int, Query(ge=0)] = 0,
+    section: Literal["all", "completed", "progress"] = "all",
 ) -> DatasetLeaderboardPage:
     """Public complete rounds plus the nearest communal round this viewer can open."""
     # Visitors share one slot: they are one anonymous caller to this limiter.
@@ -409,6 +411,7 @@ async def get_dataset_leaderboard(
                     incomplete_offset=incomplete_offset,
                     missing_limit=missing_limit,
                     missing_offset=missing_offset,
+                    **({"section": section} if section != "all" else {}),
                 )
     except TimeoutError as exc:
         raise HTTPException(
@@ -417,6 +420,7 @@ async def get_dataset_leaderboard(
             headers={"Retry-After": "1"},
         ) from exc
     return DatasetLeaderboardPage(
+        generated_at=datetime.now(UTC) if section == "completed" else None,
         items=leaderboard.rows,
         total=leaderboard.total,
         limit=limit,
@@ -426,6 +430,28 @@ async def get_dataset_leaderboard(
         nearest_incomplete_round=leaderboard.nearest_incomplete_round,
         incomplete_round_total=leaderboard.incomplete_round_total,
         incomplete_round_offset=leaderboard.incomplete_round_offset,
+    )
+
+
+@router.get(
+    "/{dataset_id}/leaderboard/snapshot",
+    response_model=DatasetLeaderboardPage,
+    summary="One bounded snapshot of completed community rounds",
+)
+async def get_dataset_leaderboard_snapshot(
+    principal: OptionalUser,
+    session: DbSession,
+    settings: ApiConfig,
+    dataset_id: UUID,
+) -> DatasetLeaderboardPage:
+    """Read up to 1,000 completed rounds in one statement, without progress scans."""
+    return await get_dataset_leaderboard(
+        principal,
+        session,
+        settings.model_copy(update={"max_page_size": 1000}),
+        dataset_id,
+        limit=1000,
+        section="completed",
     )
 
 

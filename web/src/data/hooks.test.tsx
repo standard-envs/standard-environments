@@ -146,12 +146,7 @@ describe("useDatasetLeaderboard", () => {
         queryKey: [
           ...queryKeys.dataset("dataset-1", "dev-contributor"),
           "leaderboard",
-          20,
-          0,
-          0,
-          20,
-          0,
-          false,
+          {},
         ],
       });
       const options = query?.options as unknown as {

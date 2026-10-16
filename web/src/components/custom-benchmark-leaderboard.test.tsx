@@ -177,7 +177,7 @@ it("closes a successful settings save when the score refresh fails", async () =>
   await screen.findAllByText("0.1400");
   fireEvent.click(screen.getByRole("button", { name: "Leaderboard settings" }));
   fireEvent.click(await screen.findByRole("button", { name: "Save and recalculate" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load leaderboard: score refresh offline");
+  expect(await screen.findByRole("alert")).toHaveTextContent("score refresh offline Showing saved results.");
   expect(screen.queryByRole("button", { name: "Save and recalculate" })).not.toBeInTheDocument();
   expect(fetch.mock.calls.filter(/** Count only save requests. */ ([, init]) => init?.method === "PUT")).toHaveLength(1);
 });
@@ -201,7 +201,7 @@ it("preserves settings edits when background scores fail and recover", async () 
   expect(screen.getByLabelText("Find leaderboard tasks")).toBe(input);
   expect(input).toHaveValue("task");
   offline = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
   await screen.findAllByText("0.1400");
   expect(screen.getByLabelText("Find leaderboard tasks")).toBe(input);
   fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));

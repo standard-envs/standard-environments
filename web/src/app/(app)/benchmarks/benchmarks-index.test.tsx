@@ -21,6 +21,22 @@ import * as identityStore from "@/lib/identity-store";
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
+/** Provide independent score/progress endpoints from the same benchmark fixture. */
+function mockLeaderboard() {
+  const read = vi.fn<typeof datasetApi.fetchDatasetLeaderboard>();
+  let initial: datasetApi.DatasetLeaderboardPage | undefined;
+  let initialProgress = true;
+  vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(async (id, signal) => {
+    initial = await read(id, signal, { limit: 1000, offset: 0 });
+    return initial ? { ...initial, nearestIncompleteRound: null, incompleteRoundTotal: 0 } : initial;
+  });
+  vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (id, signal, query) => {
+    if (initialProgress) { initialProgress = false; return initial; }
+    return read(id, signal, query);
+  });
+  return read;
+}
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -275,7 +291,7 @@ describe("BenchmarksPage", () => {
         latestAnalysisId: "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10",
       }],
     };
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockImplementation(
+    const leaderboard = mockLeaderboard().mockImplementation(
       async (_datasetId, _signal, query) => ({
         ...leaderboardPage,
         incompleteRoundOffset: query?.incompleteOffset ?? 0,
@@ -290,7 +306,7 @@ describe("BenchmarksPage", () => {
     expect(leaderboard).toHaveBeenCalledWith(
       APEX_AGENTS.id,
       expect.any(AbortSignal),
-      expect.objectContaining({ limit: 500, offset: 0 }),
+      expect.objectContaining({ limit: 1000, offset: 0 }),
     );
     expect(screen.queryByRole("table", { name: "Completed graded run activity" })).not.toBeInTheDocument();
     expect(screen.getByText("0.730")).toBeInTheDocument();
@@ -394,7 +410,7 @@ describe("BenchmarksPage", () => {
         taskVersion: 1,
       }],
     };
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+    const leaderboard = mockLeaderboard()
       .mockResolvedValueOnce({
         total: 0, limit: 500, offset: 0, taskCount: 480, items: [],
         incompleteRoundTotal: 2, incompleteRoundOffset: 0,
@@ -464,7 +480,7 @@ describe("BenchmarksPage", () => {
       progress: datasetApi.DatasetLeaderboardProgress = completionProgress(),
     ) => {
       vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-      vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue({
+      mockLeaderboard().mockResolvedValue({
         total: 0, limit: 500, offset: 0, taskCount: 240, items: [],
         incompleteRoundTotal: 1, incompleteRoundOffset: 0,
         nearestIncompleteRound: progress,
@@ -977,7 +993,7 @@ describe("BenchmarksPage", () => {
       incompleteRoundOffset: 0,
       nearestIncompleteRound,
     });
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+    const leaderboard = mockLeaderboard()
       .mockResolvedValueOnce(page(progress(1, 0, [missingTask])))
       .mockResolvedValueOnce(page(progress(2, 20, [])))
       .mockResolvedValue(page(progress(2, 0, [missingTask])));
@@ -1050,7 +1066,7 @@ describe("BenchmarksPage", () => {
       incompleteRoundOffset: 0,
       nearestIncompleteRound,
     });
-    const leaderboard = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard")
+    const leaderboard = mockLeaderboard()
       .mockResolvedValueOnce(page(progress(21, 0, [missingTask])))
       .mockResolvedValueOnce(page(progress(20, 20, [])))
       .mockResolvedValue(page(progress(20, 0, [missingTask])));
@@ -1071,7 +1087,7 @@ describe("BenchmarksPage", () => {
   it("shows the compatibility fallback when the leaderboard route is absent", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(undefined);
+    mockLeaderboard().mockResolvedValue(undefined);
 
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
@@ -1082,7 +1098,7 @@ describe("BenchmarksPage", () => {
   it("shows a leaderboard request error inline", async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockRejectedValue(
+    mockLeaderboard().mockRejectedValue(
       new Error("leaderboard failed"),
     );
 

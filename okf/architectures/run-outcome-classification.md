@@ -12,6 +12,12 @@ tags:
 timestamp: "2026-10-12T12:58:57.515593+00:00"
 status: stable
 sources:
+  - resource: "web/src/components/benchmark-freshness.tsx"
+  - resource: "web/src/lib/benchmark-cache/client.ts"
+  - resource: "web/src/lib/benchmark-cache/protocol.ts"
+  - resource: "web/src/lib/benchmark-cache/eviction.ts"
+  - resource: "web/src/lib/benchmark-cache/worker.ts"
+  - resource: "web/src/lib/benchmark-cache/provider.tsx"
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
@@ -1024,10 +1030,14 @@ not erase a valid score or masquerade as complete metadata. Ranked rows credit
 contributors by `contributor_label` only; credentials, funding route, and worker
 lane are absent from them. The
 benchmark library opens this table inline from each card and labels partial
-cost/runtime coverage. The client walks at most the top 1,000 completed rounds
-into one inline table without pagination and labels a truncated total. It accepts a multi-page read only after two
-consecutive passes return the same ordered public row payloads, restarting when
-a concurrent completion or regrade changes them. Each row carries `round_id`, null
+cost/runtime coverage. `GET /datasets/{id}/leaderboard/snapshot` returns at most
+1,000 completed rounds from one statement, with the total and `generated_at`.
+The client labels a truncated total. Incomplete-round navigation uses the existing
+leaderboard route with `section=progress`; it does not reread completed scores.
+The default `section=all` retains the combined paginated response.
+Retry metrics and measured trial rows are materialized before joining, so a
+nested-loop plan cannot repeat trial index lookups for every receipt aggregate.
+Contributor and judge summaries are restricted to the selected rounds. Each row carries `round_id`, null
 until the round registry records the round, and the table keys rows on it. Previous and
 next controls select among the communal incomplete rounds,
 reset the independent missing-task page, and clamp a stale selection after its
@@ -1546,3 +1556,30 @@ preserves the original per-step artifacts. It changes no outcome or validity gat
 Completed Batch agent evidence supplies retained usage and identity even when
 the separate grader is incomplete. Verifier authority still controls rewards,
 details and validity; collecting agent usage does not make the grader complete.
+
+## Browser benchmark cache
+
+The authenticated layout persists benchmark lists, facets, detail reads, leaderboard
+results and comparison-group summaries in IndexedDB. Cache keys include the API
+origin, schema version, identity and complete query parameters. Editor drafts,
+settings tokens, credentials and raw trajectories are excluded. Only a requested
+entry is restored into TanStack Query; the whole database is never hydrated.
+
+A shared worker owns storage and request scheduling. The dedicated-worker fallback
+uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
+one leaderboard read. Concurrent identical reads share a response; a later manual
+refresh makes a new request. The API retains its independent connection/admission
+limits and 10-second leaderboard deadline.
+
+Stored payloads are capped at 500,000,000 bytes, reduced when the browser reports
+less available quota. Writes evict least recently accessed entries. Browser storage
+remains expendable; a failed initialization falls back to in-memory queries.
+Scores older than 30 seconds remain visible during background refresh, with an
+update time and Refresh now action. A failed refresh keeps saved scores and shows
+the error. Authorization failures clear affected displayed and persisted data.
+
+Benchmark invalidations clear stored reads and notify other tabs. Generation checks
+reject writes and restores from reads that started before invalidation. Identity
+changes and logout clear stored results; cached data never authorizes an API call.
+The browser records `benchmark-cache-restore` timing through the next animation
+frame without including query values or identities.

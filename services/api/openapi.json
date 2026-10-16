@@ -6021,11 +6021,24 @@
         "type": "object"
       },
       "DatasetLeaderboardPage": {
+        "description": "A bounded leaderboard read and its server generation time.",
         "properties": {
           "dataset_id": {
             "format": "uuid",
             "title": "Dataset Id",
             "type": "string"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
           },
           "incomplete_round_offset": {
             "default": 0,
@@ -29695,6 +29708,21 @@
               "title": "Missing Offset",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "completed",
+                "progress"
+              ],
+              "title": "Section",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29823,6 +29851,50 @@
           }
         },
         "summary": "Run-group requests that complete one incomplete round exactly",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/leaderboard/snapshot": {
+      "get": {
+        "description": "Read up to 1,000 completed rounds in one statement, without progress scans.",
+        "operationId": "getDatasetLeaderboardSnapshot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One bounded snapshot of completed community rounds",
         "tags": [
           "datasets"
         ]

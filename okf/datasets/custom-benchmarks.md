@@ -689,6 +689,13 @@ judge settings. Public benchmark pages are unchanged. See
 
 ## Overall leaderboard
 
+Private list/detail reads, leaderboard pages and saved group summaries use the
+[shared browser benchmark cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
+Revision, group, partition and offset remain part of each query key. Settings
+choices, concurrency tokens and editor drafts are not persisted. Background
+score refresh errors retain the last result with its timestamp and a retry action.
+
+
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.

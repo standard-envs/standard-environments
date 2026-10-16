@@ -1,3 +1,4 @@
+import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -40,7 +41,7 @@ export function useTaxonomyRegistry() {
 
 /** The caller's custom benchmarks, keyed by user so a sign-in switch refetches. */
 export function useCustomBenchmarks(devUserId: string, enabled = true) {
-  return useQuery({
+  return useBenchmarkQuery({
     queryKey: customBenchmarkKeys.list(devUserId),
     queryFn: ({ signal }) => fetchCustomBenchmarks(signal),
     enabled,
@@ -49,7 +50,7 @@ export function useCustomBenchmarks(devUserId: string, enabled = true) {
 
 /** One of the caller's custom benchmarks. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string) {
-  return useQuery({
+  return useBenchmarkQuery({
     queryKey: customBenchmarkKeys.detail(devUserId, benchmarkId),
     queryFn: ({ signal }) => fetchCustomBenchmark(benchmarkId, signal),
   });

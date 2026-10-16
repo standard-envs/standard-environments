@@ -1,0 +1,107 @@
+import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { IdentityProvider } from "@/lib/identity";
+import { BenchmarkCacheProvider, useBenchmarkQuery } from "./provider";
+import { BenchmarkFreshness } from "@/components/benchmark-freshness";
+import type { CacheEntry } from "./protocol";
+
+const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
+vi.mock("./client", () => ({
+  setBenchmarkCache: vi.fn(),
+  BenchmarkCache: class {
+    epoch = fake.epoch;
+    constructor(readonly scope: string) {}
+    async open() { this.epoch = fake.epoch; }
+    async get(key: string) { fake.get(key); return fake.entries.get(key); }
+    async put(entry: CacheEntry) { fake.puts(entry); if (entry.epoch === fake.epoch) fake.entries.set(entry.key, entry); }
+    async clear() { fake.clear(); fake.entries.clear(); this.epoch = ++fake.epoch; }
+    close() {}
+  },
+}));
+const key = ["datasets", "owner", "apex", "leaderboard", "snapshot"];
+const query = vi.fn<() => Promise<string>>();
+
+/** Render persisted state and a real query refresh lifecycle. */
+function Result() {
+  const result = useBenchmarkQuery({ queryKey: key, queryFn: query });
+  return <><p>{result.data ?? "No scores"}</p><BenchmarkFreshness query={result} /></>;
+}
+
+/** Supply the same authenticated layout boundary used by the app. */
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const rendered = render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "owner", role: "contributor", displayName: "Owner", canReview: false }}><BenchmarkCacheProvider><Result /></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
+  return { client, ...rendered };
+}
+
+beforeEach(() => {
+  fake.entries.clear(); fake.epoch = 1; vi.clearAllMocks();
+  vi.stubGlobal("Worker", class {});
+  vi.stubGlobal("BroadcastChannel", undefined);
+  Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
+  query.mockReset().mockResolvedValue("New scores");
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
+
+it("restores fresh scores after a remount without another API request", async () => {
+  const first = mount();
+  expect(await screen.findByText("New scores")).toBeInTheDocument();
+  await waitFor(() => expect(fake.puts).toHaveBeenCalledTimes(1));
+  first.unmount();
+  mount();
+  expect(await screen.findByText("New scores")).toBeInTheDocument();
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(fake.get).toHaveBeenCalledTimes(2);
+});
+
+it("renders stale scores while refreshing and preserves them on network failure", async () => {
+  fake.entries.set(hashKey(key), { key: hashKey(key), value: "Saved scores", epoch: 1, updatedAt: Date.now() - 31_000 });
+  let reject!: (error: Error) => void;
+  query.mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
+  mount();
+  expect(await screen.findByText("Saved scores")).toBeInTheDocument();
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+  await act(async () => reject(new Error("offline")));
+  expect(await screen.findByRole("alert")).toHaveTextContent("offline Showing saved results.");
+  expect(screen.getByText("Saved scores")).toBeInTheDocument();
+  query.mockResolvedValue("Recovered scores");
+  fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+  expect(await screen.findByText("Recovered scores")).toBeInTheDocument();
+});
+
+it("evicts private data on authorization failure without an automatic retry loop", async () => {
+  fake.entries.set(hashKey(key), { key: hashKey(key), value: "Private scores", epoch: 1, updatedAt: Date.now() - 31_000 });
+  query.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
+  mount();
+  await waitFor(() => expect(fake.clear).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText("Private scores")).not.toBeInTheDocument();
+  expect(fake.entries.size).toBe(0);
+  expect(query).toHaveBeenCalledTimes(1);
+});
+
+it("invalidates persisted results and refetches in the new generation", async () => {
+  const { client } = mount();
+  await screen.findByText("New scores");
+  query.mockResolvedValue("After regrade");
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  expect(await screen.findByText("After regrade")).toBeInTheDocument();
+  await waitFor(() => expect(fake.entries.get(hashKey(key))?.value).toBe("After regrade"));
+  expect(fake.entries.get(hashKey(key))?.epoch).toBe(fake.epoch);
+});
+
+it("repeats invalidation when another mutation finishes during refresh", async () => {
+  const { client } = mount();
+  await screen.findByText("New scores");
+  let finish!: (value: string) => void;
+  query.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  const mutation = () => client.getMutationCache().build(client, { mutationFn: async () => "saved" }).execute(undefined);
+  await act(async () => { await mutation(); });
+  await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
+  await act(async () => { await mutation(); });
+  query.mockResolvedValue("Second mutation scores");
+  await act(async () => { finish("First mutation scores"); });
+  expect(await screen.findByText("Second mutation scores")).toBeInTheDocument();
+  await waitFor(() => expect(fake.entries.get(hashKey(key))?.value).toBe("Second mutation scores"));
+  expect(fake.clear).toHaveBeenCalledTimes(2);
+});

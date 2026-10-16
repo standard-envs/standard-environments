@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CacheCommand, CacheReply, CacheEntry, WireResponse } from "./protocol";
+
+/** Model browser lock ownership and queuing independently of the worker scheduler. */
+class Locks {
+  private tails = new Map<string, Promise<unknown>>();
+  request(name: string, options: unknown, callback?: (lock: object | null) => unknown): Promise<unknown> {
+    const fn = typeof options === "function" ? options as (lock: object | null) => unknown : callback!;
+    const tail = this.tails.get(name);
+    if (tail && typeof options === "object" && options && "ifAvailable" in options) return Promise.resolve(fn(null));
+    const next = (tail ?? Promise.resolve()).then(() => fn({ name }));
+    this.tails.set(name, next);
+    void next.finally(() => { if (this.tails.get(name) === next) this.tails.delete(name); }).catch(() => {});
+    return next;
+  }
+}
+let send: <T>(operation: CacheCommand["operation"], extra?: Partial<CacheCommand>) => Promise<T>;
+
+beforeEach(async () => {
+  vi.resetModules();
+  vi.stubGlobal("indexedDB", undefined);
+  vi.stubGlobal("onconnect", null);
+  Object.defineProperty(navigator, "locks", { configurable: true, value: new Locks() });
+  await import("./worker");
+  let sequence = 0;
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  const port = {
+    onmessage: null as ((event: { data: CacheCommand }) => void) | null,
+    start() {},
+    postMessage(reply: CacheReply) {
+      const entry = pending.get(reply.id)!;
+      if (reply.error) entry.reject(new Error(reply.error)); else entry.resolve(reply.value);
+      pending.delete(reply.id);
+    },
+  };
+  (globalThis as unknown as { onconnect: (event: { ports: typeof port[] }) => void }).onconnect({ ports: [port] });
+  send = <T,>(operation: CacheCommand["operation"], extra: Partial<CacheCommand> = {}) => new Promise<T>((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, { resolve: (value) => resolve(value as T), reject });
+    port.onmessage!({ data: { id, scope: "owner", operation, ...extra } });
+  });
+  await send("open");
+});
+afterEach(() => { vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
+
+it("rejects writes from before invalidation and isolates identities", async () => {
+  const { epoch } = await send<{ epoch: number }>("open");
+  const entry: CacheEntry = { key: "scores", epoch, updatedAt: Date.now(), value: "private" };
+  await send("put", { entry });
+  expect(await send("get", { key: "scores" })).toEqual(entry);
+  await send("clear");
+  await send("put", { entry });
+  expect(await send("get", { key: "scores" })).toBeUndefined();
+  await send("open", { scope: "stranger" });
+  expect(await send("get", { key: "scores" })).toBeUndefined();
+});
+
+it("deduplicates simultaneous requests while allowing an explicit later refresh", async () => {
+  let finish!: () => void;
+  const fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = () => resolve(new Response('{"score":0.5}')); }));
+  vi.stubGlobal("fetch", fetch);
+  const url = `${location.origin}/api/ge/datasets/apex/leaderboard/snapshot`;
+  const first = send<WireResponse>("fetch", { url });
+  const second = send<WireResponse>("fetch", { url });
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  finish();
+  expect((await first).body).toBe('{"score":0.5}');
+  expect((await second).body).toBe('{"score":0.5}');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 100);
+  fetch.mockResolvedValue(new Response('{"score":0.8}'));
+  expect((await send<WireResponse>("fetch", { url })).body).toBe('{"score":0.8}');
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("bounds all benchmark network reads to two and leaderboard reads to one", async () => {
+  let active = 0, maximum = 0, boards = 0, maximumBoards = 0;
+  const finish: (() => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: URL) => new Promise<Response>((resolve) => {
+    active += 1; maximum = Math.max(maximum, active);
+    const board = url.pathname.includes("leaderboard");
+    if (board) { boards += 1; maximumBoards = Math.max(maximumBoards, boards); }
+    finish.push(() => { active -= 1; if (board) boards -= 1; resolve(new Response("{}")); });
+  })));
+  const requests = ["datasets/a/leaderboard/snapshot", "datasets/b/leaderboard/snapshot", "datasets", "datasets/facets"].map((path) => send("fetch", { url: `${location.origin}/api/ge/${path}` }));
+  for (let completed = 0; completed < 4; completed += 1) {
+    await vi.waitFor(() => expect(finish.length).toBeGreaterThan(0));
+    finish.shift()!();
+  }
+  await Promise.all(requests);
+  expect(maximum).toBe(2);
+  expect(maximumBoards).toBe(1);
+});
+
+it("does not cache rejected reads or accept arbitrary worker fetch URLs", async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response("Forbidden", { status: 403 }));
+  vi.stubGlobal("fetch", fetch);
+  const url = `${location.origin}/api/ge/datasets/apex`;
+  expect((await send<WireResponse>("fetch", { url })).status).toBe(403);
+  expect(await send("get", { key: `network:${url}` })).toBeUndefined();
+  await expect(send("fetch", { url: "https://example.com/api/ge/datasets" })).rejects.toThrow("Unsupported");
+  await expect(send("fetch", { url: `${location.origin}/api/ge/credentials` })).rejects.toThrow("Unsupported");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
