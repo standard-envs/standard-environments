@@ -53,7 +53,6 @@ from ge_api.services.benchmark_deletion import (
 )
 from ge_api.services.benchmark_sharing import (
     grant_benchmark,
-    invalidate_benchmark_recipient,
     require_share_manager,
 )
 from ge_api.services.custom_benchmark_leaderboard import (
@@ -82,6 +81,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_reads import task_reads
+from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
@@ -878,7 +878,7 @@ async def remove_benchmark_share(
         await require_share_manager(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    await invalidate_benchmark_recipient(session, user_id)
+    await invalidate_user_share_authorization(session, user_id)
     await session.execute(
         sa.delete(CustomBenchmarkShare).where(
             CustomBenchmarkShare.benchmark_id == benchmark_id,
