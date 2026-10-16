@@ -909,6 +909,8 @@ async def read_trial_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
     """Read visible authoritative trial evidence for one bounded requested batch."""
+    # Review: co-location keeps cost and reasoning authority shared with aggregate
+    # run evidence without private cross-module dependencies or a broader refactor.
     if not trial_ids:
         return {}
     rows = await session.execute(
