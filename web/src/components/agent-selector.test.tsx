@@ -4691,7 +4691,66 @@ describe("stored CLI lists (main VM)", () => {
     );
 
     expect(screen.queryByText(/has not listed this sign-in/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Refresh codex models" })).toBeNull();
+  });
+
+  it("offers a refresh on a good list, so a model the account gained since appears", async () => {
+    let finish: () => void = () => undefined;
+    const onRelist = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+      card,
+      onRelist,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+
+    expect(onRelist).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: "codex" }),
+      CREDENTIAL_ID,
+    );
+    const refreshing = screen.getByRole("button", { name: "Refresh codex models" });
+    expect(refreshing).toBeDisabled();
+    expect(refreshing).toHaveTextContent("refreshing models…");
+    finish();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh codex models" })).toBeEnabled(),
+    );
+  });
+
+  it("clears a failed refresh's message when the card is refreshed again", async () => {
+    const onRelist = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("The main VM has not listed this sign-in's codex models yet."))
+      .mockResolvedValue(undefined);
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+      card,
+      onRelist,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+    expect(await screen.findByText(/has not listed this sign-in's codex models/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(/has not listed this sign-in's codex models/)).toBeNull(),
+    );
+  });
+
+  it("refreshes the native sign-in's list on a gateway-routed card, not its API key", async () => {
+    const onRelist = vi.fn().mockResolvedValue(undefined);
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+      { ...card, gateway: "litellm", credentialId: "openai-api-key" },
+      onRelist,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+
+    expect(onRelist).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: "codex" }),
+      CREDENTIAL_ID,
+    );
   });
 
   it("shows a failed list's reason with a refresh action", async () => {

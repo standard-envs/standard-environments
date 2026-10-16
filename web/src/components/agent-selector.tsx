@@ -821,6 +821,8 @@ export function AgentSelector({
   const [pendingHarness, setPendingHarness] = useState("");
   const [loadingHarnesses, setLoadingHarnesses] = useState<readonly string[]>([]);
   const [pickRefusal, setPickRefusal] = useState<string | null>(null);
+  // Cards whose sign-in is being listed again, until the new list lands.
+  const [relistingKeys, setRelistingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
@@ -1431,13 +1433,18 @@ export function AgentSelector({
           // The row's wait may be another sign-in's; only this card's own listing stalls it.
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
-          const relistCredentialId = target.credentialId ?? agent.satisfyingCredentialId;
+          // A gateway card's credential funds the gateway; the stored list is the native sign-in's.
+          const relistCredentialId = target.gateway
+            ? agent.satisfyingCredentialId
+            : (target.credentialId ?? agent.satisfyingCredentialId);
+          // A good list is offered too: a model the account gained since it was
+          // listed appears only once the sign-in is listed again.
           const relistable =
             onRelist !== undefined &&
             relistCredentialId !== undefined &&
             listedCatalog !== undefined &&
-            listedCatalog.freshness !== "fresh" &&
             (listingStalled || listedCatalog.reason !== "listing");
+          const relisting = relistingKeys.has(cardRowKey(target));
           // The main VM lists only its baked CLI: the wait is the sign-in's, and a
           // pick with no list of its own shows the newest list, named by its release.
           const shownReason = listingStalled
@@ -2050,17 +2057,30 @@ export function AgentSelector({
               {relistable ? (
                 <button
                   type="button"
-                  className="font-mono text-[10px] text-faint hover:underline"
+                  className="font-mono text-[10px] text-faint hover:underline disabled:no-underline"
                   aria-label={`Refresh ${target.harness} models`}
+                  disabled={relisting}
                   onClick={() => {
-                    onRelist(target, relistCredentialId).catch((error: unknown) =>
-                      setPickRefusal(
-                        `${target.harness}: ${error instanceof Error ? error.message : String(error)}`,
-                      ),
-                    );
+                    const key = cardRowKey(target);
+                    // A retry starts clean: an earlier refresh's failure no longer applies.
+                    setPickRefusal(null);
+                    setRelistingKeys((keys) => new Set(keys).add(key));
+                    onRelist(target, relistCredentialId)
+                      .catch((error: unknown) =>
+                        setPickRefusal(
+                          `${target.harness}: ${error instanceof Error ? error.message : String(error)}`,
+                        ),
+                      )
+                      .finally(() =>
+                        setRelistingKeys((keys) => {
+                          const next = new Set(keys);
+                          next.delete(key);
+                          return next;
+                        }),
+                      );
                   }}
                 >
-                  refresh models
+                  {relisting ? "refreshing models…" : "refresh models"}
                 </button>
               ) : null}
             </li>

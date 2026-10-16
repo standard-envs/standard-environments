@@ -1,0 +1,35 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/refresh-cli-models"
+  at: "2026-10-15T23:50:10Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh sentences in agent-roster.md and harbor-harness-matrix.md against relistable in web/src/components/agent-selector.tsx, usePickerRoster.relist in web/src/data/hooks.ts, refresh_credential_models in services/api/src/ge_api/routers/settings.py and models_refresh/refresh_models in cli/src/ge_cli. The rest of both notes was not re-read."
+  details: "Refresh models (2026-10-15): the launcher offers refresh models on every stored-list card, a good list included, and re-reads the card until the refreshed sign-in's catalog observed_at moves or LISTING_DEADLINE_MS passes; ge models refresh [--credential] calls the same route."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/refresh-cli-models"
+  at: "2026-10-15T23:50:10Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh sentences in agent-roster.md and harbor-harness-matrix.md against relistable in web/src/components/agent-selector.tsx, usePickerRoster.relist in web/src/data/hooks.ts, refresh_credential_models in services/api/src/ge_api/routers/settings.py and models_refresh/refresh_models in cli/src/ge_cli. The rest of both notes was not re-read."
+  details: "Refresh models (2026-10-15): the launcher offers refresh models on every stored-list card, a good list included, and re-reads the card until the refreshed sign-in's catalog observed_at moves or LISTING_DEADLINE_MS passes; ge models refresh [--credential] calls the same route."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/refresh-cli-models"
+  at: "2026-10-15T23:50:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for relist, refresh models and listing; none describes the launcher's model refresh. The notes were not re-read in full."
+  details: "Dependency only: web/src/data/hooks.ts changed only usePickerRoster.relist, which now waits for the refreshed sign-in's new model list."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/refresh-cli-models"
+  at: "2026-10-15T23:50:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for relist, refresh models and listing; none describes the launcher's model refresh. The notes were not re-read in full."
+  details: "Dependency only: web/src/data/hooks.ts changed only usePickerRoster.relist, which now waits for the refreshed sign-in's new model list."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/refresh-cli-models"
+  at: "2026-10-15T23:50:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for relist, refresh models and listing; none describes the launcher's model refresh. The notes were not re-read in full."
+  details: "Dependency only: web/src/data/hooks.ts changed only usePickerRoster.relist, which now waits for the refreshed sign-in's new model list."

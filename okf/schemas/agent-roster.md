@@ -169,7 +169,13 @@ the release it was listed at, and the catalog carries it as `listed_release`
 (omitted for claude-code's one unversioned list). With no list at all, or a failed list being listed
 again, the catalog is unavailable with reason `listing`; a listing whose attempts
 all expired reads `listing_timed_out`. `POST /settings/credentials/{id}/models/refresh`
-returns `{requested: [{harness, version}]}`, one listing per CLI it queued.
+returns `{requested: [{harness, version}]}`, one listing per CLI it queued. Since
+2026-10-15 the launcher offers "refresh models" on every stored-list card, a good one
+included, so a model the account gained since its last listing appears without waiting
+for the six-hour relist; the card then re-reads every `LISTING_POLL_MS` until the
+catalog's `observed_at` moves or `LISTING_DEADLINE_MS` passes (`usePickerRoster.relist`).
+`ge models refresh [--credential <id>]` calls the same route for each of the caller's
+sign-ins, or the one named.
 
 From 2026-09-30 the web client reads the two responses as two types. The
 deferred page's model keys are placeholders shaped like a real empty catalog,
