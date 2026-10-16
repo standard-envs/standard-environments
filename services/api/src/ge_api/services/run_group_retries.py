@@ -342,6 +342,8 @@ class GroupAttemptExecutionRead:
 
 @dataclass(frozen=True, slots=True)
 class GroupOperatorRetryStateRead:
+    """Retry counts and current-source launch authority for the group operator."""
+
     active_count: int
     pending_count: int
     retryable_count: int
@@ -442,6 +444,7 @@ async def read_run_group_attempt_execution_history(
     slot_id: UUID,
     principal: Principal,
 ) -> tuple[AttemptExecutionRead, ...]:
+    """Read slot ancestry for an authorized owner, operator or benchmark recipient."""
     slot = await session.get(RunGroupAttemptSlot, slot_id)
     if slot is None:
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
@@ -486,6 +489,7 @@ async def list_run_group_attempt_execution_history(
     limit: int,
     cursor: LineageCursor | None,
 ) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
+    """Page group ancestry for an authorized owner, operator or benchmark recipient."""
     group = await session.get(RunGroup, group_id)
     if group is None or not (
         can_read_run_group(group, principal)
@@ -698,6 +702,7 @@ async def read_run_group_operator_retry_state(
     principal: Principal,
     storage: ObjectStorage,
 ) -> GroupOperatorRetryStateRead:
+    """Count operator actions, filtering new execution by current task authority."""
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
     )

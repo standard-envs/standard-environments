@@ -20,12 +20,15 @@ from ge_api.schemas import (
     BenchmarkLeaderboardTask,
     BenchmarkLeaderboardTaskSource,
 )
-from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
 )
-from ge_api.services.leaderboard_sources import comparison_members, task_sources
+from ge_api.services.leaderboard_sources import (
+    comparison_members,
+    source_group_access,
+    task_sources,
+)
 from ge_api.services.run_groups import (
     canonical_run_group_digest,
     retain_benchmark_snapshot,
@@ -147,7 +150,7 @@ async def write_settings(
                 .where(
                     RunGroup.group_id.in_(source_ids),
                     RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                    benchmark_evaluation_access(principal),
+                    source_group_access(benchmark, principal),
                     run_group_evidence_allowed(principal),
                 )
                 .order_by(RunGroup.group_id)

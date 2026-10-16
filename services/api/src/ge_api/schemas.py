@@ -1560,6 +1560,8 @@ class RunGroupOperatorRetryRead(BaseModel):
 
 
 class RunGroupOperatorRetryStateRead(BaseModel):
+    """Operator retry counts and current authority to launch the source again."""
+
     can_run_again: bool = False
     active_count: int = Field(ge=0)
     pending_count: int = Field(ge=0)

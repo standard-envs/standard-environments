@@ -1,0 +1,72 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:56:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact check for docstring/OpenAPI description additions only: no runtime claim in these notes changed. Retained explicit RunRead diagnostic visibility ruling; no full reread."

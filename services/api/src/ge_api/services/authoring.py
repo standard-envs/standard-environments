@@ -390,7 +390,10 @@ async def _draft_row(
     *,
     for_update: bool = False,
 ) -> TaskDraft:
+    """Read an authorized draft, locking its task and benchmark grants for writes."""
+
     async def base_task(draft: TaskDraft, *, lock: bool = False) -> Task | None:
+        """Load the base, optionally locking it without blocking launch FKs."""
         if draft.base_task_id is None:
             return None
         statement = sa.select(Task).where(Task.task_id == draft.base_task_id)
@@ -399,6 +402,7 @@ async def _draft_row(
         return await session.scalar(statement.execution_options(populate_existing=True))
 
     async def visible(draft: TaskDraft, task: Task | None) -> bool:
+        """Admit draft owners, operators or callers authorized to edit its base task."""
         if principal.is_admin or draft.contributor_id == principal.user_id:
             return True
         if task is None:
@@ -610,6 +614,7 @@ async def create_or_resume_draft(
     principal: Principal,
     base_task_id: UUID,
 ) -> AuthoringDraft:
+    """Create or resume an editable task draft under identity and grant locks."""
     storage = _require_layered_storage(storage)
     task = await session.get(Task, base_task_id)
     if task is None:

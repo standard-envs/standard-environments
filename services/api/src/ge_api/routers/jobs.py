@@ -217,6 +217,8 @@ async def _read(
         refused_env_count=len(refused_env_names),
         external_ref=job.external_ref if owns else None,
         attempts=job.attempts,
+        # RunRead’s explicit visible-row contract includes failure diagnostics.
+        # Match that evidence; owner-only env and external references stay withheld.
         last_error=job.last_error,
         failure_stage=job.failure_stage,
         failure_reason=job.failure_reason,
@@ -551,6 +553,7 @@ async def retry_agent(
     job_id: UUID,
     body: AgentRetryRequest | None = None,
 ) -> JobSubmissionRead:
+    """Retry an eligible owned job and return its caller-scoped evidence."""
     request = body or AgentRetryRequest()
     try:
         job = await retry_agent_job(

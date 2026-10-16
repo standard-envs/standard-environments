@@ -18153,6 +18153,7 @@
         "type": "object"
       },
       "RunGroupOperatorRetryStateRead": {
+        "description": "Operator retry counts and current authority to launch the source again.",
         "properties": {
           "active_count": {
             "minimum": 0.0,
@@ -22787,6 +22788,7 @@
         "type": "string"
       },
       "TaskWorkspaceRead": {
+        "description": "Task content and caller capabilities for editing, saving and execution.",
         "properties": {
           "can_edit": {
             "title": "Can Edit",
@@ -33094,6 +33096,7 @@
     },
     "/jobs/{job_id}/retry-agent": {
       "post": {
+        "description": "Retry an eligible owned job and return its caller-scoped evidence.",
         "operationId": "retryAgent",
         "parameters": [
           {

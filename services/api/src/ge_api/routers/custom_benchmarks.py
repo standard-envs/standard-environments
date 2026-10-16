@@ -81,7 +81,7 @@ from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_reads import task_reads
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
 router = APIRouter(prefix="/custom-benchmarks", tags=["custom-benchmarks"])
@@ -122,10 +122,11 @@ def benchmark_read(
     *,
     edit_granted: bool = False,
 ) -> CustomBenchmarkRead:
-    """Serialize benchmark authority and lifecycle, separate from account roles."""
+    """Serialize caller edit/share authority and benchmark lifecycle."""
     can_share = principal.is_admin or benchmark.owner_id == principal.user_id
     return CustomBenchmarkRead(
-        can_edit=(can_share or edit_granted)
+        can_edit=(principal.is_admin or principal.role is Role.CONTRIBUTOR)
+        and (can_share or edit_granted)
         and benchmark.archived_at is None
         and benchmark.deletion_started_at is None,
         can_share=can_share,

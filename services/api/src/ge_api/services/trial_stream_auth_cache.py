@@ -23,6 +23,8 @@ class _InFlightState:
 
 
 class TrialStreamAuthorizationCache:
+    """Cache stream grants with global, per-user and per-key invalidation."""
+
     def __init__(self, *, ttl_seconds: float = 1.0) -> None:
         self._ttl_seconds = ttl_seconds
         self._entries: dict[AuthorizationKey, _Entry] = {}

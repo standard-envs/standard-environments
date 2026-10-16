@@ -174,6 +174,7 @@ class TaskShareAuthorizationListener:
         _channel: str,
         payload: str,
     ) -> None:
+        """Apply a user-wide or task-specific invalidation notification."""
         try:
             message = json.loads(payload)
             if message.get("scope") == "user" and isinstance(

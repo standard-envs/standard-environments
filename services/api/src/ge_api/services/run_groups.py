@@ -1261,6 +1261,7 @@ async def read_run_group_attempt_slots(
     group_id: UUID,
     principal: Principal,
 ) -> tuple[AttemptSlotRead, ...]:
+    """Read logical slots for an owner, operator or authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
     if group is None or not (
         can_read_run_group(group, principal)
@@ -1312,6 +1313,7 @@ async def read_run_group_attempt_slots(
 async def read_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
+    """Read a group for its owner, an operator or an authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
     if group is None or not (
         can_read_run_group(group, principal)

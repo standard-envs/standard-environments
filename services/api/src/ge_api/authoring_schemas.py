@@ -307,6 +307,8 @@ class DraftCriteriaRead(TaskCriteriaRead):
 
 
 class TaskWorkspaceRead(BaseModel):
+    """Task content and caller capabilities for editing, saving and execution."""
+
     task: TaskRead
     validity_gate: ValidityGateRead | None
     instruction: str

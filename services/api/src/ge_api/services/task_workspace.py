@@ -64,6 +64,8 @@ _projection_semaphore_lock = Lock()
 
 @dataclass(frozen=True, slots=True)
 class TaskWorkspace:
+    """Task content with the caller’s edit, private-save and execution capabilities."""
+
     task: Task
     validity_gate: ValidityGateResult | None
     instruction: str

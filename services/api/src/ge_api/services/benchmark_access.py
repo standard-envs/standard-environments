@@ -24,7 +24,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkTask,
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 
 
 def benchmark_grant(
@@ -55,7 +55,9 @@ def benchmark_access(
 def shared_task(
     principal: Principal, task_id: Any = Task.task_id, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
-    """Grant access to current members without publishing or copying task shares."""
+    """Grant member reads; edits also require contributor or operator authority."""
+    if edit and not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
+        return sa.false()
     return (
         sa.select(1)
         .select_from(CustomBenchmarkTask)
