@@ -39,6 +39,7 @@ class ReadBudget:
         bytes_left = MAX_READ_BYTES - self.bytes
         limited = statement.limit(rows_left + 1)
         probe = limited.subquery()
+        # Keep PostgreSQL from recomputing the size aggregate for each returned row.
         metrics = (
             sa.select(
                 sa.func.count().label("budget_rows"),
@@ -53,6 +54,7 @@ class ReadBudget:
             )
             .select_from(probe)
             .cte()
+            .prefix_with("MATERIALIZED")
         )
         count, size = (await session.execute(sa.select(metrics))).one()
         if count > rows_left or size > bytes_left:

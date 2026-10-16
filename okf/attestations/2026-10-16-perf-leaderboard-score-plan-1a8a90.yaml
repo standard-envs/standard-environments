@@ -1,0 +1,6 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/perf-leaderboard-score-plan"
+  at: "2026-10-16T06:57:19Z"
+  kind: reread
+  status: pass
+  method: "Read the leaderboard SQL budget paragraph against ReadBudget.read and real Cloud SQL EXPLAIN plans. Verified unchanged Group 1 score response and aggregate execution once per statement. The remaining note was not re-read."

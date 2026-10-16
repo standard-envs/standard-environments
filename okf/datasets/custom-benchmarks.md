@@ -887,7 +887,9 @@ Reads share public leaderboard admission: one request per principal, four per pr
 and a ten-second deadline including the queue and ownership read. A timeout returns
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
-read statement. An empty size probe returns immediately at that read snapshot.
+read statement. The size aggregate is a materialized CTE, evaluated once per SQL
+statement rather than once per result row. An empty size probe returns immediately
+at that read snapshot.
 The comparison-group metadata reader accepts a caller-owned budget and previously
 loaded legacy settings; Task QA shares both across its inventory request, while
 standalone comparison-group reads retain their own request budget.
