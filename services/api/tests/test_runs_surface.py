@@ -2312,6 +2312,8 @@ async def test_run_trial_cost_fallback_requires_measured_zero(
     trial.cost_measurement_source = source
     row = _row(await _page(client, RUNNER), job)
     assert row["cost_usd"] == expected
+    summary = (await _trial_summaries(client, row))[str(trial.trial_id)]
+    assert summary["cost_usd"] == expected
 
 
 async def test_superseded_attempt_keeps_its_measured_spend(client, session, corpus):

@@ -818,6 +818,8 @@ their summaries and rewards are withheld. A child without a summary says
 "Trial details unavailable" and shows no trial link or individual grade, including
 responses without summaries. Deferred rows say "Loading trial details…" until checked;
 failed reads offer Retry instead of treating pending evidence as unavailable.
+Trial details and run totals share measured-cost authority: positive historical
+costs are recorded, while zero is recorded only from explicit ATIF final metrics.
 Missing individual usage stays unknown:
 job totals are never allocated to children. Historical promoted job and trial token counters
 remain visible when no retained trajectory projection exists, without invented

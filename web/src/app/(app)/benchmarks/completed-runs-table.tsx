@@ -253,9 +253,8 @@ export function CompletedRunsTable({
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: rewards.length ? Math.max(...rewards) : null } : first;
             const expandable = trialIds.length > 1 || expanded.has(groupKey) || (groupRounds && groupKey !== first.jobId && moreRoundsAvailable);
-            // Review: one row renderer keeps optional columns and their order identical.
-            // Trial evidence replaces individual metrics and identity; task/configuration
-            // metadata stays with its owner. Separate row trees would duplicate this contract.
+            // Review: keep the trial projection beside the single shared column renderer.
+            // A one-use wrapper would add indirection without changing the tested column contract.
             const rows = [{ run, trialId: null as string | null, detailsState: "available" }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
               const owner = trials.get(trialId)!;
               const evidence = owner.trialSummaries?.[trialId] ?? details.summaries[trialId];

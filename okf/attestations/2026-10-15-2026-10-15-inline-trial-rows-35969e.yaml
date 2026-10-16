@@ -103,3 +103,10 @@
   status: pass
   method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
   details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:42:21Z"
+  kind: reread
+  status: pass
+  method: "Read the inline measured-cost paragraph against the shared SQL cost projection used by trial summary reads and retained job totals; unrelated outcome and pricing sections were not re-read."
+  details: "Trial details preserve positive historical costs and explicit ATIF zero measurements while treating context and gateway placeholder zeros as unknown, matching aggregate measured-cost authority."

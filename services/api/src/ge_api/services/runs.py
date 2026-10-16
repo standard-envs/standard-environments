@@ -890,6 +890,21 @@ def _trial_reasoning_efforts(
     return tuple(dict.fromkeys(efforts or ([fallback] if fallback else [])))
 
 
+def _measured_trial_cost() -> sa.ColumnElement[float | None]:
+    """Positive historical costs are measured; zero needs explicit ATIF authority."""
+    return sa.case(
+        (
+            sa.or_(
+                Trial.cost_usd > 0,
+                Trial.cost_measurement_source
+                == CostMeasurementSource.ATIF_FINAL_METRICS,
+            ),
+            Trial.cost_usd,
+        ),
+        else_=None,
+    )
+
+
 async def read_trial_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
@@ -904,11 +919,10 @@ async def read_trial_summaries(
             Trial.agent_name,
             Trial.agent_version,
             Trial.model_name,
-            Trial.cost_usd,
+            _measured_trial_cost().label("cost_usd"),
             Trial.n_input_tokens,
             Trial.n_cache_tokens,
             Trial.n_output_tokens,
-            Trial.cost_measurement_source,
             Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
             Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),
@@ -949,7 +963,7 @@ async def read_trial_summaries(
             n_input_tokens=row.n_input_tokens,
             n_cache_tokens=row.n_cache_tokens,
             n_output_tokens=row.n_output_tokens,
-            cost_usd=row.cost_usd if row.cost_measurement_source is not None else None,
+            cost_usd=row.cost_usd,
             retained_metrics=metrics,
         )
     return summaries
@@ -1082,17 +1096,7 @@ async def retained_trial_cost_totals(
     """Measured spend from every trial in a complete per-job execution inventory."""
     if not job_ids:
         return {}
-    measured = sa.case(
-        (
-            sa.or_(
-                Trial.cost_usd > 0,
-                Trial.cost_measurement_source
-                == CostMeasurementSource.ATIF_FINAL_METRICS,
-            ),
-            Trial.cost_usd,
-        ),
-        else_=None,
-    )
+    measured = _measured_trial_cost()
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.sum(measured))
         .join(Job, Job.job_id == Trial.job_id)
