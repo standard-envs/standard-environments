@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoImports,
@@ -341,51 +342,55 @@ function RepoBenchmarkSource({
         </p>
       ) : null}
       {imports.data && imports.data.length > 0 ? (
-        <table aria-label="Imports" className="w-full max-w-3xl text-left">
-          <thead className="text-[10.5px] text-faint">
-            <tr>
-              <th className="py-1 pr-3 font-medium">Commit</th>
-              <th className="py-1 pr-3 font-medium">Imported</th>
-              <th className="py-1 pr-3 font-medium">Tasks</th>
-              <th className="py-1" />
-            </tr>
-          </thead>
-          <tbody>
-            {imports.data.map((item) => {
-              const isCurrent = item.import_id === link.current_import_id;
-              return (
-                <tr key={item.import_id} className="border-t border-border-soft align-top">
-                  <td className="py-1 pr-3 font-mono" title={item.commit_sha}>
-                    {item.commit_sha.slice(0, 7)}
-                    {isCurrent ? <span className="ml-2 text-accent">current</span> : null}
-                  </td>
-                  <td className="py-1 pr-3 text-muted">{formatRelative(item.created_at)}</td>
-                  <td
-                    className={
-                      item.state === "failed" ? "py-1 pr-3 text-warn" : "py-1 pr-3 text-muted"
-                    }
-                  >
-                    {item.state === "running" ? "importing · " : ""}
-                    {importSummary(item)}
-                    <ImportFolders item={item} />
-                  </td>
-                  <td className="py-1 text-right">
-                    {canWrite && item.state === "done" && !isCurrent ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={current.isPending}
-                        onClick={() => current.mutate(item.import_id)}
-                      >
-                        Make current
-                      </Button>
-                    ) : null}
-                  </td>
+        <div className="max-w-3xl">
+          <FourRowScroll label="Import history">
+            <table aria-label="Imports" className="w-full text-left">
+              <thead className="sticky top-0 z-10 bg-panel text-[10.5px] text-faint">
+                <tr>
+                  <th className="py-1 pr-3 font-medium">Commit</th>
+                  <th className="py-1 pr-3 font-medium">Imported</th>
+                  <th className="py-1 pr-3 font-medium">Tasks</th>
+                  <th className="py-1" />
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                {imports.data.map((item) => {
+                  const isCurrent = item.import_id === link.current_import_id;
+                  return (
+                    <tr key={item.import_id} className="border-t border-border-soft align-top">
+                      <td className="py-1 pr-3 font-mono" title={item.commit_sha}>
+                        {item.commit_sha.slice(0, 7)}
+                        {isCurrent ? <span className="ml-2 text-accent">current</span> : null}
+                      </td>
+                      <td className="py-1 pr-3 text-muted">{formatRelative(item.created_at)}</td>
+                      <td
+                        className={
+                          item.state === "failed" ? "py-1 pr-3 text-warn" : "py-1 pr-3 text-muted"
+                        }
+                      >
+                        {item.state === "running" ? "importing · " : ""}
+                        {importSummary(item)}
+                        <ImportFolders item={item} />
+                      </td>
+                      <td className="py-1 text-right">
+                        {canWrite && item.state === "done" && !isCurrent ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={current.isPending}
+                            onClick={() => current.mutate(item.import_id)}
+                          >
+                            Make current
+                          </Button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </FourRowScroll>
+        </div>
       ) : imports.data ? (
         <p className="text-faint">Not imported yet.</p>
       ) : imports.error ? (
