@@ -11696,7 +11696,7 @@
             "type": "string"
           },
           "harness_version_mode": {
-            "default": "separate",
+            "default": "combine",
             "enum": [
               "combine",
               "separate"
@@ -11715,7 +11715,7 @@
             "type": "object"
           },
           "harnesses": {
-            "default": "separate",
+            "default": "combine",
             "enum": [
               "combine",
               "separate"

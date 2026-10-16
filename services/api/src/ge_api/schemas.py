@@ -3547,8 +3547,14 @@ class LeaderboardComparisonGroup(BaseModel):
     task_version_to: int = Field(default=1, ge=1)
     harness_versions: dict[str, list[str]] = Field(default_factory=dict)
     task_versions: Literal["combine", "separate"] = "combine"
-    harnesses: Literal["combine", "separate"] = "separate"
-    harness_version_mode: Literal["combine", "separate"] = "separate"
+    harnesses: Literal["combine", "separate"] = "combine"
+    harness_version_mode: Literal["combine", "separate"] = "combine"
+
+    @field_validator("harnesses", "harness_version_mode")
+    @classmethod
+    def combine_harness_choices(cls, value: str) -> Literal["combine"]:
+        """Accept old split settings while pooling all allowed harness choices."""
+        return "combine"
 
 
 class LeaderboardGroupsWrite(BaseModel):

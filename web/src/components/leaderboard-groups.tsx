@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { previewLeaderboardGroup, saveLeaderboardGroups, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Start a fixed comparison from currently visible task and harness choices. */
 export function newComparisonGroup(settings: LeaderboardGroups, name: string): ComparisonGroup {
   return { group_id: crypto.randomUUID(), name, legacy: false, unavailable: false, task_ids: settings.tasks.map(/** Include each currently visible task family. */ (t) => t.task_id), run_group_ids: null,
     task_version_from: settings.task_versions[0] ?? 1, task_version_to: settings.task_versions.at(-1) ?? 1,
-    harness_versions: settings.harness_versions, task_versions: "combine", harnesses: "separate", harness_version_mode: "separate" };
+    harness_versions: settings.harness_versions, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
 }
 
 /** Edit a saved comparison snapshot and preview its independent partitions. */
@@ -15,8 +15,10 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
   benchmarkId: string; settings: LeaderboardGroups; initial: ComparisonGroup;
   onSaved: (id: string) => Promise<void>; onClose: () => void; onReload?: () => void;
 }) {
+  const [expanded, setExpanded] = useState(true);
+  const contentId = useId();
   const [settings] = useState(initialSettings);
-  const [group, setGroup] = useState<ComparisonGroup>({ ...initial, run_group_ids: null });
+  const [group, setGroup] = useState<ComparisonGroup>({ ...initial, run_group_ids: null, harnesses: "combine", harness_version_mode: "combine" });
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewLeaderboardGroup>>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -41,6 +43,11 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
   }
 
   return <div aria-label="Comparison group settings" className="space-y-4 border border-border-soft p-4">
+    <div className="flex flex-wrap items-center gap-4">
+      <button type="button" aria-expanded={expanded} aria-controls={contentId} onClick={/** Hide or reveal the mounted draft without saving or discarding it. */ () => setExpanded(!expanded)}>{expanded ? "Hide group settings" : "Show group settings"}</button>
+      <p className="text-sm text-muted">Hiding keeps your edits without saving.</p>
+    </div>
+    <div id={contentId} hidden={!expanded} className="space-y-4">
     {group.unavailable && <p role="alert">Some saved task families or runs are unavailable. Choose explicit visible settings to replace them.</p>}
     {group.unavailable && <button disabled={settings.archived} onClick={/** Replace unavailable evidence with visible comparison choices. */ () => edit({ ...newComparisonGroup(settings, group.name), group_id: group.group_id })}>Choose visible comparison settings</button>}
     <h3>{settings.groups.some(/** Choose the edit heading for an existing group. */ (g) => g.group_id === group.group_id) ? "Edit group" : "Create group"}</h3>
@@ -65,16 +72,13 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
         <details><summary className="cursor-pointer border border-border-soft p-2">Harnesses and versions ({Object.keys(group.harness_versions).length} selected)</summary>{Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group.harness_versions).map(/** Keep saved harness versions among the available choices. */ ([h, v]) => [h, [...new Set([...(settings.harness_versions[h] ?? []), ...v])]])) }).map(/** Render a harness and its allowed version choices. */ ([harness, allowed]) => <fieldset key={harness} className="my-2"><legend><label><input type="checkbox" checked={harness in group.harness_versions} onChange={/** Enable or remove the harness and its versions. */ (e) => {
           const next = { ...group.harness_versions }; if (e.target.checked) next[harness] = allowed; else delete next[harness]; edit({ harness_versions: next });
         }} /> {harness}</label></legend><div className="ml-6 flex flex-wrap gap-4">{allowed.map(/** Render a selectable harness version. */ (version) => <label key={version}><input type="checkbox" disabled={!(harness in group.harness_versions)} checked={group.harness_versions[harness]?.includes(version) ?? false} onChange={/** Add or remove an allowed harness version. */ (e) => edit({ harness_versions: { ...group.harness_versions, [harness]: e.target.checked ? [...group.harness_versions[harness], version] : group.harness_versions[harness].filter(/** Remove the unchecked harness version. */ (v) => v !== version) } })} /> {version}</label>)}</div></fieldset>)}</details>
-        <div className="flex flex-wrap gap-4">
-          <label>Harness comparisons <select aria-label="Harness comparisons" value={group.harnesses} onChange={/** Choose combined or separate harness partitions. */ (e) => edit({ harnesses: e.target.value as "combine" | "separate" })}><option value="separate">Separate harnesses</option><option value="combine">Combine allowed harnesses</option></select></label>
-          <label>Harness version comparisons <select aria-label="Harness version comparisons" value={group.harness_version_mode} onChange={/** Choose combined or separate harness versions. */ (e) => edit({ harness_version_mode: e.target.value as "combine" | "separate" })}><option value="separate">Separate harness versions</option><option value="combine">Combine allowed harness versions</option></select></label>
-        </div>
-        <p className="text-sm text-muted">Separate creates independent leaderboard partitions. Combine pools only checked values. Model, reasoning and other frozen settings always remain distinct rows.</p>
+        <p className="text-sm text-muted">All checked harnesses and versions contribute to the same comparison. Runs aggregate into one row per model and reasoning setting.</p>
       </>}
     </fieldset>
     {settings.archived && <p>This benchmark is archived; groups are read-only.</p>}
     {error && <p role="alert">{error} {onReload && <button disabled={busy} onClick={onReload}>Reload settings (discard edits)</button>}</p>}
     {preview && <div aria-label="Group preview" className="space-y-2"><h4>Preview · {preview.partitions.length} independent leaderboards</h4>{preview.partitions.map(/** Render a preview partition and its coverage. */ (part) => <p key={part.partition_id}>{part.label} · {part.run_group_ids.length} contributing runs · {part.covered_tasks}/{part.task_count} tasks · {part.eligible_trials} eligible attempts</p>)}<p>{preview.total} ranked configurations in the first partition.</p>{Object.entries(preview.exclusions).map(/** Render a preview exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</div>}
     <div className="flex gap-4"><button disabled={busy || !valid || group.legacy} onClick={/** Preview the edited comparison without saving. */ () => void submit(false)}>Preview comparisons</button><button disabled={busy || settings.archived || !valid} onClick={/** Save the edited group and recalculate its comparison. */ () => void submit(true)}>{busy ? "Working…" : "Save group and recalculate"}</button><button disabled={busy} onClick={onClose}>Cancel</button></div>
+    </div>
   </div>;
 }
