@@ -182,9 +182,11 @@ async def list_custom_benchmarks(
     settings: ApiConfig,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
-    shared: bool = False,
+    shared: Annotated[
+        bool, Query(description="Select benchmarks shared with the caller.")
+    ] = False,
 ) -> Page[CustomBenchmarkRead]:
-    """One page of the caller's unarchived benchmarks with their member counts."""
+    """Page owned live benchmarks, or recipient benchmarks when shared=true."""
     limit = min(limit, settings.max_page_size)
     rows, total = await list_owned(
         session, principal, limit=limit, offset=offset, shared=shared
@@ -885,7 +887,7 @@ async def put_benchmark_share(
     principal: CurrentUser,
     session: DbSession,
 ) -> None:
-    """Grant or change View/Edit access for an exact account email."""
+    """Grant View/Edit by account email, trimming whitespace and ignoring case."""
     try:
         await grant_benchmark(
             session, principal, benchmark_id, body.email, body.can_edit

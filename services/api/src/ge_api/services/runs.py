@@ -50,11 +50,14 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmarkTask,
     Dataset,
+    DraftRevision,
+    DraftRevisionRun,
     Job,
     JobGatewayRoute,
     JobSubmission,
     RunGroupAttemptExecution,
     Task,
+    TaskDraft,
     Trial,
     TrialReward,
 )
@@ -123,12 +126,28 @@ REDACTED_FIELDS = ("external_ref",)
 
 
 def _retry_execution_access(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Project current task execution access without additional per-run reads."""
+    """Project current task or owned draft execution access in the existing read."""
     if principal is None:
         return sa.false()
+    current_draft = (
+        sa.select(1)
+        .select_from(DraftRevisionRun)
+        .join(DraftRevision, DraftRevision.revision_id == DraftRevisionRun.revision_id)
+        .join(TaskDraft, TaskDraft.draft_id == DraftRevision.draft_id)
+        .where(
+            DraftRevisionRun.job_id == JobSubmission.job_id,
+            TaskDraft.contributor_id == principal.user_id,
+            TaskDraft.current_revision_id == DraftRevisionRun.revision_id,
+        )
+        .correlate_except(DraftRevisionRun, DraftRevision, TaskDraft)
+        .exists()
+    )
     return sa.and_(
         JobSubmission.submitted_by == principal.user_id,
-        sa.or_(JobSubmission.task_id.is_(None), runnable_to(principal)),
+        sa.or_(
+            sa.and_(JobSubmission.task_id.is_(None), current_draft),
+            sa.and_(JobSubmission.task_id.is_not(None), runnable_to(principal)),
+        ),
     )
 
 

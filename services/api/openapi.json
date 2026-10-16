@@ -27539,7 +27539,7 @@
     },
     "/custom-benchmarks": {
       "get": {
-        "description": "One page of the caller's unarchived benchmarks with their member counts.",
+        "description": "Page owned live benchmarks, or recipient benchmarks when shared=true.",
         "operationId": "listCustomBenchmarks",
         "parameters": [
           {
@@ -27565,11 +27565,13 @@
             }
           },
           {
+            "description": "Select benchmarks shared with the caller.",
             "in": "query",
             "name": "shared",
             "required": false,
             "schema": {
               "default": false,
+              "description": "Select benchmarks shared with the caller.",
               "title": "Shared",
               "type": "boolean"
             }
@@ -29076,7 +29078,7 @@
         ]
       },
       "put": {
-        "description": "Grant or change View/Edit access for an exact account email.",
+        "description": "Grant View/Edit by account email, trimming whitespace and ignoring case.",
         "operationId": "putBenchmarkShare",
         "parameters": [
           {

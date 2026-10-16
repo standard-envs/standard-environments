@@ -1,0 +1,12 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:37:54Z"
+  kind: reread
+  status: pass
+  method: "Scoped review of single-run retry capability and sharing operation descriptions against their source; focused regression evidence recorded separately. No full-note or deployment validation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:37:54Z"
+  kind: reread
+  status: pass
+  method: "Scoped review of single-run retry capability and sharing operation descriptions against their source; focused regression evidence recorded separately. No full-note or deployment validation."

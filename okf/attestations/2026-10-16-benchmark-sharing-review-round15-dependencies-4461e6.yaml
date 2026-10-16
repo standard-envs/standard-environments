@@ -1,0 +1,24 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:37:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact only: searched affected retry projection and sharing documentation references; no runtime contract changed in these dependent notes. Not a full reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:37:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact only: searched affected retry projection and sharing documentation references; no runtime contract changed in these dependent notes. Not a full reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:37:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact only: searched affected retry projection and sharing documentation references; no runtime contract changed in these dependent notes. Not a full reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:37:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact only: searched affected retry projection and sharing documentation references; no runtime contract changed in these dependent notes. Not a full reread."
