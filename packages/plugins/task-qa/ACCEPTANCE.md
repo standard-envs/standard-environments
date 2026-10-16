@@ -1,5 +1,26 @@
 # Task QA acceptance
 
+## Hosted live record, 2026-10-15
+
+Session `febbc6cd-af61-4cb0-987b-e7df6b367289` completed open chat without
+selected evidence and then answered from selected retained reports through the
+hosted browser, Cloud SQL and Cloud Run. After an earlier HTTP 502 required a
+reload and retry, a later idle-resume turn completed on the same native thread
+without either. Its native trace and 23-step Harbor ATIF were retained and checked.
+
+The same panel produced a Trace-to-Skill candidate and launched a three-case
+paired evaluation. All six trials have scored, and temporary private activation
+is recorded. A fresh analysis completed with the candidate paragraph in its
+native trace, a rendered report and three valid ATIF traces. Rollback restored
+the shipped skill; a new analysis completed with the full shipped skill in its
+native trace, a rendered report and three valid ATIF traces. Relative report
+citation navigation passed the hosted check after PR #989 deployed on October 16 UTC. The
+[hosted refinement record](../trace-to-skill/ACCEPTANCE.md#hosted-acceptance-october-15-2026)
+contains the run identities, release evidence and current limits. The older local
+records below do not establish hosted acceptance for their other cases.
+
+## Regression and live-case checklist
+
 Run the deterministic suite from the repository root with an isolated
 `GE_API_TEST_DATABASE_URL`, then exercise the live cases below with the configured
 Codex credential. Never use production rows as test fixtures.
