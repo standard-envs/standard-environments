@@ -1578,8 +1578,10 @@ Scores older than 30 seconds remain visible during background refresh, with an
 update time and Refresh now action. A failed refresh keeps saved scores and shows
 the error. Authorization failures clear affected displayed and persisted data.
 
-Benchmark invalidations clear stored reads and notify other tabs. Generation checks
-reject writes and restores from reads that started before invalidation. Identity
+Benchmark invalidation requests clear stored reads and notify other tabs, including
+keys absent from memory. Unrelated keyed invalidations and successful mutations
+without a benchmark invalidation leave the cache intact. Generation checks
+reject network responses, writes and restores from reads that started before invalidation. Identity
 changes and logout clear stored results; cached data never authorizes an API call.
 A tab receiving another account's identity change hides its benchmark content and
 requires Reload to resolve the current authenticated identity.

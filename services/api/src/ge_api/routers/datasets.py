@@ -387,6 +387,32 @@ async def get_dataset_leaderboard(
     section: Literal["all", "completed", "progress"] = "all",
 ) -> DatasetLeaderboardPage:
     """Public complete rounds plus the nearest communal round this viewer can open."""
+    return await _read_dataset_leaderboard(
+        principal,
+        session,
+        dataset_id,
+        limit=min(limit, settings.max_page_size),
+        offset=offset,
+        incomplete_offset=incomplete_offset,
+        missing_limit=min(missing_limit, settings.max_page_size),
+        missing_offset=missing_offset,
+        section=section,
+    )
+
+
+async def _read_dataset_leaderboard(
+    principal: OptionalUser,
+    session: DbSession,
+    dataset_id: UUID,
+    *,
+    limit: int,
+    offset: int = 0,
+    incomplete_offset: int = 0,
+    missing_limit: int = 20,
+    missing_offset: int = 0,
+    section: Literal["all", "completed", "progress"] = "all",
+) -> DatasetLeaderboardPage:
+    """Share admission, existence checks and deadlines across leaderboard routes."""
     # Visitors share one slot: they are one anonymous caller to this limiter.
     principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)
@@ -400,8 +426,6 @@ async def get_dataset_leaderboard(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail=f"no dataset {dataset_id}",
                     )
-                limit = min(limit, settings.max_page_size)
-                missing_limit = min(missing_limit, settings.max_page_size)
                 leaderboard = await dataset_leaderboard(
                     session,
                     principal,
@@ -445,12 +469,12 @@ async def get_dataset_leaderboard_snapshot(
     dataset_id: UUID,
 ) -> DatasetLeaderboardPage:
     """Read up to 1,000 completed rounds in one statement, without progress scans."""
-    return await get_dataset_leaderboard(
+    return await _read_dataset_leaderboard(
         principal,
         session,
-        settings.model_copy(update={"max_page_size": 1000}),
         dataset_id,
         limit=1000,
+        missing_limit=min(20, settings.max_page_size),
         section="completed",
     )
 

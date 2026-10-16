@@ -1,13 +1,32 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { hashKey, useQuery, useQueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient, type UseQueryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { useIdentity } from "@/lib/identity";
 import { getSnapshot } from "@/lib/identity-store";
 import { BenchmarkCache, setBenchmarkCache } from "./client";
 import { cacheableKey, FRESH_MS } from "./protocol";
 
 const CacheContext = createContext<BenchmarkCache | null>(null);
+
+/** Observe invalidation requests that may target snapshots absent from the in-memory query cache. */
+function observeInvalidation(client: QueryClient, invalidate: () => Promise<void>): () => void {
+  const original = client.invalidateQueries;
+  const observed: typeof client.invalidateQueries = (filters, options) => {
+    const key = filters?.queryKey;
+    // Predicate-only requests conservatively clear storage because matching snapshots may exist only in IndexedDB.
+    const affectsBenchmarks = !key || key.length === 0 || cacheableKey(key) ||
+      (!filters?.exact && key[0] === "custom-benchmarks" && key.length < 3);
+    if (!affectsBenchmarks) return original.call(client, filters, options);
+    const otherQueries = original.call(client, {
+      ...filters,
+      predicate: (query) => !cacheableKey(query.queryKey) && (!filters?.predicate || filters.predicate(query)),
+    }, options);
+    return Promise.all([invalidate(), otherQueries]).then(() => {});
+  };
+  client.invalidateQueries = observed;
+  return () => { if (client.invalidateQueries === observed) client.invalidateQueries = original; };
+}
 
 /** Distinguish authorization failures from retryable background refresh errors. */
 export function accessFailure(error: unknown): boolean {
@@ -25,11 +44,10 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
     let alive = true;
     let cache: BenchmarkCache | null = null;
     let unsubscribe = () => {};
-    let unsubscribeMutations = () => {};
+    let restoreInvalidation = () => {};
     let channel: BroadcastChannel | undefined;
     let invalidating = false;
     let pendingInvalidation: "local" | "remote" | null = null;
-    let emittingInvalidation = false;
     const generations = new Map<string, number>();
     const setup = async () => {
       const local = getSnapshot();
@@ -42,6 +60,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         setIdentityChanged(false);
         setBenchmarkCache(cache);
         channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
+        const originalInvalidate = client.invalidateQueries;
         const invalidate = async (remote: boolean) => {
           if (!cache) return;
           if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
@@ -50,10 +69,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
             if (remote) await cache.open(); else await cache.clear();
             if (!remote) channel?.postMessage({ scope });
             await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-            emittingInvalidation = true;
-            const refreshed = client.invalidateQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-            emittingInvalidation = false;
-            await refreshed;
+            await originalInvalidate.call(client, { predicate: (query) => cacheableKey(query.queryKey) });
           } finally {
             invalidating = false;
             if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
@@ -83,14 +99,11 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
           if (event.data.scope === scope) void (event.data.purge ? purge(true) : invalidate(true));
         };
         if (changed) channel?.postMessage({ scope, identity: true });
-        unsubscribeMutations = client.getMutationCache().subscribe((event) => {
-          if (event.type === "updated" && event.action.type === "success") void invalidate(false);
-        });
+        restoreInvalidation = observeInvalidation(client, () => invalidate(false));
         unsubscribe = client.getQueryCache().subscribe((event) => {
           if (!cache || event.type !== "updated" || !cacheableKey(event.query.queryKey)) return;
           const { query, action } = event;
           if (action.type === "fetch") generations.set(query.queryHash, cache.epoch);
-          if (action.type === "invalidate" && !emittingInvalidation) void invalidate(false);
           if (action.type === "error" && accessFailure(action.error)) {
             query.setState({ data: undefined, dataUpdatedAt: 0 });
             void purge(false);
@@ -107,7 +120,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
     };
     void setup();
     return () => {
-      alive = false; unsubscribe(); unsubscribeMutations(); channel?.close(); setBenchmarkCache(null); cache?.close();
+      alive = false; unsubscribe(); restoreInvalidation(); channel?.close(); setBenchmarkCache(null); cache?.close();
       client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
     };
   }, [scope, client, isDevelopment, identity.userId, identity.role, identity.canReview]);

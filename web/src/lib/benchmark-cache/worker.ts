@@ -134,8 +134,12 @@ async function fetchRead(command: CacheCommand): Promise<WireResponse> {
       if (before.scope !== command.scope) throw new Error("Benchmark identity changed");
       const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(20_000) });
       const value: WireResponse = { body: await response.text(), status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
-      if (response.ok) await locked("storage", () => put({ key, value, updatedAt: Date.now(), epoch: before.epoch }, command.scope));
-      return value;
+      return locked("storage", async () => {
+        const active = await current(await db());
+        if (active.scope !== before.scope || active.epoch !== before.epoch) throw new Error("Benchmark cache changed during request");
+        if (response.ok) await put({ key, value, updatedAt: Date.now(), epoch: before.epoch }, command.scope);
+        return value;
+      });
     });
   });
 }

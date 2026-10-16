@@ -40,3 +40,17 @@
   status: pass
   method: "Read the detail header against WorkspaceHeader and the Where it shows paragraph; other sections were not reverified."
   details: "Remove the private benchmark detail subtitle."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:21:07Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache paragraph against worker response completion and shared route admission; remaining sections were not reverified."
+  details: "Reject network responses that span invalidation; share leaderboard admission without copying settings."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:22:19Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache invalidation paragraph against provider invalidation interception and worker completion; other sections were not reverified."
+  details: "Scope mutation-driven clearing to benchmark invalidations while retaining absent-key eviction."

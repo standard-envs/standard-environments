@@ -95,7 +95,7 @@ it("repeats invalidation when another mutation finishes during refresh", async (
   await screen.findByText("New scores");
   let finish!: (value: string) => void;
   query.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
-  const mutation = () => client.getMutationCache().build(client, { mutationFn: async () => "saved" }).execute(undefined);
+  const mutation = () => client.getMutationCache().build(client, { mutationFn: async () => "saved", onSuccess: () => { void client.invalidateQueries({ queryKey: key }); } }).execute(undefined);
   await act(async () => { await mutation(); });
   await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
   await act(async () => { await mutation(); });
@@ -161,4 +161,38 @@ it("announces identity changes and blocks an older tab until its identity is rel
   expect(screen.queryByText("New scores")).not.toBeInTheDocument();
   expect(client.getQueryData(key)).toBeUndefined();
   expect(query).toHaveBeenCalledTimes(1);
+});
+
+it("preserves benchmark snapshots when an unrelated mutation succeeds", async () => {
+  const { client } = mount();
+  await screen.findByText("New scores");
+  await waitFor(() => expect(fake.entries.has(hashKey(key))).toBe(true));
+  const mutation = client.getMutationCache().build(client, {
+    mutationFn: async () => "saved chat",
+    onSuccess: () => client.invalidateQueries({ queryKey: ["task-qa", "history"] }),
+  });
+  await act(async () => { await mutation.execute(undefined); });
+  expect(fake.clear).not.toHaveBeenCalled();
+  expect(fake.entries.has(hashKey(key))).toBe(true);
+  expect(query).toHaveBeenCalledTimes(1);
+});
+
+it("invalidates persisted benchmark results even when their queries are absent from memory", async () => {
+  const { client } = mount();
+  await screen.findByText("New scores");
+  const absentKey = ["custom-benchmarks", "owner", "private", "leaderboard"];
+  fake.entries.set(hashKey(absentKey), { key: hashKey(absentKey), value: "Old private scores", epoch: fake.epoch, updatedAt: Date.now() });
+  expect(client.getQueryState(absentKey)).toBeUndefined();
+  await act(async () => { await client.invalidateQueries({ queryKey: absentKey }); });
+  await waitFor(() => expect(fake.entries.has(hashKey(absentKey))).toBe(false));
+  expect(fake.clear).toHaveBeenCalledTimes(1);
+});
+
+
+it("restores the query client's invalidation method when the provider unmounts", async () => {
+  const { client, unmount } = mount();
+  await screen.findByText("New scores");
+  expect(client.invalidateQueries).not.toBe(QueryClient.prototype.invalidateQueries);
+  unmount();
+  expect(client.invalidateQueries).toBe(QueryClient.prototype.invalidateQueries);
 });

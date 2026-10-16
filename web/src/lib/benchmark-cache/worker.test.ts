@@ -109,3 +109,18 @@ it("reports identity changes only when opening a different cache scope", async (
   expect(await send("open", { scope: "another account" })).toMatchObject({ scope: "another account", changed: true });
   expect(await send("open", { scope: "another account" })).toMatchObject({ changed: false });
 });
+
+it.each(["clear", "identity"])("rejects responses spanning a %s change", async (change) => {
+  let finish!: () => void;
+  const fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = () => resolve(new Response('old scores')); }));
+  vi.stubGlobal("fetch", fetch);
+  const url = `${location.origin}/api/ge/datasets/apex/leaderboard/snapshot`;
+  const request = send<WireResponse>("fetch", { url });
+  const rejected = expect(request).rejects.toThrow("Benchmark cache changed");
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  if (change === "clear") await send("clear");
+  else await send("open", { scope: "another account" });
+  finish();
+  await rejected;
+  expect(await send("get", { key: `network:${url}` })).toBeUndefined();
+});
