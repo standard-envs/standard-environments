@@ -464,7 +464,8 @@ descriptions, 84,623 task memberships, 230 domains, and 189 categories. These
 are a dated development-database snapshot, not fixed acceptance totals.
 
 Each benchmark card can open a read-only community leaderboard for that exact
-publication. The endpoint keeps the publication's pinned task set and visibility
+publication. Its table scrolls after four measured rows, with sticky column headings
+and keyboard-accessible vertical and horizontal scrolling. The endpoint keeps the publication's pinned task set and visibility
 rules, and counts a run of any public version of a pinned task up to the pinned one
 (2026-10-12), so republishing a task with changed bytes never drops earlier scores: a
 round row says how many of its tasks ran on an older version, the incomplete-round panel

@@ -6,6 +6,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -299,9 +300,9 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               Showing the top {shown.toLocaleString()} of {page.total.toLocaleString()} completed rounds inline.
             </p>
           ) : null}
-          <div className="overflow-x-auto">
+          <FourRowScroll label="Benchmark leaderboard rounds">
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
-            <thead className="text-faint">
+            <thead className="sticky top-0 z-10 bg-panel text-faint">
               <tr>
                 {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"].map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
@@ -358,7 +359,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               })}
             </tbody>
           </table>
-          </div>
+          </FourRowScroll>
         </div>
       ) : (
         <p className="py-2 text-faint">No completed benchmark rounds yet.</p>
