@@ -4717,6 +4717,22 @@ describe("stored CLI lists (main VM)", () => {
     );
   });
 
+  it("refreshes the native sign-in's list on a gateway-routed card, not its API key", async () => {
+    const onRelist = vi.fn().mockResolvedValue(undefined);
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+      { ...card, gateway: "litellm", credentialId: "openai-api-key" },
+      onRelist,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+
+    expect(onRelist).toHaveBeenCalledWith(
+      expect.objectContaining({ harness: "codex" }),
+      CREDENTIAL_ID,
+    );
+  });
+
   it("shows a failed list's reason with a refresh action", async () => {
     const view = renderCard(
       codex({ freshness: "unavailable", reason: "listing_timed_out", models: [] }),

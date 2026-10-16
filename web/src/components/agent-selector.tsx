@@ -1433,7 +1433,10 @@ export function AgentSelector({
           // The row's wait may be another sign-in's; only this card's own listing stalls it.
           const listingStalled =
             listedCatalog?.reason === "listing" && Boolean(rosterAgent.listingWait?.stalled);
-          const relistCredentialId = target.credentialId ?? agent.satisfyingCredentialId;
+          // A gateway card's credential funds the gateway; the stored list is the native sign-in's.
+          const relistCredentialId = target.gateway
+            ? agent.satisfyingCredentialId
+            : (target.credentialId ?? agent.satisfyingCredentialId);
           // A good list is offered too: a model the account gained since it was
           // listed appears only once the sign-in is listed again.
           const relistable =
