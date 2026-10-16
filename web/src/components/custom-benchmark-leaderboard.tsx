@@ -122,13 +122,26 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       });
       if (editorSession.current !== session) return;
       const current = settings.groups.find(/** Resolve the selected group in the fresh snapshot. */ (g) => g.group_id === group?.group_id);
-      if ((mode === "edit" || mode === "duplicate") && !current) throw new Error("This group was removed. Reload the group list.");
+      let nextGroup: ComparisonGroup;
+      switch (mode) {
+        case "create":
+          nextGroup = newComparisonGroup(settings, `Group ${settings.groups.length + 1}`);
+          break;
+        case "reload":
+          nextGroup = current ?? newComparisonGroup(settings, group?.name ?? "New group");
+          break;
+        case "edit":
+        case "duplicate":
+          if (!current) throw new Error("This group was removed. Reload the group list.");
+          nextGroup = current;
+          if (mode === "duplicate") {
+            nextGroup = current.legacy ? newComparisonGroup(settings, `${current.name} copy`)
+              : { ...current, group_id: crypto.randomUUID(), name: `${current.name} copy` };
+          }
+          break;
+      }
       setEditorSettings(settings);
-      openEditor(mode === "create" ? newComparisonGroup(settings, `Group ${settings.groups.length + 1}`)
-        : mode === "reload" ? current ?? newComparisonGroup(settings, group?.name ?? "New group")
-        : mode === "edit" ? current
-        : current!.legacy ? newComparisonGroup(settings, `${current!.name} copy`)
-        : { ...current!, group_id: crypto.randomUUID(), name: `${current!.name} copy` });
+      openEditor(nextGroup);
     } catch (error) {
       if (editorSession.current === session) setEditorError(error instanceof Error ? error.message : "Could not load editor choices.");
     } finally {
