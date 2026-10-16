@@ -107,7 +107,9 @@ export function executionContext(
     evidence_filter: filter,
     selected_jobs: jobs,
     group_ids: Object.keys(jobs),
-    ...taskScope(context, [...new Set(rows.map((row) => row.task_id))]),
+    ...(rows.length
+      ? taskScope(context, [...new Set(rows.map((row) => row.task_id))])
+      : {}),
     job_ids: [],
     analysis_ids: [],
     trial_ids: [

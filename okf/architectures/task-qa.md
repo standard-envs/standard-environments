@@ -186,6 +186,8 @@ runs four requests at a time and stops on cancellation. The inventory publishes 
 limits; retained clients use the same compatibility defaults. The My Tasks picker remains
 task-based and also offers Clear run evidence. Switching derived task scope clears old
 prompt editing permissions; clearing only runs preserves task and prompt choices.
+An empty or over-budget group preview retains the current task and prompt choices,
+so Clear followed by Apply cannot erase them while recovering from rejected staging.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
@@ -193,8 +195,10 @@ Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Trial IDs select artifacts globally; one model/harness filter spans all selected runs,
 so shared job membership does not imply independently filtered views of the same trial.
 A shared job cannot expose an unselected model's trial through QA tools or refinement
-staging. Narrowed refinement job responses retain only identity, task, status, timestamps
-and selected trial IDs; whole-job costs, configurations and future aggregate fields are
+staging. Narrowed refinement job responses retain identity, task, status, timestamps,
+selected trial IDs and job-level failure diagnostics (last_error, failure_stage,
+failure_reason and failure_retryable), including failed/cancelled jobs without trials.
+Whole-job costs, configurations and future aggregate fields are
 excluded by an allowlist. Subsequent runs and group edits do not expand the saved selection. Whole-run
 summaries remain available for context; reports are attached separately and may cover
 other executions in those runs. Tasks, reports and prompt permissions are collapsed

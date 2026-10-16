@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T04:49:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read evidence selection/recovery and narrowed refinement response passages against executionContext, Clear behavior, recorder allowlist and direct JobSubmission diagnostics in the jobs endpoint."
+  details: "Rejected empty/oversized staging preserves task and prompt scope; failed/cancelled job diagnostics survive narrowed refinement without restoring sibling aggregates."

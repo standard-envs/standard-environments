@@ -169,3 +169,46 @@ it.each(["pending", "capacity", "network", "direct"])("clears evidence while inv
     vi.mocked(fetchAnalyses).mockResolvedValue([]);
   }
 });
+
+
+/** Rejected group previews must not erase the task-only scope used by recovery. */
+it.each(["empty", "runs", "executions"])("preserves tasks and permissions after rejecting %s staging", async (kind) => {
+  const previous = vi.mocked(qaRequest).getMockImplementation()!;
+  const rows = kind === "empty" ? [] : [0, 1].map((index) => ({
+    run_id: kind === "runs" ? `run-${index}` : "run", job_id: `job-${index}`,
+    trial_id: `trial-${index}`, task_id: "new-task", task_name: "New task",
+    model: "model", harness: "codex", version: "1", status: "succeeded", created_at: "today",
+  }));
+  vi.mocked(qaRequest).mockImplementation(async (path, ...args) =>
+    path.endsWith("/evidence-choices") ? {
+      max_selected_runs: kind === "runs" ? 1 : 100,
+      max_selected_execution_identities: kind === "executions" ? 1 : 500,
+      groups: [{ id: "rejected", name: "Rejected group", unavailable: false, choices: rows.map((_, i) => i) }],
+      executions: rows,
+    } : previous(path, ...args));
+  const row = { session_id: "preserve", context_revision: 1, context: {
+    group_ids: ["old-run"], task_ids: ["old-task"], job_ids: [], analysis_ids: ["old-report"],
+    editable_paths: ["old-task/instruction.md"],
+  } } as unknown as QaSession;
+  const onSave = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
+      disabled={false} saving={false} onSave={onSave}
+    /></QueryClientProvider>);
+    fireEvent.click(screen.getByText(/^Evidence ·/));
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "rejected" } });
+    expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      task_ids: ["old-task"], editable_paths: ["old-task/instruction.md"],
+      group_ids: [], job_ids: [], analysis_ids: [], selected_jobs: null, trial_ids: null,
+    }));
+  } finally {
+    queryClient.clear();
+    vi.mocked(qaRequest).mockImplementation(previous);
+  }
+});

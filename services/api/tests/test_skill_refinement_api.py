@@ -4080,3 +4080,45 @@ async def test_refinement_execution_budget_preserves_reads_but_blocks_new_work(
         )
     assert error.value.status_code == 413
     assert not called
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+async def test_refinement_retains_trialless_job_failure_diagnostics(
+    session,
+    api_app,
+    refinement,
+    status,
+):
+    """Failed jobs without trials retain diagnostics without whole-job aggregates."""
+    from test_plugin_inputs import _reads, _responses
+
+    from ge_api.db.tables import JobSubmission
+
+    _, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    job = await session.get(JobSubmission, UUID(row.context["job_ids"][0]))
+    job.status = status
+    job.last_error = "Worker boot failed"
+    job.failure_stage = "agent"
+    job.failure_reason = "runner_transport"
+    job.failure_retryable = True
+    job.estimated_usd = 123.0
+    row.context = {**row.context, "trial_ids": []}
+    await session.commit()
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, None),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        row.refinement_id,
+    )
+    recorded = await _responses(api_app.state.services.storage, entries)
+    scoped = recorded[f"/jobs/{job.job_id}"]
+    assert scoped["trial_ids"] == []
+    assert scoped["status"] == status
+    assert scoped["last_error"] == "Worker boot failed"
+    assert scoped["failure_stage"] == "agent"
+    assert scoped["failure_reason"] == "runner_transport"
+    assert scoped["failure_retryable"] is True
+    assert "estimated_usd" not in scoped
+    assert "model_sampling" not in scoped
+    assert "live_trial_ids" not in scoped
