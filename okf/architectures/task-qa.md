@@ -157,7 +157,7 @@ Private benchmark evidence starts with a saved leaderboard group or all benchmar
 runs. Model, harness, harness version and individual-run controls narrow that
 selection without editing the leaderboard. The shared comparison predicate applies
 task families, fixed version ranges and allowed harness versions; legacy groups
-retain their task-source and exact-digest rules. Completed, failed and cancelled
+retain their task-source and exact-digest rules; an unreadable source disables its group. Completed, failed and cancelled
 executions are selectable, including jobs without indexed trials. Running jobs are
 excluded. Partially indexed failed/cancelled jobs retain configured agents that never
 produced a trial; historical malformed agent entries do not break other choices.
@@ -173,7 +173,9 @@ are limited to 100 runs before report discovery or per-run authorization; larger
 groups remain browsable and must be narrowed, never silently truncated. Capacity is
 checked on creation, selection changes and new turns, not retained-history reads. Older
 oversized chats remain readable and can clear or narrow evidence; all current and
-historical source privacy checks still apply. Report discovery
+historical source privacy checks still apply. Clear run evidence remains available
+while inventory is loading or has failed, and can be applied even after prior report
+discovery fails or is cancelled. Report discovery
 runs four requests at a time and stops on cancellation. The inventory publishes the run
 limit; retained clients use the same compatibility default. The My Tasks picker remains task-based.
 
@@ -579,5 +581,6 @@ the draft through assistant-ui and retains its request ID for retry; the panel d
 error and retry guidance. Evidence saves block submission until the revision refreshes.
 
 Early indexed failures recover missing harness pins only from a uniquely matching recorded
-job agent. Unindexed draft jobs use the retained slot revision digest. Clear run evidence
+job agent. Unindexed jobs use the retained slot revision digest, falling back to the frozen run
+task digest when no draft override exists. Clear run evidence
 returns to task-only context; the picker height is capped to leave the transcript visible.

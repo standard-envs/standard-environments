@@ -165,8 +165,11 @@ export function Conversation({
 
   /** Send a retry-safe question using the exact evidence revision displayed. */
   async function send(text: string) {
-    if (!row || contextSavePending.current)
-      throw new MessageNotSentError("Wait for the evidence selection to finish saving.");
+    if (!row || contextSavePending.current) {
+      const message = "Wait for the evidence selection to finish saving.";
+      setError(message);
+      throw new MessageNotSentError(message);
+    }
     setError(null);
     setSending(true);
     if (pending.current?.message !== text)

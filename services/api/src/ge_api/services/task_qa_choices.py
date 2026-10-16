@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
+    RunGroupTask,
     RunGroupTaskRevision,
     Task,
     Trial,
@@ -126,7 +127,8 @@ async def _group_choices(
             None if group.run_group_ids is None else set(map(str, group.run_group_ids))
         )
         indices = []
-        if not group.unavailable:
+        unavailable = group.unavailable or (group.legacy and legacy.source_unavailable)
+        if not unavailable:
             for index, choice in enumerate(choices):
                 if group.legacy:
                     match = not legacy.source_unavailable and (
@@ -159,7 +161,7 @@ async def _group_choices(
             {
                 "id": str(group.group_id),
                 "name": group.name,
-                "unavailable": group.unavailable,
+                "unavailable": unavailable,
                 "choices": indices,
             }
         )
@@ -194,9 +196,9 @@ async def _load_executions(
             Task.org.label("task_org"),
             Task.name.label("task_name"),
             Task.version.label("task_version"),
-            sa.func.coalesce(RunGroupTaskRevision.revision_digest, Task.digest).label(
-                "job_task_digest"
-            ),
+            sa.func.coalesce(
+                RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
+            ).label("job_task_digest"),
             Trial.trial_id.label("trial_id"),
             Trial.agent_name.label("agent_name"),
             Trial.model_name.label("model_name"),
@@ -208,6 +210,13 @@ async def _load_executions(
         .join(links, links.c.group_id == RunGroup.group_id)
         .join(JobSubmission, JobSubmission.job_id == links.c.job_id)
         .join(Task, Task.task_id == JobSubmission.task_id)
+        .join(
+            RunGroupTask,
+            sa.and_(
+                RunGroupTask.group_id == RunGroup.group_id,
+                RunGroupTask.task_id == Task.task_id,
+            ),
+        )
         .outerjoin(
             RunGroupTaskRevision,
             sa.and_(

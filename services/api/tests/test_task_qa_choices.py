@@ -143,13 +143,21 @@ async def test_context_freezes_job_subset_and_rejects_foreign_trial(
     assert str(sibling_job.job_id) not in frozen["jobs_by_group"][gid]
 
 
-async def test_unindexed_cancelled_job_is_selectable(client, session, users):
+@pytest.mark.parametrize("draft_override", [False, True])
+async def test_unindexed_cancelled_job_is_selectable(
+    client, session, users, draft_override
+):
     """A failed launch without a trial row still appears under its recorded harness."""
     from ge_api.db.tables import JobSubmission, RunGroupJob
+    from ge_api.testing import as_user
     from ge_core.ports.runner import RunStatus
 
     benchmark, versions, runs = await seed_comparison_evidence(session)
-    digest = await _slot_revision(session, runs[0], versions[1][0])
+    digest = (
+        await _slot_revision(session, runs[0], versions[1][0])
+        if draft_override
+        else versions[1][0].digest
+    )
     job = JobSubmission(
         job_id=uuid4(),
         kind="harbor_run",
@@ -166,9 +174,12 @@ async def test_unindexed_cancelled_job_is_selectable(client, session, users):
         RunGroupJob(group_id=runs[0].group_id, task_id=job.task_id, job_id=job.job_id)
     )
     await session.flush()
-    result = await evidence_choices(
-        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    response = await client.get(
+        f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices",
+        headers=as_user("dev-admin"),
     )
+    assert response.status_code == 200, response.text
+    result = response.json()
     row = next(r for r in result["executions"] if r["job_id"] == str(job.job_id))
     assert row["model"] == "cancelled-model"
     assert row["status"] == "cancelled"
@@ -491,6 +502,7 @@ async def test_legacy_choices_endpoint_preserves_source_matching(
     rows = [payload["executions"][index] for index in legacy["choices"]]
     assert payload["groups"][0]["choices"]  # Other retained runs remain browsable.
     if mode == "unavailable":
+        assert legacy["unavailable"]
         assert rows == []
     elif mode == "exact":
         assert len(rows) == 2

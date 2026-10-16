@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T04:06:11Z"
+  kind: reread
+  status: pass
+  method: "Read picker pending/error/success reset and report-query recovery tests, inventory slot/revision joins and legacy source masking against the evidence architecture section."
+  details: "Recovery is independent of inventory success; retain frozen run-task digest fallback and mark unreadable legacy sources unavailable. Solo ce-pov adjudicated the third capacity/recovery round inside existing scope."

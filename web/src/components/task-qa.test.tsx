@@ -616,3 +616,36 @@ it("reconciles SSE history before POST without collapsing repeated questions", a
     await act(async () => { finish(accepted); });
   }
 });
+
+/** Enter racing Apply must restore the question and explain the pending save. */
+it("explains a send that races the evidence-save render", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, ...args) => {
+    if (path.endsWith("/context") && method === "PUT") await saving;
+    return previous(path, method, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  const input = screen.getByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep this question during Apply");
+  try {
+    act(() => {
+      screen.getByRole("button", { name: "Apply selection" }).click();
+      input.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Enter", code: "Enter", bubbles: true,
+      }));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Wait for the evidence selection to finish saving.",
+    );
+    await waitFor(() => expect(input).toHaveValue("Keep this question during Apply"));
+    expect(vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(0);
+  } finally {
+    await act(async () => { finish(); });
+  }
+});

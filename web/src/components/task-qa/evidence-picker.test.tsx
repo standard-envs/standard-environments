@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import type { QaSession } from "@/data/task-qa-client";
+import { qaRequest, type QaSession } from "@/data/task-qa-client";
 import { fetchAnalyses } from "@/data/analyses-client";
 import { EvidencePicker } from "./evidence-picker";
 
@@ -10,7 +10,7 @@ vi.mock("@/lib/identity", () => ({
 }));
 vi.mock("@/data/analyses-client", () => ({ fetchAnalyses: vi.fn(async () => []) }));
 vi.mock("@/data/task-qa-client", () => ({
-  qaRequest: async (path: string) =>
+  qaRequest: vi.fn(async (path: string) =>
     path.endsWith("/evidence-choices")
       ? {
           groups: [
@@ -23,7 +23,7 @@ vi.mock("@/data/task-qa-client", () => ({
           ],
           executions: [],
         }
-      : [],
+      : []),
 }));
 
 /** An empty preset cannot replace saved evidence, and the user can leave it. */
@@ -118,4 +118,45 @@ it("bounds report concurrency and stops batches after abort", async () => {
   await pending;
   expect(fetchAnalyses).toHaveBeenCalledTimes(4);
   vi.mocked(fetchAnalyses).mockResolvedValue([]);
+});
+
+/** Recovery does not depend on inventory or report requests succeeding. */
+it.each(["pending", "capacity", "network", "direct"])("clears evidence while inventory is %s", async (state) => {
+  const previous = vi.mocked(qaRequest).getMockImplementation()!;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const groups = Array.from({ length: state === "capacity" ? 101 : state === "direct" ? 0 : 2 }, (_, i) => `run-${i}`);
+  const row = { session_id: "recovery", context_revision: 1, context: {
+    group_ids: groups, task_ids: ["task"], job_ids: state === "direct" ? ["job"] : [], analysis_ids: ["report"],
+    editable_paths: [], selected_jobs: {}, trial_ids: ["trial"],
+  } } as unknown as QaSession;
+  vi.mocked(qaRequest).mockImplementation(async (path, ...args) => {
+    if (!path.endsWith("/evidence-choices")) return previous(path, ...args);
+    if (state === "pending") return new Promise(() => {});
+    throw new Error(state === "capacity" ? "413 inventory capacity" : "Network unavailable");
+  });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => {
+    if (state === "network") return new Promise(() => {});
+    throw new Error("Report discovery failed");
+  });
+  const onSave = vi.fn();
+  try {
+    render(<QueryClientProvider client={queryClient}><EvidencePicker
+      row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
+      disabled={false} saving={false} onSave={onSave}
+    /></QueryClientProvider>);
+    fireEvent.click(screen.getByText(/^Evidence ·/));
+    if (state !== "pending") await screen.findByText(/Could not load groups:/);
+    else await screen.findByText("Report discovery failed");
+    fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      group_ids: [], job_ids: [], analysis_ids: [], task_ids: ["task"],
+      selected_jobs: null, trial_ids: null, evidence_filter: null,
+    }));
+  } finally {
+    queryClient.clear();
+    vi.mocked(qaRequest).mockImplementation(previous);
+    vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  }
 });

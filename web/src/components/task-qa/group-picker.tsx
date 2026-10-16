@@ -116,14 +116,33 @@ export function GroupPicker({
       draft, filterExecutions(query.data, next), next, query.data.max_selected_runs,
     ));
   }
-  if (query.isPending) return <p role="status">Loading groups…</p>;
-  if (query.error)
-    return (
+  const clear = (draft.group_ids.length > 0 || draft.job_ids.length > 0 || filter.comparison_id) && (
+    <button
+      onClick={() => onChange({
+        ...draft,
+        group_ids: [],
+        job_ids: [],
+        analysis_ids: [],
+        selected_jobs: null,
+        trial_ids: null,
+        evidence_filter: null,
+      })}
+    >
+      Clear run evidence
+    </button>
+  );
+  if (query.isPending) return (
+    <>{clear}<p role="status">Loading groups…</p></>
+  );
+  if (query.error) return (
+    <>
+      {clear}
       <p role="alert">
         Could not load groups: {query.error.message}{" "}
         <button onClick={() => void query.refetch()}>Retry</button>
       </p>
-    );
+    </>
+  );
   const data = query.data!;
   const oversized =
     new Set(filterExecutions(data, filter).map((row) => row.run_id)).size >
@@ -174,23 +193,7 @@ export function GroupPicker({
           ))}
         </select>
       </label>
-      {(draft.group_ids.length > 0 || filter.comparison_id) && (
-        <button
-          onClick={() =>
-            onChange({
-              ...draft,
-              group_ids: [],
-              job_ids: [],
-              analysis_ids: [],
-              selected_jobs: null,
-              trial_ids: null,
-              evidence_filter: null,
-            })
-          }
-        >
-          Clear run evidence
-        </button>
-      )}
+      {clear}
       <p>
         {count(draft.group_ids.length, "run")} ·{" "}
         {count(draft.task_ids.length, "task")}
