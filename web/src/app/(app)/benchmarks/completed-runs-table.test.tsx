@@ -571,6 +571,36 @@ it("loads deferred trial details only after expansion", async () => {
   expect(screen.getByRole("button", { name: "3 trials" })).toHaveAttribute("aria-expanded", "true");
 });
 
+/** The rendered retry control recovers failed detail reads without losing trial rows. */
+it("recovers deferred rows through the Retry trial details button", async () => {
+  const user = userEvent.setup();
+  const trialIds = ["first", "second", "third"];
+  const evidence = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null };
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries")
+    .mockRejectedValueOnce(new Error("Temporary failure"))
+    .mockResolvedValueOnce(Object.fromEntries(trialIds.map((id) => [id, evidence])));
+  renderTable(<CompletedRunsTable ariaLabel="Retry details" runs={[run({
+    trialIds, trialSummariesDeferred: true, trialRewards: { first: 0 },
+  })]} />);
+  const toggle = screen.getByRole("button", { name: "3 trials" });
+  await user.click(toggle);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Trial details could not be loaded.");
+  expect(screen.getAllByText("Trial details not loaded")).toHaveLength(3);
+  expect(screen.queryByText("Trial details unavailable")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /View trial/ })).not.toBeInTheDocument();
+  expect(load).toHaveBeenCalledTimes(1);
+  await user.click(within(alert).getByRole("button", { name: "Retry trial details" }));
+  expect(await screen.findByRole("link", { name: "View trial 3" })).toHaveAttribute("href", "/trials/third");
+  expect(screen.getAllByRole("link", { name: /View trial/ })).toHaveLength(3);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText("Trial details not loaded")).not.toBeInTheDocument();
+  expect(screen.getByRole("table").querySelectorAll("[data-trial-row]")).toHaveLength(3);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenLastCalledWith(trialIds, expect.any(AbortSignal));
+});
+
 /** Unavailable summaries retain inventory without claiming readable individual evidence. */
 it.each([false, true])("labels unavailable trial details without leaking individual evidence (older API %s)", async (olderApi) => {
   const user = userEvent.setup();
