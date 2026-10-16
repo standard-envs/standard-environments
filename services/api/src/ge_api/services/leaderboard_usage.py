@@ -158,25 +158,23 @@ def aggregate_usage(rows: list[dict[str, Any]]) -> BenchmarkLeaderboardUsage:
     completion_durations = []
     seen: set[UUID] = set()
     for row in rows:
-        sources = []
-        for source in row.get("usage_receipts", [row]):
-            identity = source.get("receipt_trial_id")
-            if identity is not None and identity in seen:
-                continue
-            if identity is not None:
-                seen.add(identity)
-            sources.append(source)
+        sources = row.get("usage_receipts", [row])
         complete = {kind: bool(sources) for kind in tokens}
         total_complete = bool(sources)
         cost_complete = bool(sources)
         cost_observed = False
         for source in sources:
+            identity = source.get("receipt_trial_id")
+            count_once = identity is None or identity not in seen
+            if identity is not None:
+                seen.add(identity)
             summary = source.get("retained_metrics")
-            summaries.append(
-                summary
-                if isinstance(summary, dict) and summary.get("total_trajectories")
-                else None
-            )
+            if count_once:
+                summaries.append(
+                    summary
+                    if isinstance(summary, dict) and summary.get("total_trajectories")
+                    else None
+                )
             counts = {}
             for kind, category in (
                 ("input", "prompt_tokens"),
@@ -186,15 +184,20 @@ def aggregate_usage(rows: list[dict[str, Any]]) -> BenchmarkLeaderboardUsage:
                 value, covered = _source_tokens(source, kind, category)
                 counts[kind] = value
                 complete[kind] &= covered
-                if value is not None:
+                if value is not None and count_once:
                     tokens[kind].append(value)
-            if counts["input"] is not None and counts["output"] is not None:
-                totals.append(counts["input"] + counts["output"])
+            if count_once:
+                totals.extend(
+                    value
+                    for kind in ("input", "output")
+                    if (value := counts[kind]) is not None
+                )
             total_complete &= complete["input"] and complete["output"]
             cost, covered, estimated = _source_cost(source)
             cost_complete &= covered
             if cost is not None:
-                costs.append(cost)
+                if count_once:
+                    costs.append(cost)
                 cost_observed = True
                 result.cost_is_estimated |= estimated
         for kind, covered in complete.items():

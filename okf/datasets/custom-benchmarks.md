@@ -896,7 +896,8 @@ Private scores, previews and comparison-group choices keep score-only eligible-t
 reads. After scoring, a bounded query reads only the displayed page's included roots
 and their agent receipts, using the same shared retry traversal and unambiguous
 same-task receipt matching as public leaderboards and Run scores. Shared predecessor
-receipts count once within a row; receipt summaries retain token and pricing coverage.
+receipts count once within a row; each attempt's complete lineage still controls its
+coverage. Known one-sided token counts remain in partial totals.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.

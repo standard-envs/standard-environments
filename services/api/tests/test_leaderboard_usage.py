@@ -283,3 +283,44 @@ def test_shared_predecessor_receipts_are_counted_once_across_scored_roots():
     assert usage.total_tokens == 660
     assert usage.cost_usd == 6
     assert usage.cost_complete_attempts == 2
+
+
+def test_total_tokens_preserve_known_input_or_output_without_the_other_category():
+    """A missing token category leaves its known counterpart in the partial total."""
+    usage = aggregate_usage(
+        [
+            {"source_input_tokens": 100},
+            {"source_input_tokens": 200, "source_output_tokens": 20},
+            {"source_output_tokens": 30},
+        ]
+    )
+    assert usage.input_tokens == 300
+    assert usage.output_tokens == 50
+    assert usage.total_tokens == 350
+    assert usage.total_tokens_covered_attempts == 1
+
+
+def test_unknown_shared_predecessor_keeps_every_dependent_attempt_partial():
+    """Unknown shared receipts keep every dependent attempt partial."""
+    shared = {"receipt_trial_id": "shared"}
+    first = {
+        "receipt_trial_id": "first",
+        "source_input_tokens": 100,
+        "source_output_tokens": 10,
+        "source_cost_usd": 1,
+    }
+    second = {
+        "receipt_trial_id": "second",
+        "source_input_tokens": 200,
+        "source_output_tokens": 20,
+        "source_cost_usd": 2,
+    }
+    usage = aggregate_usage(
+        [{"usage_receipts": [shared, first]}, {"usage_receipts": [shared, second]}]
+    )
+    assert usage.total_tokens == 330
+    assert usage.cost_usd == 3
+    assert usage.total_tokens_covered_attempts == 0
+    assert usage.input_covered_attempts == 0
+    assert usage.output_covered_attempts == 0
+    assert usage.cost_complete_attempts == 0
