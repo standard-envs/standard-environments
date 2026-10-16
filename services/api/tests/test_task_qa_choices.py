@@ -455,3 +455,58 @@ async def test_context_rejects_excessive_run_selection_before_reads():
             None, None, None, {"group_ids": [str(uuid4()) for _ in range(101)]}
         )
     assert error.value.status_code == 413
+
+
+@pytest.mark.parametrize("mode", ["exact", "family", "unavailable"])
+async def test_legacy_choices_endpoint_preserves_source_matching(
+    client, session, users, mode
+):
+    """Legacy projection preserves exact digests, family modes and source privacy."""
+    from test_custom_benchmark_rounds_api import ADMIN, _digest
+    from test_leaderboard_task_selection import _save_source
+
+    from ge_api.testing import as_user
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    selected = versions[2][0]
+    _, changed = await _trial(
+        session, runs[1], selected, digest=_digest("different-executed-revision")
+    )
+    saved = await _save_source(
+        client,
+        benchmark,
+        runs[1],
+        task_ids=[str(selected.task_id)],
+        ignore_versions=mode != "exact",
+    )
+    assert saved.status_code == 200, saved.text
+    if mode == "unavailable":
+        runs[1].owner_only = True
+        await session.flush()
+    response = await client.get(
+        f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices",
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    legacy = next(group for group in payload["groups"] if group["id"] != "all")
+    rows = [payload["executions"][index] for index in legacy["choices"]]
+    assert payload["groups"][0]["choices"]  # Other retained runs remain browsable.
+    if mode == "unavailable":
+        assert rows == []
+    elif mode == "exact":
+        assert len(rows) == 2
+        assert {row["run_id"] for row in rows} == {
+            str(runs[1].group_id),
+            str(runs[2].group_id),
+        }
+        assert {row["task_id"] for row in rows} == {str(selected.task_id)}
+        assert {row["task_digest"] for row in rows} == {selected.digest}
+        assert str(changed.trial_id) not in {row["trial_id"] for row in rows}
+    else:
+        assert len(rows) == 6
+        assert {row["task_id"] for row in rows} == {
+            str(tasks[0].task_id) for tasks in versions.values()
+        }
+        assert {row["task_version"] for row in rows} == {1, 2, 3, 4}
+        assert str(changed.trial_id) in {row["trial_id"] for row in rows}
