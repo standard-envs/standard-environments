@@ -1,0 +1,25 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-score-reads"
+  at: "2026-10-15T23:51:52Z"
+  kind: reread
+  status: pass
+  method: "Read the private leaderboard admission and scoring passages against eligible_round_trials, both private callers and leaderboard_scoring. Real Cloud SQL before/after response comparisons matched; browser QA and static checks are recorded separately. The rest of the note was not reverified."
+  details: "Private scoring and group choices omit unused run metrics while retaining shared eligibility and ordering."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/leaderboard-score-reads"
+  at: "2026-10-15T23:51:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched source references to dataset_leaderboard.py and inspected the default include_run_metrics=True call contract. Public leaderboards and run scores keep their existing projections. These dependency-only notes were not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-score-reads"
+  at: "2026-10-15T23:51:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched source references to dataset_leaderboard.py and inspected the default include_run_metrics=True call contract. Public leaderboards and run scores keep their existing projections. These dependency-only notes were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-score-reads"
+  at: "2026-10-15T23:51:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched source references to dataset_leaderboard.py and inspected the default include_run_metrics=True call contract. Public leaderboards and run scores keep their existing projections. These dependency-only notes were not reread."

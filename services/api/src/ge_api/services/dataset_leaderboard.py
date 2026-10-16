@@ -231,10 +231,14 @@ def community_scope(dataset_id: UUID) -> RoundScope:
 
 
 def eligible_round_trials(
-    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
+    scope: RoundScope,
+    *,
+    ungraded: bool = False,
+    rank_samples: bool = False,
+    include_run_metrics: bool = True,
 ) -> sa.CTE:
-    """Number scope trials into rounds; `ungraded` selects unpositioned errors.
-    `rank_samples` additionally projects a cross-launch `sample_rank` column."""
+    """Number eligible trials into rounds, optionally projecting cross-launch ranks.
+    Score-only readers omit run metrics; `ungraded` selects unpositioned errors."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = scope.restrict_lineage(
         sa.select(
@@ -572,31 +576,37 @@ def eligible_round_trials(
             numbered.c.task_id,
             numbered.c.task_version,
             numbered.c.is_outdated,
-            Trial.finished_at.label("finished_at"),
-            Trial.cost_usd.label("cost_usd"),
-            lineage_metrics.c.retained_metrics,
-            Trial.n_input_tokens.label("n_input_tokens"),
-            Trial.n_cache_tokens.label("n_cache_tokens"),
-            Trial.n_output_tokens.label("n_output_tokens"),
-            (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
-                "timeout_zero"
+            *(
+                [
+                    Trial.finished_at.label("finished_at"),
+                    Trial.cost_usd.label("cost_usd"),
+                    lineage_metrics.c.retained_metrics,
+                    Trial.n_input_tokens.label("n_input_tokens"),
+                    Trial.n_cache_tokens.label("n_cache_tokens"),
+                    Trial.n_output_tokens.label("n_output_tokens"),
+                    (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
+                        "timeout_zero"
+                    ),
+                    duration.label("runtime_seconds"),
+                    attempt_counts.c.attempt_count,
+                    sa.cast(imported, sa.Integer).label("is_imported"),
+                ]
+                if include_run_metrics
+                else []
             ),
-            duration.label("runtime_seconds"),
             (sa.null() if ungraded else TrialReward.value).label("reward"),
-            attempt_counts.c.attempt_count,
-            sa.cast(imported, sa.Integer).label("is_imported"),
             numbered.c.round_number,
         )
         .select_from(numbered)
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
-        .join(
+    )
+    if include_run_metrics:
+        statement = statement.join(
             lineage_metrics, lineage_metrics.c.root_trial_id == numbered.c.root_trial_id
-        )
-        .join(
+        ).join(
             attempt_counts,
             attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
         )
-    )
     if not ungraded:
         statement = statement.join(
             TrialReward,
