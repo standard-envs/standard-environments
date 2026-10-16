@@ -1578,9 +1578,14 @@ less available quota. Writes evict least recently accessed entries. Browser stor
 remains expendable; a failed initialization falls back to in-memory queries.
 Scores older than 30 seconds remain visible during background refresh, with an
 update time and Refresh now action. A failed refresh keeps saved scores and shows
-the error. Authorization failures clear displayed and persisted benchmark data.
+the error. Benchmark list refresh errors also retain saved cards with a refresh warning.
+Failed progress pages keep their selected offsets and Retry action until progress succeeds.
+Authorization failures clear displayed and persisted benchmark data.
 A missing resource clears its displayed query across tabs while preserving comparison
 metadata and unrelated displayed results; persisted storage is conservatively cleared.
+Authorization purges and identity changes clear every in-memory benchmark query,
+including members, rounds and editor settings. Access-failure handling remains active
+when workers or Web Locks are absent or cache startup fails.
 Access failures from uncached benchmark reads also purge saved results; a missing
 private benchmark reported by its members or editor read clears that benchmark across tabs.
 

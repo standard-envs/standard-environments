@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,6 +37,7 @@ function mockLeaderboard() {
   return read;
 }
 
+/** Render the benchmark index with an inspectable query client. */
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -44,7 +45,7 @@ function renderPage() {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<BenchmarksPage />, { wrapper: Wrapper });
+  return { ...render(<BenchmarksPage />, { wrapper: Wrapper }), client };
 }
 
 const APEX_AGENTS: DatasetSummary = {
@@ -419,6 +420,53 @@ describe("BenchmarksPage", () => {
     expect(within(screen.getByRole("table", { name: "Benchmark leaderboard" })).getByText("0.730")).toBeInTheDocument();
     expect(progress).toHaveBeenCalledTimes(2);
     expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { button: "Next incomplete round", incompleteOffset: 1, missingOffset: 0 },
+    { button: "Next missing tasks", incompleteOffset: 0, missingOffset: 20 },
+  ])("keeps the failed page selected after $button and retries that page", async ({ button, incompleteOffset, missingOffset }) => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const snapshot: datasetApi.DatasetLeaderboardPage = {
+      total: 0, limit: 1000, offset: 0, taskCount: 480, items: [],
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+    };
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(snapshot);
+    let rejectPage = true;
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockImplementation(async (_id, _signal, query) => {
+      const roundOffset = query?.incompleteOffset ?? 0;
+      const taskOffset = query?.missingOffset ?? 0;
+      if ((roundOffset || taskOffset) && rejectPage) { rejectPage = false; throw new Error("Progress page unavailable"); }
+      return {
+        ...snapshot, incompleteRoundTotal: 2, incompleteRoundOffset: roundOffset,
+        nearestIncompleteRound: {
+          configuration: {
+            digest: `sha256:${"a".repeat(64)}`, modelProvider: "openai", modelName: "gpt-6.1-sol",
+            modelQuantization: null, harness: "codex", harnessVersion: "0.159.2",
+            reasoningEffort: "high", agentOptions: {}, credentialSource: "byo_oauth", judges: [],
+          },
+          contributors: [], roundNumber: roundOffset + 1, coveredTaskCount: 459, olderVersionTaskCount: 0,
+          taskCount: 480, latestCompletedAt: "2026-10-02T10:00:00Z", missingTaskTotal: 21,
+          missingTaskLimit: 20, missingTaskOffset: taskOffset,
+          missingTasks: [{ taskId: `missing-${taskOffset}`, name: `Missing task ${taskOffset}`, taskVersion: 1 }],
+        },
+      };
+    });
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    await user.click(await screen.findByRole("button", { name: button }));
+    const retry = await screen.findByRole("button", { name: "Retry progress" });
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ incompleteOffset, missingOffset }));
+    await user.click(retry);
+    const region = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+    expect(region).toHaveTextContent(`${incompleteOffset + 1} of 2 incomplete rounds`);
+    expect(within(region).getByRole("link", { name: `Missing task ${missingOffset}` })).toBeInTheDocument();
+    expect(progress).toHaveBeenCalledTimes(3);
+    expect(progress).toHaveBeenLastCalledWith(APEX_AGENTS.id, expect.any(AbortSignal), expect.objectContaining({ incompleteOffset, missingOffset }));
+    expect(screen.queryByRole("button", { name: "Retry progress" })).not.toBeInTheDocument();
   });
 
   it("recovers when the selected incomplete round completes during a refetch", async () => {
@@ -1316,6 +1364,25 @@ describe("BenchmarksPage", () => {
     expect(await screen.findByText("GET /datasets")).toBeInTheDocument();
     expect(screen.getByText("derived")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show leaderboard" })).not.toBeInTheDocument();
+  });
+
+  it("keeps cached benchmark cards visible after a refresh failure and allows recovery", async () => {
+    const user = userEvent.setup();
+    const read = vi.spyOn(datasetApi, "fetchDatasets")
+      .mockResolvedValueOnce(collection(APEX_AGENTS))
+      .mockRejectedValueOnce(new Error("Benchmark refresh unavailable"))
+      .mockResolvedValue(collection(APEX_AGENTS, AGENCY_BENCH));
+    const { client } = renderPage();
+    expect(await screen.findByRole("heading", { name: "Apex Agents" })).toBeInTheDocument();
+    await act(async () => { await client.refetchQueries({ queryKey: ["datasets"] }); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Benchmark refresh unavailable Showing saved results.");
+    expect(screen.getByRole("heading", { name: "Apex Agents" })).toBeInTheDocument();
+    expect(screen.getByText("1 benchmarks")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByRole("heading", { name: "Agency Bench" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("2 benchmarks")).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("reports a failure as an alert rather than an empty index", async () => {

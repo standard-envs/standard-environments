@@ -89,7 +89,8 @@ export function BenchmarksIndex() {
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
-        {benchmarks.error ? (
+        {benchmarks.data && !accessFailure(benchmarks.error) ? <BenchmarkFreshness query={benchmarks} /> : null}
+        {benchmarks.error && (!benchmarks.data || accessFailure(benchmarks.error)) ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {benchmarks.error.message}
           </p>
@@ -268,7 +269,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const returnedRoundKey = page?.nearestIncompleteRound
     ? `${page.nearestIncompleteRound.configuration.digest}:${page.nearestIncompleteRound.roundNumber}`
     : null;
-  if (page && !leaderboard.progressPending) {
+  if (page && !leaderboard.progressPending && !leaderboard.progressError) {
     const offsetChanged = page.incompleteRoundOffset !== incompleteOffset;
     const roundChanged = incompleteRoundKey !== null && returnedRoundKey !== incompleteRoundKey;
     const progress = page.nearestIncompleteRound;

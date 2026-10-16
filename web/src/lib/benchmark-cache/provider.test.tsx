@@ -303,3 +303,24 @@ it.each([401, 403, 404])("purges saved benchmark data after an uncached members 
   }
   expect(fake.entries.size).toBe(0);
 });
+
+it.each(["available", "no-worker", "no-locks", "open-failure"])("clears all in-memory benchmark data after access loss with %s storage", async (storage) => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  if (storage === "no-worker") vi.stubGlobal("Worker", undefined);
+  if (storage === "no-locks") Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  if (storage === "open-failure") fake.open.mockRejectedValue(new Error("Storage unavailable"));
+  const { client } = mount();
+  await screen.findByText("New scores");
+  const detail = ["custom-benchmarks", "owner", "private"];
+  const privateKeys = [detail, [...detail, "members"], [...detail, "rounds"], [...detail, "leaderboard", "settings"]];
+  for (const status of [401, 403]) {
+    for (const privateKey of privateKeys) client.setQueryData(privateKey, "Revoked private data");
+    client.setQueryData(["unrelated", "query"], "Unrelated data");
+    query.mockRejectedValue(Object.assign(new Error("Access denied"), { status }));
+    await act(async () => { await client.refetchQueries({ queryKey: key }); });
+    await waitFor(() => {
+      for (const privateKey of privateKeys) expect(client.getQueryData(privateKey)).toBeUndefined();
+    });
+    expect(client.getQueryData(["unrelated", "query"])).toBe("Unrelated data");
+  }
+});

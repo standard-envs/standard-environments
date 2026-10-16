@@ -29,6 +29,11 @@ function observeInvalidation(client: QueryClient, invalidate: () => Promise<void
   return () => { if (client.invalidateQueries === observed) client.invalidateQueries = original; };
 }
 
+/** Include nonpersistent private reads when clearing revoked or changed identities. */
+function benchmarkKey(key: readonly unknown[]): boolean {
+  return key[0] === "datasets" || key[0] === "custom-benchmarks";
+}
+
 /** Identify responses whose saved result must no longer be displayed. */
 export function accessFailure(error: unknown): boolean {
   return !!error && typeof error === "object" && "status" in error && [401, 403, 404].includes(Number(error.status));
@@ -62,91 +67,90 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
     const setup = async () => {
       const local = getSnapshot();
       if (isDevelopment && (local.userId !== identity.userId || local.role !== identity.role || local.canReview !== identity.canReview)) return;
-      if (typeof Worker === "undefined" || !navigator.locks) { setReady({ scope, cache: null }); return; }
-      try {
-        cache = new BenchmarkCache(scope);
-        const changed = await cache.open();
-        if (!alive) { cache.close(); return; }
-        setIdentityChanged(false);
-        setBenchmarkCache(cache);
-        channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
-        const originalInvalidate = client.invalidateQueries;
-        /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
-        const invalidate = async (remote: boolean) => {
-          if (!alive || identityBlocked) return;
-          if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
-          invalidating = true;
-          try {
-            try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
-            catch { disableCache(); }
-            if (!alive || identityBlocked) return;
-            if (!remote) channel?.postMessage({ scope });
-            await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-            await originalInvalidate.call(client, { predicate: (query) => cacheableKey(query.queryKey) });
-          } finally {
-            invalidating = false;
-            if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
-          }
-        };
-        /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
-        const purge = async (remote: boolean, missingQuery?: string, missingBenchmark?: readonly unknown[]) => {
-          if (!alive || identityBlocked) return;
+      let changed = false;
+      if (typeof Worker !== "undefined" && navigator.locks) {
+        try {
+          cache = new BenchmarkCache(scope);
+          changed = await cache.open();
+        } catch { disableCache(); }
+      }
+      if (!alive) { cache?.close(); return; }
+      setIdentityChanged(false);
+      setBenchmarkCache(cache);
+      channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
+      const originalInvalidate = client.invalidateQueries;
+      /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
+      const invalidate = async (remote: boolean) => {
+        if (!alive || identityBlocked) return;
+        if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
+        invalidating = true;
+        try {
           try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
           catch { disableCache(); }
           if (!alive || identityBlocked) return;
-          if (!remote) channel?.postMessage({ scope, purge: true, missingQuery, missingBenchmark });
-          /** Keep comparison metadata and unrelated results visible after a resource-specific 404. */
-          const affected = (query: { queryHash: string; queryKey: readonly unknown[] }) =>
-            cacheableKey(query.queryKey) && (missingBenchmark ? hashKey(query.queryKey.slice(0, missingBenchmark.length)) === hashKey(missingBenchmark)
-              : missingQuery === undefined || query.queryHash === missingQuery);
-          await client.cancelQueries({ predicate: affected });
-          for (const query of client.getQueryCache().findAll({ predicate: affected })) {
-            query.setState({ data: undefined, dataUpdatedAt: 0, status: "error",
-              error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401 }) });
+          if (!remote) channel?.postMessage({ scope });
+          await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
+          await originalInvalidate.call(client, { predicate: (query) => cacheableKey(query.queryKey) });
+        } finally {
+          invalidating = false;
+          if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
+        }
+      };
+      /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
+      const purge = async (remote: boolean, missingQuery?: string, missingBenchmark?: readonly unknown[]) => {
+        if (!alive || identityBlocked) return;
+        try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
+        catch { disableCache(); }
+        if (!alive || identityBlocked) return;
+        if (!remote) channel?.postMessage({ scope, purge: true, missingQuery, missingBenchmark });
+        /** Keep comparison metadata and unrelated results visible after a resource-specific 404. */
+        const affected = (query: { queryHash: string; queryKey: readonly unknown[] }) =>
+          benchmarkKey(query.queryKey) && (missingBenchmark ? hashKey(query.queryKey.slice(0, missingBenchmark.length)) === hashKey(missingBenchmark)
+            : missingQuery === undefined || query.queryHash === missingQuery);
+        await client.cancelQueries({ predicate: affected });
+        for (const query of client.getQueryCache().findAll({ predicate: affected })) {
+          query.setState({ data: undefined, dataUpdatedAt: 0, status: "error",
+            error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401 }) });
+        }
+      };
+      if (channel) channel.onmessage = (event) => {
+        if (event.data.identity) {
+          if (event.data.scope !== scope) {
+            identityBlocked = true;
+            setBenchmarkCache(null);
+            void client.cancelQueries({ predicate: (query) => benchmarkKey(query.queryKey) });
+            client.removeQueries({ predicate: (query) => benchmarkKey(query.queryKey) });
+            cache?.close(); cache = null;
+            setIdentityChanged(true);
           }
-        };
-        if (channel) channel.onmessage = (event) => {
-          if (event.data.identity) {
-            if (event.data.scope !== scope) {
-              identityBlocked = true;
-              setBenchmarkCache(null);
-              void client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-              client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-              cache?.close(); cache = null;
-              setIdentityChanged(true);
-            }
-            return;
-          }
-          if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery, event.data.missingBenchmark) : invalidate(true));
-        };
-        if (changed) channel?.postMessage({ scope, identity: true });
-        restoreInvalidation = observeInvalidation(client, () => invalidate(false));
-        unsubscribe = client.getQueryCache().subscribe((event) => {
-          if (!alive || identityBlocked || event.type !== "updated") return;
-          const { query, action } = event;
-          if (action.type === "error" && accessFailure(action.error) && ["datasets", "custom-benchmarks"].includes(String(query.queryKey[0]))) {
-            query.setState({ data: undefined, dataUpdatedAt: 0 });
-            const missing = Number((action.error as { status: unknown }).status) === 404;
-            const missingBenchmark = missing && !cacheableKey(query.queryKey) && query.queryKey[0] === "custom-benchmarks" && query.queryKey.length >= 4
-              ? query.queryKey.slice(0, 3) : undefined;
-            void purge(false, missing ? query.queryHash : undefined, missingBenchmark);
-          }
-          if (!cacheableKey(query.queryKey)) return;
-          if (action.type === "fetch" && cache) generations.set(query.queryHash, cache.epoch);
-          if (action.type === "success" && cache && !action.manual && generations.get(query.queryHash) === cache.epoch) {
-            void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });
-          }
-        });
-        setReady({ scope, cache });
-      } catch {
-        cache?.close(); cache = null;
-        if (alive) setReady({ scope, cache: null });
-      }
+          return;
+        }
+        if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery, event.data.missingBenchmark) : invalidate(true));
+      };
+      if (changed) channel?.postMessage({ scope, identity: true });
+      restoreInvalidation = observeInvalidation(client, () => invalidate(false));
+      unsubscribe = client.getQueryCache().subscribe((event) => {
+        if (!alive || identityBlocked || event.type !== "updated") return;
+        const { query, action } = event;
+        if (action.type === "error" && accessFailure(action.error) && benchmarkKey(query.queryKey)) {
+          query.setState({ data: undefined, dataUpdatedAt: 0 });
+          const missing = Number((action.error as { status: unknown }).status) === 404;
+          const missingBenchmark = missing && !cacheableKey(query.queryKey) && query.queryKey[0] === "custom-benchmarks" && query.queryKey.length >= 4
+            ? query.queryKey.slice(0, 3) : undefined;
+          void purge(false, missing ? query.queryHash : undefined, missingBenchmark);
+        }
+        if (!cacheableKey(query.queryKey)) return;
+        if (action.type === "fetch" && cache) generations.set(query.queryHash, cache.epoch);
+        if (action.type === "success" && cache && !action.manual && generations.get(query.queryHash) === cache.epoch) {
+          void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });
+        }
+      });
+      setReady({ scope, cache });
     };
     void setup();
     return () => {
       alive = false; unsubscribe(); restoreInvalidation(); channel?.close(); setBenchmarkCache(null); cache?.close();
-      client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
+      client.removeQueries({ predicate: (query) => benchmarkKey(query.queryKey) });
     };
   }, [scope, client, isDevelopment, identity.userId, identity.role, identity.canReview]);
   if (identityChanged) return <div className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={() => window.location.reload()}>Reload</button></div>;

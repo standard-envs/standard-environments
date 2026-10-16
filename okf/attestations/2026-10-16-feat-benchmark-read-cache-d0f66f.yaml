@@ -89,3 +89,17 @@
   status: pass
   method: "Read the worker scheduling paragraph against client fetch timeout classification and its regression test; other sections were not reverified."
   details: "Treat queued fetch deadlines as request errors without disabling the cache or duplicating direct API reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:22:36Z"
+  kind: reread
+  status: pass
+  method: "Read browser cache access and fallback paragraphs against provider startup, query subscription, purge and identity-change predicates; other sections were not reverified."
+  details: "Install access cleanup independently of persistence and clear nonpersistent private queries on authorization or identity changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:23:11Z"
+  kind: reread
+  status: pass
+  method: "Read refresh-failure sentences against benchmark list rendering and progress offset reconciliation; other sections were not reverified."
+  details: "Retain saved list cards and failed progress-page selections during transient refresh errors."
