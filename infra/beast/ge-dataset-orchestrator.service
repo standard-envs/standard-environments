@@ -8,9 +8,9 @@ After=network-online.target
 WorkingDirectory=%h/ge-release
 # Overrides the checkout's .env: environment variables win over the dotenv file.
 EnvironmentFile=%h/.config/ge/orchestrator.env
-# A subscription taxonomy fallback, when selected, runs the release's pinned agy and
-# codex (ge_core/pinned_clis.toml); agy's row turns its self-update off.
-Environment=PATH=%h/ge-release/.ge-data/tools/clis/bin:/usr/local/bin:/usr/bin:/bin AGY_CLI_DISABLE_AUTO_UPDATE=1
+# The release's pinned CLIs (ge_core/pinned_clis.toml) run from PATH; each launch
+# applies its row's own settings, such as the self-update switches.
+Environment=PATH=%h/ge-release/.ge-data/tools/clis/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/ge-release/.venv/bin/python -m ge_orchestrator.main
 Restart=on-failure
 RestartSec=10
