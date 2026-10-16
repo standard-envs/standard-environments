@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/public-leaderboard-four-rows"
+  at: "2026-10-16T17:36:17Z"
+  kind: reread
+  status: pass
+  method: "Read the benchmark-card leaderboard paragraph against CompleteSnapshotLeaderboard and FourRowScroll; other sections were not re-read."
+  details: "Public benchmark tables use the shared four-row viewport with sticky headings and keyboard scrolling."
