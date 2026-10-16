@@ -150,6 +150,7 @@ function CustomBenchmarkDetailView({
   async function refreshFields() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.list(identity.userId), exact: true }),
+      queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.shared(identity.userId), exact: true }),
       queryClient.invalidateQueries({
         queryKey: customBenchmarkKeys.detail(identity.userId, benchmarkId),
         exact: true,

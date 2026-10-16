@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
+import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -208,6 +209,7 @@ function GroupRow({
   source: BenchmarkSource;
   initiallyExpanded: boolean;
 }) {
+  const { capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const retryIntent = useRef<RetryRunGroupFailuresInput | null>(null);
@@ -550,7 +552,7 @@ function GroupRow({
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (
-              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group)} />
+              <AnalyzeControl target={{ kind: "run_group", groupId: group.groupId }} launchable={hasAnalyzableSlots(group) && (group.submittedBy === devUserId || capabilities.isAdmin)} />
             ) : null}
             {cancellation.error ? (
               <span role="alert" className="text-err">

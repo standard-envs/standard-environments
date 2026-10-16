@@ -194,6 +194,9 @@ these limitations. Neither indexed totals nor trace estimates establish the prov
 The private benchmark Analyze tab now offers Metrics and GE Analyze. Metrics loads
 recorded observations automatically. GE Analyze has an explicit Run GE Analyze
 button for each selected run and a separate Compare GE Analyze reports action.
+For shared private runs, launch controls require target ownership or operator access.
+A mixed selection states how many runs are eligible and launches only that subset;
+all selected readable reports remain available for comparison.
 Launching individual analyses no longer automatically launches a comparison. The
 existing Prompts tab remains the prompt editor; the duplicate Edit prompts link is
 removed from Analyze.

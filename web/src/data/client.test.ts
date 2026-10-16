@@ -1918,6 +1918,7 @@ describe("platform jobs", () => {
           JSON.stringify({
             job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
             task_id: fixtures.TASK_ID,
+            submitted_by: "job-owner",
             submitted_at: "2026-08-19T09:00:00Z",
             kind: "harbor_run",
             status: "pending",
@@ -1938,6 +1939,7 @@ describe("platform jobs", () => {
 
     expect(job).toMatchObject({
       id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedBy: "job-owner",
       submittedAt: "2026-08-19T09:00:00Z",
       status: "pending",
       estimatedUsd: 1.5,

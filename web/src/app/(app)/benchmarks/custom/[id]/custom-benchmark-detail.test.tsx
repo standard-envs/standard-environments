@@ -647,6 +647,7 @@ it("rereads the repositories after an archive, so the freed one can hold a new b
       expect.objectContaining({ queryKey: expect.arrayContaining(["repo-sources"]) }),
     ),
   );
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["custom-benchmarks", "dev-contributor", "shared"], exact: true });
 });
 
 // Code review, PR 577: Edit opened the form while an archive was still in flight.

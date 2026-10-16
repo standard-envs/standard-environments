@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import * as identityStore from "@/lib/identity-store";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
@@ -13,14 +14,14 @@ const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
-vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: () => <span>Analyze control</span> }));
+vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable }: { launchable?: boolean }) => <span data-launchable={String(launchable)}>Analyze control</span> }));
 const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
 const progress = (succeeded: number, cancelled: number) => ({ queuedCount: 0, runningCount: 0, terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled });
 vi.mock("@/data/run-groups-client", async (importOriginal) => ({
   hasAnalyzableSlots: (await importOriginal<typeof import("@/data/run-groups-client")>()).hasAnalyzableSlots,
   fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(6, 0)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
-    groupId: id, createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
+    groupId: id, submittedBy: "dev-contributor", createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
     attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskName: "code-review/ge-d02", taskVersion: id === SECOND ? 5 : 4, taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
   })) })),
 }));
@@ -46,6 +47,7 @@ vi.mock("@/data/analyses-client", () => ({
 }));
 
 beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
   localStorage.clear();
   vi.clearAllMocks();
   vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
@@ -810,3 +812,37 @@ it("leaves the next page's URL alone when a launch finishes after the user navig
   expect(new URLSearchParams(window.location.search).getAll("analysis")).toEqual(["attempt-2"]);
 });
 
+
+
+it.each(["contributor", "admin"] as const)("gates shared group analysis launches by target ownership for %s", async (role) => {
+  identityStore.setIdentity(identityStore.PRESETS[role]);
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  vi.mocked(fetchRunGroups).mockImplementation(async (...args) => {
+    const page = await original(...args);
+    return { ...page, items: page.items.map((group) => ({ ...group, submittedBy: group.groupId === FIRST ? "dev-contributor" : "foreign-owner" })) };
+  });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  const count = role === "admin" ? 2 : 1;
+  if (role === "contributor") expect(await screen.findByText("Analysis can be launched for 1 of 2 selected runs; shared reports remain available.")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: `Run GE Analyze (${count})` }));
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(count));
+  expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
+  if (role === "contributor") expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
+});
+
+it("keeps shared reports comparable while no selected group can launch", async () => {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  vi.mocked(fetchRunGroups).mockImplementation(async (...args) => {
+    const page = await original(...args);
+    return { ...page, items: page.items.map((group) => ({ ...group, submittedBy: "foreign-owner" })) };
+  });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+  mount();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  expect(await screen.findByRole("button", { name: "Run GE Analyze (0)" })).toBeDisabled();
+  for (const control of screen.getAllByText("Analyze control")) expect(control).toHaveAttribute("data-launchable", "false");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeEnabled());
+});

@@ -76,9 +76,9 @@ export function shouldOfferTrialAnalysis(
   );
 }
 
-/** GE analyze for the finished run (job) this trial belongs to, beside Harbor's Analyze; its
- *  read 404s, hiding it, for any viewer but the run's submitter or an admin, as analysis does. */
+/** Keep shared run reports readable while reserving launches for its owner or an operator. */
 export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUserId: string }) {
+  const { capabilities } = useIdentity();
   const links = useTrialAssociation(trialId, devUserId, true);
   const jobId = links.data?.jobId;
   const run = useQuery({
@@ -90,7 +90,7 @@ export function TrialRunAnalyze({ trialId, devUserId }: { trialId: string; devUs
       query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status) ? 5000 : false,
   });
   return jobId && TERMINAL_JOB_STATUSES.has(run.data?.status ?? "") ? (
-    <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} />
+    <AnalyzeControl target={{ kind: "jobs", jobIds: [jobId] }} launchable={run.data?.submittedBy === devUserId || capabilities.isAdmin} />
   ) : null;
 }
 

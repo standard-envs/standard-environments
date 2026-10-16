@@ -31,6 +31,7 @@ from ge_api.schemas import (
     LeaderboardGroupsWrite,
     LeaderboardGroupTaskChoice,
 )
+from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -82,7 +83,7 @@ async def _evidence(
     """Read visible runs, pinned task families and eligible lineage leaves."""
     scope = (
         RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-        RunGroup.submitted_by == benchmark.owner_id,
+        benchmark_evaluation_access(principal),
         run_group_evidence_allowed(principal),
     )
     runs = await budget.read(
@@ -187,6 +188,22 @@ def _selected_families(
     } | identities
 
 
+def _visible_aliases(
+    selected: dict[UUID, tuple[str, str]], tasks: list[Task], saved: list[Any]
+) -> dict[tuple[str, str], str]:
+    """Replace only explicitly unreadable aliases; retain deleted saved identities."""
+    unreadable = {row[0].task_id for row in saved if not row[1]}
+    visible: dict[tuple[str, str], str] = {}
+    for task in tasks:
+        visible.setdefault((task.org, task.name), str(task.task_id))
+    return {
+        family: visible[family]
+        if task_id in unreadable and family in visible
+        else str(task_id)
+        for task_id, family in selected.items()
+    }
+
+
 def group_unavailable(
     group: LeaderboardComparisonGroup,
     selected: dict[UUID, tuple[str, str]],
@@ -255,17 +272,22 @@ async def read_groups(
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots, budget)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
-        await budget.read(session, sa.select(Task).where(Task.task_id.in_(saved_ids)))
+        await budget.read(
+            session,
+            sa.select(Task, visible_to(principal)).where(Task.task_id.in_(saved_ids)),
+        )
         if saved_ids
         else []
     )
-    saved = [r for r in saved_rows if (r[0].org, r[0].name) in visible_families]
+    saved = [
+        r for r in saved_rows if r[1] and (r[0].org, r[0].name) in visible_families
+    ]
     selected_families = {
         task_id: family
         for group in saved_groups(benchmark)
         for task_id, family in _selected_families(benchmark, group, saved_rows).items()
     }
-    aliases = {family: str(task_id) for task_id, family in selected_families.items()}
+    aliases = _visible_aliases(selected_families, visible_tasks, saved_rows)
     visible_groups = [
         g.model_copy(
             update={
@@ -587,10 +609,10 @@ async def comparison_leaderboard(
     budget = ReadBudget()
     rows, slots, runs = await _evidence(session, benchmark, principal, budget)
     chosen = await budget.read(
-        session, sa.select(Task).where(Task.task_id.in_(group.task_ids))
+        session,
+        sa.select(Task, visible_to(principal)).where(Task.task_id.in_(group.task_ids)),
     )
     selected_families = _selected_families(benchmark, group, chosen)
-    families = {family: str(task_id) for task_id, family in selected_families.items()}
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots, budget)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     if group_unavailable(
@@ -599,6 +621,8 @@ async def comparison_leaderboard(
         raise BenchmarkRevisionNotFound(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
+    aliases = _visible_aliases(selected_families, visible_tasks, chosen)
+    families = {family: aliases[family] for family in selected_families.values()}
     members = {tid: "*" for tid in families.values()}
     selected_runs = (
         None if group.run_group_ids is None else set(map(str, group.run_group_ids))

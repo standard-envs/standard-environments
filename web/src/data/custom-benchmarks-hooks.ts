@@ -18,6 +18,7 @@ const FOLLOWED_GROUP_POLL_MS = 5_000;
 
 export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
+  shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
   list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
   detail: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId] as const,
@@ -163,7 +164,7 @@ export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string,
 /** Benchmarks explicitly shared with the signed-in account. */
 export function useSharedBenchmarks(userId: string) {
   return useQuery({
-    queryKey: [...customBenchmarkKeys.all(userId), "shared"],
+    queryKey: customBenchmarkKeys.shared(userId),
     queryFn: ({ signal }) => fetchSharedCustomBenchmarks(signal),
   });
 }

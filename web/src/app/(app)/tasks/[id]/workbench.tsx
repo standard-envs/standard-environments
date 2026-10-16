@@ -457,7 +457,7 @@ export function Workbench({
           {/* A finished run of this task can be analyzed on its own. */}
           {run.job && sourceJobTerminal && !configuring ? (
             <div className="flex shrink-0 items-center justify-end border-b border-border-soft px-3 py-1">
-              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} />
+              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} launchable={run.job.submittedBy === identity.userId || capabilities.isAdmin} />
             </div>
           ) : null}
           {trackedJobId && !activeTrial && !configuring ? (

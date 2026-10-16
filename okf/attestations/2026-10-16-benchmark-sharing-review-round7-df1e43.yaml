@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:19Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read sharing and Analyze passages against leaderboard choice authorization and frontend target-owner launch controls; updated only those passages. No whole-note re-verification or provider execution."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:19Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read sharing and Analyze passages against leaderboard choice authorization and frontend target-owner launch controls; updated only those passages. No whole-note re-verification or provider execution."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:19Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read sharing and Analyze passages against leaderboard choice authorization and frontend target-owner launch controls; updated only those passages. No whole-note re-verification or provider execution."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:19Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read sharing and Analyze passages against leaderboard choice authorization and frontend target-owner launch controls; updated only those passages. No whole-note re-verification or provider execution."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched shared job client and workbench dependency notes for Analyze, owner and launch claims; client change retains submitted_by for GE Analyze controls. Generated-task, relay and Task QA behavior unchanged. These notes were not otherwise re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched shared job client and workbench dependency notes for Analyze, owner and launch claims; client change retains submitted_by for GE Analyze controls. Generated-task, relay and Task QA behavior unchanged. These notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:33:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched shared job client and workbench dependency notes for Analyze, owner and launch claims; client change retains submitted_by for GE Analyze controls. Generated-task, relay and Task QA behavior unchanged. These notes were not otherwise re-read."

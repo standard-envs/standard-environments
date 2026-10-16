@@ -1504,7 +1504,9 @@ keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id`
 `GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. Benchmark recipients
 can read that job state with the same non-owner projection as run reads: environment
 selectors and process references stay hidden, and raw model arguments are fingerprinted.
-Analysis launch still checks its own target authorization. A task's finished run offers it in its workbench. The run's newest ready
+Trial, task-workbench and expanded run-group controls retain shared report reads, but
+permit a new GE Analyze launch only for the target owner or an authorized operator.
+Analysis launch still checks its own target authorization. The run's newest ready
 analysis shows that task's suggestions beside its outputs: the file the report's own
 `run.json` names for the task (`tasks[<id>].report`), or the summary when it names none, so
 the plugin's folder layout stays its own. The runs list's
