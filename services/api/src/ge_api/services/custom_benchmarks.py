@@ -57,6 +57,7 @@ class OwnedBenchmark:
 
     benchmark: CustomBenchmark
     task_count: int
+    edit_granted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,7 +234,11 @@ async def list_owned(
         else _live_owned(principal)
     )
     rows = await session.execute(
-        sa.select(CustomBenchmark, _task_count(principal))
+        sa.select(
+            CustomBenchmark,
+            _task_count(principal),
+            benchmark_access(principal, edit=True),
+        )
         .where(*live)
         .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
         .limit(limit)
@@ -243,7 +248,10 @@ async def list_owned(
         sa.select(sa.func.count()).select_from(CustomBenchmark).where(*live)
     )
     return (
-        [OwnedBenchmark(benchmark, count or 0) for benchmark, count in rows.all()],
+        [
+            OwnedBenchmark(benchmark, count or 0, edit_granted)
+            for benchmark, count, edit_granted in rows.all()
+        ],
         total or 0,
     )
 
@@ -325,12 +333,14 @@ async def owned_detail(
 ) -> OwnedBenchmark:
     """The caller's benchmark with its member count."""
     benchmark = await load_owned(session, principal, benchmark_id, edit=False)
-    count = await session.scalar(
-        sa.select(_task_count(principal)).where(
-            CustomBenchmark.benchmark_id == benchmark_id
+    count, edit_granted = (
+        await session.execute(
+            sa.select(
+                _task_count(principal), benchmark_access(principal, edit=True)
+            ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
-    )
-    return OwnedBenchmark(benchmark, count or 0)
+    ).one()
+    return OwnedBenchmark(benchmark, count or 0, edit_granted)
 
 
 async def update_custom_benchmark(

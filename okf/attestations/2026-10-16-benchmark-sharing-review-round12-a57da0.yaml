@@ -1,0 +1,33 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:43:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped trial-stream privacy and benchmark-sharing sections against initial/continuing stream authorization, per-reference cache keys, user invalidation, and every benchmark serializer call. Checked live/closed capability SQL projection. Unrelated note sections were not revalidated."
+  details: "Shared ordinary trial streams recheck grants without changing immutable privacy or reference ownership; benchmark capabilities are consistent across bounded lists, detail, forks and mutations."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:43:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped trial-stream privacy and benchmark-sharing sections against initial/continuing stream authorization, per-reference cache keys, user invalidation, and every benchmark serializer call. Checked live/closed capability SQL projection. Unrelated note sections were not revalidated."
+  details: "Shared ordinary trial streams recheck grants without changing immutable privacy or reference ownership; benchmark capabilities are consistent across bounded lists, detail, forks and mutations."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:43:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read scoped trial-stream privacy and benchmark-sharing sections against initial/continuing stream authorization, per-reference cache keys, user invalidation, and every benchmark serializer call. Checked live/closed capability SQL projection. Unrelated note sections were not revalidated."
+  details: "Shared ordinary trial streams recheck grants without changing immutable privacy or reference ownership; benchmark capabilities are consistent across bounded lists, detail, forks and mutations."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:43:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for stream authorization, benchmark grant, trial stream and owner-only. No affected dependent contract found. Did not reread complete notes or execute provider/worker workflows."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:43:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for stream authorization, benchmark grant, trial stream and owner-only. No affected dependent contract found. Did not reread complete notes or execute provider/worker workflows."

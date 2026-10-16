@@ -46,7 +46,6 @@ from ge_api.schemas import (
     TaxonomyRegistryRead,
     TaxonomyTermRead,
 )
-from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
@@ -116,9 +115,20 @@ def benchmark_fields(body: CustomBenchmarkWrite) -> BenchmarkFields:
     )
 
 
-def benchmark_read(benchmark: CustomBenchmark, task_count: int) -> CustomBenchmarkRead:
-    """The API read of a benchmark with its member count."""
+def benchmark_read(
+    benchmark: CustomBenchmark,
+    task_count: int,
+    principal: Principal,
+    *,
+    edit_granted: bool = False,
+) -> CustomBenchmarkRead:
+    """Serialize benchmark authority and lifecycle, separate from account roles."""
+    can_share = principal.is_admin or benchmark.owner_id == principal.user_id
     return CustomBenchmarkRead(
+        can_edit=(can_share or edit_granted)
+        and benchmark.archived_at is None
+        and benchmark.deletion_started_at is None,
+        can_share=can_share,
         benchmark_id=benchmark.benchmark_id,
         owner_id=benchmark.owner_id,
         name=benchmark.name,
@@ -180,7 +190,12 @@ async def list_custom_benchmarks(
         session, principal, limit=limit, offset=offset, shared=shared
     )
     return Page(
-        items=[benchmark_read(row.benchmark, row.task_count) for row in rows],
+        items=[
+            benchmark_read(
+                row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
+            )
+            for row in rows
+        ],
         total=total,
         limit=limit,
         offset=offset,
@@ -222,7 +237,7 @@ async def create_benchmark(
     except (CustomBenchmarkInvalid, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(benchmark, len(body.tasks))
+    return benchmark_read(benchmark, len(body.tasks), principal)
 
 
 @router.get(
@@ -239,18 +254,8 @@ async def read_benchmark(
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    return benchmark_read(row.benchmark, row.task_count).model_copy(
-        update={
-            "can_edit": bool(
-                await session.scalar(
-                    sa.select(benchmark_access(principal, edit=True)).where(
-                        CustomBenchmark.benchmark_id == benchmark_id
-                    )
-                )
-            ),
-            "can_share": principal.is_admin
-            or row.benchmark.owner_id == principal.user_id,
-        }
+    return benchmark_read(
+        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
     )
 
 
@@ -279,7 +284,9 @@ async def update_benchmark(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(row.benchmark, row.task_count)
+    return benchmark_read(
+        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
+    )
 
 
 @router.post(
@@ -298,7 +305,9 @@ async def archive_benchmark(
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(row.benchmark, row.task_count)
+    return benchmark_read(
+        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
+    )
 
 
 class BenchmarkDeletionPreviewRead(BaseModel):
@@ -475,7 +484,9 @@ async def order_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(row.benchmark, row.task_count)
+    return benchmark_read(
+        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
+    )
 
 
 class AppendOwnedTasks(BaseModel):
@@ -508,7 +519,11 @@ async def match_benchmark(
     except CustomBenchmarkInvalid as exc:
         raise http_error(exc) from exc
     return MatchedBenchmarkRead(
-        benchmark=None if row is None else benchmark_read(row.benchmark, row.task_count)
+        benchmark=None
+        if row is None
+        else benchmark_read(
+            row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
+        )
     )
 
 
@@ -538,7 +553,9 @@ async def append_benchmark_tasks(
         CustomBenchmarkConflict,
     ) as exc:
         raise http_error(exc) from exc
-    return benchmark_read(row.benchmark, row.task_count)
+    return benchmark_read(
+        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
+    )
 
 
 def leaderboard_response(page: BaseModel) -> Response:

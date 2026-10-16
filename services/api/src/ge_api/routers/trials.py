@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import anyio
 import sqlalchemy as sa
@@ -390,17 +390,22 @@ async def stream_trial(
             )
 
     async def still_authorized() -> bool:
-        """A draft's editors change while a stream is open; a run's owner does not."""
-        if resolved.draft_id is None:
-            return True
+        """Sharing can change during both ordinary and draft streams."""
         cache = getattr(
             request.app.state,
             "trial_stream_authorization_cache",
             trial_stream_authorization_cache,
         )
-        return await cache.authorize(
-            (principal.user_id, resolved.task_id or resolved.draft_id), reauthorize
+        # Ordinary grants differ by job, and immutable privacy can differ by trial.
+        scope = (
+            resolved.task_id or resolved.draft_id
+            if resolved.draft_id is not None
+            else uuid5(
+                resolved.job_id,
+                f"{resolved.meta.trial_name}:{resolved.authorization_trial_id}",
+            )
         )
+        return await cache.authorize((principal.user_id, scope), reauthorize)
 
     async def relay_events(relay: RelayTrialStream):
         """445: bucket batches become `step` events; the database says when the

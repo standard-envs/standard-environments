@@ -76,7 +76,12 @@ async def create_forks(
     return ForkResult(
         forks=await task_reads(session, batch.forks),
         benchmark=(
-            benchmark_read(detail.benchmark, detail.task_count)
+            benchmark_read(
+                detail.benchmark,
+                detail.task_count,
+                principal,
+                edit_granted=detail.edit_granted,
+            )
             if detail is not None
             else None
         ),

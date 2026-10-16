@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import AuthoringNotFound, get_draft
+from ge_api.services.benchmark_access import shared_job
 from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
@@ -187,6 +188,8 @@ class ResolvedTrialStream:
     attempt_failure: dict[str, Any] | None = None
     relay: RelayTrialStream | None = None
     trial_name: str | None = None
+    #: UUID references authorize the trial submitter; stream refs use the job owner.
+    authorization_trial_id: UUID | None = None
 
     async def aclose(self) -> None:
         """Everything this reference holds: the bucket client of a relay stream."""
@@ -261,7 +264,17 @@ async def _may_read_job_stream(
             return False, None, None
         return True, draft_id, draft.base_task_id
     submitted_by = trial.submitted_by if trial is not None else job.submitted_by
-    return principal.is_admin or submitted_by == principal.user_id, None, job.task_id
+    allowed = principal.is_admin or submitted_by == principal.user_id
+    if not allowed:
+        allowed = bool(
+            await session.scalar(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id == job.job_id,
+                    shared_job(principal, JobSubmission.job_id),
+                )
+            )
+        )
+    return allowed, None, job.task_id
 
 
 async def may_continue_trial_stream(
@@ -269,9 +282,24 @@ async def may_continue_trial_stream(
     principal: Principal,
     resolved: ResolvedTrialStream,
 ) -> bool:
-    """Recheck mutable draft authorization while an SSE connection is open."""
+    """Recheck mutable sharing and immutable execution privacy while streaming."""
     if resolved.draft_id is None:
-        return True
+        job = await session.get(JobSubmission, resolved.job_id, populate_existing=True)
+        if job is None:
+            return False
+        trial = (
+            await session.get(
+                Trial, resolved.authorization_trial_id, populate_existing=True
+            )
+            if resolved.authorization_trial_id is not None
+            else None
+        )
+        if resolved.authorization_trial_id is not None and trial is None:
+            return False
+        allowed, _, _ = await _may_read_job_stream(
+            session, principal, job, trial, resolved.meta.trial_name
+        )
+        return allowed
     try:
         await get_draft(session, principal, resolved.draft_id)
     except AuthoringNotFound:
@@ -444,6 +472,7 @@ async def resolve_trial_stream(
             job_id=job_id,
             draft_id=draft_id,
             task_id=task_id,
+            authorization_trial_id=requested_trial_id,
             attempt_failure=_attempt_failure(trial),
             relay=relay,
             trial_name=trial_name,
@@ -458,7 +487,9 @@ async def resolve_trial_stream(
         # 445/457: nothing live left to read -- a batch bucket with nothing pushed
         # under this name, or a local lane whose folder is already shipped and
         # gone. The database is the state.
-        return _finished_from_database(job, trial, draft_id, task_id)
+        return _finished_from_database(
+            job, trial, draft_id, task_id, requested_trial_id
+        )
 
     located = await job_output_reference(
         session,
@@ -483,13 +514,16 @@ async def resolve_trial_stream(
                 job_id=job_id,
                 draft_id=draft_id,
                 task_id=task_id,
+                authorization_trial_id=requested_trial_id,
                 attempt_failure=_attempt_failure(trial),
                 relay=RelayTrialStream(None, _StoredSteps(replayed[1]), trial_name),
                 trial_name=trial_name,
             )
         if trial is None:
             return None
-        return _finished_from_database(job, trial, draft_id, task_id)
+        return _finished_from_database(
+            job, trial, draft_id, task_id, requested_trial_id
+        )
     if located is None or located.local is None:
         return None
     try:
@@ -511,6 +545,7 @@ async def resolve_trial_stream(
         job_id=job_id,
         draft_id=draft_id,
         task_id=task_id,
+        authorization_trial_id=requested_trial_id,
         attempt_failure=_attempt_failure(trial),
     )
 
@@ -574,7 +609,11 @@ async def _trial_named(
 
 
 def _finished_from_database(
-    job: JobSubmission, trial: Trial, draft_id: UUID | None, task_id: UUID | None
+    job: JobSubmission,
+    trial: Trial,
+    draft_id: UUID | None,
+    task_id: UUID | None,
+    authorization_trial_id: UUID | None,
 ) -> ResolvedTrialStream | None:
     """A stream that closes at once from the trial row: nothing live is left."""
     state = _TERMINAL_STATE.get(job.status)
@@ -592,6 +631,7 @@ def _finished_from_database(
         job_id=job.job_id,
         draft_id=draft_id,
         task_id=task_id,
+        authorization_trial_id=authorization_trial_id,
         attempt_failure=_attempt_failure(trial),
         relay=RelayTrialStream(None, _NothingPushed(), trial.trial_name),
         trial_name=trial.trial_name,

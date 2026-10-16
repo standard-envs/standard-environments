@@ -356,6 +356,10 @@ trial details, streams and artifact routes enforce it for admins as well as othe
 Stream resolution checks both frozen job privacy and retained trial privacy before
 opening local, shipped or relay output. UUID and live-name references, including
 the agent/grader alias, follow the same policy; ordinary admin access remains.
+Benchmark recipients may stream ordinary shared jobs, including retry lineage.
+Open streams recheck the grant and privacy boundary through an authorization
+cache keyed by job, trial name and reference type. Recipient-wide grant invalidation clears those entries on
+commit; draft streams keep their task/draft authorization scope.
 
 Once published, tasks are runnable through the durable job service in `services/worker/src/ge_worker/service.py`:
 
