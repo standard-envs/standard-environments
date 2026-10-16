@@ -36,6 +36,7 @@ from ge_api.schemas import (
     DeletionConfirm,
     LeaderboardComparisonGroup,
     LeaderboardGroupsRead,
+    LeaderboardGroupsSummary,
     LeaderboardGroupsWrite,
     Page,
     TaxonomyAxisRead,
@@ -377,7 +378,10 @@ async def list_benchmark_tasks(
     return Page(
         items=[
             CustomBenchmarkTaskRead(
-                ordinal=row.membership.ordinal, run_count=row.run_count, task=read
+                ordinal=row.membership.ordinal,
+                run_count=row.run_count,
+                graded_trial_count=row.graded_trial_count,
+                task=read,
             )
             for row, read in zip(rows, reads, strict=True)
         ],
@@ -661,6 +665,19 @@ async def update_leaderboard_settings(
         ) from exc
 
 
+@router.get(
+    "/{benchmark_id}/leaderboard/groups/summary",
+    response_model=LeaderboardGroupsSummary,
+)
+async def read_leaderboard_groups_summary(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> Response:
+    """Read visible comparison metadata without computing editor choices."""
+    return await comparison_group_operation(
+        benchmark_id, principal, session, summary_only=True
+    )
+
+
 @router.get("/{benchmark_id}/leaderboard/groups", response_model=LeaderboardGroupsRead)
 async def read_leaderboard_groups(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
@@ -703,6 +720,7 @@ async def comparison_group_operation(
     *,
     body: LeaderboardGroupsWrite | None = None,
     preview: LeaderboardComparisonGroup | None = None,
+    summary_only: bool = False,
 ) -> Response:
     """Share bounded admission, ownership and optimistic write handling."""
     from ge_api.services.leaderboard_groups import (
@@ -747,7 +765,12 @@ async def comparison_group_operation(
                             session, benchmark, principal, preview, None, 50, 0
                         )
                 else:
-                    result = await read_groups(session, benchmark, principal)
+                    if summary_only:
+                        result = await read_groups(
+                            session, benchmark, principal, summary_only=True
+                        )
+                    else:
+                        result = await read_groups(session, benchmark, principal)
                 response = leaderboard_response(result)
                 if body is not None:
                     await session.commit()

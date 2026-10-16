@@ -1,0 +1,90 @@
+"""Match scoped agent roots to unambiguous execution receipts across retries."""
+
+from typing import Any
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import JobSubmission, Trial
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+
+
+def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
+    """Share retry traversal and sibling-safe task matching for admitted trial roots."""
+    root_job = sa.orm.aliased(JobSubmission, name="leaderboard_root_job")
+    agent_lineage = (
+        sa.select(
+            root_jobs.c.root_trial_id,
+            root_job.job_id.label("lineage_job_id"),
+            root_job.retry_of_job_id.label("parent_job_id"),
+        )
+        .select_from(root_jobs)
+        .join(root_job, root_job.job_id == root_jobs.c.root_job_id)
+        .cte("agent_retry_lineage", recursive=True)
+    )
+    parent_job = sa.orm.aliased(JobSubmission, name="agent_retry_parent")
+    # UNION makes malformed historical cycles converge instead of recursing forever.
+    agent_lineage = agent_lineage.union(
+        sa.select(
+            agent_lineage.c.root_trial_id,
+            parent_job.job_id,
+            parent_job.retry_of_job_id,
+        ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
+    )
+    receipt_root = sa.orm.aliased(Trial, name="receipt_root")
+    receipt = sa.orm.aliased(Trial, name="agent_receipt")
+    receipt_jobs = (
+        sa.select(agent_lineage.c.root_trial_id, agent_lineage.c.lineage_job_id)
+        .distinct()
+        .cte("distinct_agent_receipt_jobs")
+    )
+    task_trial_counts = (
+        sa.select(Trial.job_id, Trial.task_id, sa.func.count().label("trial_count"))
+        .where(Trial.job_id.in_(sa.select(receipt_jobs.c.lineage_job_id)))
+        .group_by(Trial.job_id, Trial.task_id)
+        .cte("receipt_task_trial_counts")
+    )
+    root_count = task_trial_counts.alias("root_task_trial_count")
+    receipt_count = task_trial_counts.alias("receipt_task_trial_count")
+    receipts = (
+        sa.select(
+            receipt_jobs.c.root_trial_id,
+            receipt.trial_id.label("receipt_trial_id"),
+            receipt.cost_usd,
+            receipt.n_input_tokens,
+            receipt.n_output_tokens,
+            receipt.n_cache_tokens,
+            receipt.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
+        )
+        .join(receipt_root, receipt_root.trial_id == receipt_jobs.c.root_trial_id)
+        .join(
+            root_count,
+            sa.and_(
+                root_count.c.job_id == receipt_root.job_id,
+                root_count.c.task_id == receipt_root.task_id,
+            ),
+        )
+        .outerjoin(
+            receipt_count,
+            sa.and_(
+                receipt_count.c.job_id == receipt_jobs.c.lineage_job_id,
+                receipt_count.c.task_id == receipt_root.task_id,
+            ),
+        )
+        .outerjoin(
+            receipt,
+            sa.and_(
+                receipt.job_id == receipt_jobs.c.lineage_job_id,
+                receipt.task_id == receipt_root.task_id,
+                sa.or_(
+                    receipt.trial_id == receipt_root.trial_id,
+                    sa.and_(
+                        receipt.job_id != receipt_root.job_id,
+                        root_count.c.trial_count == 1,
+                        receipt_count.c.trial_count == 1,
+                    ),
+                ),
+            ),
+        )
+        .cte("task_agent_receipts")
+    )
+    return receipts, agent_lineage

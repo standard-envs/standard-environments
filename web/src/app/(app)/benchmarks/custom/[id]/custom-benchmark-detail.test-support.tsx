@@ -34,7 +34,7 @@ export function member(index: number): CustomBenchmarkMember {
     primaryDomainKey: null,
     primaryCapabilityKey: null,
   };
-  return { ordinal: index - 1, runCount: 0, task };
+  return { ordinal: index - 1, runCount: 0, gradedTrialCount: 0, task };
 }
 
 /** Renders the detail page on a view, returning its query client. */

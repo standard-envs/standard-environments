@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 
@@ -225,7 +226,7 @@ it("keeps group and partition navigation in requests and URLs without stale comp
   const group = { group_id: ID, name: "Group 1", legacy: false, task_ids: [ID], run_group_ids: null, task_version_from: 1, task_version_to: 3, harness_versions: { codex: ["1.0"] }, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
   let finish!: (value: object) => void;
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) return { version: "groups", archived: false, groups: [group, { ...group, group_id: second, name: "Group 2" }], tasks: [], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
+    if (/\/groups(?:\/summary)?$/.test(url)) return { version: "groups", archived: false, groups: [group, { ...group, group_id: second, name: "Group 2" }], tasks: [], run_groups: [], task_versions: [1, 2, 3], harness_versions: { codex: ["1.0"] } };
     if (url.includes(`group_id=${second}`)) return new Promise<object>((resolve) => { finish = resolve; });
     return page();
   });
@@ -237,7 +238,8 @@ it("keeps group and partition navigation in requests and URLs without stale comp
   expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBe(second);
   finish(page({ items: [row({ mean_score: 0.95 })], partition_id: CURRENT, partitions: [{ partition_id: CURRENT, label: "Combined", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 }] }));
   expect(await screen.findByText("0.9500")).toBeInTheDocument();
-  expect(screen.getByLabelText("Comparison partition")).toHaveValue(CURRENT);
+  expect(screen.queryByLabelText("Comparison partition")).not.toBeInTheDocument();
+  expect(screen.getByText("Tasks: 10/10 · Contributing runs: 1")).toBeInTheDocument();
   window.history.replaceState(null, "", "/");
 });
 
@@ -259,14 +261,14 @@ function partitionPage(url: string) {
 
 it("restores the group and partition from an initial shared URL", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
-  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : partitionPage(url));
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : partitionPage(url));
   await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toHaveValue(SECOND));
   await waitFor(() => expect(screen.getByLabelText("Comparison partition")).toHaveValue(OLD));
   expect(fetch.mock.calls.some(([url]) => { const params = new URL(url, "http://localhost").searchParams; return params.get("group_id") === SECOND && params.get("partition_id") === OLD; })).toBe(true);
 });
 
 it("restores group and partition requests after browser history navigation", async () => {
-  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : partitionPage(url));
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : partitionPage(url));
   await screen.findByLabelText("Leaderboard group");
   await act(async () => {
     window.history.pushState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
@@ -281,12 +283,13 @@ it.each([false, true])("ignores an editor reload after cancel or replacement (%s
   let finish!: (value: object) => void;
   let reads = 0;
   const fetch = mount((url, init) => {
-    if (url.endsWith("/groups") && init?.method === "PUT") throw new Error("settings changed; reload");
-    if (url.endsWith("/groups")) return ++reads === 1 ? groupSettings() : new Promise<object>((resolve) => { finish = resolve; });
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    if (/\/groups(?:\/summary)?$/.test(url) && init?.method === "PUT") throw new Error("settings changed; reload");
+    if (/\/groups(?:\/summary)?$/.test(url)) return ++reads === 1 ? groupSettings() : new Promise<object>((resolve) => { finish = resolve; });
     return page();
   });
   fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByText(/settings changed; reload/);
   fireEvent.click(screen.getByRole("button", { name: "Reload settings (discard edits)" }));
   await waitFor(() => expect(fetch.mock.calls.filter(([url, init]) => url.endsWith("/groups") && init?.method !== "PUT")).toHaveLength(2));
@@ -294,7 +297,7 @@ it.each([false, true])("ignores an editor reload after cancel or replacement (%s
   if (replace) fireEvent.click(screen.getByRole("button", { name: "Create group" }));
   await act(async () => { finish({ ...groupSettings(), version: "new-token" }); });
   await waitFor(() => expect(screen.getByLabelText("Leaderboard group")).toBeInTheDocument());
-  if (replace) expect(screen.getByLabelText("Group name")).toHaveValue("Group 3");
+  if (replace) expect(await screen.findByLabelText("Group name")).toHaveValue("Group 3");
   else expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument();
 });
 
@@ -302,7 +305,7 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
   let settings = groupSettings();
   const versions: string[] = [];
   mount((url, init) => {
-    if (!url.endsWith("/groups")) return page();
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       versions.push(body.version);
@@ -311,14 +314,14 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
     return settings;
   });
   fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
-  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Added comparison" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Added comparison" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByRole("option", { name: "Added comparison" });
   await waitFor(() => expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Edit group" }));
-  expect(screen.getByLabelText("Group name")).toHaveValue("Added comparison");
-  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Renamed comparison" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Added comparison");
+  fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Renamed comparison" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByRole("option", { name: "Renamed comparison" });
   expect(versions).toEqual(["token-0", "token-1"]);
 });
@@ -327,7 +330,7 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
 it("recovers from a stale partition link without changing the selected group", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=missing`);
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) return groupSettings();
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
     const params = new URL(url, "http://localhost").searchParams;
     if (params.get("partition_id") === "missing") throw new Error("unknown comparison partition");
     return partitionPage(url);
@@ -351,7 +354,7 @@ it.each([null, OLD])("recovers a removed group link with a sole remaining group 
   if (partition) params.set("leaderboard_partition", partition);
   window.history.replaceState(null, "", `/?${params}`);
   const fetch = mount((url) => {
-    if (url.endsWith("/groups")) return { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
+    if (/\/groups(?:\/summary)?$/.test(url)) return { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
     const request = new URL(url, "http://localhost");
     if (request.searchParams.get("group_id") === SECOND) throw new Error("unknown comparison group");
     return partitionPage(url);
@@ -367,4 +370,183 @@ it.each([null, OLD])("recovers a removed group link with a sole remaining group 
     const request = new URL(url, "http://localhost");
     return request.searchParams.get("group_id") === ID && !request.searchParams.has("partition_id");
   })).toBe(true);
+});
+
+
+it("keeps saved scores while group edits are hidden and discards them only on cancel", async () => {
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+  fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: "Unsaved comparison" } });
+  fireEvent.change(screen.getByLabelText("Task versions To"), { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Hide group settings" }));
+  await act(async () => { await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }); });
+  expect(screen.getByRole("option", { name: "Group 1" })).toBeInTheDocument();
+  expect(screen.getByText("Task versions: v1–v3 · Combined")).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Show group settings" }));
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Unsaved comparison");
+  expect(screen.getByLabelText("Task versions To")).toHaveValue("2");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("button", { name: "Show group settings" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit group" }));
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Group 1");
+  expect(screen.getByLabelText("Task versions To")).toHaveValue("3");
+});
+
+
+it("preserves saved groups when creating and saving a second comparison", async () => {
+  let settings = { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
+  const writes: string[][] = [];
+  const fetch = mount((url, init) => {
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      expect(body.version).toBe(settings.version);
+      writes.push(body.groups.map((group: { name: string }) => group.name));
+      settings = { ...settings, version: `token-${writes.length}`, groups: body.groups };
+    }
+    return settings;
+  });
+  for (const name of ["First comparison", "Second comparison"]) {
+    fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
+    fireEvent.change(await screen.findByLabelText("Group name"), { target: { value: name } });
+    fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
+    await screen.findByRole("option", { name });
+    await waitFor(() => expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument());
+  }
+  expect(writes).toEqual([["Group 1", "First comparison"], ["Group 1", "First comparison", "Second comparison"]]);
+  expect(new Set(settings.groups.map((group) => group.group_id)).size).toBe(3);
+  for (const name of ["Group 1", "First comparison", "Second comparison"]) {
+    expect(screen.getByRole("option", { name })).toBeInTheDocument();
+  }
+  await act(async () => { await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }); });
+  expect(screen.getByRole("option", { name: "First comparison" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Second comparison" })).toBeInTheDocument();
+});
+
+
+it("describes model and reasoning aggregation and labels mixed execution settings", async () => {
+  mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page({ items: [row({
+    configuration: { ...roundWire().configuration, model_quantization: "Mixed (q4, q8)", model_parameters: null, model_load_settings: null, agent_options: { max_steps: "Mixed" } },
+    original_configurations: [{ configuration_id: CURRENT, model_parameters: { temperature: 0.1 } }, { configuration_id: OLD, model_parameters: { temperature: 0.8 } }],
+  })] }));
+  expect(await screen.findByText(/Runs aggregate into one row per model and reasoning setting/)).toBeInTheDocument();
+  expect(screen.queryByText(/Model, reasoning and other frozen settings remain distinct/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText(/Execution settings vary across contributing runs/)).toBeVisible();
+  expect(screen.getByText(/max_steps="Mixed"/)).toBeVisible();
+  expect(screen.getByText("Original configurations (2)")).toBeVisible();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("Mixed (q4, q8)");
+});
+
+
+it("shows single-comparison coverage and pass@1 without a partition selector", async () => {
+  mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page({
+    partition_id: CURRENT,
+    partitions: [{ partition_id: CURRENT, label: "All allowed values combined", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 }],
+    items: [row({ completed_rounds: 1, pass_at_k: { "1": 0.5 } })],
+  }));
+  expect(await screen.findByRole("columnheader", { name: "pass@1" })).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("50.00%");
+  expect(screen.queryByLabelText("Comparison partition")).not.toBeInTheDocument();
+  expect(screen.getByText("Tasks: 10/10 · Contributing runs: 1")).toBeInTheDocument();
+});
+
+
+it("waits for group metadata before requesting restored comparison scores", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}`);
+  let finish!: (value: object) => void;
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? new Promise<object>((resolve) => { finish = resolve; }) : page());
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => /\/groups(?:\/summary)?$/.test(url))).toBe(true));
+  expect(fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url))).toHaveLength(0);
+  await act(async () => { finish(groupSettings()); });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
+  expect(scores).toHaveLength(1);
+  expect(new URL(scores[0][0], "http://localhost").searchParams.get("group_id")).toBe(SECOND);
+});
+
+
+it("restores a cached comparison link before requesting or displaying scores", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const prefix = customBenchmarkKeys.leaderboard("owner", ID);
+  client.setQueryData([...prefix, "groups-summary"], groupSettings());
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(page({ items: [row({ mean_score: 0.99 })] })))));
+  const cachedScores = await fetchBenchmarkLeaderboard(ID, { groupId: ID, revision: null, offset: 0 });
+  client.setQueryData([...prefix, ID, null, null, 0], cachedScores);
+  let finishGroups!: (value: Response) => void;
+  let finishScores!: (value: Response) => void;
+  const fetch = vi.fn(async (url: string) => /\/groups(?:\/summary)?$/.test(url)
+    ? new Promise<Response>((resolve) => { finishGroups = resolve; })
+    : new URL(url, "http://localhost").searchParams.get("group_id") === SECOND
+      ? new Promise<Response>((resolve) => { finishScores = resolve; })
+      : new Response(JSON.stringify(page({ items: [row({ mean_score: 0.99 })] }))));
+  vi.stubGlobal("fetch", fetch);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  let showedWrongComparison = false;
+  const observer = new MutationObserver((records) => {
+    showedWrongComparison ||= records.some((record) => [...record.addedNodes, ...record.removedNodes].some((node) => node.textContent?.includes("0.9900")));
+  });
+  observer.observe(container, { childList: true, subtree: true });
+  try {
+    render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>, { container });
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url, "http://localhost").searchParams.get("group_id") === SECOND)).toBe(true));
+    expect.soft(showedWrongComparison).toBe(false);
+    expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+    const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
+    expect.soft(scores).toHaveLength(1);
+    const params = new URL(scores[0][0], "http://localhost").searchParams;
+    expect.soft(params.get("group_id")).toBe(SECOND);
+    expect.soft(params.get("partition_id")).toBe(OLD);
+    await act(async () => {
+      finishGroups(new Response(JSON.stringify(groupSettings())));
+      finishScores(new Response(JSON.stringify(page({ items: [row({ mean_score: 0.42 })] }))));
+    });
+    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.4200");
+    expect(screen.queryByText("0.9900")).not.toBeInTheDocument();
+  } finally {
+    observer.disconnect();
+  }
+});
+
+
+it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (group) => {
+  if (group) window.history.replaceState(null, "", `/?leaderboard_group=${group}&leaderboard_partition=${encodeURIComponent(OLD)}`);
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) throw new Error("group metadata offline");
+    return page();
+  });
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
+  expect(screen.getByRole("status")).toHaveTextContent("Could not load comparison groups: group metadata offline");
+  expect(screen.getByRole("button", { name: "Retry groups" })).toBeInTheDocument();
+  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
+  expect(scores).toHaveLength(1);
+  const params = new URL(scores[0][0], "http://localhost").searchParams;
+  expect(params.get("group_id")).toBe(group);
+  expect(params.get("partition_id")).toBe(group ? OLD : null);
+});
+
+
+it("shows scoped totals, partial costs, independent timing coverage and cache inclusion", async () => {
+  mount(() => page({ items: [row({ usage: {
+    scored_attempts: 20, retained_metrics: null,
+    input_tokens: 200, input_covered_attempts: 20,
+    output_tokens: 20, output_covered_attempts: 20,
+    cached_input_tokens: 160, cached_input_covered_attempts: 20,
+    total_tokens: 220, total_tokens_covered_attempts: 20,
+    cost_usd: 0.5, cost_covered_attempts: 19, cost_complete_attempts: 18, cost_is_estimated: true,
+    average_agent_seconds: 90, agent_duration_covered_attempts: 19,
+    total_completion_seconds: 2400, average_completion_seconds: 120, completion_duration_covered_attempts: 20,
+  } })] }));
+  expect(await screen.findByRole("columnheader", { name: "Total tokens" })).toBeInTheDocument();
+  expect(screen.getByText("220")).toBeInTheDocument();
+  expect(screen.getByText("$0.50 estimated · partial")).toBeInTheDocument();
+  expect(screen.getByText("40:00")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText(/Cached input: 160 \(included in input\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
+  expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
 });

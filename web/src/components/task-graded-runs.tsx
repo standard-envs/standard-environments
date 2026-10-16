@@ -88,7 +88,7 @@ export function useGradedRunExpansion(
   };
 }
 
-/** A task's graded-run count as the toggle for its expansion; unknown counts show a dash. */
+/** A task's graded-trial count as the toggle for its expansion; unknown counts show a dash. */
 export function GradedRunsToggle({
   count,
   expanded,
@@ -101,17 +101,17 @@ export function GradedRunsToggle({
   if (count === undefined || count === 0) {
     return expanded ? (
       <button type="button" className="text-left underline decoration-dotted" aria-expanded onClick={onToggle}>
-        Hide graded runs
+        Hide graded trials
       </button>
     ) : count === 0 ? (
-      <span className="text-faint">0 graded runs</span>
+      <span className="text-faint">0 graded trials</span>
     ) : (
       <span className="text-faint">—</span>
     );
   }
   return (
     <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded} onClick={onToggle}>
-      {count} graded {count === 1 ? "run" : "runs"}
+      {count} graded {count === 1 ? "trial" : "trials"}
     </button>
   );
 }
@@ -190,7 +190,7 @@ export function TaskRunExpansion({
     return () => observer.disconnect();
   }, [active, fetchNextPage, hasNextPage, isFetching, isError]);
 
-  /** Drain older history serially after Show all rounds, stopping on an error. */
+  /** Drain older history serially after a trial disclosure opens, stopping on an error. */
   useEffect(() => {
     if (active && loadAllRounds && hasNextPage && !isFetching && !isError) {
       void fetchNextPage({ cancelRefetch: false });
@@ -222,7 +222,7 @@ export function TaskRunExpansion({
         {items.length === 0 ? (
           <p className="text-faint">No completed graded runs.</p>
         ) : (
-          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds
+          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds active={active}
             moreRoundsAvailable={hasNextPage} onShowAllRounds={() => setLoadAllRounds(true)} />
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />

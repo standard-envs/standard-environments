@@ -10,7 +10,7 @@ export function FourRowScroll({ children, label, viewportRef, onScroll }: { chil
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    /** Measure direct table rows so nested round tables do not count as outer rows. */
+    /** Measure the shared header and direct summary or trial rows in the viewport. */
     const measure = () => {
       const table = element.querySelector("table");
       const rows = table ? Array.from(table.tBodies[0]?.rows ?? []) : [];

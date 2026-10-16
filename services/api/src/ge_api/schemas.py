@@ -2054,6 +2054,7 @@ class DatasetTaskRead(BaseModel):
     environment_type: str
     verifier_environment_mode: str
     run_count: int
+    graded_trial_count: int = Field(default=0, ge=0)
     task: TaskRead
 
 
@@ -2114,6 +2115,7 @@ class CustomBenchmarkTaskRead(BaseModel):
 
     ordinal: int
     run_count: int
+    graded_trial_count: int = Field(default=0, ge=0)
     task: TaskRead
 
 
@@ -3545,8 +3547,14 @@ class LeaderboardComparisonGroup(BaseModel):
     task_version_to: int = Field(default=1, ge=1)
     harness_versions: dict[str, list[str]] = Field(default_factory=dict)
     task_versions: Literal["combine", "separate"] = "combine"
-    harnesses: Literal["combine", "separate"] = "separate"
-    harness_version_mode: Literal["combine", "separate"] = "separate"
+    harnesses: Literal["combine", "separate"] = "combine"
+    harness_version_mode: Literal["combine", "separate"] = "combine"
+
+    @field_validator("harnesses", "harness_version_mode")
+    @classmethod
+    def combine_harness_choices(cls, value: str) -> Literal["combine"]:
+        """Accept old split settings while pooling all allowed harness choices."""
+        return "combine"
 
 
 class LeaderboardGroupsWrite(BaseModel):
@@ -3584,12 +3592,17 @@ class LeaderboardGroupRunChoice(BaseModel):
     eligible_trials: int
 
 
-class LeaderboardGroupsRead(BaseModel):
+class LeaderboardGroupsSummary(BaseModel):
+    """Visible saved comparison metadata without editor choices."""
+
+    archived: bool
+    groups: list[LeaderboardComparisonGroup]
+
+
+class LeaderboardGroupsRead(LeaderboardGroupsSummary):
     """Saved groups and bounded visible configuration choices."""
 
     version: str
-    archived: bool
-    groups: list[LeaderboardComparisonGroup]
     tasks: list[LeaderboardGroupTaskChoice]
     run_groups: list[LeaderboardGroupRunChoice]
     task_versions: list[int]
@@ -3651,6 +3664,7 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     task_version: int | None = None
     score: float
     included: bool
+    completion_seconds: float | None = None
 
 
 class BenchmarkLeaderboardRevision(BaseModel):
@@ -3659,6 +3673,30 @@ class BenchmarkLeaderboardRevision(BaseModel):
     digest: str
     task_count: int
     current: bool
+
+
+class BenchmarkLeaderboardUsage(BaseModel):
+    """Known agent usage over scored attempts, including their agent retry lineage."""
+
+    scored_attempts: int = Field(default=0, ge=0)
+    retained_metrics: RetainedMetricsRead | None = None
+    input_tokens: int | None = None
+    input_covered_attempts: int = 0
+    output_tokens: int | None = None
+    output_covered_attempts: int = 0
+    cached_input_tokens: int | None = None
+    cached_input_covered_attempts: int = 0
+    total_tokens: int | None = None
+    total_tokens_covered_attempts: int = 0
+    cost_usd: float | None = None
+    cost_covered_attempts: int = 0
+    cost_complete_attempts: int = 0
+    cost_is_estimated: bool = False
+    average_agent_seconds: float | None = None
+    agent_duration_covered_attempts: int = 0
+    total_completion_seconds: float | None = None
+    average_completion_seconds: float | None = None
+    completion_duration_covered_attempts: int = 0
 
 
 class BenchmarkLeaderboardRow(BaseModel):
@@ -3675,6 +3713,7 @@ class BenchmarkLeaderboardRow(BaseModel):
     pass_at_k: dict[str, float]
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
+    usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
 
 
 class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
@@ -3796,6 +3835,29 @@ class RunContinuationRead(BaseModel):
     unsupported: list[str] = Field(default_factory=list)
 
 
+class RunTrialSummaryRead(BaseModel):
+    """A visible authoritative trial's own retained evidence for inline run history."""
+
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    agent: str
+    agent_version: str | None = None
+    model: str | None = None
+    reasoning_efforts: list[str] = Field(default_factory=list)
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
+    cost_usd: float | None = None
+    retained_metrics: RetainedMetricsRead | None = None
+
+
+class RunTrialSummaryBatchRequest(BaseModel):
+    """A bounded set of retained trial IDs whose inline details were expanded."""
+
+    model_config = ConfigDict(extra="forbid")
+    trial_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -3893,6 +3955,9 @@ class RunRead(BaseModel):
     #: Harbor's `JobStats.cost_usd`, verbatim. Null until the job is ingested.
     retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
     n_total_trials: int | None = None
     n_completed_trials: int | None = None
     n_errored_trials: int | None = None
@@ -3910,6 +3975,8 @@ class RunRead(BaseModel):
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
     trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
+    trial_summaries: dict[UUID, RunTrialSummaryRead] = Field(default_factory=dict)
+    trial_summaries_deferred: bool = False
     #: Distinct compatibility classes across authoritative trials; plural
     #: keeps mixed historical jobs honest instead of guessing one identity.
     evaluation_configurations: list[EvaluationConfigurationRead] = Field(

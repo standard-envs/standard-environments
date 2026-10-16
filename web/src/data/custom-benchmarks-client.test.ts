@@ -287,8 +287,8 @@ it("reads members in order with their run counts", async () => {
   const fetchMock = vi.fn().mockResolvedValue(
     json(200, {
       items: [
-        { ordinal: 0, run_count: 2, task: taskWire(1) },
-        { ordinal: 1, run_count: 0, task: taskWire(2) },
+        { ordinal: 0, run_count: 2, graded_trial_count: 5, task: taskWire(1) },
+        { ordinal: 1, run_count: 0, graded_trial_count: 0, task: taskWire(2) },
       ],
       total: 2,
       limit: 500,
@@ -306,6 +306,7 @@ it("reads members in order with their run counts", async () => {
     [0, 2, taskId(1)],
     [1, 0, taskId(2)],
   ]);
+  expect(page.items[0].gradedTrialCount).toBe(5);
 });
 
 it("marks a chunk whose outcome is unknown so it is never blindly retried", async () => {

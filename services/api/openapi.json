@@ -2660,6 +2660,17 @@
       "BenchmarkLeaderboardEvidence": {
         "description": "One original fractional grade and its pooled round membership.",
         "properties": {
+          "completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Seconds"
+          },
           "configuration_id": {
             "anyOf": [
               {
@@ -2945,6 +2956,9 @@
           "task_count": {
             "title": "Task Count",
             "type": "integer"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/BenchmarkLeaderboardUsage"
           }
         },
         "required": [
@@ -3160,6 +3174,162 @@
           "tasks"
         ],
         "title": "BenchmarkLeaderboardTaskSource",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardUsage": {
+        "description": "Known agent usage over scored attempts, including their agent retry lineage.",
+        "properties": {
+          "agent_duration_covered_attempts": {
+            "default": 0,
+            "title": "Agent Duration Covered Attempts",
+            "type": "integer"
+          },
+          "average_agent_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Agent Seconds"
+          },
+          "average_completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Completion Seconds"
+          },
+          "cached_input_covered_attempts": {
+            "default": 0,
+            "title": "Cached Input Covered Attempts",
+            "type": "integer"
+          },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
+          "completion_duration_covered_attempts": {
+            "default": 0,
+            "title": "Completion Duration Covered Attempts",
+            "type": "integer"
+          },
+          "cost_complete_attempts": {
+            "default": 0,
+            "title": "Cost Complete Attempts",
+            "type": "integer"
+          },
+          "cost_covered_attempts": {
+            "default": 0,
+            "title": "Cost Covered Attempts",
+            "type": "integer"
+          },
+          "cost_is_estimated": {
+            "default": false,
+            "title": "Cost Is Estimated",
+            "type": "boolean"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input_covered_attempts": {
+            "default": 0,
+            "title": "Input Covered Attempts",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_covered_attempts": {
+            "default": 0,
+            "title": "Output Covered Attempts",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scored_attempts": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Scored Attempts",
+            "type": "integer"
+          },
+          "total_completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Completion Seconds"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "total_tokens_covered_attempts": {
+            "default": 0,
+            "title": "Total Tokens Covered Attempts",
+            "type": "integer"
+          }
+        },
+        "title": "BenchmarkLeaderboardUsage",
         "type": "object"
       },
       "Body_ingest": {
@@ -5250,6 +5420,12 @@
       "CustomBenchmarkTaskRead": {
         "description": "One member at its ordinal, with the caller's graded run count on it.",
         "properties": {
+          "graded_trial_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graded Trial Count",
+            "type": "integer"
+          },
           "ordinal": {
             "title": "Ordinal",
             "type": "integer"
@@ -6926,6 +7102,12 @@
           "environment_type": {
             "title": "Environment Type",
             "type": "string"
+          },
+          "graded_trial_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graded Trial Count",
+            "type": "integer"
           },
           "harbor_name": {
             "title": "Harbor Name",
@@ -11684,7 +11866,7 @@
             "type": "string"
           },
           "harness_version_mode": {
-            "default": "separate",
+            "default": "combine",
             "enum": [
               "combine",
               "separate"
@@ -11703,7 +11885,7 @@
             "type": "object"
           },
           "harnesses": {
-            "default": "separate",
+            "default": "combine",
             "enum": [
               "combine",
               "separate"
@@ -11932,15 +12114,37 @@
           }
         },
         "required": [
-          "version",
           "archived",
           "groups",
+          "version",
           "tasks",
           "run_groups",
           "task_versions",
           "harness_versions"
         ],
         "title": "LeaderboardGroupsRead",
+        "type": "object"
+      },
+      "LeaderboardGroupsSummary": {
+        "description": "Visible saved comparison metadata without editor choices.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardComparisonGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "archived",
+          "groups"
+        ],
+        "title": "LeaderboardGroupsSummary",
         "type": "object"
       },
       "LeaderboardGroupsWrite": {
@@ -19195,6 +19399,17 @@
             "title": "Models",
             "type": "array"
           },
+          "n_cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cache Tokens"
+          },
           "n_cancelled_trials": {
             "anyOf": [
               {
@@ -19227,6 +19442,28 @@
               }
             ],
             "title": "N Errored Trials"
+          },
+          "n_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Input Tokens"
+          },
+          "n_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Output Tokens"
           },
           "n_pending_trials": {
             "anyOf": [
@@ -19515,6 +19752,21 @@
             },
             "title": "Trial Rewards",
             "type": "object"
+          },
+          "trial_summaries": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RunTrialSummaryRead"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Trial Summaries",
+            "type": "object"
+          },
+          "trial_summaries_deferred": {
+            "default": false,
+            "title": "Trial Summaries Deferred",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19613,6 +19865,148 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "RunTrialSummaryBatchRequest": {
+        "additionalProperties": false,
+        "description": "A bounded set of retained trial IDs whose inline details were expanded.",
+        "properties": {
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trial_ids"
+        ],
+        "title": "RunTrialSummaryBatchRequest",
+        "type": "object"
+      },
+      "RunTrialSummaryRead": {
+        "description": "A visible authoritative trial's own retained evidence for inline run history.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "n_cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cache Tokens"
+          },
+          "n_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Input Tokens"
+          },
+          "n_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Output Tokens"
+          },
+          "reasoning_efforts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoning Efforts",
+            "type": "array"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "title": "RunTrialSummaryRead",
+        "type": "object"
       },
       "SamplingFieldRead": {
         "description": "One sampling field a model's owner may set, as the registry states it.",
@@ -27690,6 +28084,50 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/leaderboard/groups/summary": {
+      "get": {
+        "description": "Read visible comparison metadata without computing editor choices.",
+        "operationId": "readLeaderboardGroupsSummary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardGroupsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Leaderboard Groups Summary",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/leaderboard/settings": {
       "get": {
         "description": "Read the saved task selection and current selectable membership.",
@@ -35428,6 +35866,55 @@
           }
         },
         "summary": "Preview",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/trial-summaries": {
+      "post": {
+        "description": "Return only readable authoritative details from at most 100 requested IDs.",
+        "operationId": "runTrialSummaries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunTrialSummaryBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/RunTrialSummaryRead"
+                  },
+                  "propertyNames": {
+                    "format": "uuid"
+                  },
+                  "title": "Response Runtrialsummaries",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Trial Summaries",
         "tags": [
           "runs"
         ]

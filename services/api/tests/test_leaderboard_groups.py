@@ -81,17 +81,19 @@ async def test_combined_allowed_values_preserve_reasoning_and_original_evidence(
     ).status_code == 404
 
 
-async def test_separate_dimensions_make_independent_partitions(client, session, users):
-    """Equal version strings on different harnesses remain independent comparisons."""
+async def test_task_versions_stay_separate_while_harness_versions_combine(
+    client, session, users
+):
+    """Retain task revision partitions while pooling allowed harness versions."""
     benchmark, _, _ = await seed_comparison_evidence(session)
     settings = await _settings(client, benchmark)
     group = comparison_document(
         settings, task_versions="separate", harness_version_mode="separate"
     )
     page = await _preview(client, benchmark, group)
-    assert len(page["partitions"]) == 4
+    assert len(page["partitions"]) == 3
     assert all(p["covered_tasks"] == 2 for p in page["partitions"])
-    assert all(p["eligible_trials"] == 2 for p in page["partitions"])
+    assert sorted(p["eligible_trials"] for p in page["partitions"]) == [2, 2, 4]
     assert (await _settings(client, benchmark))["groups"] == settings["groups"]
 
 
@@ -104,6 +106,7 @@ async def test_explicit_runs_future_allowed_runs_and_fixed_boundaries(
     group = comparison_document(settings, run_group_ids=[str(runs[1].group_id)])
     page = await _preview(client, benchmark, group)
     assert page["items"][0]["mean_score"] == pytest.approx(0.8)
+    assert page["items"][0]["pass_at_k"] == {"1": 0.0}
     assert len(page["partitions"][0]["run_group_ids"]) == 1
     group["run_group_ids"] = None
     additional = await _launch(session, benchmark, versions[2], versions[2])
@@ -241,6 +244,8 @@ async def test_invalid_ranges_and_foreign_choices_are_rejected(client, session, 
         {"task_ids": [str(uuid4())]},
         {"run_group_ids": [str(uuid4())]},
         {"harness_versions": {"codex": []}},
+        {"harnesses": "invalid"},
+        {"harness_version_mode": "invalid"},
     ):
         group = comparison_document(settings, **patch)
         assert (await _save(client, benchmark, settings, group)).status_code == 422
@@ -252,10 +257,10 @@ async def test_invalid_ranges_and_foreign_choices_are_rejected(client, session, 
         assert response.status_code == 422
 
 
-async def test_retry_roots_and_other_frozen_configurations_remain_distinct(
+async def test_retry_roots_pool_across_frozen_settings_without_double_counting(
     client, session, users
 ):
-    """Count retry roots once and preserve frozen model settings."""
+    """Pool chosen model samples while counting each retry root only once."""
     from ge_api.services.run_groups import canonical_run_group_digest
 
     benchmark, versions, runs = await seed_comparison_evidence(session)
@@ -275,10 +280,13 @@ async def test_retry_roots_and_other_frozen_configurations_remain_distinct(
     await session.flush()
     group = comparison_document(settings, run_group_ids=[str(run.group_id)])
     page = await _preview(client, benchmark, group)
-    assert page["total"] == 2
-    assert {r["mean_score"] for r in page["items"]} == {0.5, 1}
-    assert all(r["completed_rounds"] == 1 for r in page["items"])
-    assert all(len(r["evidence"]) == 2 for r in page["items"])
+    assert page["total"] == 1
+    row = page["items"][0]
+    assert row["mean_score"] == pytest.approx(0.75)
+    assert row["completed_rounds"] == 2
+    assert row["pass_at_k"] == {"1": 0.5, "2": 1.0}
+    assert len(row["evidence"]) == 4
+    assert len(row["original_configurations"]) == 2
 
 
 async def test_unlaunched_representative_survives_a_visible_new_version(
@@ -465,10 +473,10 @@ async def test_internal_family_identity_is_server_derived_and_visibility_bound(
     assert "unavailable" in result.text
 
 
-async def test_public_digest_ignores_private_fields_but_preserves_row_identity(
+async def test_private_execution_variants_pool_with_public_provenance(
     client, session, users
 ):
-    """Share public digests while keeping private execution identities distinct."""
+    """Pool private execution variants and retain each original configuration ID."""
     from ge_api.services.evaluation_config import public_evaluation_configuration_digest
     from ge_api.services.run_groups import canonical_run_group_digest
 
@@ -489,10 +497,24 @@ async def test_public_digest_ignores_private_fields_but_preserves_row_identity(
         settings, run_group_ids=[str(runs[0].group_id), str(other.group_id)]
     )
     page = await _preview(client, benchmark, group)
-    assert page["total"] == 2
-    first, second = page["items"]
-    assert first["configuration_id"] != second["configuration_id"]
-    assert first["configuration"] == second["configuration"]
+    assert page["total"] == 1
+    row = page["items"][0]
+    assert row["completed_rounds"] == 2
+    assert (
+        len(
+            {
+                original["configuration_id"]
+                for original in row["original_configurations"]
+            }
+        )
+        == 2
+    )
+    assert {evidence["configuration_id"] for evidence in row["evidence"]} == {
+        original["configuration_id"] for original in row["original_configurations"]
+    }
+    assert all(
+        "environment" not in original for original in row["original_configurations"]
+    )
     mixed = await _preview(client, benchmark, comparison_document(settings))
     config = next(
         row["configuration"]
@@ -693,20 +715,56 @@ async def test_version_vectors_preserve_multiple_family_versions_and_slot_overri
     assert forward[str(single.group_id)][group["task_ids"][0]] == [(2, second.digest)]
 
 
-async def test_separate_version_partition_labels_identify_combined_harnesses(
+async def test_saved_separate_harness_settings_read_and_score_as_combined(
     client, session, users
 ):
-    """Equal release numbers on different harnesses retain distinguishable labels."""
+    """Normalize old split settings without mutating storage or losing evidence."""
+    from ge_api.services.run_groups import canonical_run_group_digest
+
     benchmark, _, _ = await seed_comparison_evidence(session)
     settings = await _settings(client, benchmark)
     group = comparison_document(
-        settings, harnesses="combine", harness_version_mode="separate"
+        settings, harnesses="separate", harness_version_mode="separate"
     )
-    page = await _preview(client, benchmark, group)
-    labels = [p["label"] for p in page["partitions"]]
-    assert len(labels) == len(set(labels))
-    assert any("codex" in label and "1.0.0" in label for label in labels)
-    assert any("claude-code" in label and "1.0.0" in label for label in labels)
+    benchmark.leaderboard_groups = [*settings["groups"], group]
+    await session.flush()
+    current = await _settings(client, benchmark)
+    effective = next(g for g in current["groups"] if g["group_id"] == group["group_id"])
+    assert effective["harnesses"] == "combine"
+    assert effective["harness_version_mode"] == "combine"
+    assert benchmark.leaderboard_groups[-1]["harnesses"] == "separate"
+    page = (await _read(client, benchmark, group_id=group["group_id"])).json()
+    assert len(page["partitions"]) == 1
+    assert page["partitions"][0]["label"] == "All allowed values combined"
+    high = next(
+        r for r in page["items"] if r["configuration"]["reasoning_effort"] == "high"
+    )
+    assert high["completed_rounds"] == 3
+    assert high["mean_score"] == pytest.approx((0.2 + 0.8 + 0.6) / 3)
+    assert high["pass_at_k"] == {"1": 0.0, "2": 0.0}
+    old_partition = canonical_run_group_digest(
+        {
+            "group_id": group["group_id"],
+            "harness": "codex",
+            "harness_version": ["codex", "1.0.0"],
+        }
+    )
+    assert (
+        await _read(
+            client, benchmark, group_id=group["group_id"], partition_id=old_partition
+        )
+    ).status_code == 404
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={
+            "version": current["version"],
+            "groups": [*current["groups"][:-1], group],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["groups"][-1]["harnesses"] == "combine"
+    assert response.json()["groups"][-1]["harness_version_mode"] == "combine"
 
 
 async def test_duplicate_retains_visible_saved_versions_after_evidence_is_removed(
@@ -793,3 +851,65 @@ async def test_initial_legacy_group_preview_matches_ordinary_nonempty_scores(
     assert expected["items"]
     preview = await _preview(client, benchmark, legacy)
     assert preview == expected
+
+
+async def test_groups_pool_model_and_reasoning_across_all_execution_settings(
+    client, session, users
+):
+    """Pool allowed execution variants with balanced means, pass@k and provenance."""
+    from ge_api.db.tables import RunGroupJob, Trial, TrialReward
+    from ge_api.services.run_groups import canonical_run_group_digest
+
+    benchmark, _, runs = await seed_comparison_evidence(session)
+    run_ids = [run.group_id for run in runs[:3]]
+    trials = (
+        await session.execute(
+            sa.select(Trial, RunGroupJob.group_id)
+            .join(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
+            .where(RunGroupJob.group_id.in_(run_ids))
+        )
+    ).all()
+    for trial, group_id in trials:
+        index = run_ids.index(group_id)
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "model_quantization": [None, "q4", "q8"][index],
+            "model_parameters": {"temperature": index / 10},
+            "model_load_settings": {"cache_type_kv": ["f16", "q8_0", "q4_0"][index]},
+            "agent_options": {"max_steps": index + 1},
+            "credential_source": "platform" if index == 0 else "byo_oauth",
+            "environment": {"lane": str(index)},
+        }
+        trial.evaluation_config_digest = canonical_run_group_digest(
+            trial.evaluation_config
+        )
+        if index == 2:
+            await session.execute(
+                sa.update(TrialReward)
+                .where(TrialReward.trial_id == trial.trial_id)
+                .values(value=1)
+            )
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    page = await _preview(client, benchmark, group)
+    assert len(page["partitions"]) == 1
+    assert page["total"] == 2
+    rows = {row["configuration"]["reasoning_effort"]: row for row in page["items"]}
+    assert set(rows) == {"high", "medium"}
+    high = rows["high"]
+    assert high["completed_rounds"] == 3
+    assert high["mean_score"] == pytest.approx((0.2 + 0.8 + 1) / 3)
+    assert high["pass_at_k"] == {"1": pytest.approx(1 / 3), "2": pytest.approx(2 / 3)}
+    assert len(high["evidence"]) == 6
+    assert len(high["original_configurations"]) == 3
+    assert high["configuration"]["model_quantization"].startswith("Mixed")
+    assert high["configuration"]["model_parameters"] is None
+    assert high["configuration"]["model_load_settings"] is None
+    assert high["configuration"]["agent_options"] == {"max_steps": "Mixed"}
+    assert {
+        original["model_parameters"]["temperature"]
+        for original in high["original_configurations"]
+    } == {0, 0.1, 0.2}
+    assert rows["medium"]["completed_rounds"] == 1
+    assert rows["medium"]["pass_at_k"] == {"1": 0.0}

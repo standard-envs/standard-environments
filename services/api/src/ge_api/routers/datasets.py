@@ -586,6 +586,7 @@ async def list_dataset_tasks(
                 environment_type=row.membership.environment_type,
                 verifier_environment_mode=row.membership.verifier_environment_mode,
                 run_count=row.run_count,
+                graded_trial_count=row.graded_trial_count,
                 task=read,
             )
             for row, read in zip(rows, reads, strict=True)

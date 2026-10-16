@@ -46,6 +46,7 @@ from ge_api.services.leaderboard_sources import (
     comparison_members,
     task_sources,
 )
+from ge_api.services.leaderboard_usage import populate_usage
 from ge_api.services.run_groups import (
     custom_benchmark_membership_digest,
 )
@@ -404,6 +405,7 @@ async def benchmark_leaderboard(
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
     ranked = rank_rows(rows)
+    await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
     progress = sorted(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),

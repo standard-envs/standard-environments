@@ -54,7 +54,7 @@ function qualifiedSlug(dataset: DatasetSummary): string {
 }
 
 
-const EMPTY_RUN_COUNTS: ReadonlyMap<string, number> = new Map();
+const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, number> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 /* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
 const FORK_RESOLVE_PAGE_SIZE = 500;
@@ -208,7 +208,7 @@ function BenchmarkDetailForDataset({
     for (const task of page?.items ?? []) seenTasks.current.set(task.id, task);
   }, [page]);
 
-  const runCounts = membership.data?.runCounts ?? EMPTY_RUN_COUNTS;
+  const gradedTrialCounts = membership.data?.gradedTrialCounts ?? EMPTY_GRADED_TRIAL_COUNTS;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
   const totalTaskCount =
@@ -252,7 +252,7 @@ function BenchmarkDetailForDataset({
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
-      const count = runCounts.get(qualifiedTaskName(task));
+      const count = gradedTrialCounts.get(qualifiedTaskName(task));
       return count === undefined ? membership.data?.truncated === true : count > 0;
     })
     .map((task) => task.id) ?? [];
@@ -621,11 +621,11 @@ function BenchmarkDetailForDataset({
                 domainColumn(),
                 capabilityColumn(),
                 {
-                  heading: "Graded runs",
+                  heading: "Graded trials",
                   cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
                   cell: ({ task }) => (
                     <GradedRunsToggle
-                      count={runCounts.get(qualifiedTaskName(task))}
+                      count={gradedTrialCounts.get(qualifiedTaskName(task))}
                       expanded={graded.isExpanded(task.id)}
                       onToggle={() => graded.toggleTask(task.id)}
                     />

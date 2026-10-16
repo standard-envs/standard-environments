@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal, overload
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -27,6 +27,7 @@ from ge_api.schemas import (
     LeaderboardGroupPartition,
     LeaderboardGroupRunChoice,
     LeaderboardGroupsRead,
+    LeaderboardGroupsSummary,
     LeaderboardGroupsWrite,
     LeaderboardGroupTaskChoice,
 )
@@ -45,6 +46,7 @@ from ge_api.services.leaderboard_scoring import (
     rank_rows,
 )
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.leaderboard_usage import populate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
@@ -74,6 +76,8 @@ async def _evidence(
     benchmark: CustomBenchmark,
     principal: Principal,
     budget: ReadBudget,
+    *,
+    include_trials: bool = True,
 ) -> tuple[list[dict[str, Any]], list[Any], list[Any]]:
     """Read visible runs, pinned task families and eligible lineage leaves."""
     scope = (
@@ -107,6 +111,8 @@ async def _evidence(
         )
         .where(*scope),
     )
+    if not include_trials:
+        return [], slots, runs
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
@@ -201,17 +207,48 @@ def group_unavailable(
     )
 
 
+@overload
 async def read_groups(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
     *,
+    summary_only: Literal[False] = False,
     budget: ReadBudget | None = None,
     legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead:
+    """Read editor choices and their optimistic write token."""
+    ...
+
+
+@overload
+async def read_groups(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    summary_only: Literal[True],
+    budget: ReadBudget | None = None,
+    legacy: BenchmarkLeaderboardSettings | None = None,
+) -> LeaderboardGroupsSummary:
+    """Read visible group metadata without scoring or editor choices."""
+    ...
+
+
+async def read_groups(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    summary_only: bool = False,
+    budget: ReadBudget | None = None,
+    legacy: BenchmarkLeaderboardSettings | None = None,
+) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
     budget = budget or ReadBudget()
-    rows, slots, runs = await _evidence(session, benchmark, principal, budget)
+    rows, slots, runs = await _evidence(
+        session, benchmark, principal, budget, include_trials=not summary_only
+    )
     eligible_counts = Counter(row["round_pool"] for row in rows)
     families: dict[tuple[str, str], dict[str, Any]] = {}
     saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
@@ -229,6 +266,31 @@ async def read_groups(
         for task_id, family in _selected_families(benchmark, group, saved_rows).items()
     }
     aliases = {family: str(task_id) for task_id, family in selected_families.items()}
+    visible_groups = [
+        g.model_copy(
+            update={
+                "task_ids": [],
+                "run_group_ids": [],
+                "harness_versions": {},
+                "unavailable": True,
+            }
+        )
+        if group_unavailable(
+            g, selected_families, visible_families, {r[0].group_id for r in runs}
+        )
+        else g.model_copy(
+            update={
+                "task_ids": [
+                    UUID(aliases[selected_families[task_id]]) for task_id in g.task_ids
+                ]
+            }
+        )
+        for g in saved_groups(benchmark)
+    ]
+    if summary_only:
+        return LeaderboardGroupsSummary(
+            archived=benchmark.archived_at is not None, groups=visible_groups
+        )
     for task in [r[0] for r in saved] + visible_tasks:
         family = families.setdefault(
             (task.org, task.name),
@@ -253,28 +315,7 @@ async def read_groups(
             }
         ),
         archived=benchmark.archived_at is not None,
-        groups=[
-            g.model_copy(
-                update={
-                    "task_ids": [],
-                    "run_group_ids": [],
-                    "harness_versions": {},
-                    "unavailable": True,
-                }
-            )
-            if group_unavailable(
-                g, selected_families, visible_families, {r[0].group_id for r in runs}
-            )
-            else g.model_copy(
-                update={
-                    "task_ids": [
-                        UUID(aliases[selected_families[task_id]])
-                        for task_id in g.task_ids
-                    ]
-                }
-            )
-            for g in groups
-        ],
+        groups=visible_groups,
         tasks=[LeaderboardGroupTaskChoice.model_validate(f) for f in families.values()],
         run_groups=[
             LeaderboardGroupRunChoice(
@@ -513,27 +554,14 @@ def _partition_rows(
             )
             revision_label = canonical_run_group_digest(vector)[7:15]
             parts.append(f"{version_label} · revision set {revision_label}")
-        if group.harnesses == "separate":
-            dimensions["harness"] = config["harness"]
-            parts.append(config["harness"])
-        if group.harness_version_mode == "separate":
-            dimensions["harness_version"] = [
-                config["harness"],
-                config["harness_version"],
-            ]
-            harness_label = (
-                config["harness"] if group.harnesses == "combine" else "Harness"
-            )
-            parts.append(harness_label + " v" + config["harness_version"])
         pid = canonical_run_group_digest(
             {"group_id": str(group.group_id), **dimensions}
         )
         labels[pid] = " · ".join(parts) or "All allowed values combined"
-        projected = dict(config)
-        if group.harnesses == "combine":
-            projected.pop("harness", None)
-        if group.harness_version_mode == "combine":
-            projected.pop("harness_version", None)
+        projected = {
+            key: config[key]
+            for key in ("model_provider", "model_name", "reasoning_effort")
+        }
         record = {
             **source,
             "executed_task_id": source["task_id"],
@@ -602,7 +630,7 @@ async def comparison_leaderboard(
         grouped[record["config_digest"]].append(record)
     aggregated = []
     for records in grouped.values():
-        row = aggregate_configuration(records, members)
+        row = aggregate_configuration(records, members, include_pass_at_1=True)
         originals = {r["original_config_digest"]: r["config"] for r in records}
         row.original_configurations = [
             {
@@ -611,14 +639,30 @@ async def comparison_leaderboard(
             }
             for key, value in sorted(originals.items())
         ]
-        for field in ("harness", "harness_version"):
-            values = {r["config"][field] for r in records}
+        for field in ("harness", "harness_version", "model_quantization"):
+            values = {r["config"].get(field) for r in records}
             if len(values) > 1:
                 setattr(
                     row.configuration,
                     field,
-                    "Mixed (" + ", ".join(sorted(values)) + ")",
+                    "Mixed ("
+                    + ", ".join(sorted(value or "Unspecified" for value in values))
+                    + ")",
                 )
+        for field in ("model_parameters", "model_load_settings"):
+            variants = [r["config"].get(field) for r in records]
+            if any(value != variants[0] for value in variants[1:]):
+                setattr(row.configuration, field, None)
+        agent_options = [r["config"]["agent_options"] for r in records]
+        row.configuration.agent_options = {
+            key: agent_options[0][key]
+            if all(
+                key in option and option[key] == agent_options[0].get(key)
+                for option in agent_options
+            )
+            else "Mixed"
+            for key in set().union(*(option.keys() for option in agent_options))
+        }
         row.configuration.digest = public_evaluation_configuration_digest(
             row.configuration.model_dump(
                 mode="json",
@@ -632,6 +676,7 @@ async def comparison_leaderboard(
         )
         aggregated.append(row)
     ranked = rank_rows(aggregated)
+    await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
     eligible_run_ids = {row["round_pool"] for row in rows}
     exclusions["Runs without eligible graded attempts"] = sum(
         str(run[0].group_id) not in eligible_run_ids

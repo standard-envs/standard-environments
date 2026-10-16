@@ -53,7 +53,7 @@
   kind: reread
   status: pass
   method: "Read the edited sentences against harbor container_state.excluded_paths (c507634d), round_completion._regradable, run_group_retries._operator_regrade_candidates and regrade_policy.recorded_trial_complete; new tests fail before and pass after. The rest of the note was not re-read."
-  details: "Codex review PR 978: state records list the exact exclusions (mounts, /logs, /tmp, /var/tmp, /root, /home/*); round planning reads step_results; run-group Regrade offers an in-place job that kept its trial; evidence completeness needs each named state manifest; the GPU paragraph no longer says an in-place task cannot be regraded."
+  details: "Codex review PR 978: state records list the exact exclusions documented in run-submission.md; round planning reads step_results; run-group Regrade offers an in-place job that kept its trial; evidence completeness needs each named state manifest; the GPU paragraph no longer says an in-place task cannot be regraded."
 - note: "okf/architectures/two-vm-gcp-batch.md"
   by: "claude/shared-step-regrade"
   at: "2026-10-15T19:17:54Z"

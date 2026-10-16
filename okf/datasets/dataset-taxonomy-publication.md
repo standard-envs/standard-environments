@@ -577,7 +577,14 @@ Inside a benchmark, expanding all results sends only the task ids on the current
 visible membership page to the bounded task-run batch read. Individually opened
 rows join the same batch and refresh as the other visible expanded rows. The response groups
 completed graded runs of every version of each task (same `org/name`, each run
-marked with its version) back under those tasks and exposes whether an individual
+marked with its version) back under those tasks. Membership adds an explicit
+`graded_trial_count` beside the job `run_count`; the task toggle labels graded trials.
+The Graded trials column and Show all use that same count; zero-count tasks stay
+collapsed, and missing counts are checked only when the membership read is truncated.
+Trial counts apply completed-job eligibility plus authoritative-trial visibility.
+Individual trial details are deferred until a group expands, then loaded in serial
+batches of at most 100 IDs without changing the retained trial count or outer viewport.
+The response exposes whether an individual
 task has more runs. Each task expansion scrolls independently and loads those
 older runs automatically as the user approaches the bottom, using an offset on
 the same bounded task-run batch endpoint. Without IntersectionObserver,

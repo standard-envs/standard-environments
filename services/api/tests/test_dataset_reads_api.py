@@ -3358,6 +3358,11 @@ async def test_membership_reports_only_completed_graded_runs(
 
     assert response.status_code == 200, response.text
     assert [item["run_count"] for item in response.json()["items"]] == [1, 0, 0]
+    assert [item["graded_trial_count"] for item in response.json()["items"]] == [
+        1,
+        0,
+        0,
+    ]
 
 
 async def test_membership_paginates_within_ordinal_order(

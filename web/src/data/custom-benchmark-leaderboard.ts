@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { leaderboardUsageSchema } from "@/lib/leaderboard-usage";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "./dataset-client";
 
@@ -12,11 +13,12 @@ const rowSchema = z.object({
   task_count: z.number(),
   next_round_covered_tasks: z.number(),
   pass_at_k: z.record(z.string(), z.number()),
+  usage: leaderboardUsageSchema.nullable().default(null),
   original_configurations: z.array(z.record(z.string(), z.unknown())).default([]),
   evidence: z.array(z.object({
     task_id: z.string().uuid(), task_name: z.string(), trial_id: z.string().uuid(), job_id: z.string().uuid(),
     configuration_id: z.string().nullable().optional(), task_version: z.number().nullable().optional(),
-    task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(),
+    task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(), completion_seconds: z.number().nullable().default(null),
   })),
 });
 
@@ -97,6 +99,11 @@ export type LeaderboardGroups = z.infer<typeof groupsSchema>;
 /** Read saved groups and visible allowed-value choices. */
 export async function fetchLeaderboardGroups(benchmarkId: string, signal?: AbortSignal) {
   return groupsSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups`, { signal }));
+}
+
+/** Read visible saved groups without loading editor choices. */
+export async function fetchLeaderboardGroupsSummary(benchmarkId: string, signal?: AbortSignal) {
+  return groupsSchema.pick({ archived: true, groups: true }).parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard/groups/summary`, { signal }));
 }
 
 /** Replace saved groups against the editor's optimistic token. */

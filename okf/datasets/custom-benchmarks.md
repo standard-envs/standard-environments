@@ -18,6 +18,9 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
+  - "services/api/src/ge_api/services/leaderboard_usage.py"
+  - "services/api/src/ge_api/services/agent_receipts.py"
+  - "web/src/lib/leaderboard-usage.ts"
   - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
@@ -565,17 +568,26 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
   same re-preview after a failed delete and the same 404 rule (one `useTaskDeletion` hook serves
   both tables). Both offer it on private versions only, since the delete API refuses any other
-  visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell is its graded-run count and expands, as on a dataset
+  visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
-  "Show all graded runs" for the page). Initial and continuation pages use the bounded
+  "Show all graded runs" for the page). The Trials column and Show all use the
+  same graded-trial count; zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
   Hidden Tasks pauses history polling and continuation reads; returning resumes them
   with the expanded rows and loaded pages retained.
   Matching task versions and resolved evaluation configurations aggregate in the task history.
-  Details pair each readable trial with its score; missing or restricted scores remain unknown. The row menu
-  offers Show all rounds, with a four-row scroll region. Opening it loads remaining history
+  The Trials count and chevron expand sibling trial rows under the same header,
+  using the existing four-row viewport. Each child carries its own readable score,
+  usage, timing and identity. Details load only for expanded groups in serial
+  batches of at most 100 trial IDs, with progress and retry distinct from unavailable
+  evidence. A checked missing summary says "Trial details unavailable" and offers
+  no trial link or individual grade. Collapse cancels pending detail reads;
+  reopening reuses the viewer's cached details.
+  Summaries retain aggregate tokens and costs with partial coverage; only actual
+  jobs offer deletion, on their first child row for grouped histories and on the
+  summary for a single job. Opening a trial expansion loads remaining history
   pages serially so matching older rounds join the aggregate; counts say loaded rounds while
   more pages remain, and aggregate grades and costs say partial history. Mixed or unresolved
   configurations stay separate; speed-only load settings and lane counts do not split rounds.
@@ -677,6 +689,9 @@ judge settings. Public benchmark pages are unchanged. See
 
 ## Overall leaderboard
 
+`GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
+metadata without scanning eligible trials or computing editor choices and save tokens.
+It uses the full settings read's task-family and source-run visibility masking.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 A validated legacy group preview uses the same legacy scorer as an ordinary
@@ -699,12 +714,23 @@ responses share the 8 MiB leaderboard response limit, checked before committing;
 a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
 Initial links and browser history restore both the selected group and partition.
+The first score read and display wait for initial URL restoration and for group
+metadata to settle, including when default-group scores are cached. A metadata
+failure still permits the restored group/partition request, or the legacy view
+when no group is selected.
 A failed partition lookup offers Show available partitions, clearing the partition
 from state and the URL while keeping the selected group. If a saved group was
 removed, Show available groups clears both group and partition URL parameters
 and loads the first remaining group.
+The group selector reads the summary; create, edit and duplicate fetch full choices
+and a fresh save token on demand. Their query caches remain scoped to user and benchmark.
 Saving refreshes the group list and its concurrency token through their shared
 leaderboard query prefix, so a second edit uses the newly saved version.
+The group editor's Hide group settings / Show group settings toggle keeps the
+whole draft mounted, including task and harness selections, version ranges,
+search and preview. Hiding neither saves nor discards edits; the leaderboard
+continues to show the saved comparison until Save group and recalculate succeeds.
+Cancel discards the draft, and a new edit starts from saved settings.
 The web client passes revision, page offset, cancellation signal, group and
 partition together as named request options.
 
@@ -727,31 +753,45 @@ compatibility. Duplication can retain harness versions already persisted in visi
 available groups after their graded evidence is removed; arbitrary new values
 remain refused. New runs contribute only when their values
 match those selections; new task versions outside the saved range stay excluded.
-Separate creates independent leaderboard partitions; Combine pools only allowed
-values. Task-version partitions preserve each run's full selected version/digest
+Task-version Separate creates independent leaderboard partitions; Combine pools
+allowed task versions. Allowed harnesses and harness versions always contribute to
+the same comparison. Old saved or submitted harness split flags normalize to
+Combine when read, previewed or saved, without changing retained evidence. An old
+harness partition link returns 404 and the page offers Show available partitions
+while retaining the group. A single partition shows task/run coverage as text; only
+multiple task-version partitions show a selector. Task-version partitions preserve
+each run's full selected version/digest
 set, using retained membership proof for partial launches and execution overrides
 for drafts. Each family retains every selected version/digest pair in canonical
 order; an executed slot replaces only its matching task ID's snapshot digest.
 Thus a run containing v1 and v2 stays separate from a v2-only revision set.
-Harness-version partitions identify the harness as well as its version in both
-their identity and selector label, even when harnesses otherwise combine.
-Model, reasoning, sampling, quantization, load settings and other frozen fields
-remain distinct rows unless the group explicitly combines the harness fields.
+Each explicit group's rows aggregate by model provider, model name and reasoning
+setting. Sampling, quantization, load settings, harness options, credentials and
+execution environment do not split those rows. The group's selected task and
+harness values define which evidence can contribute. The editor has no harness
+separation controls. Untouched legacy comparisons retain their existing scoring.
 
 Preview reports resulting partitions, contributing runs, task coverage and exclusion
 counts before saving. Every lane uses the existing graded-evidence eligibility and
 retry-root deduplication; each partition ranks only balanced complete rounds with
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
-comparisons through `leaderboard_scoring.py`. Public leaderboard, Run scores and
+comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
+with one or more complete rounds, using Harbor's estimator at k=1: the mean
+full-mark fraction per selected task. Higher k values keep Harbor's existing
+eligibility rule; legacy comparisons keep their existing columns.
+Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in
 `leaderboard_serialization.py`; shared scoring does not import a dataset mapper.
 Snapshot reconstruction and row
 partition projection remain separate from that scoring. Details retain public
 original configuration variants and each executed task ID, version, digest and
-trial. Mixed harness fields say Mixed rather than displaying the first variant.
+trial. Mixed harness and quantization fields say Mixed; differing agent-option
+values also say Mixed. Varying sampling or load maps are omitted from the summary,
+and the page directs readers to each original configuration.
 The public configuration digest covers the displayed public settings, including
 Mixed labels; the separate configuration ID retains the full projected identity.
-Differences confined to private fields keep distinct rows with the same public digest.
+Private execution differences retain original configuration IDs without splitting
+the model and reasoning row or exposing private fields.
 Unavailable saved task families or private source runs are masked and the comparison
 is refused instead of shrinking its required task set or disclosing private IDs.
 Group edits never change task membership, launches, grades, trials or retained files.
@@ -860,10 +900,12 @@ Exceeding capacity returns 503 without Retry-After, never partial rankings; indi
 Run scores remain available. These limits apply to every private execution lane.
 Cross-launch sample ranking is opt-in; public leaderboard
 and Run scores queries do not compute that extra ordering window.
-Private leaderboard scores, comparison-group choices and previews omit unused run
-metrics from eligible-trial reads. Their queries retain the same eligibility, retry
-lineage and sample ordering without aggregating retained token/cost payloads;
-public leaderboards and Run scores still request those metrics.
+Private scores, previews and comparison-group choices keep score-only eligible-trial
+reads. After scoring, a bounded query reads only the displayed page's included roots
+and their agent receipts, using the same shared retry traversal and unambiguous
+same-task receipt matching as public leaderboards and Run scores. Shared predecessor
+receipts count once within a row; each attempt's complete lineage still controls its
+coverage. Known one-sided token counts remain in partial totals.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
@@ -871,6 +913,23 @@ A configuration qualifies when each selected task has one eligible grade. Its nt
 sample per task forms round n, in the shared eligible-trial ordering. Incomplete
 configurations appear unranked, and extra samples in an unfinished round are shown
 in evidence but excluded from both metrics. This applies to every execution lane.
+
+Saved comparisons and the legacy overall leaderboard expose `usage` for exactly the
+balanced, deduplicated scored attempts. In-progress samples and excluded evidence add
+no tokens or cost. Input, output and cached-input subtotals preserve unknown values;
+total tokens sums input and output, with cached input already included in input.
+Retained usage includes underlying agent retries, using the existing recorded and
+estimated costs and pricing basis. Each category reports complete-attempt coverage;
+cost also reports attempts with any known subtotal. Partial estimates remain labeled.
+The API sums each scored attempt's measured trial completion duration, including
+parallel attempts independently, and computes average agent and trial durations
+from observed original-execution timestamps, retaining separate coverage counts.
+Agent time uses its parent phase or every multistep agent phase; a missing or invalid
+step leaves that attempt unknown. Regrades use the original trial's timestamps.
+Trial completion includes setup and grading; both durations exclude queue time and
+earlier retries. The table shows total completion time; evidence shows each attempt's duration and
+Details exposes its average.
+These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;
 means equal to twelve decimal places share a rank. The UI shows twelve decimals

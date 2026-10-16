@@ -539,7 +539,7 @@ function MemberTable({
   }
   const membersMoved = dirty && base.join() !== savedKey;
   const visibleTaskIds = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE);
-  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.runCount ?? 0) > 0);
+  const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
 
   /** Moves one member up or down in the local order. */
@@ -612,7 +612,7 @@ function MemberTable({
 
   const pageRows = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).flatMap((id, offset) => {
     const member = byId.get(id);
-    return member ? [{ task: member.task, runCount: member.runCount, index: pageStart + offset }] : [];
+    return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, index: pageStart + offset }] : [];
   });
   // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
   const runnableIds = order.filter((id) => {
@@ -746,10 +746,10 @@ function MemberTable({
             domainColumn(),
             capabilityColumn(),
             {
-              heading: "Runs",
-              cell: ({ task, runCount }) => (
+              heading: "Trials",
+              cell: ({ task, gradedTrialCount }) => (
                 <GradedRunsToggle
-                  count={runCount}
+                  count={gradedTrialCount}
                   expanded={graded.isExpanded(task.id)}
                   onToggle={() => graded.toggleTask(task.id)}
                 />

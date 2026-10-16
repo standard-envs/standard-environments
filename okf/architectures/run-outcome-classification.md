@@ -778,7 +778,7 @@ requested tasks before their per-task limits are applied. The route serializes
 reads per principal, admits at most four process-wide, and applies one ten-second
 deadline to slot wait plus query and hydration; expiry returns `503` with a
 one-second retry hint. Each expanded task has its own keyboard-accessible scroll
-region, capped at 32rem or 60vh, with sticky column headers. Scrolling near the
+region, sized to its header and first four measured rows, with sticky column headers. Scrolling near the
 bottom automatically appends older runs through `POST /runs/by-tasks` with an
 `offset` within PostgreSQL bigint range; there are no Previous/Next controls. The query limits run IDs before
 hydrating rows and restricts dataset membership to task versions on that page.
@@ -793,6 +793,44 @@ identity rather than inferring it from the current catalog. Run and leaderboard
 responses derive their configuration digests from only the fields each response
 publishes; persisted environment and judge-provider values cannot be recovered
 from the public digest, and hidden-only variants collapse to one public identity.
+
+Inline trial history uses one table header and the existing outer
+four-row viewport. A collapsed summary keeps aggregate tokens and costs; its
+Trials count and chevron expand one sibling row per unique retained trial,
+with the same columns, a contrasting background and an indented left border.
+Each group opens independently and keeps its count while open. An expanded singleton
+remains collapsible after the last history page arrives. Configuration
+and task-version grouping keeps its stable identity as older jobs load serially.
+Children link to their own trial and show its grade, timing, model, harness,
+reasoning and usage; Configuration and task metadata remain the owning run's.
+Grouped histories place each job's menu on its first trial row; single-job histories
+keep the menu on the summary. Ownership rules still apply, and no trial deletion
+action is synthesized.
+
+Ordinary run reads retain the trial IDs and set `trial_summaries_deferred` without
+hydrating individual details. Expanding a group requests lightweight retained
+evidence from `POST /runs/trial-summaries`, at most 100 IDs per request, serially.
+The endpoint applies job visibility and authoritative-trial visibility on every lane.
+Loaded details remain visible during later chunks or errors; collapsing cancels
+pending requests, and reopening reuses details cached for that viewer.
+Restricted trial IDs retain the existing ID-only contract;
+their summaries and rewards are withheld. A child without a summary says
+"Trial details unavailable" and shows no trial link or individual grade, including
+responses without summaries. Deferred rows say "Loading trial details…" until checked;
+failed reads offer Retry instead of treating pending evidence as unavailable.
+Trial details and run totals share measured-cost authority: positive historical
+costs are recorded, while zero is recorded only from explicit ATIF final metrics.
+Missing individual usage stays unknown:
+job totals are never allocated to children. Historical promoted job and trial token counters
+remain visible when no retained trajectory projection exists, without invented
+trajectory coverage; job counters remain on summaries. Mixed groups add historical
+job counters to retained subtotals once and report their run coverage separately
+from retained trajectory coverage. Summary token totals sum input plus output once, preserve
+partial inventory and coverage, and do not add cached or reasoning tokens again.
+Standard and custom benchmark task memberships add `graded_trial_count` beside
+the unchanged job `run_count`; task toggles label that explicit count as graded
+trials. Both counts use completed-grade eligibility and job visibility; the trial
+count additionally excludes superseded and caller-invisible trial evidence.
 
 `completed_graded_run()` in `trial_policy.py` is shared by dataset
 `scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.

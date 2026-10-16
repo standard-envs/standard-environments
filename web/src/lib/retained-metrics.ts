@@ -79,3 +79,57 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
   return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
 }
+
+/** Sum each job's usage once, preserving missing inventory and category coverage. */
+export function retainedRunMetrics(runs: readonly { retainedMetrics?: RetainedMetrics | null }[]): RetainedMetrics | null {
+  const metrics = runs.flatMap((run) => run.retainedMetrics ? [run.retainedMetrics] : []);
+  if (!metrics.length) return null;
+  /** Sum a numeric retained field without turning absent subtotals into observations. */
+  const sum = (key: keyof RetainedMetrics) => metrics.reduce((total, value) => total + (typeof value[key] === "number" ? value[key] as number : 0), 0);
+  /** Leave a subtotal unknown when no run reported that category. */
+  const known = (key: keyof RetainedMetrics) => metrics.some((value) => value[key] != null) ? sum(key) : null;
+  return {
+    total_trajectories: sum("total_trajectories"),
+    observed_trajectories: sum("observed_trajectories"),
+    missing_trajectory_inventory: metrics.length !== runs.length || metrics.some((value) => value.missing_trajectory_inventory),
+    known_prompt_tokens: known("known_prompt_tokens"),
+    prompt_tokens_covered_trajectories: sum("prompt_tokens_covered_trajectories"),
+    known_cached_tokens: known("known_cached_tokens"),
+    cached_tokens_covered_trajectories: sum("cached_tokens_covered_trajectories"),
+    known_completion_tokens: known("known_completion_tokens"),
+    completion_tokens_covered_trajectories: sum("completion_tokens_covered_trajectories"),
+    known_cost_usd: known("known_cost_usd"),
+    cost_usd_covered_trajectories: sum("cost_usd_covered_trajectories"),
+    estimated_cost_usd: known("estimated_cost_usd"),
+    estimated_trajectories: sum("estimated_trajectories"),
+    pricing_basis: [...new Set(metrics.flatMap((value) => value.pricing_basis ? [value.pricing_basis] : []))].join("; ") || null,
+  };
+}
+
+/** A count is complete only when every expected trajectory supplied that category.
+ * Recorded aggregate costs can be known independently of token inventory. */
+function completeTokens(covered: number, metrics: RetainedMetrics): boolean {
+  return metrics.total_trajectories > 0 && covered === metrics.total_trajectories
+    && !metrics.missing_trajectory_inventory;
+}
+
+/** Combine retained categories with counter-only jobs without inventing trajectory coverage. */
+export function retainedRunTokenCounts(metrics: RetainedMetrics | null | undefined, counters: readonly { retainedMetrics?: RetainedMetrics | null; inputTokens?: number | null; cachedTokens?: number | null; outputTokens?: number | null }[]) {
+  const legacy = counters.filter((source) => !source.retainedMetrics);
+  const categories = [
+    ["Input", "prompt", "inputTokens", metrics?.known_prompt_tokens ?? null, metrics?.prompt_tokens_covered_trajectories ?? 0],
+    ["Output", "completion", "outputTokens", metrics?.known_completion_tokens ?? null, metrics?.completion_tokens_covered_trajectories ?? 0],
+    ["Cached input", "cached", "cachedTokens", metrics?.known_cached_tokens ?? null, metrics?.cached_tokens_covered_trajectories ?? 0],
+  ] as const;
+  const counts = categories.map(([label, kind, key, retained, covered]) => {
+    const known = legacy.flatMap((source) => source[key] != null ? [source[key]!] : []);
+    const value = retained !== null || known.length ? (retained ?? 0) + known.reduce((sum, count) => sum + count, 0) : null;
+    const partial = metrics ? !completeTokens(covered, metrics) || legacy.length > 0 : known.length !== legacy.length;
+    const text = metrics && known.length
+      ? `${value?.toLocaleString("en-US")} · partial (${covered}/${metrics.total_trajectories} retained trajectories; ${known.length}/${legacy.length} runs with aggregate counts)`
+      : metrics ? retainedTokenLabel(partial ? null : value, metrics, kind)
+      : `${value?.toLocaleString("en-US") ?? "—"}${value !== null && partial ? " · partial" : ""}`;
+    return { label, value, partial, text };
+  });
+  return counts;
+}

@@ -1,0 +1,112 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:15:30Z"
+  kind: reread
+  status: pass
+  method: "Read changed inline history, membership count and bounded hydration passages against completed-runs-table.tsx, task-graded-runs.tsx, runs.py, run_visibility.py and membership projections; unrelated sections were not re-read."
+  details: "Trial count disclosure renders same-column sibling rows, preserves aggregate usage and real job actions, and adds visible authoritative per-trial summaries plus explicit graded_trial_count alongside run_count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:15:30Z"
+  kind: reread
+  status: pass
+  method: "Read changed inline history, membership count and bounded hydration passages against completed-runs-table.tsx, task-graded-runs.tsx, runs.py, run_visibility.py and membership projections; unrelated sections were not re-read."
+  details: "Trial count disclosure renders same-column sibling rows, preserves aggregate usage and real job actions, and adds visible authoritative per-trial summaries plus explicit graded_trial_count alongside run_count."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:17:56Z"
+  kind: reread
+  status: pass
+  method: "Read the task expansion paragraph against DatasetTaskRead, dataset_reads.list_publication_tasks and benchmark-detail.tsx; unrelated taxonomy and publication sections were not re-read."
+  details: "Membership preserves job run_count and adds visible authoritative graded_trial_count for task labels."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:17:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run_count, graded_trial_count, graded run and task history; this mapped dependency does not define benchmark member counts, and conversion/history lifecycle sections were not re-read."
+  details: "run_visibility.py adds an independent graded trial count; job visibility and Skill2Env conversion history are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:22:38Z"
+  kind: reread
+  status: pass
+  method: "Read mixed storage token aggregation in RunTokens against retainedRunMetrics and the modern plus historical job regression; unrelated outcome and leaderboard sections were not re-read."
+  details: "Mixed summaries add legacy job counters once, retain actual trajectory coverage, report aggregate-count run coverage separately, and never allocate job counts to children."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:28:24Z"
+  kind: reread
+  status: pass
+  method: "Read singleton expansion and shared effort/count helpers against completed-runs-table.tsx, runs.py and run_visibility.py; unrelated outcome and leaderboard sections were not re-read."
+  details: "Singleton links stay directly accessible and expanded singletons remain collapsible after loading; trial effort labels use frozen owner defaults while trial evidence remains individual."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:39:41Z"
+  kind: reread
+  status: pass
+  method: "Read grouped menu placement against CompletedRunsTable and its owner/non-owner regression; unrelated outcome and benchmark lifecycle sections were not re-read."
+  details: "Grouped summaries have no stacked job menus; each real job offers its owned-run menu on its first trial row, while single-job summaries retain one menu."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:39:41Z"
+  kind: reread
+  status: pass
+  method: "Read grouped menu placement against CompletedRunsTable and its owner/non-owner regression; unrelated outcome and benchmark lifecycle sections were not re-read."
+  details: "Grouped summaries have no stacked job menus; each real job offers its owned-run menu on its first trial row, while single-job summaries retain one menu."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-15T22:42:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for generator, case_rows, reviewed_paths and archive; formatter changes only declaration wrapping and one blank line, so the body was not re-read."
+  details: "Baseline-only Ruff formatting repairs; generator behavior and source archive rules are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
+  details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
+  details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:21:29Z"
+  kind: reread
+  status: pass
+  method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
+  details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
+  details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
+  details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
+  details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:42:21Z"
+  kind: reread
+  status: pass
+  method: "Read the inline measured-cost paragraph against the shared SQL cost projection used by trial summary reads and retained job totals; unrelated outcome and pricing sections were not re-read."
+  details: "Trial details preserve positive historical costs and explicit ATIF zero measurements while treating context and gateway placeholder zeros as unknown, matching aggregate measured-cost authority."

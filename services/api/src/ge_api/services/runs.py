@@ -64,6 +64,7 @@ from ge_api.schemas import (
     RunContinuationRead,
     RunRead,
     RunSkillOverlayRead,
+    RunTrialSummaryRead,
     SelfHostedReasoningRead,
 )
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
@@ -466,6 +467,9 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
             if row.stats and row.stats.cost_usd is not None
             else row.retained_cost_usd
         ),
+        n_input_tokens=row.stats.n_input_tokens if row.stats else None,
+        n_cache_tokens=row.stats.n_cache_tokens if row.stats else None,
+        n_output_tokens=row.stats.n_output_tokens if row.stats else None,
         n_total_trials=row.stats.n_total_trials if row.stats else None,
         n_completed_trials=row.stats.n_completed_trials if row.stats else None,
         n_errored_trials=row.stats.n_errored_trials if row.stats else None,
@@ -475,6 +479,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         best_reward=row.best_reward,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
+        trial_summaries_deferred=bool(row.trial_ids),
         evaluation_configurations=list(row.evaluation_configurations),
         evaluation_configuration_unresolved_count=(
             row.evaluation_configuration_unresolved_count
@@ -871,6 +876,102 @@ async def list_graded_runs_by_tasks(
     return result
 
 
+def _trial_reasoning_efforts(
+    *, harness: object, retained: object, kwargs: object, configured: object = None
+) -> tuple[str, ...]:
+    """Prefer validated retained efforts, then evaluated identity and agent kwargs."""
+    efforts = [
+        accepted
+        for value in (retained if isinstance(retained, list) else [])
+        if (accepted := explicit_reasoning_effort(harness=harness, value=value))
+        is not None
+    ]
+    fallback = explicit_reasoning_effort(harness=harness, value=configured)
+    fallback = fallback or public_reasoning_effort(harness=harness, kwargs=kwargs)
+    return tuple(dict.fromkeys(efforts or ([fallback] if fallback else [])))
+
+
+def _measured_trial_cost() -> sa.ColumnElement[float | None]:
+    """Positive historical costs are measured; zero needs explicit ATIF authority."""
+    return sa.case(
+        (
+            sa.or_(
+                Trial.cost_usd > 0,
+                Trial.cost_measurement_source
+                == CostMeasurementSource.ATIF_FINAL_METRICS,
+            ),
+            Trial.cost_usd,
+        ),
+        else_=None,
+    )
+
+
+async def read_trial_summaries(
+    session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
+) -> dict[UUID, RunTrialSummaryRead]:
+    """Read visible authoritative trial evidence for one bounded requested batch."""
+    # Review: co-location keeps cost and reasoning authority shared with aggregate
+    # run evidence without private cross-module dependencies or a broader refactor.
+    if not trial_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.trial_id,
+            Trial.started_at,
+            Trial.finished_at,
+            Trial.agent_name,
+            Trial.agent_version,
+            Trial.model_name,
+            _measured_trial_cost().label("cost_usd"),
+            Trial.n_input_tokens,
+            Trial.n_cache_tokens,
+            Trial.n_output_tokens,
+            Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
+            Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),
+            Trial.evaluation_config["reasoning_effort"].astext.label(
+                "configured_effort"
+            ),
+        ).where(
+            Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
+            Trial.job_id.in_(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.kind == HARBOR_RUN_KIND,
+                    job_visible_to(principal),
+                )
+            ),
+            authoritative_trial(Trial),
+            trial_visible_to(principal) if principal else public_task_trial_clause(),
+        )
+    )
+    summaries = {}
+    for row in rows:
+        metrics = retained_metrics_read(
+            row.metrics if isinstance(row.metrics, dict) else None
+        )
+        summaries[row.trial_id] = RunTrialSummaryRead(
+            started_at=row.started_at,
+            finished_at=row.finished_at,
+            agent=row.agent_name,
+            agent_version=row.agent_version,
+            model=row.model_name,
+            reasoning_efforts=list(
+                _trial_reasoning_efforts(
+                    harness=row.agent_name,
+                    retained=row.efforts,
+                    kwargs=row.kwargs,
+                    configured=row.configured_effort,
+                )
+            ),
+            n_input_tokens=row.n_input_tokens,
+            n_cache_tokens=row.n_cache_tokens,
+            n_output_tokens=row.n_output_tokens,
+            cost_usd=row.cost_usd,
+            retained_metrics=metrics,
+        )
+    return summaries
+
+
 async def _hydrate_run_rows(
     session: AsyncSession, fetched: Sequence[RunRowSeed], principal: Principal | None
 ) -> list[RunRow]:
@@ -998,17 +1099,7 @@ async def retained_trial_cost_totals(
     """Measured spend from every trial in a complete per-job execution inventory."""
     if not job_ids:
         return {}
-    measured = sa.case(
-        (
-            sa.or_(
-                Trial.cost_usd > 0,
-                Trial.cost_measurement_source
-                == CostMeasurementSource.ATIF_FINAL_METRICS,
-            ),
-            Trial.cost_usd,
-        ),
-        else_=None,
-    )
+    measured = _measured_trial_cost()
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.sum(measured))
         .join(Job, Job.job_id == Trial.job_id)
@@ -1079,30 +1170,13 @@ async def _trial_evidence_by_job(
             if not is_authoritative:
                 continue
             trials.setdefault(job_id, []).append(trial_id)
-            if isinstance(trajectory_efforts, list):
-                retained = [
-                    accepted
-                    for value in trajectory_efforts
-                    if (
-                        accepted := explicit_reasoning_effort(
-                            harness=observed_harness, value=value
-                        )
-                    )
-                    is not None
-                ]
-                if retained:
-                    for value in retained:
-                        if value not in observed_efforts.setdefault(job_id, []):
-                            observed_efforts[job_id].append(value)
-                    continue
-            effort = public_reasoning_effort(
+            for effort in _trial_reasoning_efforts(
                 harness=observed_harness,
+                retained=trajectory_efforts,
                 kwargs=observed_agent_kwargs,
-            )
-            if effort is not None and effort not in observed_efforts.setdefault(
-                job_id, []
             ):
-                observed_efforts[job_id].append(effort)
+                if effort not in observed_efforts.setdefault(job_id, []):
+                    observed_efforts[job_id].append(effort)
 
     configuration_rows = await session.execute(
         sa.select(
