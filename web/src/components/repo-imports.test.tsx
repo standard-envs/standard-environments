@@ -274,6 +274,7 @@ describe("RepoBenchmarkPanel", () => {
     expect(screen.queryByRole("button", { name: "Make current" })).toBeNull();
   });
 
+  /** The import list sizes to its header and four newest rows and keeps the rest scrollable. */
   it("fits the header and the four newest imports, scrolling for the rest", async () => {
     vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([source(BENCHMARK)]);
     vi.spyOn(repoSources, "fetchRepoImports").mockResolvedValue(
