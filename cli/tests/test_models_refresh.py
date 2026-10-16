@@ -36,6 +36,7 @@ def _platform(request: httpx.Request) -> httpx.Response:
 
 
 def test_refresh_relists_every_sign_in_by_default(login, monkeypatch) -> None:  # noqa: F811
+    """With no `--credential`, every sign-in the caller holds is listed again."""
     seen = mock_platform(monkeypatch, _platform)
 
     result = runner.invoke(app, ["models", "refresh"])
@@ -51,6 +52,7 @@ def test_refresh_relists_every_sign_in_by_default(login, monkeypatch) -> None:  
 
 
 def test_refresh_names_one_credential(login, monkeypatch) -> None:  # noqa: F811
+    """`--credential` refreshes that one sign-in and reads no credential list."""
     seen = mock_platform(monkeypatch, _platform)
 
     result = runner.invoke(app, ["models", "refresh", "--credential", AGY])
@@ -60,6 +62,7 @@ def test_refresh_names_one_credential(login, monkeypatch) -> None:  # noqa: F811
 
 
 def test_refresh_reports_a_refusal(login, monkeypatch) -> None:  # noqa: F811
+    """A refused refresh exits 2 and names the sign-in and the API's detail."""
     mock_platform(
         monkeypatch, lambda _: httpx.Response(404, json={"detail": "Not Found"})
     )
