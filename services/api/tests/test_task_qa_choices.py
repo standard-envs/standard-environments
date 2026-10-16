@@ -258,3 +258,42 @@ async def test_evidence_choices_reports_capacity_without_partial_results(
         )
     assert error.value.status_code == 413
     assert "capacity" in error.value.detail
+
+
+async def test_choices_route_serializes_for_admin_and_denies_contributors(
+    client, session, users
+):
+    """HTTP authorization and response serialization protect the picker route."""
+    from ge_api.testing import as_user
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    url = f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices"
+    response = await client.get(url, headers=as_user("dev-admin"))
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["groups"][0]["id"] == "all"
+    assert payload["executions"]
+    assert all(isinstance(row["trial_id"], str) for row in payload["executions"])
+    assert (await client.get(url, headers=as_user(OWNER))).status_code == 403
+    missing = f"/task-qa/benchmarks/{uuid4()}/evidence-choices"
+    assert (await client.get(missing, headers=as_user("dev-admin"))).status_code == 404
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+async def test_choices_exclude_active_jobs_but_retain_failures(
+    client, session, users, status
+):
+    """Live execution metadata cannot appear as selectable retained evidence."""
+    from ge_core.ports.runner import RunStatus
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    active, _ = await _trial(session, runs[0], versions[1][0])
+    active.status = RunStatus(status)
+    failed, _ = await _trial(session, runs[0], versions[1][1], failed=True)
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    jobs = {row["job_id"] for row in result["executions"]}
+    assert str(active.job_id) not in jobs
+    assert str(failed.job_id) in jobs

@@ -3940,3 +3940,55 @@ async def test_refinement_execution_delete_preview_is_actionable(
         session, [analysis], Principal(user_id=ADMIN, role=Role.ADMIN)
     )
     assert analysis.analysis_id not in facts.deletable
+
+
+async def test_refinement_stages_only_selected_trials_from_a_shared_job(
+    client, session, api_app, refinement, tmp_path
+):
+    """Refinement inputs retain trial scope in recorded responses and stored files."""
+    from test_plugin_inputs import _batch_trial, _reads, _responses
+
+    from ge_api.db.tables import Trial
+    from ge_api.services.task_qa import authorize_context
+    from ge_core.models.market import CredentialSource
+
+    _, record, _ = refinement
+    trial, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=ADMIN)
+    sibling = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name="unselected_model",
+        task_id=trial.task_id,
+        task_name=trial.task_name,
+        task_digest=trial.task_digest,
+        agent_name=trial.agent_name,
+        model_name="unselected-model",
+        submitted_by=ADMIN,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(sibling)
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    context = {
+        **row.context,
+        "job_ids": [str(job.job_id)],
+        "task_ids": [*row.context["task_ids"], str(job.task_id)],
+        "trial_ids": [str(trial.trial_id)],
+    }
+    context.pop("task_sources", None)
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    row.context = await authorize_context(session, principal, None, context)
+    await session.commit()
+    entries = await service.refinement_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        row.refinement_id,
+    )
+    recorded = await _responses(api_app.state.services.storage, entries)
+    assert recorded[f"/jobs/{job.job_id}"]["trial_ids"] == [str(trial.trial_id)]
+    assert f"/trials/{trial.trial_id}" in recorded
+    assert f"/trials/{sibling.trial_id}" not in recorded
+    paths = [entry.path for entry in entries]
+    assert any(path.startswith(f"files/{trial.trial_id}/") for path in paths)
+    assert not any(str(sibling.trial_id) in path for path in paths)
