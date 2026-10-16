@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal, overload
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -26,6 +26,7 @@ from ge_api.schemas import (
     LeaderboardGroupPartition,
     LeaderboardGroupRunChoice,
     LeaderboardGroupsRead,
+    LeaderboardGroupsSummary,
     LeaderboardGroupsWrite,
     LeaderboardGroupTaskChoice,
 )
@@ -74,6 +75,8 @@ async def _evidence(
     benchmark: CustomBenchmark,
     principal: Principal,
     budget: ReadBudget,
+    *,
+    include_trials: bool = True,
 ) -> tuple[list[dict[str, Any]], list[Any], list[Any]]:
     """Read visible runs, pinned task families and eligible lineage leaves."""
     scope = (
@@ -107,6 +110,8 @@ async def _evidence(
         )
         .where(*scope),
     )
+    if not include_trials:
+        return [], slots, runs
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
@@ -201,12 +206,42 @@ def group_unavailable(
     )
 
 
+@overload
 async def read_groups(
-    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    summary_only: Literal[False] = False,
 ) -> LeaderboardGroupsRead:
+    """Read editor choices and their optimistic write token."""
+    ...
+
+
+@overload
+async def read_groups(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    summary_only: Literal[True],
+) -> LeaderboardGroupsSummary:
+    """Read visible group metadata without scoring or editor choices."""
+    ...
+
+
+async def read_groups(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    summary_only: bool = False,
+) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
     budget = ReadBudget()
-    rows, slots, runs = await _evidence(session, benchmark, principal, budget)
+    rows, slots, runs = await _evidence(
+        session, benchmark, principal, budget, include_trials=not summary_only
+    )
     eligible_counts = Counter(row["round_pool"] for row in rows)
     families: dict[tuple[str, str], dict[str, Any]] = {}
     saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
@@ -224,6 +259,31 @@ async def read_groups(
         for task_id, family in _selected_families(benchmark, group, saved_rows).items()
     }
     aliases = {family: str(task_id) for task_id, family in selected_families.items()}
+    visible_groups = [
+        g.model_copy(
+            update={
+                "task_ids": [],
+                "run_group_ids": [],
+                "harness_versions": {},
+                "unavailable": True,
+            }
+        )
+        if group_unavailable(
+            g, selected_families, visible_families, {r[0].group_id for r in runs}
+        )
+        else g.model_copy(
+            update={
+                "task_ids": [
+                    UUID(aliases[selected_families[task_id]]) for task_id in g.task_ids
+                ]
+            }
+        )
+        for g in saved_groups(benchmark)
+    ]
+    if summary_only:
+        return LeaderboardGroupsSummary(
+            archived=benchmark.archived_at is not None, groups=visible_groups
+        )
     for task in [r[0] for r in saved] + visible_tasks:
         family = families.setdefault(
             (task.org, task.name),
@@ -248,28 +308,7 @@ async def read_groups(
             }
         ),
         archived=benchmark.archived_at is not None,
-        groups=[
-            g.model_copy(
-                update={
-                    "task_ids": [],
-                    "run_group_ids": [],
-                    "harness_versions": {},
-                    "unavailable": True,
-                }
-            )
-            if group_unavailable(
-                g, selected_families, visible_families, {r[0].group_id for r in runs}
-            )
-            else g.model_copy(
-                update={
-                    "task_ids": [
-                        UUID(aliases[selected_families[task_id]])
-                        for task_id in g.task_ids
-                    ]
-                }
-            )
-            for g in groups
-        ],
+        groups=visible_groups,
         tasks=[LeaderboardGroupTaskChoice.model_validate(f) for f in families.values()],
         run_groups=[
             LeaderboardGroupRunChoice(

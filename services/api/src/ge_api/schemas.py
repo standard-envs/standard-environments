@@ -3592,12 +3592,17 @@ class LeaderboardGroupRunChoice(BaseModel):
     eligible_trials: int
 
 
-class LeaderboardGroupsRead(BaseModel):
+class LeaderboardGroupsSummary(BaseModel):
+    """Visible saved comparison metadata without editor choices."""
+
+    archived: bool
+    groups: list[LeaderboardComparisonGroup]
+
+
+class LeaderboardGroupsRead(LeaderboardGroupsSummary):
     """Saved groups and bounded visible configuration choices."""
 
     version: str
-    archived: bool
-    groups: list[LeaderboardComparisonGroup]
     tasks: list[LeaderboardGroupTaskChoice]
     run_groups: list[LeaderboardGroupRunChoice]
     task_versions: list[int]
