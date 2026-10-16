@@ -1588,6 +1588,8 @@ changes and logout clear stored results; cached data never authorizes an API cal
 A tab receiving another account's identity change hides its benchmark content and
 requires Reload to resolve the current authenticated identity.
 Logout also clears storage when worker setup is pending or unavailable. Successful
-API responses remain usable if writing their cache entry fails.
+API responses remain usable if writing their cache entry fails. Storage read failures
+fall back to direct API reads; failed cache clients cannot block invalidation or
+authorization purges. Cache diagnostics omit query contents and identities.
 The browser records `benchmark-cache-restore` timing through the next animation
 frame without including query values or identities.

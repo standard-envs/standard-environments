@@ -572,6 +572,7 @@ export function useDataset(datasetId: string, devUserId: string) {
   });
 }
 
+/** Keep completed snapshots visible while independently loading, paging, and retrying round progress. */
 export function useDatasetLeaderboard(
   datasetId: string,
   devUserId: string,

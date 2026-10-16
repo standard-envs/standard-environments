@@ -6,7 +6,7 @@ import { BenchmarkCacheProvider, useBenchmarkQuery } from "./provider";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import type { CacheEntry } from "./protocol";
 
-const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
+const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, open: vi.fn(), clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
 vi.mock("./client", () => ({
   setBenchmarkCache: vi.fn(),
   BenchmarkCache: class {
@@ -14,13 +14,13 @@ vi.mock("./client", () => ({
     /** Bind the fake cache to its verified identity scope. */
     constructor(readonly scope: string) {}
     /** Return the shared fake generation and consume its identity-change flag. */
-    async open() { this.epoch = fake.epoch; const changed = fake.changed; fake.changed = false; return changed; }
+    async open() { await fake.open(); this.epoch = fake.epoch; const changed = fake.changed; fake.changed = false; return changed; }
     /** Read a persisted fixture and record the lookup. */
-    async get(key: string) { fake.get(key); return fake.entries.get(key); }
+    async get(key: string) { await fake.get(key); return fake.entries.get(key); }
     /** Persist a fixture only while its generation remains current. */
-    async put(entry: CacheEntry) { fake.puts(entry); if (entry.epoch === fake.epoch) fake.entries.set(entry.key, entry); }
+    async put(entry: CacheEntry) { await fake.puts(entry); if (entry.epoch === fake.epoch) fake.entries.set(entry.key, entry); }
     /** Drop saved fixtures and advance their generation. */
-    async clear() { fake.clear(); fake.entries.clear(); this.epoch = ++fake.epoch; }
+    async clear() { await fake.clear(); fake.entries.clear(); this.epoch = ++fake.epoch; }
     /** Mirror the production port cleanup boundary. */
     close() {}
   },
@@ -42,13 +42,13 @@ function mount() {
 }
 
 beforeEach(() => {
-  fake.entries.clear(); fake.epoch = 1; fake.changed = false; vi.clearAllMocks();
+  fake.entries.clear(); fake.epoch = 1; fake.changed = false; vi.resetAllMocks();
   vi.stubGlobal("Worker", class {});
   vi.stubGlobal("BroadcastChannel", undefined);
   Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
   query.mockReset().mockResolvedValue("New scores");
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
 
 it("restores fresh scores after a remount without another API request", async () => {
   const first = mount();
@@ -230,4 +230,47 @@ it("purges only a missing comparison result while preserving group recovery data
   }
   await act(async () => { await first.client.refetchQueries({ queryKey: key }); });
   expect(first.client.getQueryData(key)).toBe("New scores");
+});
+
+
+it("refreshes benchmark queries when its retained cache client has already closed", async () => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { client } = mount();
+  await screen.findByText("New scores");
+  fake.clear.mockRejectedValue(new Error("Browser cache closed: private payload"));
+  query.mockResolvedValue("Scores after cache failure");
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  expect(await screen.findByText("Scores after cache failure")).toBeInTheDocument();
+  expect(warning).toHaveBeenCalledWith("Benchmark browser cache unavailable; using memory cache.");
+  query.mockResolvedValue("Scores after another refresh");
+  await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+  expect(await screen.findByText("Scores after another refresh")).toBeInTheDocument();
+  expect(fake.clear).toHaveBeenCalledTimes(1);
+});
+
+it("purges displayed private data when storage becomes unavailable", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { client } = mount();
+  await screen.findByText("New scores");
+  const otherKey = ["custom-benchmarks", "owner", "private"];
+  client.setQueryData(otherKey, "Private benchmark");
+  fake.clear.mockRejectedValue(new Error("Browser cache closed"));
+  query.mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }));
+  await act(async () => { await client.refetchQueries({ queryKey: key }); });
+  await waitFor(() => expect(client.getQueryData(otherKey)).toBeUndefined());
+  expect(client.getQueryData(key)).toBeUndefined();
+  client.setQueryData(otherKey, "Another private benchmark");
+  await act(async () => { await client.refetchQueries({ queryKey: key }); });
+  await waitFor(() => expect(client.getQueryData(otherKey)).toBeUndefined());
+});
+
+it("logs safe constant diagnostics for failed snapshot restores and writes", async () => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  fake.get.mockRejectedValue(new Error("private snapshot contents"));
+  fake.puts.mockRejectedValue(new Error("private snapshot contents"));
+  mount();
+  expect(await screen.findByText("New scores")).toBeInTheDocument();
+  await waitFor(() => expect(warning).toHaveBeenCalledWith("Benchmark browser cache write failed."));
+  expect(warning).toHaveBeenCalledWith("Benchmark browser cache restore failed.");
+  expect(JSON.stringify(warning.mock.calls)).not.toContain("private snapshot contents");
 });

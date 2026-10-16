@@ -17,9 +17,10 @@ class Locks {
 }
 let send: <T>(operation: CacheCommand["operation"], extra?: Partial<CacheCommand>) => Promise<T>;
 
-beforeEach(async () => {
+/** Start a fresh worker against the selected browser storage implementation. */
+async function startWorker(storage?: unknown) {
   vi.resetModules();
-  vi.stubGlobal("indexedDB", undefined);
+  vi.stubGlobal("indexedDB", storage);
   vi.stubGlobal("onconnect", null);
   Object.defineProperty(navigator, "locks", { configurable: true, value: new Locks() });
   await import("./worker");
@@ -27,7 +28,9 @@ beforeEach(async () => {
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   const port = {
     onmessage: null as ((event: { data: CacheCommand }) => void) | null,
+    /** The simulated port is connected immediately. */
     start() {},
+    /** Complete the matching RPC with the worker's reply. */
     postMessage(reply: CacheReply) {
       const entry = pending.get(reply.id)!;
       if (reply.error) entry.reject(new Error(reply.error)); else entry.resolve(reply.value);
@@ -41,7 +44,8 @@ beforeEach(async () => {
     port.onmessage!({ data: { id, scope: "owner", operation, ...extra } });
   });
   await send("open");
-});
+}
+beforeEach(() => startWorker());
 afterEach(() => { vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
 
 it("rejects writes from before invalidation and isolates identities", async () => {
@@ -145,4 +149,68 @@ it("clears the active identity on logout even before the caller has opened it", 
   await expect(send("fetch", { url: `${location.origin}/api/ge/datasets/apex` })).rejects.toThrow("identity changed");
   await send("open");
   expect(await send("get", { key: "private" })).toBeUndefined();
+});
+
+/** Emulate asynchronous object-store requests and transaction completion for the worker contract. */
+class TestDatabase {
+  stores = new Map<string, Map<string, unknown>>();
+  failReads = false;
+  /** Create the stores requested by the version upgrade. */
+  createObjectStore(name: string) { this.stores.set(name, new Map()); }
+  /** Schedule requests before completing each transaction. */
+  transaction() {
+    const tx = {
+      oncomplete: null as (() => void) | null,
+      /** Resolve a named store and expose the IDB operations used by the worker. */
+      objectStore: (name: string) => {
+        const store = this.stores.get(name);
+        if (!store) throw new Error(`Missing store ${name}`);
+        /** Deliver the request result after handlers have been installed. */
+        const request = (value: unknown) => {
+          if (this.failReads) throw new Error("Database unavailable");
+          const result = { result: structuredClone(value), onsuccess: null as (() => void) | null };
+          queueMicrotask(() => result.onsuccess?.());
+          return result;
+        };
+        return {
+          get: (key: string) => request(store.get(key)),
+          getAll: () => request([...store.values()]),
+          put: (value: { key: string }) => store.set(value.key, structuredClone(value)),
+          delete: (key: string) => store.delete(key),
+          clear: () => store.clear(),
+        };
+      },
+    };
+    setTimeout(() => tx.oncomplete?.(), 0);
+    return tx;
+  }
+  /** Deliver the upgrade before opening the same persistent database. */
+  open() {
+    const request = { result: this, onupgradeneeded: null as (() => void) | null, onsuccess: null as (() => void) | null };
+    queueMicrotask(() => { if (this.stores.size === 0) request.onupgradeneeded?.(); request.onsuccess?.(); });
+    return request;
+  }
+}
+
+it("persists entries and generation changes across worker restarts", async () => {
+  const database = new TestDatabase();
+  await startWorker(database);
+  expect([...database.stores.keys()]).toEqual(["entries", "meta", "state"]);
+  const { epoch } = await send<{ epoch: number }>("open");
+  const entry = { key: "saved", epoch, updatedAt: Date.now(), value: { score: 0.75 } };
+  await send("put", { entry });
+  await startWorker(database);
+  expect(await send("get", { key: "saved" })).toEqual(entry);
+  const cleared = await send<{ epoch: number }>("clear");
+  expect(cleared.epoch).toBe(epoch + 1);
+  await startWorker(database);
+  expect(await send("open")).toMatchObject({ epoch: cleared.epoch });
+  expect(await send("get", { key: "saved" })).toBeUndefined();
+});
+
+it("classifies a failed persistent lookup for direct network fallback", async () => {
+  const database = new TestDatabase();
+  await startWorker(database);
+  database.failReads = true;
+  await expect(send("fetch", { url: `${location.origin}/api/ge/datasets/apex` })).rejects.toThrow("Browser cache unavailable");
 });

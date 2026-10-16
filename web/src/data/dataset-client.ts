@@ -687,6 +687,7 @@ export async function fetchDataset(
   };
 }
 
+/** Read a completed snapshot or a paginated completed/progress section; absent routes return undefined. */
 export async function fetchDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,

@@ -68,3 +68,10 @@
   status: pass
   method: "Read logout client tracking, independent worker logout, IndexedDB fallback and the browser cache paragraph; other sections were not reverified."
   details: "Clear persisted results during pending setup and after worker fallback, reject closed-client writes, and notify other tabs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:43:36Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache section against provider invalidation and purge, worker storage-read classification and constant diagnostics; other sections were not reverified."
+  details: "Keep refresh and authorization purge working after cache failure and classify storage faults for direct API fallback."

@@ -48,6 +48,15 @@ async function current(database: IDBDatabase | null): Promise<State> {
   return database ? (await record<State>(database, "state", "current")) ?? state : state;
 }
 
+/** Classify storage faults for network fallback without masking identity or generation checks. */
+async function storageRead<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); }
+  catch {
+    console.warn("Benchmark cache storage read failed.");
+    throw new Error("Browser cache unavailable");
+  }
+}
+
 /** Discard every cached benchmark result on identity changes or invalidation. */
 async function clear(database: IDBDatabase | null, scope: string): Promise<State> {
   const previous = await current(database);
@@ -107,7 +116,7 @@ async function put(entry: CacheEntry, scope: string): Promise<void> {
   }
   tx.objectStore("entries").put(entry);
   tx.objectStore("meta").put({ key: entry.key, bytes, accessed: Date.now() });
-  try { await committed(tx); } catch { /* A quota race must never fail the API read. */ }
+  try { await committed(tx); } catch { console.warn("Benchmark cache transaction failed."); }
 }
 
 /** Hold at most two API slots across tabs, with one expensive leaderboard at a time. */
@@ -127,19 +136,19 @@ async function fetchRead(command: CacheCommand): Promise<WireResponse> {
   const started = Date.now();
   return locked(`read:${command.scope}:${url.href}`, async () => {
     const key = `network:${url.href}`;
-    const cached = await locked("storage", () => read(key, command.scope));
+    const cached = await storageRead(() => locked("storage", () => read(key, command.scope)));
     if (cached && cached.updatedAt >= started) return cached.value as WireResponse;
     return networkSlot(url.href, async () => {
-      const before = await current(await db());
+      const before = await storageRead(async () => current(await db()));
       if (before.scope !== command.scope) throw new Error("Benchmark identity changed");
       const response = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(20_000) });
       const value: WireResponse = { body: await response.text(), status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
       return locked("storage", async () => {
-        const active = await current(await db());
+        const active = await storageRead(async () => current(await db()));
         if (active.scope !== before.scope || active.epoch !== before.epoch) throw new Error("Benchmark cache changed during request");
         if (response.ok) {
           try { await put({ key, value, updatedAt: Date.now(), epoch: before.epoch }, command.scope); }
-          catch { /* Persistence is optional after the response generation has been verified. */ }
+          catch { console.warn("Benchmark cache response persistence failed."); }
         }
         return value;
       });

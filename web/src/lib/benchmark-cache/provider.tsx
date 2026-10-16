@@ -43,6 +43,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState<{ scope: string; cache: BenchmarkCache | null }>();
   useEffect(() => {
     let alive = true;
+    let identityBlocked = false;
     let cache: BenchmarkCache | null = null;
     let unsubscribe = () => {};
     let restoreInvalidation = () => {};
@@ -50,6 +51,13 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
     let invalidating = false;
     let pendingInvalidation: "local" | "remote" | null = null;
     const generations = new Map<string, number>();
+    /** Disable a failed persistence client while leaving authenticated in-memory queries usable. */
+    const disableCache = () => {
+      if (!alive || identityBlocked) return;
+      console.warn("Benchmark browser cache unavailable; using memory cache.");
+      cache?.close(); cache = null; setBenchmarkCache(null);
+      if (alive && !identityBlocked) setReady({ scope, cache: null });
+    };
     /** Open verified identity storage and connect query and cross-tab events. */
     const setup = async () => {
       const local = getSnapshot();
@@ -65,11 +73,13 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         const originalInvalidate = client.invalidateQueries;
         /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
         const invalidate = async (remote: boolean) => {
-          if (!cache) return;
+          if (!alive || identityBlocked) return;
           if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
           invalidating = true;
           try {
-            if (remote) await cache.open(); else await cache.clear();
+            try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
+            catch { disableCache(); }
+            if (!alive || identityBlocked) return;
             if (!remote) channel?.postMessage({ scope });
             await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
             await originalInvalidate.call(client, { predicate: (query) => cacheableKey(query.queryKey) });
@@ -80,8 +90,10 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         };
         /** Purge a missing result by hash, or all displayed results when authorization fails. */
         const purge = async (remote: boolean, missingQuery?: string) => {
-          if (!cache) return;
-          if (remote) await cache.open(); else await cache.clear();
+          if (!alive || identityBlocked) return;
+          try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
+          catch { disableCache(); }
+          if (!alive || identityBlocked) return;
           if (!remote) channel?.postMessage({ scope, purge: true, missingQuery });
           /** Keep comparison metadata and unrelated results visible after a resource-specific 404. */
           const affected = (query: { queryHash: string; queryKey: readonly unknown[] }) =>
@@ -95,6 +107,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         if (channel) channel.onmessage = (event) => {
           if (event.data.identity) {
             if (event.data.scope !== scope) {
+              identityBlocked = true;
               setBenchmarkCache(null);
               void client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
               client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
@@ -108,15 +121,15 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         if (changed) channel?.postMessage({ scope, identity: true });
         restoreInvalidation = observeInvalidation(client, () => invalidate(false));
         unsubscribe = client.getQueryCache().subscribe((event) => {
-          if (!cache || event.type !== "updated" || !cacheableKey(event.query.queryKey)) return;
+          if (!alive || identityBlocked || event.type !== "updated" || !cacheableKey(event.query.queryKey)) return;
           const { query, action } = event;
-          if (action.type === "fetch") generations.set(query.queryHash, cache.epoch);
+          if (action.type === "fetch" && cache) generations.set(query.queryHash, cache.epoch);
           if (action.type === "error" && accessFailure(action.error)) {
             query.setState({ data: undefined, dataUpdatedAt: 0 });
             void purge(false, Number((action.error as { status: unknown }).status) === 404 ? query.queryHash : undefined);
           }
-          if (action.type === "success" && !action.manual && generations.get(query.queryHash) === cache.epoch) {
-            void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => {});
+          if (action.type === "success" && cache && !action.manual && generations.get(query.queryHash) === cache.epoch) {
+            void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });
           }
         });
         setReady({ scope, cache });
@@ -158,7 +171,7 @@ export function useBenchmarkQuery<T>(options: UseQueryOptions<T, Error, T, reado
           performance.measure("benchmark-cache-restore", { start: started, end: performance.now() });
         });
       }
-    }).catch(() => {}).finally(() => { if (alive) setRestored(identity); });
+    }).catch(() => { console.warn("Benchmark browser cache restore failed."); }).finally(() => { if (alive) setRestored(identity); });
     return () => { alive = false; };
     // The stable query hash represents all query-key values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
