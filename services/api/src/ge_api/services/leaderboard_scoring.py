@@ -10,6 +10,7 @@ from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
+from ge_api.services.leaderboard_usage import aggregate_usage, elapsed
 from ge_api.services.run_groups import canonical_run_group_digest
 
 
@@ -74,6 +75,9 @@ def aggregate_configuration(
             round_number=index + 1,
             score=float(row["reward"]),
             included=index < rounds,
+            completion_seconds=elapsed(
+                row.get("source_started_at"), row.get("source_finished_at")
+            ),
         )
         for task_id, task in samples.items()
         for index, row in enumerate(task)
@@ -96,6 +100,7 @@ def aggregate_configuration(
             include_pass_at_1=include_pass_at_1,
         ),
         evidence=evidence,
+        usage=aggregate_usage(selected),
     )
 
 

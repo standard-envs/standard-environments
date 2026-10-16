@@ -527,3 +527,25 @@ it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (g
   expect(params.get("group_id")).toBe(group);
   expect(params.get("partition_id")).toBe(group ? OLD : null);
 });
+
+
+it("shows scoped totals, partial costs, independent timing coverage and cache inclusion", async () => {
+  mount(() => page({ items: [row({ usage: {
+    scored_attempts: 20, retained_metrics: null,
+    input_tokens: 200, input_covered_attempts: 20,
+    output_tokens: 20, output_covered_attempts: 20,
+    cached_input_tokens: 160, cached_input_covered_attempts: 20,
+    total_tokens: 220, total_tokens_covered_attempts: 20,
+    cost_usd: 0.5, cost_covered_attempts: 19, cost_complete_attempts: 18, cost_is_estimated: true,
+    average_agent_seconds: 90, agent_duration_covered_attempts: 19,
+    total_completion_seconds: 2400, average_completion_seconds: 120, completion_duration_covered_attempts: 20,
+  } })] }));
+  expect(await screen.findByRole("columnheader", { name: "Total tokens" })).toBeInTheDocument();
+  expect(screen.getByText("220")).toBeInTheDocument();
+  expect(screen.getByText("$0.50 estimated · partial")).toBeInTheDocument();
+  expect(screen.getByText("40:00")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText(/Cached input: 160 \(included in input\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
+  expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
+});

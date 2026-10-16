@@ -1,0 +1,63 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:24:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard scoring, eligibility and usage paragraphs against leaderboard_scoring.py, leaderboard_usage.py, dataset_leaderboard.py, leaderboard_groups.py, custom_benchmark_leaderboard.py and the leaderboard UI. Other sections were not reread."
+  details: "Add scoped usage totals, known and estimated cost coverage, and independent mean execution and trial completion durations to saved and legacy leaderboards."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched leaderboard, openapi, round and retained references in these notes. Scoring eligibility, run submission, authoring, publication, auth and roster contracts are unchanged; new internal lineage counters feed private leaderboard usage. Full notes were not reread."
+  details: "OpenAPI adds private leaderboard usage and per-evidence completion durations; existing round eligibility and public result contracts remain unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched leaderboard, openapi, round and retained references in these notes. Scoring eligibility, run submission, authoring, publication, auth and roster contracts are unchanged; new internal lineage counters feed private leaderboard usage. Full notes were not reread."
+  details: "OpenAPI adds private leaderboard usage and per-evidence completion durations; existing round eligibility and public result contracts remain unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched leaderboard, openapi, round and retained references in these notes. Scoring eligibility, run submission, authoring, publication, auth and roster contracts are unchanged; new internal lineage counters feed private leaderboard usage. Full notes were not reread."
+  details: "OpenAPI adds private leaderboard usage and per-evidence completion durations; existing round eligibility and public result contracts remain unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched leaderboard, openapi, round and retained references in these notes. Scoring eligibility, run submission, authoring, publication, auth and roster contracts are unchanged; new internal lineage counters feed private leaderboard usage. Full notes were not reread."
+  details: "OpenAPI adds private leaderboard usage and per-evidence completion durations; existing round eligibility and public result contracts remain unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched leaderboard, openapi, round and retained references in these notes. Scoring eligibility, run submission, authoring, publication, auth and roster contracts are unchanged; new internal lineage counters feed private leaderboard usage. Full notes were not reread."
+  details: "OpenAPI adds private leaderboard usage and per-evidence completion durations; existing round eligibility and public result contracts remain unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:26:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched leaderboard, openapi, round and retained references in these notes. Scoring eligibility, run submission, authoring, publication, auth and roster contracts are unchanged; new internal lineage counters feed private leaderboard usage. Full notes were not reread."
+  details: "OpenAPI adds private leaderboard usage and per-evidence completion durations; existing round eligibility and public result contracts remain unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:30:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard scoring, eligibility and usage paragraphs against leaderboard_scoring.py, leaderboard_usage.py, shared agent_receipts.py, dataset_leaderboard.py and both private scorers and the UI. Other sections were not reread."
+  details: "Add scoped distinct agent-receipt usage and cost totals, summed per-attempt completion durations and coverage; private scores keep score-only eligibility and read usage in one bounded page-scoped batch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-usage-metrics"
+  at: "2026-10-16T03:31:58Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard scoring, eligibility and usage paragraphs against leaderboard_scoring.py, leaderboard_usage.py, shared agent_receipts.py, dataset_leaderboard.py, both private scorers and the UI. Other sections were not reread."
+  details: "Add distinct receipt token and cost totals, summed per-attempt completion durations and coverage. Private scores keep score-only eligibility and hydrate usage in one bounded page-scoped batch using shared receipt matching."

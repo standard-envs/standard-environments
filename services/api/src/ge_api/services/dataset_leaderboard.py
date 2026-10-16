@@ -32,6 +32,7 @@ from ge_api.schemas import (
     DatasetLeaderboardProgressRead,
     DatasetLeaderboardRow,
 )
+from ge_api.services.agent_receipts import agent_receipt_lineage
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.retained_metrics import (
     retained_metric_columns,
@@ -50,7 +51,6 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import published_load_settings
 from ge_core.models.market import CredentialSource
@@ -281,79 +281,7 @@ def eligible_round_trials(
         .distinct()
         .cte("leaderboard_root_jobs")
     )
-    root_job = sa.orm.aliased(JobSubmission, name="leaderboard_root_job")
-    agent_lineage = (
-        sa.select(
-            root_jobs.c.root_trial_id,
-            root_job.job_id.label("lineage_job_id"),
-            root_job.retry_of_job_id.label("parent_job_id"),
-        )
-        .select_from(root_jobs)
-        .join(root_job, root_job.job_id == root_jobs.c.root_job_id)
-        .cte("agent_retry_lineage", recursive=True)
-    )
-    parent_job = sa.orm.aliased(JobSubmission, name="agent_retry_parent")
-    # UNION makes malformed historical cycles converge instead of recursing forever.
-    agent_lineage = agent_lineage.union(
-        sa.select(
-            agent_lineage.c.root_trial_id,
-            parent_job.job_id,
-            parent_job.retry_of_job_id,
-        ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
-    )
-    receipt_root = sa.orm.aliased(Trial, name="receipt_root")
-    receipt = sa.orm.aliased(Trial, name="agent_receipt")
-    receipt_jobs = (
-        sa.select(agent_lineage.c.root_trial_id, agent_lineage.c.lineage_job_id)
-        .distinct()
-        .cte("distinct_agent_receipt_jobs")
-    )
-    task_trial_counts = (
-        sa.select(Trial.job_id, Trial.task_id, sa.func.count().label("trial_count"))
-        .where(Trial.job_id.in_(sa.select(receipt_jobs.c.lineage_job_id)))
-        .group_by(Trial.job_id, Trial.task_id)
-        .cte("receipt_task_trial_counts")
-    )
-    root_count = task_trial_counts.alias("root_task_trial_count")
-    receipt_count = task_trial_counts.alias("receipt_task_trial_count")
-    receipts = (
-        sa.select(
-            receipt_jobs.c.root_trial_id,
-            receipt.cost_usd,
-            receipt.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
-        )
-        .join(receipt_root, receipt_root.trial_id == receipt_jobs.c.root_trial_id)
-        .join(
-            root_count,
-            sa.and_(
-                root_count.c.job_id == receipt_root.job_id,
-                root_count.c.task_id == receipt_root.task_id,
-            ),
-        )
-        .outerjoin(
-            receipt_count,
-            sa.and_(
-                receipt_count.c.job_id == receipt_jobs.c.lineage_job_id,
-                receipt_count.c.task_id == receipt_root.task_id,
-            ),
-        )
-        .outerjoin(
-            receipt,
-            sa.and_(
-                receipt.job_id == receipt_jobs.c.lineage_job_id,
-                receipt.task_id == receipt_root.task_id,
-                sa.or_(
-                    receipt.trial_id == receipt_root.trial_id,
-                    sa.and_(
-                        receipt.job_id != receipt_root.job_id,
-                        root_count.c.trial_count == 1,
-                        receipt_count.c.trial_count == 1,
-                    ),
-                ),
-            ),
-        )
-        .cte("task_agent_receipts")
-    )
+    receipts, agent_lineage = agent_receipt_lineage(root_jobs)
     retained_columns = retained_metric_columns(receipts)
     lineage_metrics = (
         sa.select(
