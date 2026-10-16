@@ -497,10 +497,11 @@ function RunRow({
             run.failureRetryable ? (
             <Button
               size="sm"
-              disabled={retryingAgent}
+              disabled={retryingAgent || run.canRetryAgent === false}
+              title={run.canRetryAgent === false ? "Current execution permission is required to retry the agent." : undefined}
               onClick={(event) => {
                 event.stopPropagation();
-                onRetryAgent();
+                if (run.canRetryAgent !== false) onRetryAgent();
               }}
             >
               {retryingAgent ? "Retrying…" : "Retry agent"}

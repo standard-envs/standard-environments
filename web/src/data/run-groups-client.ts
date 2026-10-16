@@ -251,6 +251,7 @@ const operatorRetryWireSchema = z.object({
 });
 
 const operatorRetryStateWireSchema = z.object({
+  can_run_again: z.boolean().optional().default(false),
   active_count: z.number().int().nonnegative(),
   pending_count: z.number().int().nonnegative(),
   retryable_count: z.number().int().nonnegative(),
@@ -535,6 +536,7 @@ export interface RunGroupOperatorRetryResult {
 }
 
 export interface RunGroupOperatorRetryState {
+  readonly canRunAgain: boolean;
   readonly activeCount: number;
   readonly pendingCount: number;
   readonly retryableCount: number;
@@ -869,6 +871,7 @@ export async function fetchRunGroupRetryState(
   }
   const wire = operatorRetryStateWireSchema.parse(payload);
   return {
+    canRunAgain: wire.can_run_again,
     activeCount: wire.active_count,
     pendingCount: wire.pending_count,
     retryableCount: wire.retryable_count,

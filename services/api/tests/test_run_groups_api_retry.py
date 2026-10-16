@@ -1834,6 +1834,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
     )
     assert active.status_code == 200, active.text
     assert _retry_state(active) == {
+        "can_run_again": True,
         "active_count": 4,
         "pending_count": 0,
         "retryable_count": 0,
@@ -1853,6 +1854,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(pending) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 4,
         "retryable_count": 0,
@@ -1875,6 +1877,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(retryable) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
@@ -1892,6 +1895,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(narrowed) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 4,
@@ -1914,6 +1918,7 @@ async def test_group_retry_state_projects_bounded_current_slot_counts(
         f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
     )
     assert _retry_state(unavailable) == {
+        "can_run_again": True,
         "active_count": 0,
         "pending_count": 0,
         "retryable_count": 0,

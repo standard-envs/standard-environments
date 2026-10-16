@@ -1560,6 +1560,7 @@ class RunGroupOperatorRetryRead(BaseModel):
 
 
 class RunGroupOperatorRetryStateRead(BaseModel):
+    can_run_again: bool = False
     active_count: int = Field(ge=0)
     pending_count: int = Field(ge=0)
     retryable_count: int = Field(ge=0)
@@ -3951,6 +3952,7 @@ class RunRead(BaseModel):
     failure_stage: str | None = None
     failure_reason: str | None = None
     failure_retryable: bool | None = None
+    can_retry_agent: bool = False
     retry_of_job_id: UUID | None = None
     retry_of_trial_id: UUID | None = None
     replaced_by_job_id: UUID | None = None

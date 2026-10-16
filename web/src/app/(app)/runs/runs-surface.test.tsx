@@ -284,6 +284,22 @@ describe("RunsSurface table", () => {
     );
   });
 
+  it("blocks new agent retry after execution downgrade while retaining own cancellation", async () => {
+    const retry = vi.spyOn(jobsApi, "retryAgentRun").mockResolvedValue({} as never);
+    const cancel = vi.spyOn(jobsApi, "cancelRun").mockResolvedValue({} as never);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([
+      run({ status: "failed", failureStage: "agent", failureRetryable: true, canRetryAgent: false }),
+      run({ jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c11", status: "running", canRetryAgent: false }),
+    ]));
+    renderRuns();
+    const button = await screen.findByRole("button", { name: "Retry agent" });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(retry).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel apex-agents/world131-ib-05" }));
+    expect(cancel).toHaveBeenCalled();
+  });
+
   it("offers one agent retry only for a typed retryable agent failure", async () => {
     const retry = vi
       .spyOn(jobsApi, "retryAgentRun")

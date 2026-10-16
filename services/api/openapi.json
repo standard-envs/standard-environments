@@ -18159,6 +18159,11 @@
             "title": "Active Count",
             "type": "integer"
           },
+          "can_run_again": {
+            "default": false,
+            "title": "Can Run Again",
+            "type": "boolean"
+          },
           "pending_count": {
             "minimum": 0.0,
             "title": "Pending Count",
@@ -19234,6 +19239,11 @@
               }
             ],
             "title": "Best Reward"
+          },
+          "can_retry_agent": {
+            "default": false,
+            "title": "Can Retry Agent",
+            "type": "boolean"
           },
           "cancel_requested_at": {
             "anyOf": [

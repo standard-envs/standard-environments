@@ -941,8 +941,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the group's child is the regrade job. When a regrade job fails, a rerun clones the
   run that executed the agent, never the regrade job (`_agent_run_source`). A refusal
   skips that run and is returned in `skipped_details`. The request digest names the action only for a regrade, so one key
-  cannot stand for both and a rerun's stored keys still replay. Whoever may retry the
-  group may regrade it: the regrade job is queued for the run's owner with the owner's
+  cannot stand for both and a rerun's stored keys still replay. Group owners and authorized operators may regrade retained output without a new
+  agent execution grant: the regrade job is queued for the run's owner with the owner's
   own role (`_owner_principal`), so the task page's visibility rule is the owner's even
   when an admin presses the button. On every lane, a run whose trial already has a
   regrade queued or running from the task page is skipped with "a regrade of this run's
@@ -1705,7 +1705,7 @@ runs once however many of its versions were asked for, then pages them per asked
 
 Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
 
-Benchmark View grants authorize task and evaluation reads only. Job admission and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job rechecks task execution access, so downgrading that grant to View prevents a new attempt. This boundary applies across execution lanes. Task detail and workspace responses expose `can_run` from the same execution predicate; the workbench refuses launch when it is false.
+Benchmark View grants authorize task and evaluation reads only. Job admission and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job or run-group slot rechecks task execution access before a new agent attempt, including automatic group replacements. Downgrade, archive or member removal can remove that access; mixed group retries skip unauthorized slots. The single-run `can_retry_agent` projection applies current task execution access in the existing bounded read, while preserving draft retry ownership checks at submission. Retry counts and cost estimates apply the same filter, while `can_run_again` reflects current live benchmark Edit access for a fresh group launch. Owned-run cancellation, retained-result recovery and regrade without agent execution keep their existing authorization. This boundary applies across execution lanes. Task detail and workspace responses expose `can_run` from the same execution predicate; the workbench refuses launch when it is false.
 
 ## Execution lane registry
 

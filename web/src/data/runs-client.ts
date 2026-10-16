@@ -221,6 +221,7 @@ const runWireSchema = z.object({
   failure_stage: z.enum(["agent", "grader"]).nullable().default(null),
   failure_reason: z.string().nullable().default(null),
   failure_retryable: z.boolean().nullable().default(null),
+  can_retry_agent: z.boolean().optional(),
   retry_of_job_id: z.string().uuid().nullable().default(null),
   retry_of_trial_id: z.string().uuid().nullable().default(null),
   replaced_by_job_id: z.string().uuid().nullable().default(null),
@@ -297,6 +298,7 @@ export interface Run {
   readonly failureStage: "agent" | "grader" | null;
   readonly failureReason: string | null;
   readonly failureRetryable: boolean | null;
+  readonly canRetryAgent?: boolean;
   readonly retryOfJobId: string | null;
   readonly retryOfTrialId: string | null;
   readonly replacedByJobId: string | null;
@@ -511,6 +513,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     failureStage: wire.failure_stage,
     failureReason: wire.failure_reason,
     failureRetryable: wire.failure_retryable,
+    canRetryAgent: wire.can_retry_agent,
     retryOfJobId: wire.retry_of_job_id,
     retryOfTrialId: wire.retry_of_trial_id,
     replacedByJobId: wire.replaced_by_job_id,

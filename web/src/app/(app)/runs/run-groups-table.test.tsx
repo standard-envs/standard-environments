@@ -1965,7 +1965,8 @@ it("runs a finished group again under one key, and offers no Run again while it 
     children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
     progress: { ...finished.progress, queued_count: 0, running_count: 0 },
   };
-  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/retry-state")) return Promise.resolve(Response.json({ can_run_again: true, active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 }));
     if (init?.method === "POST") {
       return Promise.resolve(
         new Response(JSON.stringify({ ...done, group_id: UNNAMED_ID }), {
@@ -1980,6 +1981,7 @@ it("runs a finished group again under one key, and offers no Run again while it 
   renderTable();
 
   fireEvent.click(await screen.findByText("63e9790c"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Run again" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Run again" }));
 
   expect(await screen.findByRole("status")).toHaveTextContent("Started a new run");
@@ -1999,9 +2001,9 @@ it("marks a custom benchmark's run scores stale after a rerun from its Runs list
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       Promise.resolve(
-        init?.method === "POST"
+        String(input).endsWith("/retry-state") ? Response.json({ can_run_again: true, active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 }) : init?.method === "POST"
           ? new Response(JSON.stringify({ ...done, group_id: UNNAMED_ID }), {
               status: 202,
               headers: { "content-type": "application/json" },
@@ -2016,6 +2018,7 @@ it("marks a custom benchmark's run scores stale after a rerun from its Runs list
   renderTable(client, undefined, customBenchmarkSource(DATASET_ID));
 
   fireEvent.click(await screen.findByText("63e9790c"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Run again" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Run again" }));
 
   expect(await screen.findByRole("status")).toHaveTextContent("Started a new run");
@@ -2030,9 +2033,9 @@ it("says a comparison sibling's Run again reruns the whole comparison", async ()
     children: finished.children.map((child) => ({ ...child, status: "succeeded" })),
     progress: { ...finished.progress, queued_count: 0, running_count: 0 },
   };
-  const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
     Promise.resolve(
-      init?.method === "POST"
+      String(input).endsWith("/retry-state") ? Response.json({ can_run_again: true, active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 }) : init?.method === "POST"
         ? new Response(JSON.stringify({ ...sibling, group_id: UNNAMED_ID }), {
             status: 202,
             headers: { "content-type": "application/json" },
@@ -2045,6 +2048,7 @@ it("says a comparison sibling's Run again reruns the whole comparison", async ()
 
   fireEvent.click(await screen.findByText("63e9790c"));
   const button = screen.getByRole("button", { name: "Run comparison again" });
+  await waitFor(() => expect(button).toBeEnabled());
   expect(button).toHaveAttribute("title", expect.stringContaining("every version"));
   fireEvent.click(button);
 
@@ -2094,4 +2098,28 @@ it.each([["contributor", false], ["admin", false], ["contributor", true], ["admi
     if (role === "admin") expect(screen.getByRole("button", { name })).toBeInTheDocument();
     else expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
+});
+
+
+it.each([["contributor", false], ["admin", false], ["contributor", true], ["admin", true]] as const)("preserves owned lifecycle after execution downgrade: %s running=%s", async (role, running) => {
+  identityStore.setIdentity(identityStore.PRESETS[role]);
+  const canRunAgain = role === "admin";
+  const group = groupWire({ children: groupWire().children.map((child) => ({ ...child, status: running ? "running" : "failed" })) });
+  const json = (body: unknown) => Promise.resolve(Response.json(body));
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    if (url.endsWith("/retry-state")) return json({ can_run_again: canRunAgain, active_count: 0, pending_count: 0, retryable_count: canRunAgain ? 1 : 0, unavailable_count: canRunAgain ? 0 : 1, regradable_count: 1, recoverable_count: 1 });
+    if (url.includes("/analyses")) return json([]);
+    return Promise.resolve(pageResponse(group));
+  }));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  expect(await screen.findByRole("button", { name: "Recover results (free)" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Regrade" })).toBeEnabled();
+  if (running) expect(screen.getByRole("button", { name: "Cancel group" })).toBeEnabled();
+  else if (canRunAgain) expect(screen.getByRole("button", { name: "Run again" })).toBeEnabled();
+  else expect(screen.getByRole("button", { name: "Run again" })).toBeDisabled();
+  if (canRunAgain) expect(screen.getByRole("button", { name: "Retry failed" })).toBeEnabled();
+  else expect(screen.queryByRole("button", { name: "Retry failed" })).not.toBeInTheDocument();
 });

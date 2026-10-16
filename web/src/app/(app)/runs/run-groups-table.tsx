@@ -210,6 +210,8 @@ function GroupRow({
   initiallyExpanded: boolean;
 }) {
   const { capabilities } = useIdentity();
+  // Owners keep lifecycle control over retained runs after execution access changes.
+  // Run again and agent retries use the server's current-source permissions.
   const mayControl = group.submittedBy === devUserId || capabilities.isAdmin;
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(initiallyExpanded);
@@ -238,6 +240,7 @@ function GroupRow({
     group.groupId,
     expanded,
   );
+  const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   const cancellation = useMutation({
     mutationFn: () => cancelRunGroup(group.groupId),
     onSuccess: async () => {
@@ -563,10 +566,12 @@ function GroupRow({
             {hasNonterminalChild || !mayControl ? null : (
               <button
                 type="button"
-                disabled={rerun.isPending}
-                onClick={() => { if (mayControl) rerun.mutate(group); }}
+                disabled={rerun.isPending || !mayRunAgain}
+                onClick={() => { if (mayRunAgain) rerun.mutate(group); }}
                 title={
-                  group.comparisonId
+                  !mayRunAgain
+                    ? "Current execution permission is required to run again."
+                    : group.comparisonId
                     ? "Runs every version of this comparison again, not this one alone, on the source's current tasks."
                     : "Runs this launch again, every target, on the source's current tasks."
                 }

@@ -20,6 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
 from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     DraftRevisionRun,
     Job,
     JobCredential,
@@ -44,7 +47,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
-from ge_api.services.benchmark_access import may_read_shared_group
+from ge_api.services.benchmark_access import benchmark_access, may_read_shared_group
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -80,6 +83,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.visibility import runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
@@ -342,6 +346,7 @@ class GroupOperatorRetryStateRead:
     pending_count: int
     retryable_count: int
     unavailable_count: int
+    can_run_again: bool = False
     recoverable_count: int = 0
     #: 458: what replacing every retryable slot is estimated to cost.
     retryable_estimated_usd: Decimal = Decimal(0)
@@ -644,6 +649,49 @@ def _operator_retry_reason(
     return reason if isinstance(reason, SystemErrorKind) else None
 
 
+def _runnable_retry_task(principal: Principal, task_id: Any) -> sa.ColumnElement[bool]:
+    """Authorize the execution's task independently of its historical source job."""
+    return (
+        sa.select(1)
+        .where(Task.task_id == task_id, runnable_to(principal))
+        .correlate_except(Task)
+        .exists()
+    )
+
+
+async def _can_run_again(
+    session: AsyncSession, group: RunGroup, principal: Principal
+) -> bool:
+    """Project current source execution authority for the Run again action."""
+    if group.custom_benchmark_id is None:
+        return bool(
+            await session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        CanonicalDatasetTask.dataset_id == group.dataset_id,
+                        Task.task_id == CanonicalDatasetTask.task_id,
+                        Task.digest == CanonicalDatasetTask.task_digest,
+                        runnable_to(principal),
+                    )
+                )
+            )
+        )
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    CustomBenchmark.benchmark_id == group.custom_benchmark_id,
+                    benchmark_access(principal, edit=True),
+                    CustomBenchmark.archived_at.is_(None),
+                    CustomBenchmark.deletion_started_at.is_(None),
+                    CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+                    _runnable_retry_task(principal, CustomBenchmarkTask.task_id),
+                )
+            )
+        )
+    )
+
+
 async def read_run_group_operator_retry_state(
     session: AsyncSession,
     group_id: UUID,
@@ -668,7 +716,10 @@ async def read_run_group_operator_retry_state(
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
-    retryable = _operator_retry_candidates(group)
+    retryable = sa.and_(
+        _operator_retry_candidates(group),
+        _runnable_retry_task(principal, RunGroupAttemptExecution.task_id),
+    )
     row = (
         await session.execute(
             sa.select(
@@ -723,6 +774,7 @@ async def read_run_group_operator_retry_state(
         .where(JobSubmission.job_id.in_(slots))
     )
     return GroupOperatorRetryStateRead(
+        can_run_again=await _can_run_again(session, group, principal),
         retryable_estimated_usd=sum(
             (_slot_spend_or_zero(source) * slots[source.job_id] for source in sources),
             Decimal(0),
@@ -1590,6 +1642,14 @@ async def _create_run_group_attempt_replacement(
     grader_regrade = _is_grader_regrade(source) and (
         operator_request_id is None or regrade is not None
     )
+    if (
+        regrade is None
+        and not grader_regrade
+        and not await session.scalar(
+            sa.select(_runnable_retry_task(principal, slot.task_id))
+        )
+    ):
+        raise RunGroupRefused("current task access does not allow a new agent attempt")
     if regrade is not None and regrade_trial_id is None and not grader_regrade:
         raise RunGroupRefused("the run holds no agent output to grade again")
     if regrade is not None and regrade_trial_id is not None:
@@ -2288,7 +2348,7 @@ async def schedule_automatic_run_group_retries(
                     await create_run_group_attempt_replacement(
                         session,
                         slot.slot_id,
-                        Principal(user_id=group.submitted_by, role=Role.CONTRIBUTOR),
+                        await _owner_principal(session, group.submitted_by),
                         idempotency_key=key,
                         policy=AttemptRetryPolicy(
                             max_retries=group.retry_max_retries,
