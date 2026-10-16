@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
+    CustomBenchmarkTask,
     Dataset,
     DraftRevision,
     EnvironmentImage,
@@ -77,7 +78,6 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
     load_owned,
-    member_rows_query,
     require_live,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
@@ -681,9 +681,16 @@ async def _select_custom_tasks(
     # and the principal chose no size cap on a custom benchmark.
     records = (
         await session.execute(
-            member_rows_query(benchmark_id, principal).add_columns(
-                runnable_to(principal)
+            sa.select(CustomBenchmarkTask, Task, runnable_to(principal))
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CustomBenchmarkTask.task_id,
+                    Task.digest == CustomBenchmarkTask.task_digest,
+                ),
             )
+            .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+            .order_by(CustomBenchmarkTask.ordinal.asc())
         )
     ).all()
     members = tuple(
@@ -1776,6 +1783,8 @@ async def _run_group_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
+    # Execution FKs pin each job to its slot's task version, including migrated rows.
+    # External cross-version regrades are not registered here or in slot history.
     lineage_jobs = (
         sa.select(
             RunGroupAttemptExecution.group_id,
