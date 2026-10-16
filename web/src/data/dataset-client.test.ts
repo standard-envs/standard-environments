@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
+  type DatasetLeaderboardQuery,
   DERIVED_CORPUS_ID,
   DatasetRequestError,
   MAX_INLINE_COMPLETED_ROUNDS,
@@ -591,6 +592,10 @@ describe("fetchRoundCompletion", () => {
 });
 
 describe("fetchDatasetLeaderboard", () => {
+  it("keeps endpoint selection out of paginated query options", () => {
+    expectTypeOf<DatasetLeaderboardQuery>().not.toHaveProperty("snapshot");
+  });
+
   it("maps strict configuration, contributors and partial metadata coverage", async () => {
     const fetch = vi.fn().mockResolvedValue(json({
       items: [{

@@ -264,7 +264,6 @@ export interface DatasetLeaderboardPage {
 
 export interface DatasetLeaderboardQuery {
   readonly section?: "all" | "completed" | "progress";
-  readonly snapshot?: boolean;
   readonly limit?: number;
   readonly offset?: number;
   readonly incompleteOffset?: number;
@@ -687,7 +686,7 @@ export async function fetchDataset(
   };
 }
 
-/** Read a completed snapshot or a paginated completed/progress section; absent routes return undefined. */
+/** Read a paginated completed/progress section; absent routes return undefined. */
 export async function fetchDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
@@ -702,10 +701,12 @@ export async function fetchDatasetLeaderboard(
     missing_offset: String(query.missingOffset ?? 0),
   });
   if (query.section) params.set("section", query.section);
-  const payload = await proposedJson(
-    `/datasets/${encodeURIComponent(datasetId)}/leaderboard${query.snapshot ? "/snapshot" : `?${params}`}`,
-    signal,
-  );
+  return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard?${params}`, signal);
+}
+
+/** Parse either leaderboard endpoint through the same wire contract. */
+async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promise<DatasetLeaderboardPage | undefined> {
+  const payload = await proposedJson(path, signal);
   if (payload === undefined) return undefined;
   const page = datasetLeaderboardWireSchema.parse(payload);
   return {
@@ -852,9 +853,9 @@ export const MAX_INLINE_COMPLETED_ROUNDS = 1_000;
 export async function fetchAllDatasetLeaderboard(
   datasetId: string,
   signal?: AbortSignal,
-  query: DatasetLeaderboardQuery = {},
 ): Promise<DatasetLeaderboardPage | undefined> {
-  return fetchDatasetLeaderboard(datasetId, signal, { ...query, snapshot: true });
+  if (datasetId === DERIVED_CORPUS_ID) return undefined;
+  return readDatasetLeaderboard(`/datasets/${encodeURIComponent(datasetId)}/leaderboard/snapshot`, signal);
 }
 
 /* ── the corpus task list ─────────────────────────────────────────────── */
