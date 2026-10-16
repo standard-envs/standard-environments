@@ -14998,6 +14998,11 @@
             },
             "title": "Groups",
             "type": "array"
+          },
+          "max_selected_runs": {
+            "default": 100,
+            "title": "Max Selected Runs",
+            "type": "integer"
           }
         },
         "required": [

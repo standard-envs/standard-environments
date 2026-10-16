@@ -73,7 +73,15 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
 
     async def get_job(*args):
         """Return the job route's production response shape."""
-        return {"trial_ids": [first, other], "task_id": None}
+        return {
+            "job_id": job_id,
+            "status": "failed",
+            "trial_ids": [first, other],
+            "task_id": None,
+            "estimated_usd": 55,
+            "model_sampling": {"temperature": 1},
+            "future_aggregate": other,
+        }
 
     async def get_trial(*args):
         """Record which retained trial body was requested."""
@@ -83,7 +91,13 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
     monkeypatch.setattr("ge_api.plugin_inputs.get_trial", get_trial)
     recorder = _Recorder(None, SimpleNamespace(live_relays=None, services=None), None)
     body = await recorder.job(job_id, {first})
-    assert body["trial_ids"] == [first]
+    assert body == {
+        "job_id": job_id,
+        "status": "failed",
+        "trial_ids": [first],
+        "task_id": None,
+    }
+    assert recorder.responses[f"/jobs/{job_id}"] == body
     assert set(recorder.responses) == {f"/jobs/{job_id}", f"/trials/{first}"}
 
 
@@ -410,3 +424,34 @@ async def test_choices_hide_private_trials_without_inferred_agent_fallbacks(
         session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
     )
     assert str(hidden.trial_id) in {r["trial_id"] for r in owner["executions"]}
+
+
+@pytest.mark.parametrize("agents", [None, "invalid", [None, {}]])
+async def test_configless_unindexed_failures_remain_selectable(
+    client, session, users, agents
+):
+    """Historical failed jobs without any agent metadata retain unknown identities."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(session, runs[0], versions[1][0], failed=True)
+    await session.delete(trial)
+    job.harbor_job_config = {"agents": agents}
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    rows = [row for row in result["executions"] if row["job_id"] == str(job.job_id)]
+    assert len(rows) == 1
+    assert rows[0]["trial_id"] is None
+    assert rows[0]["harness"] == "Unknown"
+    assert rows[0]["model"] == "Unspecified model"
+
+
+async def test_context_rejects_excessive_run_selection_before_reads():
+    """Oversized direct requests cannot begin per-run authorization or snapshots."""
+    from ge_api.services.task_qa import authorize_context
+
+    with pytest.raises(HTTPException, match="100 runs") as error:
+        await authorize_context(
+            None, None, None, {"group_ids": [str(uuid4()) for _ in range(101)]}
+        )
+    assert error.value.status_code == 413

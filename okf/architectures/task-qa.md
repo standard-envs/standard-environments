@@ -161,12 +161,18 @@ retain their task-source and exact-digest rules. Completed, failed and cancelled
 executions are selectable, including jobs without indexed trials. Running jobs are
 excluded. Partially indexed failed/cancelled jobs retain configured agents that never
 produced a trial; historical malformed agent entries do not break other choices.
+A terminal job with neither indexed trials nor valid configured agents remains selectable
+with an unknown identity, unless trial privacy excludes it.
 Job and trial privacy predicates apply even for admins. Visible sibling trials remain
 selectable, but any hidden indexed trial disables inferred job-agent choices for that
 job so its identity cannot return as a trial-less fallback.
 Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
 limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
-Oversized history returns 413 instead of a partial selection. The My Tasks picker remains task-based.
+Oversized history returns 413 instead of a partial selection. Interactive selections
+are limited to 100 runs before report discovery or per-run authorization; larger saved
+groups remain browsable and must be narrowed, never silently truncated. Report discovery
+runs four requests at a time and stops on cancellation. The inventory publishes the run
+limit; retained clients use the same compatibility default. The My Tasks picker remains task-based.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
@@ -174,7 +180,9 @@ Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Trial IDs select artifacts globally; one model/harness filter spans all selected runs,
 so shared job membership does not imply independently filtered views of the same trial.
 A shared job cannot expose an unselected model's trial through QA tools or refinement
-staging. Subsequent runs and group edits do not expand the saved selection. Whole-run
+staging. Narrowed refinement job responses retain only identity, task, status, timestamps
+and selected trial IDs; whole-job costs, configurations and future aggregate fields are
+excluded by an allowlist. Subsequent runs and group edits do not expand the saved selection. Whole-run
 summaries remain available for context; reports are attached separately and may cover
 other executions in those runs. Tasks, reports and prompt permissions are collapsed
 by default. A filter change clears attached reports before the next explicit Apply.

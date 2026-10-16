@@ -38,7 +38,13 @@ from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.visibility import visible_to
-from ge_api.task_qa_schemas import QaContext, QaCreate, QaMessage, QaRuntimeEvent
+from ge_api.task_qa_schemas import (
+    MAX_SELECTED_RUNS,
+    QaContext,
+    QaCreate,
+    QaMessage,
+    QaRuntimeEvent,
+)
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY, skill_reference_digests
 from ge_core.conversation import conversation_clis
 from ge_core.models.credential import RUNNABLE_HEALTH
@@ -298,6 +304,10 @@ async def authorize_context(
     context: dict[str, Any],
 ) -> dict[str, Any]:
     """Resolve selected sources and freeze report identities without widening scope."""
+    if len(context.get("group_ids", [])) > MAX_SELECTED_RUNS:
+        raise HTTPException(
+            413, f"Select at most {MAX_SELECTED_RUNS} runs; narrow the evidence group"
+        )
     if benchmark_id is not None:
         try:
             await load_owned(db, principal, benchmark_id)

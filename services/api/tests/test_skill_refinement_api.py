@@ -3954,6 +3954,7 @@ async def test_refinement_stages_only_selected_trials_from_a_shared_job(
 
     _, record, _ = refinement
     trial, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=ADMIN)
+    job.estimated_usd = 123.0
     sibling = Trial(
         trial_id=uuid4(),
         job_id=job.job_id,
@@ -3986,7 +3987,13 @@ async def test_refinement_stages_only_selected_trials_from_a_shared_job(
         row.refinement_id,
     )
     recorded = await _responses(api_app.state.services.storage, entries)
-    assert recorded[f"/jobs/{job.job_id}"]["trial_ids"] == [str(trial.trial_id)]
+    scoped_job = recorded[f"/jobs/{job.job_id}"]
+    assert scoped_job["trial_ids"] == [str(trial.trial_id)]
+    assert scoped_job["job_id"] == str(job.job_id)
+    assert scoped_job["task_id"] == str(job.task_id)
+    assert "estimated_usd" not in scoped_job
+    assert "model_sampling" not in scoped_job
+    assert "live_trial_ids" not in scoped_job
     assert f"/trials/{trial.trial_id}" in recorded
     assert f"/trials/{sibling.trial_id}" not in recorded
     paths = [entry.path for entry in entries]

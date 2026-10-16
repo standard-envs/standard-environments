@@ -35,6 +35,7 @@ from ge_api.services.visibility import (
     run_group_evidence_allowed,
     trial_visible_to,
 )
+from ge_api.task_qa_schemas import MAX_SELECTED_RUNS
 from ge_core.harbor.harness_releases import pinned_version
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -55,7 +56,11 @@ async def evidence_choices(
         records = await _load_executions(db, principal, benchmark, budget)
         choices = _execution_choices(records)
         groups = await _group_choices(db, budget, settings, legacy, choices)
-        result = {"groups": groups, "executions": choices}
+        result = {
+            "groups": groups,
+            "executions": choices,
+            "max_selected_runs": MAX_SELECTED_RUNS,
+        }
         if len(json.dumps(result).encode()) > leaderboard_budget.MAX_RESPONSE_BYTES:
             raise capacity_error()
     except LeaderboardCapacityExceeded as exc:
@@ -285,7 +290,7 @@ def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
         if not hidden_trials and (
             not observed or first[3] in {RunStatus.FAILED, RunStatus.CANCELLED}
         ):
-            for agent in configured:
+            for agent in configured or ([{}] if not observed else []):
                 if not any(
                     a["harness"] == agent["harness"]
                     and a["model_name"] == agent["model_name"]

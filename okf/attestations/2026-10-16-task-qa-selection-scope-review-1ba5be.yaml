@@ -1,0 +1,49 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:48Z"
+  kind: reread
+  status: pass
+  method: "Read inventory, context authorization, recorder and picker changes against the corresponding Conversation and evidence architecture section; verified selected staging with real database schemas and focused UI tests."
+  details: "Document 100-run synchronous selection cap, four-request discovery concurrency, config-less terminal identities and allowlisted narrowed job metadata."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected OpenAPI diff: only QaEvidenceChoices.max_selected_runs integer default added. These notes were named through shared generated schema dependency and were not re-read."
+  details: "No changes to these domains; Task QA inventory adds published interactive selection capacity."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected OpenAPI diff: only QaEvidenceChoices.max_selected_runs integer default added. These notes were named through shared generated schema dependency and were not re-read."
+  details: "No changes to these domains; Task QA inventory adds published interactive selection capacity."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected OpenAPI diff: only QaEvidenceChoices.max_selected_runs integer default added. These notes were named through shared generated schema dependency and were not re-read."
+  details: "No changes to these domains; Task QA inventory adds published interactive selection capacity."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected OpenAPI diff: only QaEvidenceChoices.max_selected_runs integer default added. These notes were named through shared generated schema dependency and were not re-read."
+  details: "No changes to these domains; Task QA inventory adds published interactive selection capacity."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected OpenAPI diff: only QaEvidenceChoices.max_selected_runs integer default added. These notes were named through shared generated schema dependency and were not re-read."
+  details: "No changes to these domains; Task QA inventory adds published interactive selection capacity."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected OpenAPI diff: only QaEvidenceChoices.max_selected_runs integer default added. These notes were named through shared generated schema dependency and were not re-read."
+  details: "No changes to these domains; Task QA inventory adds published interactive selection capacity."

@@ -9,6 +9,9 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 
+// Compatibility default for retained sessions; fresh inventory publishes this server limit.
+export const MAX_SELECTED_RUNS = 100;
+
 export interface EvidenceExecution {
   run_id: string;
   created_at: string;
@@ -22,6 +25,7 @@ export interface EvidenceExecution {
   status: string;
 }
 export interface EvidenceChoices {
+  max_selected_runs?: number;
   groups: {
     id: string;
     name: string;
@@ -60,7 +64,9 @@ export function executionContext(
   context: QaContext,
   rows: EvidenceExecution[],
   filter: QaEvidenceFilter,
+  limit = MAX_SELECTED_RUNS,
 ): QaContext {
+  if (new Set(rows.map((row) => row.run_id)).size > limit) rows = [];
   const jobs: Record<string, string[]> = {};
   for (const row of rows)
     jobs[row.run_id] = [...new Set([...(jobs[row.run_id] ?? []), row.job_id])];
@@ -106,7 +112,9 @@ export function GroupPicker({
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
     const next = { ...filter, ...patch };
-    onChange(executionContext(draft, filterExecutions(query.data, next), next));
+    onChange(executionContext(
+      draft, filterExecutions(query.data, next), next, query.data.max_selected_runs,
+    ));
   }
   if (query.isPending) return <p role="status">Loading groups…</p>;
   if (query.error)
@@ -117,6 +125,9 @@ export function GroupPicker({
       </p>
     );
   const data = query.data!;
+  const oversized =
+    new Set(filterExecutions(data, filter).map((row) => row.run_id)).size >
+    (data.max_selected_runs ?? MAX_SELECTED_RUNS);
   const group = data.groups.find((group) => group.id === filter.comparison_id);
   const base = filterExecutions(data, {
     ...filter,
@@ -187,6 +198,12 @@ export function GroupPicker({
           ? ` · ${count(draft.trial_ids.length, "trial")}`
           : ""}
       </p>
+      {oversized && (
+        <p role="alert">
+          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
+          Narrow by model, harness or individual run before applying.
+        </p>
+      )}
       {group && (
         <details>
           <summary className="cursor-pointer">Narrow selection</summary>

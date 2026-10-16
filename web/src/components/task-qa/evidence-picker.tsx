@@ -9,7 +9,7 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
-import { GroupPicker } from "./group-picker";
+import { GroupPicker, MAX_SELECTED_RUNS } from "./group-picker";
 import type { TaskOption } from "./types";
 
 /** Explicit evidence and edit selection, independent of Analyze's URL selection. */
@@ -75,16 +75,20 @@ export function EvidencePicker({
   });
   const analyses = useQuery({
     queryKey: ["task-qa-reports", identity.userId, draft.group_ids],
-    queryFn: async ({ signal }) =>
-      (
-        await Promise.all(
-          draft.group_ids.map((groupId) =>
+    enabled: draft.group_ids.length <= MAX_SELECTED_RUNS,
+    queryFn: async ({ signal }) => {
+      const reports = [];
+      for (let offset = 0; offset < draft.group_ids.length; offset += 4) {
+        signal.throwIfAborted();
+        const page = await Promise.all(
+          draft.group_ids.slice(offset, offset + 4).map((groupId) =>
             fetchAnalyses({ kind: "run_group", groupId }, signal),
           ),
-        )
-      )
-        .flat()
-        .filter((analysis) => analysis.status === "ready"),
+        );
+        reports.push(...page.flat());
+      }
+      return reports.filter((analysis) => analysis.status === "ready");
+    },
   });
 
   /** Stage checkbox changes locally; only Apply changes expands the model's scope. */
@@ -205,10 +209,16 @@ export function EvidencePicker({
           ))}
           {prompts.error ? <p role="alert">{prompts.error.message}</p> : null}
         </details>
+        {draft.group_ids.length > MAX_SELECTED_RUNS && (
+          <p role="alert">
+            Select at most {MAX_SELECTED_RUNS} runs; narrow or clear run evidence.
+          </p>
+        )}
         {analyses.error ? <p role="alert">{analyses.error?.message}</p> : null}
         <button
           className="button-primary"
           disabled={
+            draft.group_ids.length > MAX_SELECTED_RUNS ||
             analyses.isFetching ||
             Boolean(analyses.error) ||
             Boolean(

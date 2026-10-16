@@ -136,6 +136,22 @@ class _Recorder:
         if job is None:
             return None
         if selected_trials is not None:
+            job = {
+                key: job[key]
+                for key in (
+                    "job_id",
+                    "task_id",
+                    "draft_revision_id",
+                    "kind",
+                    "status",
+                    "submitted_at",
+                    "started_at",
+                    "finished_at",
+                    "trial_ids",
+                )
+                if key in job
+            }
+            self.responses[f"/jobs/{job_id}"] = job
             job["trial_ids"] = [
                 t for t in job["trial_ids"] if str(t) in selected_trials
             ]

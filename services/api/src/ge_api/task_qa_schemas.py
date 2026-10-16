@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+MAX_SELECTED_RUNS = 100
+
 
 class QaModel(BaseModel):
     """Strict inputs prevent silent widening of an evidence or edit request."""
@@ -44,6 +46,7 @@ class QaEvidenceGroup(QaModel):
 class QaEvidenceChoices(QaModel):
     """Typed comparison choices for the private benchmark evidence picker."""
 
+    max_selected_runs: int = MAX_SELECTED_RUNS
     groups: list[QaEvidenceGroup]
     executions: list[QaEvidenceExecution]
 

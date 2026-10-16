@@ -156,3 +156,29 @@ it("clears run evidence while preserving task-only context", async () => {
     evidence_filter: null,
   });
 });
+
+/** Broad groups must be narrowed before any run context can be staged. */
+it("refuses oversized group expansion without silently selecting a subset", () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ ...data.executions[0], run_id: `run-${i}` }));
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const next = executionContext(context, rows, filter);
+  expect(next.group_ids).toEqual([]);
+  expect(next.selected_jobs).toEqual({});
+  expect(next.trial_ids).toEqual([]);
+  expect(next.evidence_filter).toEqual(filter);
+  expect(executionContext(context, rows.slice(0, 100), filter).group_ids).toHaveLength(100);
+});
+
+/** Server-published capacity drives guidance while a narrower single run still works. */
+it("uses the published run limit and supports narrowing an oversized group", async () => {
+  data.max_selected_runs = 1;
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Select at most 1 runs");
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a"]);
+  } finally { delete data.max_selected_runs; }
+});

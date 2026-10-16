@@ -2,12 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { QaSession } from "@/data/task-qa-client";
+import { fetchAnalyses } from "@/data/analyses-client";
 import { EvidencePicker } from "./evidence-picker";
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
-vi.mock("@/data/analyses-client", () => ({ fetchAnalyses: async () => [] }));
+vi.mock("@/data/analyses-client", () => ({ fetchAnalyses: vi.fn(async () => []) }));
 vi.mock("@/data/task-qa-client", () => ({
   qaRequest: async (path: string) =>
     path.endsWith("/evidence-choices")
@@ -80,4 +81,41 @@ it("blocks an empty group selection and lets the user recover to task-only evide
   expect(onSave).toHaveBeenCalledWith(
     expect.objectContaining({ evidence_filter: null, trial_ids: null }),
   );
+});
+
+/** Restored oversized scopes cannot start report discovery or be reapplied. */
+it("blocks oversized retained scopes before fetching reports", async () => {
+  vi.mocked(fetchAnalyses).mockClear();
+  const row = { session_id: "large", context_revision: 1, context: {
+    group_ids: Array.from({ length: 101 }, (_, i) => `run-${i}`),
+    task_ids: [], job_ids: [], analysis_ids: [], editable_paths: [],
+  } } as unknown as QaSession;
+  render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
+    row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={vi.fn()}
+  /></QueryClientProvider>);
+  fireEvent.click(screen.getByText(/^Evidence ·/));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select at most 100 runs");
+  expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+});
+
+/** Report discovery never fans out beyond four requests and stops after cancellation. */
+it("bounds report concurrency and stops batches after abort", async () => {
+  vi.mocked(fetchAnalyses).mockClear();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked(fetchAnalyses).mockImplementation(async () => { await pending; return []; });
+  const row = { session_id: "bounded", context_revision: 1, context: {
+    group_ids: Array.from({ length: 8 }, (_, i) => `run-${i}`),
+    task_ids: [], job_ids: [], analysis_ids: [], editable_paths: [],
+  } } as unknown as QaSession;
+  const view = render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
+    row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={vi.fn()}
+  /></QueryClientProvider>);
+  await waitFor(() => expect(fetchAnalyses).toHaveBeenCalledTimes(4));
+  view.unmount();
+  release();
+  await pending;
+  expect(fetchAnalyses).toHaveBeenCalledTimes(4);
+  vi.mocked(fetchAnalyses).mockResolvedValue([]);
 });
