@@ -12,6 +12,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
+    RunGroupTaskRevision,
     Task,
     Trial,
 )
@@ -55,7 +56,7 @@ async def evidence_choices(
                 Task.org,
                 Task.name,
                 Task.version,
-                Task.digest,
+                sa.func.coalesce(RunGroupTaskRevision.revision_digest, Task.digest),
                 Trial.trial_id,
                 Trial.agent_name,
                 Trial.model_name,
@@ -66,6 +67,13 @@ async def evidence_choices(
             .join(links, links.c.group_id == RunGroup.group_id)
             .join(JobSubmission, JobSubmission.job_id == links.c.job_id)
             .join(Task, Task.task_id == JobSubmission.task_id)
+            .outerjoin(
+                RunGroupTaskRevision,
+                sa.and_(
+                    RunGroupTaskRevision.group_id == RunGroup.group_id,
+                    RunGroupTaskRevision.task_id == Task.task_id,
+                ),
+            )
             .outerjoin(Trial, Trial.job_id == JobSubmission.job_id)
             .where(
                 RunGroup.custom_benchmark_id == benchmark_id,
@@ -103,18 +111,31 @@ async def evidence_choices(
         ) = row[:16]
         if status not in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
             continue
-        agents = (
-            [frozen or {"harness": harness, "model_name": model, "harness_version": hv}]
-            if trial
-            else [
-                {
-                    "harness": a["name"],
-                    "model_name": a.get("model_name"),
-                    "harness_version": pinned_version(a["name"], a.get("kwargs") or {}),
-                }
-                for a in (config or {}).get("agents", [])
+        agents = [
+            {
+                "harness": a["name"],
+                "model_name": a.get("model_name"),
+                "harness_version": pinned_version(a["name"], a.get("kwargs") or {}),
+            }
+            for a in (config or {}).get("agents", [])
+        ]
+        if trial:
+            metadata = frozen or {}
+            harness = metadata.get("harness") or harness
+            model = metadata.get("model_name") or model
+            matches = [
+                a
+                for a in agents
+                if a["harness"] == harness and a["model_name"] == model
             ]
-        )
+            pin = matches[0]["harness_version"] if len(matches) == 1 else None
+            agents = [
+                {
+                    "harness": harness,
+                    "model_name": model,
+                    "harness_version": metadata.get("harness_version") or hv or pin,
+                }
+            ]
         for agent in agents:
             choices.append(
                 {

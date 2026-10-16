@@ -42,3 +42,12 @@ it("keeps empty results empty and removes reports belonging to the previous scop
   expect(selected.analysis_ids).toEqual([]);
   expect(data.groups[0].choices).toEqual([0, 1, 2]);
 });
+
+it("clears run evidence while preserving task-only context", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toMatchObject({
+    group_ids: [], job_ids: [], task_ids: ["task"], selected_jobs: null, trial_ids: null, evidence_filter: null,
+  });
+});

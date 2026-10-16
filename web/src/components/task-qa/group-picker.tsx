@@ -66,6 +66,7 @@ export function GroupPicker({ benchmarkId, draft, onChange }: {
         {data.groups.map((g) => <option key={g.id} value={g.id} disabled={g.unavailable}>{g.name}{g.unavailable ? " (unavailable)" : ""}</option>)}
       </select>
     </label>
+    {draft.group_ids.length > 0 && <button onClick={() => onChange({ ...draft, group_ids: [], job_ids: [], analysis_ids: [], selected_jobs: null, trial_ids: null, evidence_filter: null })}>Clear run evidence</button>}
     <p>{count(draft.group_ids.length, "run")} · {count(draft.task_ids.length, "task")}{draft.trial_ids != null ? ` · ${count(draft.trial_ids.length, "trial")}` : ""}</p>
     {group && <details><summary className="cursor-pointer">Narrow selection</summary>
       <div className="grid gap-3 py-3 sm:grid-cols-2">

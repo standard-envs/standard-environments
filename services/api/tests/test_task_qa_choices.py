@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
-from test_custom_benchmark_rounds_api import OWNER, _trial
+from test_custom_benchmark_rounds_api import OWNER, _slot_revision, _trial
 from test_leaderboard_groups import _save, _settings
 from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
 
@@ -132,6 +132,7 @@ async def test_unindexed_cancelled_job_is_selectable(client, session, users):
     from ge_core.ports.runner import RunStatus
 
     benchmark, versions, runs = await seed_comparison_evidence(session)
+    digest = await _slot_revision(session, runs[0], versions[1][0])
     job = JobSubmission(
         job_id=uuid4(),
         kind="harbor_run",
@@ -155,3 +156,40 @@ async def test_unindexed_cancelled_job_is_selectable(client, session, users):
     assert row["model"] == "cancelled-model"
     assert row["status"] == "cancelled"
     assert row["trial_id"] is None
+
+    assert row["task_digest"] == digest
+
+
+async def test_indexed_failure_keeps_its_recorded_harness_pin(client, session, users):
+    """Indexing an early failed trial cannot remove it from its pinned group."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    job, trial = await _trial(
+        session, runs[0], versions[1][0], failed=True, configured=False
+    )
+    trial.evaluation_config = None
+    trial.agent_version = None
+    job.harbor_job_config = {
+        "agents": [
+            {
+                "name": trial.agent_name,
+                "model_name": trial.model_name,
+                "kwargs": {"version": "1.0.0"},
+            },
+            {
+                "name": trial.agent_name,
+                "model_name": "other-model",
+                "kwargs": {"version": "9.0.0"},
+            },
+        ]
+    }
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    chosen = next(g for g in result["groups"] if g["id"] == group["group_id"])
+    assert str(trial.trial_id) in {
+        result["executions"][i]["trial_id"] for i in chosen["choices"]
+    }

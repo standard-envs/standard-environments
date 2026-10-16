@@ -270,7 +270,7 @@ export function Conversation({
           />
         ) : null}
         {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
-        <ThreadPrimitive.Viewport className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+        <ThreadPrimitive.Viewport className="min-h-32 flex-1 space-y-4 overflow-y-auto p-3">
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
               <p>Ask a question, or select evidence for a grounded review.</p>

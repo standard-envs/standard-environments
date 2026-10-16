@@ -554,3 +554,7 @@ The composer displays a pending question immediately for Enter and Send, then us
 accepted turn returned by the API while history catches up. A rejected submission restores
 the draft through assistant-ui and retains its request ID for retry; the panel displays the
 error and retry guidance. Evidence saves block submission until the revision refreshes.
+
+Early indexed failures recover missing harness pins only from a uniquely matching recorded
+job agent. Unindexed draft jobs use the retained slot revision digest. Clear run evidence
+returns to task-only context; the picker height is capped to leave the transcript visible.

@@ -93,7 +93,7 @@ export function EvidencePicker({
     }));
   }
   return (
-    <details className="border-b border-border-soft p-3 text-sm">
+    <details className="max-h-[30%] shrink-0 overflow-y-auto border-b border-border-soft p-3 text-sm">
       <summary>
         Evidence · {row.context.group_ids.length + row.context.job_ids.length}{" "}
         runs · {row.context.task_ids.length} tasks ·{" "}
@@ -101,7 +101,7 @@ export function EvidencePicker({
       </summary>
       <fieldset
         disabled={disabled}
-        className="max-h-80 space-y-3 overflow-auto py-3"
+        className="space-y-3 py-3"
       >
         <p className="text-xs text-muted">
           Selections apply to future messages. Reports and trajectories are
