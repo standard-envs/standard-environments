@@ -667,10 +667,8 @@ async def dataset_leaderboard(
         .cte("community_round_page")
     )
     candidate_eligible = eligible.alias("candidate_eligible_trial")
-    # CanonicalDatasetTask.environment_type records bundle topology, not the
-    # evaluation_config environment. The runner chooses environment.type and
-    # source_build for the lane, so comparing the fields would hide rounds that
-    # a fresh launch on the same lane can complete.
+    # Bundle topology differs from the runner's environment.type/source_build;
+    # comparing them would hide rounds a fresh launch on that lane can complete.
     blocking_missing_task = (
         sa.select(1)
         .select_from(CanonicalDatasetTask)
