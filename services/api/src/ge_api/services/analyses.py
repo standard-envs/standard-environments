@@ -612,6 +612,9 @@ async def analysis_facts(
         if row.target_kind == AnalysisTarget.REFINEMENT:
             return row.analysis_id in refinement_access
         if row.target_kind == AnalysisTarget.COMPARISON:
+            # Comparisons remain launcher/operator-private even when sources are shared.
+            # Source access does not grant access to another launcher's report.
+            # The foreign-comparison deletion regression covers this boundary.
             sources = comparisons.get(row.analysis_id, [])
             return (
                 bool(sources)

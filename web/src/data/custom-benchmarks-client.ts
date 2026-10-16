@@ -166,7 +166,7 @@ const benchmarkPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
 });
 
-/** Every one of the caller's live benchmarks, read page by page; nobody else's ever appear. */
+/** Read every live owned benchmark, or shared benchmark when shared is true, page by page. */
 export async function fetchCustomBenchmarks(
   signal?: AbortSignal,
   shared = false,
