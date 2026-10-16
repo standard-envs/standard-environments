@@ -529,6 +529,8 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
 
 ## Where it shows
 
+The private benchmark detail header shows its name and privacy badge without a subtitle.
+
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time

@@ -33,3 +33,10 @@
   status: pass
   method: "Read the browser cache section against the provider and worker after the cross-tab invalidation, purge-state and identity-change regressions. Other sections were not reverified."
   details: "An old tab hides cached benchmark content and requires reload when another account takes over the browser cache."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:16:02Z"
+  kind: reread
+  status: pass
+  method: "Read the detail header against WorkspaceHeader and the Where it shows paragraph; other sections were not reverified."
+  details: "Remove the private benchmark detail subtitle."
