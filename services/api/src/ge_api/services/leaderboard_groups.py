@@ -44,6 +44,7 @@ from ge_api.services.leaderboard_scoring import (
     rank_rows,
 )
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.leaderboard_usage import populate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.visibility import run_group_evidence_allowed, visible_to
 from ge_core.ports.identity import Principal
@@ -617,6 +618,7 @@ async def comparison_leaderboard(
         )
         aggregated.append(row)
     ranked = rank_rows(aggregated)
+    await populate_usage(session, ranked[offset : offset + limit], grouped, budget)
     eligible_run_ids = {row["round_pool"] for row in rows}
     exclusions["Runs without eligible graded attempts"] = sum(
         str(run[0].group_id) not in eligible_run_ids

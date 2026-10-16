@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
+import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, type ComparisonGroup, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
@@ -26,16 +27,23 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
       </p>
       {row.original_configurations.length > 1 && <p className="my-2 whitespace-normal">Execution settings vary across contributing runs. Original configurations retain each variant.</p>}
       {row.original_configurations.length > 0 && <details><summary>Original configurations ({row.original_configurations.length})</summary><pre className="whitespace-pre-wrap">{JSON.stringify(row.original_configurations, null, 2)}</pre></details>}
+      {row.usage && <div className="my-2 whitespace-normal" title={leaderboardUsageTitle(row.usage)}>
+        <p>Input tokens: {leaderboardTokenLabel(row.usage.input_tokens, row.usage.input_covered_attempts, row.usage.scored_attempts)} · Output tokens: {leaderboardTokenLabel(row.usage.output_tokens, row.usage.output_covered_attempts, row.usage.scored_attempts)} · Cached input: {leaderboardTokenLabel(row.usage.cached_input_tokens, row.usage.cached_input_covered_attempts, row.usage.scored_attempts)} (included in input)</p>
+        <p>Average trial completion: {leaderboardDurationLabel(row.usage.average_completion_seconds, row.usage.completion_duration_covered_attempts, row.usage.scored_attempts)} · {row.usage.completion_duration_covered_attempts}/{row.usage.scored_attempts} attempts. Includes setup and grading; excludes queue time and earlier retries.</p>
+        <p>Usage across {row.usage.scored_attempts} scored attempts, including underlying agent retries. Total tokens = input + output.</p>
+        <p>{row.usage.retained_metrics?.pricing_basis}</p>
+      </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
       <table className="w-full text-left">
         <caption className="text-left">Task grades by round</caption>
-        <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Evidence</th></tr></thead>
+        <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Completion</th><th>Evidence</th></tr></thead>
         <tbody>
           {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
               <td><Link href={`/tasks/${item.task_id}/inspect`}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
               <td>{item.score.toFixed(4)}</td>
+              <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>
               <td>
                 <Link className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>
                 {" · "}<Link className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
@@ -166,7 +174,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   }
   const ks = [...new Set(data.items.flatMap(/** Collect the pass-at-k columns present in these rows. */ (row) => Object.keys(row.pass_at_k)))]
     .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
-  const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", ...ks.map(/** Label each pass-at-k column. */ (k) => `pass@${k}`), "Details"];
+  const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", "Total tokens", "Total completion time", "Total cost", ...ks.map(/** Label each pass-at-k column. */ (k) => `pass@${k}`), "Details"];
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
@@ -227,6 +235,11 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
                     ) : null}
                   </td>
                   <td className="p-2">{row.covered_tasks}/{row.task_count}</td>
+                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>
+                    {row.usage ? leaderboardTokenLabel(row.usage.total_tokens, row.usage.total_tokens_covered_attempts, row.usage.scored_attempts) : "Not recorded"}
+                  </td>
+                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>{row.usage ? leaderboardDurationLabel(row.usage.total_completion_seconds, row.usage.completion_duration_covered_attempts, row.usage.scored_attempts) : "Not recorded"}</td>
+                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>{leaderboardCostLabel(row.usage)}</td>
                   {ks.map(/** Render the configuration pass-at-k estimate. */ (k) => (
                     <td className="p-2" key={k}>
                       {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}

@@ -2660,6 +2660,17 @@
       "BenchmarkLeaderboardEvidence": {
         "description": "One original fractional grade and its pooled round membership.",
         "properties": {
+          "completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Seconds"
+          },
           "configuration_id": {
             "anyOf": [
               {
@@ -2945,6 +2956,9 @@
           "task_count": {
             "title": "Task Count",
             "type": "integer"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/BenchmarkLeaderboardUsage"
           }
         },
         "required": [
@@ -3160,6 +3174,162 @@
           "tasks"
         ],
         "title": "BenchmarkLeaderboardTaskSource",
+        "type": "object"
+      },
+      "BenchmarkLeaderboardUsage": {
+        "description": "Known agent usage over scored attempts, including their agent retry lineage.",
+        "properties": {
+          "agent_duration_covered_attempts": {
+            "default": 0,
+            "title": "Agent Duration Covered Attempts",
+            "type": "integer"
+          },
+          "average_agent_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Agent Seconds"
+          },
+          "average_completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Completion Seconds"
+          },
+          "cached_input_covered_attempts": {
+            "default": 0,
+            "title": "Cached Input Covered Attempts",
+            "type": "integer"
+          },
+          "cached_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Tokens"
+          },
+          "completion_duration_covered_attempts": {
+            "default": 0,
+            "title": "Completion Duration Covered Attempts",
+            "type": "integer"
+          },
+          "cost_complete_attempts": {
+            "default": 0,
+            "title": "Cost Complete Attempts",
+            "type": "integer"
+          },
+          "cost_covered_attempts": {
+            "default": 0,
+            "title": "Cost Covered Attempts",
+            "type": "integer"
+          },
+          "cost_is_estimated": {
+            "default": false,
+            "title": "Cost Is Estimated",
+            "type": "boolean"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input_covered_attempts": {
+            "default": 0,
+            "title": "Input Covered Attempts",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_covered_attempts": {
+            "default": 0,
+            "title": "Output Covered Attempts",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scored_attempts": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Scored Attempts",
+            "type": "integer"
+          },
+          "total_completion_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Completion Seconds"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "total_tokens_covered_attempts": {
+            "default": 0,
+            "title": "Total Tokens Covered Attempts",
+            "type": "integer"
+          }
+        },
+        "title": "BenchmarkLeaderboardUsage",
         "type": "object"
       },
       "Body_ingest": {

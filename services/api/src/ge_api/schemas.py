@@ -3659,6 +3659,7 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     task_version: int | None = None
     score: float
     included: bool
+    completion_seconds: float | None = None
 
 
 class BenchmarkLeaderboardRevision(BaseModel):
@@ -3667,6 +3668,30 @@ class BenchmarkLeaderboardRevision(BaseModel):
     digest: str
     task_count: int
     current: bool
+
+
+class BenchmarkLeaderboardUsage(BaseModel):
+    """Known agent usage over scored attempts, including their agent retry lineage."""
+
+    scored_attempts: int = Field(default=0, ge=0)
+    retained_metrics: RetainedMetricsRead | None = None
+    input_tokens: int | None = None
+    input_covered_attempts: int = 0
+    output_tokens: int | None = None
+    output_covered_attempts: int = 0
+    cached_input_tokens: int | None = None
+    cached_input_covered_attempts: int = 0
+    total_tokens: int | None = None
+    total_tokens_covered_attempts: int = 0
+    cost_usd: float | None = None
+    cost_covered_attempts: int = 0
+    cost_complete_attempts: int = 0
+    cost_is_estimated: bool = False
+    average_agent_seconds: float | None = None
+    agent_duration_covered_attempts: int = 0
+    total_completion_seconds: float | None = None
+    average_completion_seconds: float | None = None
+    completion_duration_covered_attempts: int = 0
 
 
 class BenchmarkLeaderboardRow(BaseModel):
@@ -3683,6 +3708,7 @@ class BenchmarkLeaderboardRow(BaseModel):
     pass_at_k: dict[str, float]
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
+    usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
 
 
 class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):

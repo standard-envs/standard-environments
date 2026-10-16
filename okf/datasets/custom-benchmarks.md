@@ -18,6 +18,9 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
+  - "services/api/src/ge_api/services/leaderboard_usage.py"
+  - "services/api/src/ge_api/services/agent_receipts.py"
+  - "web/src/lib/leaderboard-usage.ts"
   - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
@@ -889,10 +892,12 @@ Exceeding capacity returns 503 without Retry-After, never partial rankings; indi
 Run scores remain available. These limits apply to every private execution lane.
 Cross-launch sample ranking is opt-in; public leaderboard
 and Run scores queries do not compute that extra ordering window.
-Private leaderboard scores, comparison-group choices and previews omit unused run
-metrics from eligible-trial reads. Their queries retain the same eligibility, retry
-lineage and sample ordering without aggregating retained token/cost payloads;
-public leaderboards and Run scores still request those metrics.
+Private scores, previews and comparison-group choices keep score-only eligible-trial
+reads. After scoring, a bounded query reads only the displayed page's included roots
+and their agent receipts, using the same shared retry traversal and unambiguous
+same-task receipt matching as public leaderboards and Run scores. Shared predecessor
+receipts count once within a row; each attempt's complete lineage still controls its
+coverage. Known one-sided token counts remain in partial totals.
 Model, harness/version, reasoning, sampling, quantization, load settings and other
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
@@ -900,6 +905,23 @@ A configuration qualifies when each selected task has one eligible grade. Its nt
 sample per task forms round n, in the shared eligible-trial ordering. Incomplete
 configurations appear unranked, and extra samples in an unfinished round are shown
 in evidence but excluded from both metrics. This applies to every execution lane.
+
+Saved comparisons and the legacy overall leaderboard expose `usage` for exactly the
+balanced, deduplicated scored attempts. In-progress samples and excluded evidence add
+no tokens or cost. Input, output and cached-input subtotals preserve unknown values;
+total tokens sums input and output, with cached input already included in input.
+Retained usage includes underlying agent retries, using the existing recorded and
+estimated costs and pricing basis. Each category reports complete-attempt coverage;
+cost also reports attempts with any known subtotal. Partial estimates remain labeled.
+The API sums each scored attempt's measured trial completion duration, including
+parallel attempts independently, and computes average agent and trial durations
+from observed original-execution timestamps, retaining separate coverage counts.
+Agent time uses its parent phase or every multistep agent phase; a missing or invalid
+step leaves that attempt unknown. Regrades use the original trial's timestamps.
+Trial completion includes setup and grading; both durations exclude queue time and
+earlier retries. The table shows total completion time; evidence shows each attempt's duration and
+Details exposes its average.
+These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;
 means equal to twelve decimal places share a rank. The UI shows twelve decimals
