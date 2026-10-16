@@ -274,3 +274,32 @@ it("logs safe constant diagnostics for failed snapshot restores and writes", asy
   expect(warning).toHaveBeenCalledWith("Benchmark browser cache restore failed.");
   expect(JSON.stringify(warning.mock.calls)).not.toContain("private snapshot contents");
 });
+
+it.each([401, 403, 404])("purges saved benchmark data after an uncached members request returns %s", async (status) => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  const first = mount(), second = mount();
+  await screen.findAllByText("New scores");
+  const detail = ["custom-benchmarks", "owner", "private"];
+  const scores = [...detail, "leaderboard", "group", "partition", 1, 0];
+  const unrelated = ["custom-benchmarks", "owner", "other"];
+  for (const client of [first.client, second.client]) {
+    client.setQueryData(detail, "Private detail");
+    client.setQueryData(scores, "Private scores");
+    client.setQueryData(unrelated, "Other detail");
+  }
+  fake.entries.set(hashKey(detail), { key: hashKey(detail), value: "Private detail", epoch: fake.epoch, updatedAt: Date.now() });
+  await act(async () => {
+    await expect(first.client.fetchQuery({
+      queryKey: [...detail, "members"],
+      queryFn: async () => { throw Object.assign(new Error("Access denied"), { status }); },
+    })).rejects.toThrow("Access denied");
+  });
+  await waitFor(() => expect(second.client.getQueryData(detail)).toBeUndefined());
+  for (const client of [first.client, second.client]) {
+    expect(client.getQueryData(detail)).toBeUndefined();
+    expect(client.getQueryData(scores)).toBeUndefined();
+    if (status === 404) expect(client.getQueryData(unrelated)).toBe("Other detail");
+  }
+  expect(fake.entries.size).toBe(0);
+});

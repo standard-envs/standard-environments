@@ -88,16 +88,17 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
             if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
           }
         };
-        /** Purge a missing result by hash, or all displayed results when authorization fails. */
-        const purge = async (remote: boolean, missingQuery?: string) => {
+        /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
+        const purge = async (remote: boolean, missingQuery?: string, missingBenchmark?: readonly unknown[]) => {
           if (!alive || identityBlocked) return;
           try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
           catch { disableCache(); }
           if (!alive || identityBlocked) return;
-          if (!remote) channel?.postMessage({ scope, purge: true, missingQuery });
+          if (!remote) channel?.postMessage({ scope, purge: true, missingQuery, missingBenchmark });
           /** Keep comparison metadata and unrelated results visible after a resource-specific 404. */
           const affected = (query: { queryHash: string; queryKey: readonly unknown[] }) =>
-            cacheableKey(query.queryKey) && (missingQuery === undefined || query.queryHash === missingQuery);
+            cacheableKey(query.queryKey) && (missingBenchmark ? hashKey(query.queryKey.slice(0, missingBenchmark.length)) === hashKey(missingBenchmark)
+              : missingQuery === undefined || query.queryHash === missingQuery);
           await client.cancelQueries({ predicate: affected });
           for (const query of client.getQueryCache().findAll({ predicate: affected })) {
             query.setState({ data: undefined, dataUpdatedAt: 0, status: "error",
@@ -116,18 +117,22 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
             }
             return;
           }
-          if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery) : invalidate(true));
+          if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery, event.data.missingBenchmark) : invalidate(true));
         };
         if (changed) channel?.postMessage({ scope, identity: true });
         restoreInvalidation = observeInvalidation(client, () => invalidate(false));
         unsubscribe = client.getQueryCache().subscribe((event) => {
-          if (!alive || identityBlocked || event.type !== "updated" || !cacheableKey(event.query.queryKey)) return;
+          if (!alive || identityBlocked || event.type !== "updated") return;
           const { query, action } = event;
-          if (action.type === "fetch" && cache) generations.set(query.queryHash, cache.epoch);
-          if (action.type === "error" && accessFailure(action.error)) {
+          if (action.type === "error" && accessFailure(action.error) && ["datasets", "custom-benchmarks"].includes(String(query.queryKey[0]))) {
             query.setState({ data: undefined, dataUpdatedAt: 0 });
-            void purge(false, Number((action.error as { status: unknown }).status) === 404 ? query.queryHash : undefined);
+            const missing = Number((action.error as { status: unknown }).status) === 404;
+            const missingBenchmark = missing && !cacheableKey(query.queryKey) && query.queryKey[0] === "custom-benchmarks" && query.queryKey.length >= 4
+              ? query.queryKey.slice(0, 3) : undefined;
+            void purge(false, missing ? query.queryHash : undefined, missingBenchmark);
           }
+          if (!cacheableKey(query.queryKey)) return;
+          if (action.type === "fetch" && cache) generations.set(query.queryHash, cache.epoch);
           if (action.type === "success" && cache && !action.manual && generations.get(query.queryHash) === cache.epoch) {
             void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => { console.warn("Benchmark browser cache write failed."); });
           }

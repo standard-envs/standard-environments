@@ -75,3 +75,10 @@
   status: pass
   method: "Read the browser cache section against provider invalidation and purge, worker storage-read classification and constant diagnostics; other sections were not reverified."
   details: "Keep refresh and authorization purge working after cache failure and classify storage faults for direct API fallback."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:58:54Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache access-failure paragraph against the provider subscription and cross-tab purge predicate; other sections were not reverified."
+  details: "Honor access failures from uncached benchmark queries and purge the missing benchmark family without dropping unrelated displayed benchmarks."

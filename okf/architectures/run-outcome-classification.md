@@ -1579,6 +1579,8 @@ update time and Refresh now action. A failed refresh keeps saved scores and show
 the error. Authorization failures clear displayed and persisted benchmark data.
 A missing resource clears its displayed query across tabs while preserving comparison
 metadata and unrelated displayed results; persisted storage is conservatively cleared.
+Access failures from uncached benchmark reads also purge saved results; a missing
+private benchmark reported by its members or editor read clears that benchmark across tabs.
 
 Benchmark invalidation requests clear stored reads and notify other tabs, including
 keys absent from memory. Unrelated keyed invalidations and successful mutations
