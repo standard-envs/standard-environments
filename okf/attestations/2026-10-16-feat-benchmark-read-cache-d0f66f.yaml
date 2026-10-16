@@ -54,3 +54,17 @@
   status: pass
   method: "Read the browser cache invalidation paragraph against provider invalidation interception and worker completion; other sections were not reverified."
   details: "Scope mutation-driven clearing to benchmark invalidations while retaining absent-key eviction."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:29:56Z"
+  kind: reread
+  status: pass
+  method: "Read provider 404 handling and worker persistence completion against the browser cache section; other sections were not reverified."
+  details: "Preserve comparison recovery data on missing resources and successful API responses on cache-write failures."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T18:31:01Z"
+  kind: reread
+  status: pass
+  method: "Read logout client tracking, independent worker logout, IndexedDB fallback and the browser cache paragraph; other sections were not reverified."
+  details: "Clear persisted results during pending setup and after worker fallback, reject closed-client writes, and notify other tabs."

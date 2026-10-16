@@ -1,8 +1,11 @@
 import { benchmarkRead, leaderboardRead, type CacheCommand, type CacheEntry, type CacheReply, type WireResponse } from "./protocol";
 
+const clients = new Set<BenchmarkCache>();
+
 /** RPC owner for one tab; the shared worker owns storage and global request slots. */
 export class BenchmarkCache {
   private sequence = 0;
+  private closed = false;
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private port: MessagePort | Worker;
   private worker: SharedWorker | Worker;
@@ -18,6 +21,7 @@ export class BenchmarkCache {
       this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       this.port = this.worker;
     }
+    clients.add(this);
     this.port.onmessage = (event: MessageEvent<CacheReply>) => {
       const pending = this.pending.get(event.data.id);
       if (!pending) return;
@@ -29,6 +33,7 @@ export class BenchmarkCache {
 
   /** Send a bounded RPC, falling back at the caller when browser facilities fail. */
   async call<T>(message: Omit<CacheCommand, "id" | "scope">): Promise<T> {
+    if (this.closed) throw new Error("Browser cache closed");
     const id = ++this.sequence;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("Browser cache timed out")); }, message.operation === "fetch" ? 45_000 : 3_000);
@@ -72,6 +77,8 @@ export class BenchmarkCache {
 
   /** Release this tab's port without terminating another tab's shared worker. */
   close(): void {
+    if (this.closed) return;
+    this.closed = true; this.epoch = -1; clients.delete(this);
     for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error("Browser cache closed")); }
     this.pending.clear();
     if ("terminate" in this.worker) this.worker.terminate();
@@ -134,12 +141,51 @@ export async function benchmarkFetch(url: string, init?: RequestInit): Promise<R
   return request;
 }
 
-/** Erase stored benchmark data before submitting logout. */
+/** Purge persisted results even when a browser cannot start the cache worker. */
+async function clearStoredBenchmarks(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  /** Clear payloads and advance their generation in one transaction. */
+  const purge = () => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open("ge-benchmark-cache-v1", 1);
+    request.onupgradeneeded = () => {
+      for (const name of ["entries", "meta", "state"]) request.result.createObjectStore(name, { keyPath: "key" });
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Browser cache cleanup blocked"));
+    request.onsuccess = () => {
+      const database = request.result;
+      try {
+        const transaction = database.transaction(["entries", "meta", "state"], "readwrite");
+        transaction.oncomplete = () => { database.close(); resolve(); };
+        transaction.onerror = transaction.onabort = () => { database.close(); reject(transaction.error); };
+        const state = transaction.objectStore("state");
+        const current = state.get("current");
+        current.onsuccess = () => {
+          transaction.objectStore("entries").clear(); transaction.objectStore("meta").clear();
+          state.put({ key: "current", scope: "", epoch: Number(current.result?.epoch ?? 0) + 1 });
+        };
+      } catch (error) { database.close(); reject(error); }
+    };
+  });
+  if (typeof navigator !== "undefined" && navigator.locks) await navigator.locks.request("ge-bench:storage", purge);
+  else await purge();
+}
+
+/** Erase stored benchmark data independently of provider startup or network fallback. */
 export async function clearBenchmarkCache(): Promise<void> {
-  if (!active) return;
-  await active.clear();
-  if (typeof BroadcastChannel !== "undefined") {
-    const channel = new BroadcastChannel("ge-benchmark-cache-v1");
-    channel.postMessage({ scope: active.scope, purge: true }); channel.close();
+  active = null;
+  for (const cache of clients) cache.close();
+  let cleanup: BenchmarkCache | undefined;
+  try {
+    cleanup = new BenchmarkCache("");
+    await cleanup.call({ operation: "logout" });
+  } catch {
+    await clearStoredBenchmarks();
+  } finally {
+    cleanup?.close();
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel("ge-benchmark-cache-v1");
+      channel.postMessage({ scope: "", identity: true, purge: true }); channel.close();
+    }
   }
 }

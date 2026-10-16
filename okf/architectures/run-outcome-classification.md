@@ -1576,7 +1576,9 @@ less available quota. Writes evict least recently accessed entries. Browser stor
 remains expendable; a failed initialization falls back to in-memory queries.
 Scores older than 30 seconds remain visible during background refresh, with an
 update time and Refresh now action. A failed refresh keeps saved scores and shows
-the error. Authorization failures clear affected displayed and persisted data.
+the error. Authorization failures clear displayed and persisted benchmark data.
+A missing resource clears its displayed query across tabs while preserving comparison
+metadata and unrelated displayed results; persisted storage is conservatively cleared.
 
 Benchmark invalidation requests clear stored reads and notify other tabs, including
 keys absent from memory. Unrelated keyed invalidations and successful mutations
@@ -1585,5 +1587,7 @@ reject network responses, writes and restores from reads that started before inv
 changes and logout clear stored results; cached data never authorizes an API call.
 A tab receiving another account's identity change hides its benchmark content and
 requires Reload to resolve the current authenticated identity.
+Logout also clears storage when worker setup is pending or unavailable. Successful
+API responses remain usable if writing their cache entry fails.
 The browser records `benchmark-cache-restore` timing through the next animation
 frame without including query values or identities.

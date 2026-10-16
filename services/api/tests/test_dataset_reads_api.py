@@ -544,6 +544,13 @@ async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     assert progress["configuration"]["harness_version"] == "1.0.0"
     assert progress["configuration"]["digest"] == _digest("evaluation-1.0.0")
     assert progress["configuration"]["credential_source"] == "platform"
+    progress_only = await client.get(
+        url, params={"section": "progress"}, headers=as_user(READER)
+    )
+    assert progress_only.status_code == 200, progress_only.text
+    assert progress_only.json()["items"] == []
+    assert progress_only.json()["nearest_incomplete_round"] == progress
+    assert progress["contributors"] == [{"name": "Dev Contributor", "task_count": 2}]
     [judge] = progress["configuration"]["judges"]
     assert judge["credential_source"] == "platform"
     assert judge["credential_provider"] == "openai"
@@ -821,8 +828,9 @@ async def test_incomplete_round_progress_is_communal(
     }
 
 
+@pytest.mark.parametrize("section", ["all", "progress"])
 async def test_incomplete_round_missing_tasks_are_paginated(
-    client, session, two_publications
+    client, session, two_publications, section
 ) -> None:
     memberships = list(
         await session.scalars(
@@ -844,7 +852,7 @@ async def test_incomplete_round_missing_tasks_are_paginated(
 
     response = await client.get(
         f"/datasets/{two_publications['alpha']}/leaderboard",
-        params={"missing_limit": 1, "missing_offset": 1},
+        params={"missing_limit": 1, "missing_offset": 1, "section": section},
         headers=as_user(READER),
     )
 

@@ -137,7 +137,10 @@ async function fetchRead(command: CacheCommand): Promise<WireResponse> {
       return locked("storage", async () => {
         const active = await current(await db());
         if (active.scope !== before.scope || active.epoch !== before.epoch) throw new Error("Benchmark cache changed during request");
-        if (response.ok) await put({ key, value, updatedAt: Date.now(), epoch: before.epoch }, command.scope);
+        if (response.ok) {
+          try { await put({ key, value, updatedAt: Date.now(), epoch: before.epoch }, command.scope); }
+          catch { /* Persistence is optional after the response generation has been verified. */ }
+        }
         return value;
       });
     });
@@ -154,6 +157,7 @@ async function dispatch(command: CacheCommand): Promise<unknown> {
       case "open": return active.scope === command.scope ? { ...active, changed: false }
         : { ...await clear(database, command.scope), changed: true };
       case "clear": return active.scope === command.scope ? clear(database, command.scope) : active;
+      case "logout": return clear(database, "");
       case "get": return read(command.key!, command.scope);
       case "put": return put(command.entry!, command.scope);
     }

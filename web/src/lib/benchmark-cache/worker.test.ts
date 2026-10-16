@@ -4,6 +4,7 @@ import type { CacheCommand, CacheReply, CacheEntry, WireResponse } from "./proto
 /** Model browser lock ownership and queuing independently of the worker scheduler. */
 class Locks {
   private tails = new Map<string, Promise<unknown>>();
+  /** Queue exclusive holders and return null for an unavailable nonblocking lock. */
   request(name: string, options: unknown, callback?: (lock: object | null) => unknown): Promise<unknown> {
     const fn = typeof options === "function" ? options as (lock: object | null) => unknown : callback!;
     const tail = this.tails.get(name);
@@ -123,4 +124,25 @@ it.each(["clear", "identity"])("rejects responses spanning a %s change", async (
   finish();
   await rejected;
   expect(await send("get", { key: `network:${url}` })).toBeUndefined();
+});
+
+it("returns a successful response when persisting its cache entry fails", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('fresh scores')));
+  vi.stubGlobal("TextEncoder", class {
+    /** Fail persistence before the cache transaction can commit. */
+    encode() { throw new DOMException("Cache storage unavailable", "InvalidStateError"); }
+  });
+  const response = await send<WireResponse>("fetch", { url: `${location.origin}/api/ge/datasets/apex/leaderboard/snapshot` });
+  expect(response.body).toBe("fresh scores");
+  expect(response.status).toBe(200);
+});
+
+it("clears the active identity on logout even before the caller has opened it", async () => {
+  const { epoch } = await send<{ epoch: number }>("open");
+  await send("put", { entry: { key: "private", epoch, value: "scores", updatedAt: Date.now() } });
+  await send("logout", { scope: "" });
+  expect(await send("get", { key: "private" })).toBeUndefined();
+  await expect(send("fetch", { url: `${location.origin}/api/ge/datasets/apex` })).rejects.toThrow("identity changed");
+  await send("open");
+  expect(await send("get", { key: "private" })).toBeUndefined();
 });

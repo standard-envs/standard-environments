@@ -12,6 +12,7 @@ const CacheContext = createContext<BenchmarkCache | null>(null);
 /** Observe invalidation requests that may target snapshots absent from the in-memory query cache. */
 function observeInvalidation(client: QueryClient, invalidate: () => Promise<void>): () => void {
   const original = client.invalidateQueries;
+  /** Route benchmark invalidations through persistence while retaining other query filters. */
   const observed: typeof client.invalidateQueries = (filters, options) => {
     const key = filters?.queryKey;
     // Predicate-only requests conservatively clear storage because matching snapshots may exist only in IndexedDB.
@@ -28,7 +29,7 @@ function observeInvalidation(client: QueryClient, invalidate: () => Promise<void
   return () => { if (client.invalidateQueries === observed) client.invalidateQueries = original; };
 }
 
-/** Distinguish authorization failures from retryable background refresh errors. */
+/** Identify responses whose saved result must no longer be displayed. */
 export function accessFailure(error: unknown): boolean {
   return !!error && typeof error === "object" && "status" in error && [401, 403, 404].includes(Number(error.status));
 }
@@ -49,6 +50,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
     let invalidating = false;
     let pendingInvalidation: "local" | "remote" | null = null;
     const generations = new Map<string, number>();
+    /** Open verified identity storage and connect query and cross-tab events. */
     const setup = async () => {
       const local = getSnapshot();
       if (isDevelopment && (local.userId !== identity.userId || local.role !== identity.role || local.canReview !== identity.canReview)) return;
@@ -61,6 +63,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         setBenchmarkCache(cache);
         channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
         const originalInvalidate = client.invalidateQueries;
+        /** Refresh stored and active benchmark results without rebroadcasting remote invalidations. */
         const invalidate = async (remote: boolean) => {
           if (!cache) return;
           if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
@@ -75,14 +78,18 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
             if (pendingInvalidation) { const remote = pendingInvalidation === "remote"; pendingInvalidation = null; void invalidate(remote); }
           }
         };
-        const purge = async (remote: boolean) => {
+        /** Purge a missing result by hash, or all displayed results when authorization fails. */
+        const purge = async (remote: boolean, missingQuery?: string) => {
           if (!cache) return;
           if (remote) await cache.open(); else await cache.clear();
-          if (!remote) channel?.postMessage({ scope, purge: true });
-          await client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-          for (const query of client.getQueryCache().findAll({ predicate: (item) => cacheableKey(item.queryKey) })) {
+          if (!remote) channel?.postMessage({ scope, purge: true, missingQuery });
+          /** Keep comparison metadata and unrelated results visible after a resource-specific 404. */
+          const affected = (query: { queryHash: string; queryKey: readonly unknown[] }) =>
+            cacheableKey(query.queryKey) && (missingQuery === undefined || query.queryHash === missingQuery);
+          await client.cancelQueries({ predicate: affected });
+          for (const query of client.getQueryCache().findAll({ predicate: affected })) {
             query.setState({ data: undefined, dataUpdatedAt: 0, status: "error",
-              error: query.state.error ?? Object.assign(new Error("Benchmark access changed. Refresh to check access."), { status: 401 }) });
+              error: query.state.error ?? Object.assign(new Error(missingQuery ? "Benchmark result no longer exists. Refresh to check availability." : "Benchmark access changed. Refresh to check access."), { status: missingQuery ? 404 : 401 }) });
           }
         };
         if (channel) channel.onmessage = (event) => {
@@ -96,7 +103,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
             }
             return;
           }
-          if (event.data.scope === scope) void (event.data.purge ? purge(true) : invalidate(true));
+          if (event.data.scope === scope) void (event.data.purge ? purge(true, event.data.missingQuery) : invalidate(true));
         };
         if (changed) channel?.postMessage({ scope, identity: true });
         restoreInvalidation = observeInvalidation(client, () => invalidate(false));
@@ -106,7 +113,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
           if (action.type === "fetch") generations.set(query.queryHash, cache.epoch);
           if (action.type === "error" && accessFailure(action.error)) {
             query.setState({ data: undefined, dataUpdatedAt: 0 });
-            void purge(false);
+            void purge(false, Number((action.error as { status: unknown }).status) === 404 ? query.queryHash : undefined);
           }
           if (action.type === "success" && !action.manual && generations.get(query.queryHash) === cache.epoch) {
             void cache.put({ key: query.queryHash, value: query.state.data, updatedAt: query.state.dataUpdatedAt, epoch: cache.epoch }).catch(() => {});

@@ -11,11 +11,17 @@ vi.mock("./client", () => ({
   setBenchmarkCache: vi.fn(),
   BenchmarkCache: class {
     epoch = fake.epoch;
+    /** Bind the fake cache to its verified identity scope. */
     constructor(readonly scope: string) {}
+    /** Return the shared fake generation and consume its identity-change flag. */
     async open() { this.epoch = fake.epoch; const changed = fake.changed; fake.changed = false; return changed; }
+    /** Read a persisted fixture and record the lookup. */
     async get(key: string) { fake.get(key); return fake.entries.get(key); }
+    /** Persist a fixture only while its generation remains current. */
     async put(entry: CacheEntry) { fake.puts(entry); if (entry.epoch === fake.epoch) fake.entries.set(entry.key, entry); }
+    /** Drop saved fixtures and advance their generation. */
     async clear() { fake.clear(); fake.entries.clear(); this.epoch = ++fake.epoch; }
+    /** Mirror the production port cleanup boundary. */
     close() {}
   },
 }));
@@ -95,6 +101,7 @@ it("repeats invalidation when another mutation finishes during refresh", async (
   await screen.findByText("New scores");
   let finish!: (value: string) => void;
   query.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  /** Finish a benchmark mutation and invalidate its dependent scores. */
   const mutation = () => client.getMutationCache().build(client, { mutationFn: async () => "saved", onSuccess: () => { void client.invalidateQueries({ queryKey: key }); } }).execute(undefined);
   await act(async () => { await mutation(); });
   await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
@@ -111,11 +118,14 @@ class TestChannel {
   static all: TestChannel[] = [];
   static sent = 0;
   onmessage?: (event: { data: unknown }) => void;
+  /** Register this simulated tab in the shared broadcast bus. */
   constructor() { TestChannel.all.push(this); }
+  /** Deliver a message asynchronously to the other simulated tabs. */
   postMessage(data: unknown) {
     TestChannel.sent += 1;
     for (const channel of TestChannel.all) if (channel !== this) setTimeout(() => channel.onmessage?.({ data }), 0);
   }
+  /** Disconnect this simulated tab from future broadcasts. */
   close() { TestChannel.all = TestChannel.all.filter((channel) => channel !== this); }
 }
 
@@ -195,4 +205,29 @@ it("restores the query client's invalidation method when the provider unmounts",
   expect(client.invalidateQueries).not.toBe(QueryClient.prototype.invalidateQueries);
   unmount();
   expect(client.invalidateQueries).toBe(QueryClient.prototype.invalidateQueries);
+});
+
+
+it("purges only a missing comparison result while preserving group recovery data across tabs", async () => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  const first = mount(), second = mount();
+  await screen.findAllByText("New scores");
+  const summaryKey = ["custom-benchmarks", "owner", "private", "leaderboard", "groups-summary"];
+  const unrelatedKey = ["datasets", "owner", "other", "leaderboard", "snapshot"];
+  for (const client of [first.client, second.client]) {
+    client.setQueryData(summaryKey, { groups: [{ group_id: "available", name: "Available group" }] });
+    client.setQueryData(unrelatedKey, "Unrelated scores");
+  }
+  query.mockRejectedValueOnce(Object.assign(new Error("Comparison partition not found"), { status: 404 }));
+  await act(async () => { await first.client.refetchQueries({ queryKey: key }); });
+  await waitFor(() => expect(second.client.getQueryData(key)).toBeUndefined());
+  for (const client of [first.client, second.client]) {
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(client.getQueryState(key)?.status).toBe("error");
+    expect(client.getQueryData(summaryKey)).toEqual({ groups: [{ group_id: "available", name: "Available group" }] });
+    expect(client.getQueryData(unrelatedKey)).toBe("Unrelated scores");
+  }
+  await act(async () => { await first.client.refetchQueries({ queryKey: key }); });
+  expect(first.client.getQueryData(key)).toBe("New scores");
 });
