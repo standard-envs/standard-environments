@@ -548,3 +548,9 @@ module = "packages/ge-core/src/ge_core/plugin_session.py"
 names = ["tempfile", "materialise_dir", "put_dir_layered"]
 host = "EH"
 reason = "conversational plugin HOME, native checkpoints and restore trees live only in the ge-plugin-run Cloud Run execution; the API and control worker never call run_session"
+
+[[outside]]
+path = "okf/attestations/2026-10-15-shared-step-regrade-99ad3d.yaml"
+names = ["/tmp"]
+uses = 2
+reason = "attestation text quoting the paths Harbor's container state record leaves out; no temp use"

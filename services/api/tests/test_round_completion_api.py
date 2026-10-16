@@ -20,6 +20,7 @@ from run_groups_api_support import (
 from ge_api.db.tables import (
     Job,
     JobCredential,
+    JobProviderPhase,
     JobSubmission,
     RunGroup,
     RunGroupJob,
@@ -32,6 +33,7 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.run_groups import RunGroupAttemptExecution
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_groups import execution_snapshot
+from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_api.testing import as_user, write_bundle
 from ge_core.harbor.provider_support import compaction_setting_for
 from ge_core.models.credential import (
@@ -1239,8 +1241,18 @@ async def _ungraded_trial(
     ungraded.status = RunStatus.FAILED
     task = await session.get(Task, ungraded.task_id)
     task.archive_digest = archive
-    # A docker run's tree stays on the worker; ingest records its digest on the trial.
     ungraded.output_dir = f"/data/runs/docker/{ungraded.job_id}/jobs/{ungraded.job_id}"
+    # The worker shipped the run folder and recorded its tree (457); planning reads
+    # only that row, so a stand-in manifest digest is the production shape.
+    session.add(
+        JobProviderPhase(
+            job_id=ungraded.job_id,
+            phase=LOCAL_SHIP_PHASE,
+            provider="docker",
+            external_job_name=str(ungraded.job_id),
+            output_digest="sha256:" + "c" * 64,
+        )
+    )
     session.add(
         Job(
             job_id=ungraded.job_id,

@@ -30,7 +30,7 @@ from ge_api.db.tables import (
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import _operator_retry_request_digest
 from ge_api.services.run_groups import canonical_run_group_digest
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -82,19 +82,26 @@ def _fail(job: JobSubmission, *, stage: str, reason: str) -> None:
     job.failure_retryable = False
 
 
-def _keep_trial(
-    session, job: JobSubmission, task, root: Path, *, agent_result: bool = True
+async def _keep_trial(
+    session,
+    job: JobSubmission,
+    task,
+    root: Path,
+    storage,
+    *,
+    agent_result: bool = True,
 ) -> Trial:
-    """Give a failed job the trial folder and row a finished agent leaves behind."""
+    """Give a failed job the trial folder and row a finished agent leaves behind,
+    shipped as the worker ships it (457): a regrade reads only that tree."""
     name = f"{task.name.replace('/', '-')}__grader-failed"
-    trial_dir = root / str(job.job_id) / name
+    trial_dir = local_trial_dir(root / "runs", job, name)
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "agent" / "trajectory.json").write_text("[]")
     (trial_dir / "artifacts").mkdir()
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
-    job.output_dir = str(trial_dir.parent)
+    await ship_local_run(session, job, storage)
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
     trial = Trial(
         trial_id=uuid4(),
@@ -132,7 +139,7 @@ async def _state(client, group_id: str) -> dict:
 
 
 async def test_regrade_grades_the_retained_trials_and_leaves_other_failures(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """Two runs failed at grading and kept their trial, one never launched: Regrade
     offers two, queues a grading-only job as each slot's next run, skips the rest."""
@@ -142,7 +149,7 @@ async def test_regrade_grades_the_retained_trials_and_leaves_other_failures(
     trials = []
     for job, task in zip(jobs[:2], tasks[:2], strict=True):
         _fail(job, stage="grader", reason="grader_transport")
-        trials.append(_keep_trial(session, job, task, tmp_path))
+        trials.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
     _fail(jobs[2], stage="agent", reason="environment_image_unavailable")
     await session.flush()
 
@@ -172,7 +179,7 @@ async def test_regrade_grades_the_retained_trials_and_leaves_other_failures(
 
 
 async def test_an_admin_regrades_another_users_group_for_its_owner(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """An admin may retry a group someone else launched; a Regrade then acts for the
     run's owner, as a rerun does, and the regrade job belongs to that owner."""
@@ -180,7 +187,7 @@ async def test_an_admin_regrades_another_users_group_for_its_owner(
         client, session, count=1, key="regrade-admin", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     response = await client.post(
@@ -240,7 +247,7 @@ async def test_regrade_is_not_offered_for_a_job_graded_in_place(
 
 
 async def test_a_job_graded_in_place_regrades_through_its_trial(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """Codex review, PR 978: an in-place job that kept its trial is offered Regrade,
     which grades that trial by Harbor's own rule (a grader job, no agent)."""
@@ -249,7 +256,7 @@ async def test_a_job_graded_in_place_regrades_through_its_trial(
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     jobs[0].sandbox_graded_in_place = True
-    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     state = await _state(client, group_id)
@@ -287,7 +294,7 @@ async def test_an_in_place_trial_harbor_refuses_is_not_offered_regrade(
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     jobs[0].sandbox_graded_in_place = True
-    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     trial.harbor_payload = {
         "agent_result": None,
         "step_results": [{"step_name": "security", "agent_result": {}}],
@@ -335,7 +342,7 @@ async def test_an_in_place_shared_trial_with_its_record_is_offered_regrade(
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     jobs[0].sandbox_graded_in_place = True
-    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     trial_dir = Path(jobs[0].output_dir) / trial.trial_name
     step = trial_dir / "steps" / "security"
     step.mkdir(parents=True)
@@ -347,6 +354,7 @@ async def test_an_in_place_shared_trial_with_its_record_is_offered_regrade(
     with tarfile.open(archive, "w") as tar:
         tar.add(answer, arcname="app/answer.txt")
     write_record(archive, step / "state", [], time=1760550000)
+    await ship_local_run(session, jobs[0], bundle_storage)
     trial.harbor_payload = {
         "agent_result": None,
         "step_results": [
@@ -396,7 +404,7 @@ async def test_retry_state_reads_each_task_bundle_once(
     for job, task in zip(jobs, tasks, strict=True):
         _fail(job, stage="grader", reason="grader_transport")
         job.sandbox_graded_in_place = True
-        trial = _keep_trial(session, job, task, tmp_path)
+        trial = await _keep_trial(session, job, task, tmp_path, bundle_storage)
         trial.harbor_payload = {
             "agent_result": None,
             "step_results": [{"step_name": "security", "agent_result": {}}],
@@ -418,7 +426,7 @@ async def test_retry_state_reads_each_task_bundle_once(
 
 
 async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, bundle_storage
 ) -> None:
     """An unreadable bundle is an outage, not a refusal: the poll still answers and
     still offers the slot, and the press then names the read failure."""
@@ -431,7 +439,7 @@ async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     jobs[0].sandbox_graded_in_place = True
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     state = await _state(client, group_id)
@@ -444,7 +452,7 @@ async def test_retry_state_keeps_offering_a_slot_whose_bundle_is_unreadable(
 
 
 async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, bundle_storage
 ) -> None:
     """A regrade of a two-trial job would grade both trials, so it is not offered;
     Retry failed still offers both slots."""
@@ -452,7 +460,7 @@ async def test_regrade_is_not_offered_for_a_job_that_ran_two_trials(
         client, session, count=1, key="regrade-two-slots", n_attempts=2
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     state = await _state(client, group_id)
@@ -478,7 +486,7 @@ async def test_regrade_is_not_offered_when_no_agent_output_is_left(
 
 
 async def test_regrade_reports_the_task_pages_refusal_in_its_own_words(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, bundle_storage
 ) -> None:
     """A trial with no agent result is refused by the task page's regrade; the group
     Regrade skips that run and returns the same sentence."""
@@ -486,7 +494,9 @@ async def test_regrade_reports_the_task_pages_refusal_in_its_own_words(
         client, session, count=1, key="regrade-refused"
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path, agent_result=False)
+    await _keep_trial(
+        session, jobs[0], tasks[0], tmp_path, bundle_storage, agent_result=False
+    )
     await session.flush()
 
     response = await _regrade(client, group_id, "regrade-refused-1")
@@ -502,13 +512,13 @@ async def test_regrade_reports_the_task_pages_refusal_in_its_own_words(
 
 
 async def test_one_key_cannot_stand_for_a_rerun_and_a_regrade(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, bundle_storage
 ) -> None:
     """A key first sent as a rerun and then as a regrade is another intent, and a
     regrade under a new key finds no failed run left once the rerun replaced it."""
     group_id, tasks, jobs = await _group(client, session, count=1, key="regrade-key")
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     rerun = await _regrade(client, group_id, "one-key", action="rerun")
@@ -524,7 +534,7 @@ async def test_one_key_cannot_stand_for_a_rerun_and_a_regrade(
 
 
 async def test_retry_after_a_failed_local_regrade_reruns_the_agent_run(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """A Docker regrade job keeps its agents and names a trial; when it fails, Retry
     failed clones the run that executed the agent, not the regrade job."""
@@ -532,7 +542,7 @@ async def test_retry_after_a_failed_local_regrade_reruns_the_agent_run(
         client, session, count=1, key="regrade-then-retry", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
     regraded = await _regrade(client, group_id, "regrade-then-retry-1")
     regrade = await session.get(
@@ -554,14 +564,14 @@ async def test_retry_after_a_failed_local_regrade_reruns_the_agent_run(
 
 
 async def test_a_resent_regrade_key_replays_and_queues_nothing_more(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """The same regrade request sent twice is one regrade: the second is a replay."""
     group_id, tasks, jobs = await _group(
         client, session, count=1, key="regrade-replay", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     first = await _regrade(client, group_id, "regrade-replay-1")
@@ -596,7 +606,7 @@ def test_a_reruns_digest_names_no_action_so_stored_keys_still_match() -> None:
 
 
 async def test_an_admins_regrade_keeps_the_owners_task_visibility(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """The regrade is the owner's, so a task the owner can no longer see is refused
     as the task page would refuse it, even when an admin presses the button."""
@@ -604,7 +614,7 @@ async def test_an_admins_regrade_keeps_the_owners_task_visibility(
         client, session, count=1, key="regrade-hidden", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     tasks[0].visibility = TaskVisibility.PRIVATE
     await session.flush()
 
@@ -624,7 +634,7 @@ async def test_an_admins_regrade_keeps_the_owners_task_visibility(
 
 
 async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """A regrade already queued from the task page stays outside the group: the
     slot keeps its failed run and the panel says why."""
@@ -632,7 +642,7 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
         client, session, count=1, key="regrade-taken", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
     standalone = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
@@ -680,7 +690,7 @@ async def test_regrade_is_not_offered_for_a_batch_run_on_a_gateway_route(
 
 
 async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_trials(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, bundle_storage
 ) -> None:
     """One slot of a two-trial job was replaced on its own; the job now backs one
     current slot but still holds two trials, so it stays unregradable."""
@@ -699,7 +709,7 @@ async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_tr
     )
     _fail(source, stage="agent", reason="runner_transport")
     source.failure_retryable = True
-    _keep_trial(session, source, tasks[0], tmp_path)
+    await _keep_trial(session, source, tasks[0], tmp_path, bundle_storage)
     slot = await session.scalar(
         sa.select(RunGroupAttemptSlot)
         .where(RunGroupAttemptSlot.group_id == UUID(group_id))
@@ -724,7 +734,7 @@ async def test_regrade_is_not_offered_for_the_last_slot_of_a_job_that_ran_two_tr
 
 
 async def test_one_press_regrades_two_slots_of_the_same_task(
-    client, session, users, tmp_path, stored_bundle
+    client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
     """Two single-slot runs of one task both failed at grading: one Regrade queues
     both, because a regrade a slot already holds is not the task's one active run."""
@@ -743,7 +753,7 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
     for job_id in rerun.json()["replacement_job_ids"]:
         replacement = await session.get(JobSubmission, UUID(job_id))
         _fail(replacement, stage="grader", reason="grader_transport")
-        _keep_trial(session, replacement, tasks[0], tmp_path)
+        await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
     await session.flush()
 
     assert (await _state(client, group_id))["regradable_count"] == 2
@@ -755,7 +765,7 @@ async def test_one_press_regrades_two_slots_of_the_same_task(
 
 @pytest.mark.parametrize(("action", "expected"), [("regrade", 0.7), ("rerun", 0.9)])
 async def test_group_spend_keeps_retries_but_counts_reused_agent_once(
-    client, session, users, tmp_path, stored_bundle, action, expected
+    client, session, users, tmp_path, stored_bundle, action, expected, bundle_storage
 ):
     """Fresh agent work adds spend; grading the same retained output does not."""
     group_id, tasks, jobs = await _group(
@@ -763,7 +773,7 @@ async def test_group_spend_keeps_retries_but_counts_reused_agent_once(
     )
     source = jobs[0]
     _fail(source, stage="grader", reason="grader_transport")
-    original = _keep_trial(session, source, tasks[0], tmp_path)
+    original = await _keep_trial(session, source, tasks[0], tmp_path, bundle_storage)
     original.cost_usd = 0.7
     original.cost_measurement_source = "atif_final_metrics"
     await session.flush()
@@ -774,7 +784,9 @@ async def test_group_spend_keeps_retries_but_counts_reused_agent_once(
     )
     assert (replacement.source_agent_job_id == source.job_id) == (action == "regrade")
     replacement.status = replacement.terminal_status = RunStatus.SUCCEEDED
-    retried = _keep_trial(session, replacement, tasks[0], tmp_path)
+    retried = await _keep_trial(
+        session, replacement, tasks[0], tmp_path, bundle_storage
+    )
     retried.cost_usd = 0.7 if action == "regrade" else 0.2
     retried.cost_measurement_source = "atif_final_metrics"
     await session.flush()
@@ -785,7 +797,7 @@ async def test_group_spend_keeps_retries_but_counts_reused_agent_once(
 
 @pytest.mark.parametrize("unknown_sibling", [False, True])
 async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
-    client, session, users, tmp_path, stored_bundle, unknown_sibling
+    client, session, users, tmp_path, stored_bundle, unknown_sibling, bundle_storage
 ):
     """Newer alias usage retains original money without pricing an unknown execution."""
     from ge_core.harbor.trajectory_metrics import summarize_trajectories
@@ -799,12 +811,14 @@ async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
     )
     source = jobs[0]
     _fail(source, stage="grader", reason="grader_transport")
-    original = _keep_trial(session, source, tasks[0], tmp_path)
+    original = await _keep_trial(session, source, tasks[0], tmp_path, bundle_storage)
     original.cost_usd = 0.7
     original.cost_measurement_source = "atif_final_metrics"
     if unknown_sibling:
         _fail(jobs[1], stage="agent", reason="agent_transport")
-        _keep_trial(session, jobs[1], tasks[1], tmp_path, agent_result=False)
+        await _keep_trial(
+            session, jobs[1], tasks[1], tmp_path, bundle_storage, agent_result=False
+        )
     await session.flush()
     response = await _regrade(
         client, group_id, f"regrade-retained-cost-retry-{unknown_sibling}"
@@ -815,7 +829,9 @@ async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
     )
     assert replacement.source_agent_job_id == source.job_id
     replacement.status = replacement.terminal_status = RunStatus.SUCCEEDED
-    retried = _keep_trial(session, replacement, tasks[0], tmp_path)
+    retried = await _keep_trial(
+        session, replacement, tasks[0], tmp_path, bundle_storage
+    )
     summary = summarize_trajectories(
         [{}] * 8, [{"total_prompt_tokens": 10}] * 6 + [{}, {}]
     )
@@ -844,7 +860,7 @@ async def test_regrade_usage_projection_cannot_erase_original_recorded_spend(
 
 @pytest.mark.parametrize("missing_receipt", [False, True])
 async def test_group_retains_trial_evidence_without_job_summary(
-    client, session, users, tmp_path, stored_bundle, missing_receipt
+    client, session, users, tmp_path, stored_bundle, missing_receipt, bundle_storage
 ):
     """A partial imported Job keeps its Trial evidence and unknown siblings."""
     from ge_core.harbor.trajectory_metrics import summarize_trajectories
@@ -856,7 +872,7 @@ async def test_group_retains_trial_evidence_without_job_summary(
         key=f"partial-job-summary-{missing_receipt}",
         archive=stored_bundle,
     )
-    trial = _keep_trial(session, jobs[0], tasks[0], tmp_path)
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     summary = summarize_trajectories([{}, None], [{"total_prompt_tokens": 30}, {}])
     trial.harbor_payload = {**trial.harbor_payload, "_ge_retained_metrics": summary}
     await session.flush()

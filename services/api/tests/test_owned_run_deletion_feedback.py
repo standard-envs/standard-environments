@@ -56,7 +56,11 @@ async def evidence(isolated_engine, tmp_path, monkeypatch):
     storage = LocalFileStorage(tmp_path / "cas")
     archive = await storage.put_dir_layered(write_bundle(tmp_path / "bundle"))
     root = tmp_path / "outputs"
-    trial_dir = root / "widget__retained"
+    source_id, trial_id, task_id = uuid4(), uuid4(), uuid4()
+    # The worker's layout and ship (457): a regrade reads only the shipped tree.
+    job_dir = root / str(source_id)
+    output_dir = job_dir / "jobs" / str(source_id)
+    trial_dir = output_dir / "widget__retained"
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "artifacts").mkdir()
     for name, payload in (
@@ -65,8 +69,8 @@ async def evidence(isolated_engine, tmp_path, monkeypatch):
         ("artifacts/manifest.json", "[]"),
     ):
         (trial_dir / name).write_text(payload)
+    shipped = await storage.put_dir_layered(job_dir)
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    source_id, trial_id, task_id = uuid4(), uuid4(), uuid4()
     async with factory() as session:
         session.add(User(user_id="owner", role=Role.CONTRIBUTOR))
         await session.flush()
@@ -93,12 +97,21 @@ async def evidence(isolated_engine, tmp_path, monkeypatch):
                 task_id=task_id,
                 status=RunStatus.SUCCEEDED,
                 environment="docker",
-                output_dir=str(root),
+                output_dir=str(output_dir),
                 finished_at=datetime.now(UTC),
                 harbor_job_config={"agents": [{"name": "nop"}]},
             )
         )
         await session.flush()
+        session.add(
+            JobProviderPhase(
+                job_id=source_id,
+                phase=LOCAL_SHIP_PHASE,
+                provider="docker",
+                external_job_name=str(source_id),
+                output_digest=shipped.digest,
+            )
+        )
         session.add(Job(job_id=source_id, harbor_payload={}, n_total_trials=1))
         await session.flush()
         session.add(
@@ -456,14 +469,14 @@ async def test_cleanup_releases_only_selected_artifact_roots(
                     artifacts_digest=roots[0],
                 )
             )
-        session.add(
-            JobProviderPhase(
-                job_id=evidence.source_id,
-                phase=LOCAL_SHIP_PHASE,
-                provider="docker",
-                external_job_name=str(evidence.source_id),
-                output_digest=roots[0],
+        # The fixture's shipped row now names the root under test.
+        await session.execute(
+            sa.update(JobProviderPhase)
+            .where(
+                JobProviderPhase.job_id == evidence.source_id,
+                JobProviderPhase.phase == LOCAL_SHIP_PHASE,
             )
+            .values(output_digest=roots[0])
         )
         await session.commit()
     if cleanup_fails:
