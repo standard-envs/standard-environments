@@ -20,24 +20,19 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
-    CustomBenchmarkShare,
     CustomBenchmarkTask,
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
-from ge_core.ports.identity import Principal, Role
-
-
-def benchmark_grant(
-    principal: Principal, benchmark_id: Any, *, edit: bool = False
-) -> sa.ColumnElement[bool]:
-    """Match a live grant for this exact account and benchmark."""
-    clauses = [
-        CustomBenchmarkShare.benchmark_id == benchmark_id,
-        CustomBenchmarkShare.user_id == principal.user_id,
-    ]
-    if edit:
-        clauses.append(CustomBenchmarkShare.can_edit.is_(True))
-    return sa.select(1).where(*clauses).correlate_except(CustomBenchmarkShare).exists()
+from ge_api.services.task_access import (
+    benchmark_grant as benchmark_grant,
+)
+from ge_api.services.task_access import (
+    shared_task as shared_task,
+)
+from ge_api.services.task_access import (
+    visible_to,
+)
+from ge_core.ports.identity import Principal
 
 
 def benchmark_access(
@@ -49,41 +44,6 @@ def benchmark_access(
     return sa.or_(
         CustomBenchmark.owner_id == principal.user_id,
         benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
-    )
-
-
-def shared_task(
-    principal: Principal, task_id: Any = Task.task_id, *, edit: bool = False
-) -> sa.ColumnElement[bool]:
-    """Grant member reads; edits also require contributor or operator authority."""
-    if edit and not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
-        return sa.false()
-    return (
-        sa.select(1)
-        .select_from(CustomBenchmarkTask)
-        .join(
-            CustomBenchmark,
-            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
-        )
-        .where(
-            CustomBenchmarkTask.task_id == task_id,
-            sa.and_(
-                CustomBenchmark.archived_at.is_(None),
-                CustomBenchmark.deletion_started_at.is_(None),
-            )
-            if edit
-            else sa.true(),
-            ~sa.select(1)
-            .where(
-                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
-                Skill2EnvTaskOrigin.security_approved_at.is_(None),
-            )
-            .correlate_except(Skill2EnvTaskOrigin)
-            .exists(),
-            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
-        )
-        .correlate_except(CustomBenchmarkTask, CustomBenchmark)
-        .exists()
     )
 
 
@@ -156,8 +116,6 @@ def benchmark_evaluation_access(
 
 def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     """Share pinned retries; a changed task version requires independent read access."""
-    from ge_api.services.visibility import visible_to
-
     # Review premise disproved: lineage is not evaluated per visible result row.
     # Local EXPLAIN with 5,002 seed jobs, 500 descendants and 500 job reports
     # kept Recursive Union and CTE Scan loops=1 for job and report reads.

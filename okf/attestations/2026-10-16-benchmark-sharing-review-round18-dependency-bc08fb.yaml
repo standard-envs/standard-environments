@@ -1,0 +1,6 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T21:04:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency impact only: visibility predicates moved unchanged into task_access; generated-task approval behavior is preserved. No full-note reread."

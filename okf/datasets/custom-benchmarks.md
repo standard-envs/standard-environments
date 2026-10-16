@@ -12,6 +12,7 @@ timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/benchmark_access.py"
+  - "services/api/src/ge_api/services/task_access.py"
   - "services/api/src/ge_api/services/benchmark_sharing.py"
   - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/leaderboard_admission.py"
@@ -244,7 +245,7 @@ Shared editors refresh both owned and shared benchmark lists after field or arch
 
 Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior. Task detail and workspace responses expose `can_run` from the execution predicate, and the workbench disables launch when it is false.
 
-Grants live in `custom_benchmark_shares`; `benchmark_access.py` supplies task and evaluation predicates. Read paths check grants in the database. Authoring writes hold task-family, task/draft and granting-benchmark locks through their final authorization check and commit, serializing downgrade, revocation, archive and member removal. Job polling, retained logs and trial streams apply the same shared-evidence boundary while preserving owner/operator access. Open ordinary trial streams recheck their grant and immutable job/trial privacy; their authorization cache distinguishes each job and trial. Draft streams retain their existing task/draft cache scope. Grant changes call the user-scope entry point in `task_share_invalidation`, which owns local transaction invalidation and PostgreSQL notification delivery; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
+Grants live in `custom_benchmark_shares`; `task_access.py` owns the task and benchmark-grant predicates; `benchmark_access.py` composes evaluation access from those predicates. `visibility.py` keeps the existing task-predicate imports available to callers without a reverse dependency. Read paths check grants in the database. Authoring writes hold task-family, task/draft and granting-benchmark locks through their final authorization check and commit, serializing downgrade, revocation, archive and member removal. Job polling, retained logs and trial streams apply the same shared-evidence boundary while preserving owner/operator access. Open ordinary trial streams recheck their grant and immutable job/trial privacy; their authorization cache distinguishes each job and trial. Draft streams retain their existing task/draft cache scope. Grant changes call the user-scope entry point in `task_share_invalidation`, which owns local transaction invalidation and PostgreSQL notification delivery; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
 
 ## Forking
 

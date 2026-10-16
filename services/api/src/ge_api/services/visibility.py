@@ -20,7 +20,16 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
-from ge_api.services.benchmark_access import shared_job, shared_task
+from ge_api.services.benchmark_access import shared_job
+from ge_api.services.task_access import (
+    runnable_to as runnable_to,
+)
+from ge_api.services.task_access import (
+    shared_task,
+)
+from ge_api.services.task_access import (
+    visible_to as visible_to,
+)
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
 )
@@ -28,7 +37,7 @@ from ge_api.services.trial_stream_auth_cache import (
     invalidate_trial_stream_authorization,
 )
 from ge_core.models.review import ReviewState
-from ge_core.models.task import NOT_USER_SETTABLE, SHARE_SCOPED, TaskVisibility
+from ge_core.models.task import NOT_USER_SETTABLE, TaskVisibility
 from ge_core.ports.identity import Principal
 
 
@@ -63,49 +72,6 @@ def _invalidate_trial_stream_authorization_for_write(
         _TRIAL_STREAM_INVALIDATION_PENDING, set()
     )
     pending.add(key)
-
-
-def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
-    """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
-    return _task_access(principal, benchmark_edit=False)
-
-
-def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Preserve task execution rights while requiring Edit for benchmark grants."""
-    return _task_access(principal, benchmark_edit=True)
-
-
-def _task_access(
-    principal: Principal | None, *, benchmark_edit: bool
-) -> sa.ColumnElement[bool]:
-    """Combine existing task access with the required benchmark grant level."""
-    # Generated imports commit their private task and origin in one transaction.
-    # Other sessions cannot read the intermediate row; triggers guard publication.
-    if principal is None:
-        return Task.visibility == TaskVisibility.BENCHMARK
-    if principal.is_admin:
-        # Stated once, here, rather than as a fourth branch at every call site.
-        # An admin who cannot see an unreviewed task cannot moderate one.
-        return sa.true()
-
-    own = Task.contributor_id == principal.user_id
-    curated = Task.visibility == TaskVisibility.BENCHMARK
-    published = sa.and_(
-        Task.visibility == TaskVisibility.LISTED,
-        Task.state == ReviewState.ACCEPTED,
-    )
-    shared = sa.and_(
-        Task.visibility.in_(sorted(SHARE_SCOPED)),
-        sa.exists().where(
-            sa.and_(
-                TaskShare.task_id == Task.task_id,
-                TaskShare.user_id == principal.user_id,
-            )
-        ),
-    )
-    return sa.or_(
-        own, curated, published, shared, shared_task(principal, edit=benchmark_edit)
-    )
 
 
 def private_job(job: JobSubmission) -> bool:
