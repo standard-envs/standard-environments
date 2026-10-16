@@ -1581,5 +1581,7 @@ the error. Authorization failures clear affected displayed and persisted data.
 Benchmark invalidations clear stored reads and notify other tabs. Generation checks
 reject writes and restores from reads that started before invalidation. Identity
 changes and logout clear stored results; cached data never authorizes an API call.
+A tab receiving another account's identity change hides its benchmark content and
+requires Reload to resolve the current authenticated identity.
 The browser records `benchmark-cache-restore` timing through the next animation
 frame without including query values or identities.

@@ -6,13 +6,13 @@ import { BenchmarkCacheProvider, useBenchmarkQuery } from "./provider";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import type { CacheEntry } from "./protocol";
 
-const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
+const fake = vi.hoisted(() => ({ entries: new Map<string, CacheEntry>(), epoch: 1, changed: false, clear: vi.fn(), get: vi.fn(), puts: vi.fn() }));
 vi.mock("./client", () => ({
   setBenchmarkCache: vi.fn(),
   BenchmarkCache: class {
     epoch = fake.epoch;
     constructor(readonly scope: string) {}
-    async open() { this.epoch = fake.epoch; }
+    async open() { this.epoch = fake.epoch; const changed = fake.changed; fake.changed = false; return changed; }
     async get(key: string) { fake.get(key); return fake.entries.get(key); }
     async put(entry: CacheEntry) { fake.puts(entry); if (entry.epoch === fake.epoch) fake.entries.set(entry.key, entry); }
     async clear() { fake.clear(); fake.entries.clear(); this.epoch = ++fake.epoch; }
@@ -36,7 +36,7 @@ function mount() {
 }
 
 beforeEach(() => {
-  fake.entries.clear(); fake.epoch = 1; vi.clearAllMocks();
+  fake.entries.clear(); fake.epoch = 1; fake.changed = false; vi.clearAllMocks();
   vi.stubGlobal("Worker", class {});
   vi.stubGlobal("BroadcastChannel", undefined);
   Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
@@ -146,4 +146,19 @@ it("gives purged successful queries an error state and allows explicit recovery"
   expect(screen.getByRole("alert")).toHaveTextContent("access changed");
   fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
   expect(await screen.findByText("New scores")).toBeInTheDocument();
+});
+
+
+it("announces identity changes and blocks an older tab until its identity is reloaded", async () => {
+  TestChannel.all = []; TestChannel.sent = 0;
+  vi.stubGlobal("BroadcastChannel", TestChannel);
+  fake.changed = true;
+  const { client } = mount();
+  await screen.findByText("New scores");
+  expect(TestChannel.sent).toBe(1);
+  await act(async () => { TestChannel.all[0].onmessage?.({ data: { scope: "another account", identity: true } }); });
+  expect(await screen.findByRole("button", { name: "Reload" })).toBeInTheDocument();
+  expect(screen.queryByText("New scores")).not.toBeInTheDocument();
+  expect(client.getQueryData(key)).toBeUndefined();
+  expect(query).toHaveBeenCalledTimes(1);
 });

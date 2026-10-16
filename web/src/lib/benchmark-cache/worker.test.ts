@@ -102,3 +102,10 @@ it("does not cache rejected reads or accept arbitrary worker fetch URLs", async 
   await expect(send("fetch", { url: `${location.origin}/api/ge/credentials` })).rejects.toThrow("Unsupported");
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+
+it("reports identity changes only when opening a different cache scope", async () => {
+  expect(await send("open")).toMatchObject({ scope: "owner", changed: false });
+  expect(await send("open", { scope: "another account" })).toMatchObject({ scope: "another account", changed: true });
+  expect(await send("open", { scope: "another account" })).toMatchObject({ changed: false });
+});

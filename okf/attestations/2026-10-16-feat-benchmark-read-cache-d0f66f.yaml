@@ -26,3 +26,10 @@
   status: pass
   method: "Read the modified user/request flow and catalog query sections against the app layout, logout action, cache provider, dataset route and browser hooks. Other sections were not reverified."
   details: "Document identity-scoped browser persistence and split completed snapshot/progress reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T16:59:31Z"
+  kind: reread
+  status: pass
+  method: "Read the browser cache section against the provider and worker after the cross-tab invalidation, purge-state and identity-change regressions. Other sections were not reverified."
+  details: "An old tab hides cached benchmark content and requires reload when another account takes over the browser cache."

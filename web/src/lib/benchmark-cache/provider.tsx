@@ -19,6 +19,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
   const { identity, isDevelopment } = useIdentity();
   const client = useQueryClient();
   const scope = JSON.stringify([identity.userId, identity.role, identity.canReview]);
+  const [identityChanged, setIdentityChanged] = useState(false);
   const [ready, setReady] = useState<{ scope: string; cache: BenchmarkCache | null }>();
   useEffect(() => {
     let alive = true;
@@ -36,8 +37,9 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
       if (typeof Worker === "undefined" || !navigator.locks) { setReady({ scope, cache: null }); return; }
       try {
         cache = new BenchmarkCache(scope);
-        await cache.open();
+        const changed = await cache.open();
         if (!alive) { cache.close(); return; }
+        setIdentityChanged(false);
         setBenchmarkCache(cache);
         channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ge-benchmark-cache-v1") : undefined;
         const invalidate = async (remote: boolean) => {
@@ -68,14 +70,19 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
           }
         };
         if (channel) channel.onmessage = (event) => {
-          if (event.data.scope !== scope) {
-            setBenchmarkCache(null);
-            void client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
-            client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
+          if (event.data.identity) {
+            if (event.data.scope !== scope) {
+              setBenchmarkCache(null);
+              void client.cancelQueries({ predicate: (query) => cacheableKey(query.queryKey) });
+              client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
+              cache?.close(); cache = null;
+              setIdentityChanged(true);
+            }
             return;
           }
-          void (event.data.purge ? purge(true) : invalidate(true));
+          if (event.data.scope === scope) void (event.data.purge ? purge(true) : invalidate(true));
         };
+        if (changed) channel?.postMessage({ scope, identity: true });
         unsubscribeMutations = client.getMutationCache().subscribe((event) => {
           if (event.type === "updated" && event.action.type === "success") void invalidate(false);
         });
@@ -104,6 +111,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
       client.removeQueries({ predicate: (query) => cacheableKey(query.queryKey) });
     };
   }, [scope, client, isDevelopment, identity.userId, identity.role, identity.canReview]);
+  if (identityChanged) return <div className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={() => window.location.reload()}>Reload</button></div>;
   if (ready?.scope !== scope) return <p className="p-4 text-muted">Loading benchmarks…</p>;
   return <CacheContext.Provider value={ready?.scope === scope ? ready.cache : null}>{children}</CacheContext.Provider>;
 }

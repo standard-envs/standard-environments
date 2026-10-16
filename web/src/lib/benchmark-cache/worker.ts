@@ -147,7 +147,8 @@ async function dispatch(command: CacheCommand): Promise<unknown> {
     const database = await db();
     const active = await current(database);
     switch (command.operation) {
-      case "open": return active.scope === command.scope ? active : clear(database, command.scope);
+      case "open": return active.scope === command.scope ? { ...active, changed: false }
+        : { ...await clear(database, command.scope), changed: true };
       case "clear": return active.scope === command.scope ? clear(database, command.scope) : active;
       case "get": return read(command.key!, command.scope);
       case "put": return put(command.entry!, command.scope);

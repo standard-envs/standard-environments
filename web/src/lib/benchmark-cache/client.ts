@@ -38,8 +38,10 @@ export class BenchmarkCache {
   }
 
   /** Open only the current identity's cache generation. */
-  async open(): Promise<void> {
-    this.epoch = (await this.call<{ epoch: number }>({ operation: "open" })).epoch;
+  async open(): Promise<boolean> {
+    const state = await this.call<{ epoch: number; changed: boolean }>({ operation: "open" });
+    this.epoch = state.epoch;
+    return state.changed;
   }
 
   /** Read persisted data while preserving its original freshness timestamp. */
