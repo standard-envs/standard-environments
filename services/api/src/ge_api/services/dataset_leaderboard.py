@@ -24,8 +24,8 @@ from ge_api.db.tables import (
     TrialReward,
     User,
 )
+from ge_api.leaderboard_serialization import public_configuration, public_judge
 from ge_api.schemas import (
-    DatasetLeaderboardConfigurationRead,
     DatasetLeaderboardContributorRead,
     DatasetLeaderboardMissingTaskRead,
     DatasetLeaderboardProgressConfigurationRead,
@@ -231,10 +231,14 @@ def community_scope(dataset_id: UUID) -> RoundScope:
 
 
 def eligible_round_trials(
-    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
+    scope: RoundScope,
+    *,
+    ungraded: bool = False,
+    rank_samples: bool = False,
+    include_run_metrics: bool = True,
 ) -> sa.CTE:
-    """Number scope trials into rounds; `ungraded` selects unpositioned errors.
-    `rank_samples` additionally projects a cross-launch `sample_rank` column."""
+    """Number eligible trials into rounds, optionally projecting cross-launch ranks.
+    Score-only readers omit run metrics; `ungraded` selects unpositioned errors."""
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     dataset_trials = scope.restrict_lineage(
         sa.select(
@@ -572,31 +576,37 @@ def eligible_round_trials(
             numbered.c.task_id,
             numbered.c.task_version,
             numbered.c.is_outdated,
-            Trial.finished_at.label("finished_at"),
-            Trial.cost_usd.label("cost_usd"),
-            lineage_metrics.c.retained_metrics,
-            Trial.n_input_tokens.label("n_input_tokens"),
-            Trial.n_cache_tokens.label("n_cache_tokens"),
-            Trial.n_output_tokens.label("n_output_tokens"),
-            (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
-                "timeout_zero"
+            *(
+                [
+                    Trial.finished_at.label("finished_at"),
+                    Trial.cost_usd.label("cost_usd"),
+                    lineage_metrics.c.retained_metrics,
+                    Trial.n_input_tokens.label("n_input_tokens"),
+                    Trial.n_cache_tokens.label("n_cache_tokens"),
+                    Trial.n_output_tokens.label("n_output_tokens"),
+                    (Trial.harbor_payload[TIMEOUT_ZERO_KEY].astext == "true").label(
+                        "timeout_zero"
+                    ),
+                    duration.label("runtime_seconds"),
+                    attempt_counts.c.attempt_count,
+                    sa.cast(imported, sa.Integer).label("is_imported"),
+                ]
+                if include_run_metrics
+                else []
             ),
-            duration.label("runtime_seconds"),
             (sa.null() if ungraded else TrialReward.value).label("reward"),
-            attempt_counts.c.attempt_count,
-            sa.cast(imported, sa.Integer).label("is_imported"),
             numbered.c.round_number,
         )
         .select_from(numbered)
         .join(Trial, Trial.trial_id == numbered.c.trial_id)
-        .join(
+    )
+    if include_run_metrics:
+        statement = statement.join(
             lineage_metrics, lineage_metrics.c.root_trial_id == numbered.c.root_trial_id
-        )
-        .join(
+        ).join(
             attempt_counts,
             attempt_counts.c.root_trial_id == numbered.c.root_trial_id,
         )
-    )
     if not ungraded:
         statement = statement.join(
             TrialReward,
@@ -985,7 +995,7 @@ async def dataset_leaderboard(
         # join; no leaderboard item does.
         if row["config_digest"] is None:
             continue
-        configuration = _public_configuration(row["config"], row["judges"])
+        configuration = public_configuration(row["config"], row["judges"])
         rows.append(
             DatasetLeaderboardRow(
                 configuration=configuration,
@@ -1089,7 +1099,7 @@ def _progress_configuration(
             "credential_source": document["credential_source"],
             "judges": [
                 {
-                    **_public_judge(share["judge"]),
+                    **public_judge(share["judge"]),
                     **_judge_route(share["judge"]),
                     "trial_count": share["trial_count"],
                 }
@@ -1111,66 +1121,9 @@ def _progress_configuration(
     return configuration
 
 
-def _public_judge(judge: dict[str, Any]) -> dict[str, Any]:
-    """The judge fields anyone may see."""
-    return {
-        "backend": judge["backend"],
-        "model": judge["model"],
-        "effort": judge["effort"],
-        "model_quantization": judge.get("model_quantization"),
-    }
-
-
-def _public_judges(judges: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The round's judges as anyone may see them: shares that differ only in their
-    hidden route are one judge, counts summed, most trials first."""
-    counts: dict[tuple[Any, ...], int] = {}
-    seen: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for share in judges:
-        judge = _public_judge(share["judge"])
-        key = tuple(judge.values())
-        seen.setdefault(key, judge)
-        counts[key] = counts.get(key, 0) + share["trial_count"]
-    return sorted(
-        ({**seen[key], "trial_count": count} for key, count in counts.items()),
-        key=lambda judge: -judge["trial_count"],
-    )
-
-
 def _judge_route(judge: dict[str, Any]) -> dict[str, Any]:
     """The judge's funding route, which a contributor needs to replay it."""
     return {
         "credential_source": judge.get("credential_source"),
         "credential_provider": judge.get("credential_provider"),
     }
-
-
-def _public_configuration(
-    document: dict[str, Any], judges: list[dict[str, Any]]
-) -> DatasetLeaderboardConfigurationRead:
-    """The round's model identity, its digest over those fields, and its judges."""
-    public_document: dict[str, Any] = {
-        "model_provider": document["model_provider"],
-        "model_name": document["model_name"],
-        "model_quantization": document.get("model_quantization"),
-        "harness": document["harness"],
-        "harness_version": document["harness_version"],
-        "reasoning_effort": document["reasoning_effort"],
-        "agent_options": document["agent_options"],
-    }
-    if document.get("model_parameters"):
-        # Only when present, so a hosted configuration's public digest does not move.
-        public_document["model_parameters"] = document["model_parameters"]
-    if document.get("model_load_settings"):
-        # The same rule: a run that set neither keeps its public digest. Arguments
-        # are published as a fingerprint, never as their text.
-        public_document["model_load_settings"] = published_load_settings(
-            document["model_load_settings"]
-        )
-    return DatasetLeaderboardConfigurationRead.model_validate(
-        {
-            "digest": public_evaluation_configuration_digest(public_document),
-            **public_document,
-            "judges": _public_judges(judges),
-        }
-    )

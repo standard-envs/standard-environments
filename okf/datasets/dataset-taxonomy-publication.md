@@ -12,6 +12,7 @@ tags:
 timestamp: "2026-10-12T12:58:57.724413+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
   - "services/api/src/ge_api/services/application_taxonomy_budget.py"
   - "services/api/src/ge_api/services/application_taxonomy_rollout.py"
@@ -97,6 +98,7 @@ depends_on:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/schemas/harbor-dataset-manifest-v1.md"
 covers:
+  - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/src/ge_api/services/application_taxonomy_budget.py"
   - "services/api/src/ge_api/services/application_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -495,7 +497,10 @@ scored rounds; jobs with no submitter pool like any other run and are credited
 fill the position its failed predecessor never scored. The public
 response projects only display-safe model, quantization, harness, reasoning,
 option, and judge selectors; it does not expose credential or funding-route
-fields from that persisted identity.
+fields from that persisted identity. The shared mapper in
+`leaderboard_serialization.py` supplies those public fields and merged judge counts
+for public and private leaderboards; moving it does not change serialized values
+or public digests.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
 The benchmark card walks enough bounded response pages to render the top 1,000

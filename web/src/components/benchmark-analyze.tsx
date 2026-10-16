@@ -279,7 +279,7 @@ function AnalysisList({ analyses, shown, pick, open, setOpen, onDeleted }: { ana
       <thead><tr className="text-xs text-muted"><th className="pr-3">Shown</th><th className="pr-3">Started</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Tokens in</th><th className="pr-3">Status</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
         <td className="py-2 pr-3"><input type="radio" name={`analysis-shown-${ids[0]}`} aria-label={`Show the analysis from ${new Date(a.createdAt).toLocaleString()}`} checked={a.analysisId === shown} disabled={a.status !== "ready"} onChange={() => pick(a.analysisId)} /></td>
-        <td className="whitespace-nowrap pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
+        <td className="whitespace-nowrap pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time>{a.analysisId === shown ? <span className="ml-2 text-xs font-semibold text-accent">Viewing</span> : null}</td>
         <td className="whitespace-nowrap pr-3">{a.producer.replace("run-analysis@", "v")}</td>
         <td className="pr-3">{displayModelName(a.model ?? a.agent ?? "")}</td>
         <td className="pr-3">{tokensIn(a)}</td>
@@ -301,14 +301,14 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
 }) {
   return <div className="space-y-5">{chosen.map((c, i) => {
     const { data, isPending, error } = reports[i];
-    return <article key={c.id} className="space-y-4 rounded-xl border border-border-soft p-5">
+    return <article key={c.id} className="space-y-4">
       <h3 className="font-medium">{c.label}</h3>
       {isPending ? <p>Loading report status…</p> : error ? <p role="alert">{error.message}</p> : null}
       {data?.newest?.status && data.newest.status !== "ready" ? <p>Latest GE Analyze: {data.newest.status} {data.newest.error}</p> : null}
       {data ? <AnalysisList analyses={data.analyses} shown={data.ready?.analysisId} pick={(id) => pick(c.id, id)} open={listsOpen.has(c.id)} setOpen={(open) => setListOpen(c.id, open)} onDeleted={onDeleted} /> : null}
       {data?.ready ? <>
         {hasPrompts ? <Button onClick={() => openRecommendations(data.ready!.analysisId)}>Use recommendations</Button> : null}
-        <GEAnalysisResults analysisId={data.ready.analysisId} />
+        <GEAnalysisResults analysisId={data.ready.analysisId} place={{ index: data.analyses.findIndex((a) => a.analysisId === data.ready!.analysisId) + 1, total: data.analyses.length }} />
       </> : !isPending && !error ? <p className="text-sm text-muted">No completed GE Analyze report for this run yet. Use Run GE Analyze above. Metrics alone do not produce analyst findings.</p> : null}
     </article>;
   })}</div>;
@@ -564,7 +564,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false }: { source: Bench
     enabled: Boolean(comparisonId),
     refetchInterval: (q) => q.state.data?.status === "queued" ? 5000 : false,
   });
-  return <section className="surface-neutral space-y-5 p-4" aria-label="Benchmark analysis">
+  return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={() => setWorkspace(key)} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
     <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     <div className="flex flex-wrap items-center gap-3">

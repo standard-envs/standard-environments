@@ -72,7 +72,13 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_api.testing import allow_only_lanes, as_user, write_bundle
+from ge_api.testing import (
+    allow_only_lanes,
+    as_user,
+    local_trial_dir,
+    ship_local_run,
+    write_bundle,
+)
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import IdentityBackend, MeterSettings, Settings
@@ -2969,7 +2975,9 @@ async def test_concurrent_grading_retries_return_one_replacement(
             write_bundle(tmp_path / "concurrent-grading-bundle")
         )
     ).digest
-    source_dir = tmp_path / "concurrent-grading-source"
+    # The worker's layout and ship (457): a regrade reads only the shipped tree.
+    job_dir = tmp_path / "concurrent-grading-source" / str(source_id)
+    source_dir = job_dir / "jobs" / str(source_id)
     trial_name = "widget__grading-concurrent"
     trial_dir = source_dir / trial_name
     (trial_dir / "agent").mkdir(parents=True)
@@ -2977,6 +2985,7 @@ async def test_concurrent_grading_retries_return_one_replacement(
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
+    shipped_digest = (await storage.put_dir_layered(job_dir)).digest
     async with engine.begin() as connection:
         await connection.execute(
             sa.text(
@@ -3023,6 +3032,19 @@ async def test_concurrent_grading_retries_return_one_replacement(
                 "(:job, '{}'::jsonb, 1, 0, 1, 0, 0, 0, 0)"
             ),
             {"job": source_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO job_provider_phases "
+                "(job_id, phase, provider, external_job_name, output_digest) "
+                "VALUES (:job, :phase, 'docker', :name, :digest)"
+            ),
+            {
+                "job": source_id,
+                "phase": LOCAL_SHIP_PHASE,
+                "name": str(source_id),
+                "digest": shipped_digest,
+            },
         )
         await connection.execute(
             sa.text(
@@ -3201,16 +3223,18 @@ async def _failed_grading_source(
     source.status = RunStatus.SUCCEEDED
     source.finished_at = datetime.now(UTC)
     source.litellm_key = "plaintext-platform-key-must-not-be-replayed"
-    source_dir = tmp_path / f"grading-source-{suffix}"
     trial_name = f"widget__{suffix}"
-    trial_dir = source_dir / trial_name
+    trial_dir = local_trial_dir(
+        tmp_path / f"grading-source-{suffix}", source, trial_name
+    )
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "agent" / "trajectory.json").write_text("[]")
     (trial_dir / "artifacts").mkdir()
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
-    source.output_dir = str(source_dir)
+    # The worker ships the finished folder (457); a regrade reads only that tree.
+    await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
     trial = Trial(
         trial_id=uuid4(),
@@ -3333,6 +3357,14 @@ _SHARED_STEP = (
 _SEPARATE_STEP = '\n[[steps]]\nname = "phase-one"\n'
 
 
+async def _reship(api_app, session, trial: Trial) -> None:
+    """Ship the trial's job folder again after a test reshaped it, as the worker
+    ships a finished run (457): a regrade reads only the shipped tree."""
+    source = await session.get(JobSubmission, trial.job_id)
+    assert source is not None
+    await ship_local_run(session, source, api_app.state.services.storage)
+
+
 def _as_multi_step_tree(trial_dir: Path) -> None:
     """Move a recorded trial's agent outputs under `steps/phase-one/`, where Harbor
     writes them for a multi-step trial (Nemotron 9936ea3f: no top-level agent/)."""
@@ -3380,6 +3412,7 @@ async def test_a_shared_step_with_its_container_record_is_regradable(
             }
         ],
     }
+    await _reship(api_app, session, trial)
     await session.flush()
 
     detail = await client.get(
@@ -3451,6 +3484,7 @@ async def test_a_multi_step_trial_with_separate_steps_is_regradable(
     )
     _as_multi_step_tree(trial_dir)
     trial.harbor_payload = _STEP_PAYLOAD
+    await _reship(api_app, session, trial)
     await session.flush()
 
     detail = await client.get(
@@ -3518,6 +3552,7 @@ async def test_grading_retry_defaults_to_the_newest_regradable_version(
     newer = await _task_version(
         session, bundle_storage, tmp_path, label="fixed", steps=_SEPARATE_STEP
     )
+    await _reship(api_app, session, trial)
     await session.flush()
 
     detail = await client.get(
@@ -3918,14 +3953,14 @@ async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
     source_dir = tmp_path / "source-job"
     trial_id = uuid4()
     trial_name = "widget__grader-failed"
-    trial_dir = source_dir / trial_name
+    trial_dir = local_trial_dir(source_dir, source, trial_name)
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "agent" / "trajectory.json").write_text("[]")
     (trial_dir / "artifacts").mkdir()
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
-    source.output_dir = str(source_dir)
+    await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
     session.add(
         Trial(
@@ -3975,6 +4010,7 @@ async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
         session,
         retry,
         bundle_root=api_app.state.services.settings.bundle_root,
+        storage=api_app.state.services.storage,
     )
     from harbor.models.job.config import JobConfig
 
@@ -3983,11 +4019,13 @@ async def test_grader_transport_failure_regrades_retained_agent_evidence_once(
     assert validated.source_jobs[0].path is not None
 
     (trial_dir / "agent" / "trajectory.json").write_text("changed")
+    await _reship(api_app, session, await session.get(Trial, trial_id))
     with pytest.raises(JobSubmissionRefused, match="source evidence changed"):
         await prepare_grading_retry(
             session,
             retry,
             bundle_root=api_app.state.services.settings.bundle_root,
+            storage=api_app.state.services.storage,
         )
     assert retry.status is RunStatus.PENDING
     assert retry.harbor_job_config["source_jobs"][0]["path"] is not None
@@ -4029,6 +4067,7 @@ async def test_grading_retry_refuses_incomplete_outputs_without_mutating_history
     original_payload = dict(trial.harbor_payload)
     original_status = source.status
     (trial_dir / "result.json").unlink()
+    await _reship(api_app, session, trial)
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
@@ -4094,6 +4133,7 @@ async def test_grading_retry_uses_worker_recorded_digest_when_api_path_is_absent
         session,
         replacement,
         bundle_root=api_app.state.services.settings.bundle_root,
+        storage=api_app.state.services.storage,
     )
     assert replacement.harbor_job_config["source_jobs"][0]["path"] is not None
 
@@ -5086,6 +5126,7 @@ async def test_a_regrade_refuses_retained_outputs_over_the_evidence_bound(
         client, api_app, session, task, tmp_path, suffix="oversized"
     )
     (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    await _reship(api_app, session, trial)
     monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
 
     response = await client.post(
@@ -5108,6 +5149,7 @@ async def test_a_regrade_refuses_retained_outputs_with_too_many_entries(
     )
     for index in range(4):
         (trial_dir / "agent" / f"empty-{index}").write_bytes(b"")
+    await _reship(api_app, session, trial)
     monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_ENTRIES", 8)
 
     response = await client.post(
@@ -5129,6 +5171,7 @@ async def test_a_regrade_refuses_retained_outputs_with_an_oversized_manifest(
         client, api_app, session, task, tmp_path, suffix="long-names"
     )
     (trial_dir / "agent" / ("n" * 200)).write_bytes(b"")
+    await _reship(api_app, session, trial)
     monkeypatch.setattr(
         "ge_api.services.jobs.REGRADE_EVIDENCE_MAX_MANIFEST_BYTES", 1024
     )
@@ -5256,37 +5299,33 @@ async def test_a_cyclic_regrade_lineage_is_refused(
     )
 
 
-async def test_a_legacy_gke_trial_without_a_digest_is_not_reported_retryable(
+async def test_an_unshipped_gke_trial_is_not_retryable_even_with_a_worker_digest(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex PR 397 r7: a gke row whose tree this host cannot see and whose
-    worker never retained a digest must say so up front, not 409 on POST."""
+    """A gke row whose tree never reached the bucket says so up front, not 409 on
+    POST, and a digest the worker retained does not stand in for the tree."""
     source, trial, trial_dir = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="legacy-gke"
     )
     source.environment = "gke"
-    source.output_dir = str(tmp_path / "on-the-worker-only")
+    source.provider_phases.clear()
     await session.flush()
-    assert trial.artifacts_digest is None
 
-    detail = await client.get(
-        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
-    )
-    response = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
-    )
+    for artifacts_digest in (None, tree_digest(trial_dir)):
+        trial.artifacts_digest = artifacts_digest
+        await session.flush()
+        detail = await client.get(
+            f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+        )
+        response = await client.post(
+            f"/trials/{trial.trial_id}/retry-grading",
+            headers=as_user("dev-contributor"),
+        )
 
-    assert detail.json()["grading_retryable"] is False
-    assert detail.json()["grading_retry_reason"] == GRADING_OUTPUTS_UNAVAILABLE
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
-
-    trial.artifacts_digest = tree_digest(trial_dir)
-    await session.flush()
-    with_digest = await client.get(
-        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
-    )
-    assert with_digest.json()["grading_retryable"] is True
+        assert detail.json()["grading_retryable"] is False
+        assert detail.json()["grading_retry_reason"] == GRADING_OUTPUTS_UNAVAILABLE
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
 
 
 async def test_prepare_grading_retry_applies_the_evidence_bounds(
@@ -5304,11 +5343,15 @@ async def test_prepare_grading_retry_applies_the_evidence_bounds(
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
     (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    await _reship(api_app, session, trial)
     monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
 
     with pytest.raises(JobSubmissionRefused, match="exceed the regrade evidence bound"):
         await prepare_grading_retry(
-            session, retry, bundle_root=api_app.state.services.settings.bundle_root
+            session,
+            retry,
+            bundle_root=api_app.state.services.settings.bundle_root,
+            storage=api_app.state.services.storage,
         )
 
 
@@ -5368,18 +5411,18 @@ async def test_a_regrade_reads_a_shipped_docker_trial_once_the_folder_is_gone(
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="shipped"
     )
-    response = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
-    )
-    assert response.status_code == 202, response.text
-    retry = await session.get(JobSubmission, response.json()["job_id"])
-    assert retry is not None
     storage = api_app.state.services.storage
     shipped = await ship_run_folder(source, storage)
     assert shipped is not None
     assert shipped.phase == LOCAL_SHIP_PHASE
     record_shipped(source, shipped)
     await session.flush()
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
     shutil.rmtree(job_dir)
 
     await prepare_grading_retry(
@@ -5536,60 +5579,58 @@ async def test_a_half_built_tree_from_a_crashed_rebuild_is_rebuilt_not_trusted(
     assert (link.resolve() / "agent" / "trajectory.json").is_file()
 
 
-async def test_a_regrade_reads_the_folder_when_it_still_exists(
+async def test_a_regrade_reads_the_shipped_tree_while_a_folder_remains(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """457: unchanged path -- the wrapper symlink targets the source's own
-    folder directly, no bucket read, whether or not it was ever shipped."""
+    """A docker regrade reads only the bucket: a folder still on disk is never
+    linked, so the grader sees what was shipped, not what the disk holds now."""
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="still-local"
     )
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    record_shipped(source, shipped)
+    await session.flush()
+    trial_dir = job_dir / "jobs" / str(source.job_id) / trial.trial_name
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
     )
     assert response.status_code == 202, response.text
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
-    trial_dir = job_dir / "jobs" / str(source.job_id) / trial.trial_name
 
     await prepare_grading_retry(
         session,
         retry,
         bundle_root=api_app.state.services.settings.bundle_root,
-        storage=api_app.state.services.storage,
+        storage=storage,
     )
 
-    path = retry.harbor_job_config["source_jobs"][0]["path"]
-    link = Path(path) / trial.trial_name
+    link = Path(retry.harbor_job_config["source_jobs"][0]["path"]) / trial.trial_name
     assert link.is_symlink()
-    assert link.resolve() == trial_dir.resolve()
+    assert link.resolve() != trial_dir.resolve()
+    assert (link.resolve() / "agent" / "trajectory.json").is_file()
 
 
-async def test_a_regrade_with_neither_folder_nor_digest_is_refused(
+async def test_an_unshipped_docker_run_is_refused_though_its_folder_remains(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """457: the folder is gone and nothing was ever shipped -- the same
-    refusal `source.output_dir is None` already raises, not a new one."""
+    """A run whose ship never landed is not regraded from disk, even with its
+    folder intact and a digest the worker recorded; the bucket is the record."""
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="never-shipped"
     )
+    trial_dir = job_dir / "jobs" / str(source.job_id) / trial.trial_name
+    trial.artifacts_digest = bounded_tree_digest(trial_dir)
+    await session.flush()
+
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
     )
-    assert response.status_code == 202, response.text
-    retry = await session.get(JobSubmission, response.json()["job_id"])
-    assert retry is not None
-    shutil.rmtree(job_dir)
 
-    with pytest.raises(
-        JobSubmissionRefused, match="grading retry source outputs are unavailable"
-    ):
-        await prepare_grading_retry(
-            session,
-            retry,
-            bundle_root=api_app.state.services.settings.bundle_root,
-            storage=api_app.state.services.storage,
-        )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
 
 
 async def test_a_shipped_tree_whose_digest_drifted_is_refused(
@@ -5600,16 +5641,17 @@ async def test_a_shipped_tree_whose_digest_drifted_is_refused(
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="drifted"
     )
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    record_shipped(source, shipped)
+    await session.flush()
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
     )
     assert response.status_code == 202, response.text
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
-    storage = api_app.state.services.storage
-    shipped = await ship_run_folder(source, storage)
-    assert shipped is not None
-    record_shipped(source, shipped)
     retry.source_evidence_digest = "sha256:" + "f" * 64
     await session.flush()
     shutil.rmtree(job_dir)
@@ -5779,6 +5821,7 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
         session,
         replacement,
         bundle_root=api_app.state.services.settings.bundle_root,
+        storage=api_app.state.services.storage,
     )
     assert replacement.harbor_job_config == before
     wrapper = api_app.state.services.settings.bundle_root.parent / "regrade-sources"
@@ -5905,13 +5948,13 @@ async def test_grading_retry_refuses_while_an_unrelated_task_run_is_active(
     source_dir = tmp_path / "active-conflict-source"
     trial_id = uuid4()
     trial_name = "widget__active-conflict"
-    trial_dir = source_dir / trial_name
+    trial_dir = local_trial_dir(source_dir, source, trial_name)
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "artifacts").mkdir()
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
-    source.output_dir = str(source_dir)
+    await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
     session.add(
         Trial(
@@ -8174,45 +8217,36 @@ async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
     assert await session.get(JobGatewayRoute, UUID(response.json()["job_id"])) is None
 
 
-async def test_a_regrade_accepts_an_agent_workspace_with_in_tree_symlinks(
-    client, api_app, session, users, task, tmp_path
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        # PinchBench codebase-navigation: `npm install` leaves node_modules/.bin links.
+        ("node_modules/.bin/_mocha", "../mocha/bin/_mocha"),
+        ("host", "/etc"),
+    ],
+)
+async def test_a_workspace_holding_a_link_never_ships_so_its_regrade_is_refused(
+    client, api_app, session, users, task, tmp_path, link, target
 ) -> None:
-    """PinchBench codebase-navigation: `npm install` left `node_modules/.bin`
-    links, and the regrade refused its retained outputs as invalid."""
-    _, trial, trial_dir = await _failed_grading_source(
-        client, api_app, session, task, tmp_path, suffix="npm-workspace"
+    """The bucket stores no links, so such a run keeps no shipped tree and its
+    regrade is refused as unavailable, never read from the folder on disk."""
+    source, trial, job_dir = await _shipped_grading_source(
+        client, api_app, session, task, tmp_path, suffix="workspace-link"
     )
-    modules = trial_dir / "artifacts" / "workspace" / "node_modules"
-    (modules / "mocha" / "bin").mkdir(parents=True)
-    (modules / "mocha" / "bin" / "_mocha").write_text("#!/usr/bin/env node\n")
-    (modules / ".bin").mkdir()
-    (modules / ".bin" / "_mocha").symlink_to("../mocha/bin/_mocha")
-
-    accepted = await client.post(
-        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
-    )
-
-    assert accepted.status_code == 202, accepted.text
-    replacement = await session.get(JobSubmission, accepted.json()["job_id"])
-    assert replacement is not None
-    assert replacement.source_evidence_digest == bounded_tree_digest(trial_dir)
-
-
-async def test_a_regrade_refuses_a_workspace_link_leaving_the_trial(
-    client, api_app, session, users, task, tmp_path
-) -> None:
-    """A link out of the trial would let the grader read the host: still refused."""
-    _, trial, trial_dir = await _failed_grading_source(
-        client, api_app, session, task, tmp_path, suffix="escaping-link"
-    )
-    (trial_dir / "artifacts" / "host").symlink_to("/etc")
+    workspace = job_dir / "jobs" / str(source.job_id) / trial.trial_name / "artifacts"
+    (workspace / "node_modules" / "mocha" / "bin").mkdir(parents=True)
+    (workspace / "node_modules" / "mocha" / "bin" / "_mocha").write_text("#!/bin/sh\n")
+    (workspace / link).parent.mkdir(parents=True, exist_ok=True)
+    (workspace / link).symlink_to(target)
+    with pytest.raises(ValueError, match="regular paths"):
+        await ship_run_folder(source, api_app.state.services.storage)
 
     refused = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
     )
 
     assert refused.status_code == 409, refused.text
-    assert "retained agent outputs are invalid" in refused.text
+    assert refused.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
 
 
 async def test_qwen_coder_submission_validates_against_the_live_openai_catalog(
@@ -8748,14 +8782,14 @@ async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
     source.finished_at = datetime.now(UTC)
     source_dir = tmp_path / "grading-source-ci-judge"
     trial_name = "widget__ci-judge"
-    trial_dir = source_dir / trial_name
+    trial_dir = local_trial_dir(source_dir, source, trial_name)
     (trial_dir / "agent").mkdir(parents=True)
     (trial_dir / "agent" / "trajectory.json").write_text("[]")
     (trial_dir / "artifacts").mkdir()
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
-    source.output_dir = str(source_dir)
+    await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
     trial = Trial(
         trial_id=uuid4(),

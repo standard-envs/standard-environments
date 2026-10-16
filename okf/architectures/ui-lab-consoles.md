@@ -113,6 +113,16 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 - **Time on steps**: the worker's tail stamps arrival time on steps whose log carried none, so each row shows how long it took.
 - **Logs tab**: `GET /jobs/{id}/logs` is read every five seconds while the job runs and a log marked `streaming` shows a pulse; a batch lane answers `agent: pending` until the VM has pushed its first tail to the bucket, which is where the API reads it.
 
+Workspace transcripts, grades, retained metrics, trial-to-task links and grading
+retry controls share one trial-detail query keyed by trial and viewer identity.
+Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
+stale so queued-trial polling can observe completion. The cached detail omits the
+Harbor payload; when it contains an embedded trajectory, playback reads the raw
+detail separately without caching that document. Starting a grading retry cancels
+pending detail reads and refreshes only detail and retry state. Completion cancels
+pending detail reads and invalidates every trial query.
+Published-task, draft and trial workspaces use the same data hook.
+
 Retained run, trial, transcript and trajectory views label token subtotals and cost
 estimates with their trajectory coverage. The API retains the pricing basis,
 including frozen or current advertised catalog rates; missing cost never renders
@@ -429,6 +439,18 @@ queries fetch report metadata only, not unused live snapshots or metric files. S
 findings are labeled with analysis provenance. Individual launches do not implicitly
 start comparison synthesis. The duplicate Edit prompts link is removed; Prompts
 remains a benchmark tab.
+
+The shared analysis detail viewer opens Markdown citations to retained `.md` files
+and the root `results.csv` inside the report. Other CSVs keep ordinary link behavior
+because the results table only supports the results/comparison schema. It encodes
+the current manifest path before resolving relative citations, including parent
+directories and URL-encoded names. A memoized set checks readable manifest membership
+before selecting a file, without rescanning the manifest for each citation.
+Markdown section citations preserve decoded fragments and scroll after the target
+file renders, including same-file links. GitHub-style heading slugs have a unique
+viewer prefix; lookup stays inside the report, including duplicate headings.
+External links and destinations absent from that set keep ordinary link behavior. This applies to public and private reports, including
+comparison and refinement reports; remote Markdown images remain disabled.
 
 ## Private Task QA
 

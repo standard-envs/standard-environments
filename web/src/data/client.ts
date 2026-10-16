@@ -1407,13 +1407,21 @@ export async function fetchCredentialModels(
   };
 }
 
-async function fetchApiTrial(trialId: string, devUserId?: string) {
+/** Read one authorized trial detail, retaining fields consumed by its other panels. */
+export async function fetchApiTrial(trialId: string, devUserId?: string) {
   if (!devUserId) {
     throw new Error(
       `Trial ${trialId} is an API trial but no viewer identity is available.`,
     );
   }
-  return trialWireSchema.parse(await apiJson(`/trials/${trialId}`));
+  // TrialDetail requires these fields even for queued/redacted rows; retry-only fixtures
+  // are not endpoint responses (PR 988 review). Keep the server contract validated.
+  const { harbor_payload: payload, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
+  const harbor = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
+  const agent = typeof harbor.agent_result === "object" && harbor.agent_result !== null
+    ? harbor.agent_result as Record<string, unknown> : {};
+  // Keep large embedded trajectories out of the metadata cache; playback can read them on demand.
+  return { ...detail, hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details) };
 }
 
 /** Load a trial transcript with its retained task identity; null while the trial is still
@@ -1421,9 +1429,10 @@ async function fetchApiTrial(trialId: string, devUserId?: string) {
 export async function fetchTranscript(
   trialId: string,
   devUserId?: string,
+  detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<Transcript | null> {
   if (!isApiTrialId(trialId)) return delay({ ...fixtures.transcript, trialId });
-  const trial = await fetchApiTrial(trialId, devUserId);
+  const trial = detail ?? await fetchApiTrial(trialId, devUserId);
   /* cost_usd null is a FINISHED subscription-billed run (agy, oauth subs) --
      no metered cost exists. Requiring it here told the principal his first
      successful antigravity trial was "not available yet", forever
@@ -1473,9 +1482,10 @@ export async function fetchTranscript(
 export async function fetchGrade(
   trialId: string,
   devUserId?: string,
+  detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<GradeReport | null> {
   if (!isApiTrialId(trialId)) return delay({ ...store.grade, trialId });
-  const trial = await fetchApiTrial(trialId, devUserId);
+  const trial = detail ?? await fetchApiTrial(trialId, devUserId);
   const reportedReward =
     trial.rewards.find(
       (reward) => reward.dimension === "reward" && reward.status === "scored",
@@ -1514,9 +1524,10 @@ export async function fetchGrade(
 export async function fetchTrialLinks(
   trialId: string,
   devUserId: string,
+  detail?: Awaited<ReturnType<typeof fetchApiTrial>>,
 ): Promise<{ taskId: string | null; jobId: string | null }> {
   if (!isApiTrialId(trialId)) return { taskId: fixtures.TASK_ID, jobId: null };
-  const trial = await fetchApiTrial(trialId, devUserId);
+  const trial = detail ?? await fetchApiTrial(trialId, devUserId);
   return { taskId: trial.task_id, jobId: trial.job_id };
 }
 

@@ -90,6 +90,11 @@ criteria_app = typer.Typer(
 )
 app.add_typer(criteria_app, name="criteria")
 
+models_app = typer.Typer(
+    help="Refresh the models your CLI sign-ins can run.", no_args_is_help=True
+)
+app.add_typer(models_app, name="models")
+
 app.add_typer(
     okf_app,
     name="okf",
@@ -772,6 +777,30 @@ def skills_push(
         f"overlay {overlay['overlay_id']}: {', '.join(overlay['folders'])} "
         f"({overlay['file_count']} files)"
     )
+
+
+@models_app.command("refresh")
+def models_refresh(
+    credential: str | None = typer.Option(
+        None, "--credential", help="One credential id; default: every sign-in you hold."
+    ),
+) -> None:
+    """List your CLI sign-ins' models again, so a model the account just gained
+    shows in the launcher once the platform has listed it."""
+    try:
+        login = _push.load_login()
+        with _push.client() as http:
+            queued = _push.refresh_models(login, http, credential)
+    except (_push.PushRefused, httpx.HTTPError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+    if not queued:
+        typer.echo(
+            "no sign-in has a model list yet; pick its CLI in the launcher first"
+        )
+        return
+    for label, harness, version in queued:
+        typer.echo(f"{label}: listing {harness} {version} again")
 
 
 # --- ge run ------------------------------------------------------------------

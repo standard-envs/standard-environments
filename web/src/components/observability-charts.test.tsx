@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { ExecutionMetrics } from "@/data/observability";
-import { Bars, Distribution } from "./observability-charts";
+import { Bars, Distribution, Scatter, XY } from "./observability-charts";
 
 afterEach(cleanup);
 
@@ -95,4 +95,37 @@ it("moves a shown tooltip with its label when a panel scrolls", async () => {
   vi.spyOn(name.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 12, top: 140 } as DOMRect);
   fireEvent.scroll(window);
   expect(screen.getByRole("tooltip")).toHaveStyle({ left: "12px", top: "132px" });
+});
+
+/** The last bottom-axis label ends at the plot edge rather than overflowing the chart. */
+it("anchors each scatter chart's right-most x label at its end so it stays inside the plot", () => {
+  const execution: ExecutionMetrics = {
+    execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,
+    configuration: {}, harness: "codex", model: "model", outcome: "scored", reward: 1,
+    metrics: {}, tools: {}, findings: {}, criteria: [], trace_status: "unavailable",
+  };
+  render(<><Scatter rows={[execution]} x={() => 0.2345} label="Reported cost ($)" money /><XY groups={[{ label, executions: [execution] }]} x={() => 3} y={() => 4} xLabel="Tokens" yLabel="Turns" /></>);
+  for (const name of ["Score versus Reported cost ($)", "Turns versus Tokens"]) {
+    const ticks = [...screen.getByRole("img", { name }).querySelectorAll('text[y="219"]')];
+    expect(ticks.at(-1)).toHaveAttribute("text-anchor", "end");
+    expect(ticks[0]).toHaveAttribute("text-anchor", "middle");
+  }
+});
+
+/** Left-axis labels fit inside the chart's view box at their 15px size. */
+it("leaves each scatter chart room on the left for its widest 15px y label", () => {
+  const execution: ExecutionMetrics = {
+    execution_id: "trial-one", trial_id: "trial-one", task_id: "task", task_name: "org/task", capability: null,
+    configuration: {}, harness: "codex", model: "model", outcome: "scored", reward: -0.25,
+    metrics: {}, tools: {}, findings: {}, criteria: [], trace_status: "unavailable",
+  };
+  render(<><Scatter rows={[execution, { ...execution, execution_id: "two", reward: 1 }]} x={() => 3} label="Total tokens" /><XY groups={[{ label, executions: [execution] }]} x={() => 3} y={() => 12500} xLabel="Tokens" yLabel="Turns" /></>);
+  for (const name of ["Score versus Total tokens", "Turns versus Tokens"]) {
+    const svg = screen.getByRole("img", { name });
+    const minX = Number(svg.getAttribute("viewBox")!.split(" ")[0]);
+    for (const tick of svg.querySelectorAll('text[text-anchor="end"]:not([y="219"])')) {
+      // A 15px sans label is at most about 0.6em per character wide.
+      expect(Number(tick.getAttribute("x")) - minX).toBeGreaterThanOrEqual(tick.textContent!.length * 15 * 0.6);
+    }
+  }
 });

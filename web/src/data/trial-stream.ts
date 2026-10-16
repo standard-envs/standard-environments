@@ -1090,9 +1090,16 @@ export async function fetchRecordedTrajectory(
   trialId: string,
   signal?: AbortSignal,
   artifactPath = "agent/trajectory.json",
+  trialDetail?: unknown,
 ): Promise<RecordedTrajectory | null> {
   const root = artifactPath === "agent/trajectory.json";
-  const detail = root ? await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal) : null;
+  const needsEmbedded = typeof trialDetail === "object" && trialDetail !== null &&
+    "hasEmbeddedTrajectory" in trialDetail && trialDetail.hasEmbeddedTrajectory === true;
+  const detail = root
+    ? trialDetail === undefined || needsEmbedded
+      ? await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal)
+      : trialDetail
+    : null;
   const retained = retainedMetricsSchema.safeParse(typeof detail === "object" && detail !== null && "retained_metrics" in detail ? detail.retained_metrics : null);
   /** Attach retained coverage without changing trajectory playback evidence. */
   const withMetrics = (trajectory: AtifTrajectory): AtifTrajectory => retained.success ? { ...trajectory, extra: { ...trajectory.extra, _ge_retained_metrics: retained.data } } : trajectory;
@@ -1270,11 +1277,13 @@ export interface GradingRetryRequest {
   readonly taskId?: string;
 }
 
+/** Parse retry controls from supplied trial detail, or fetch the detail when omitted. */
 export async function fetchTrialRetryState(
   trialId: string,
+  detail?: unknown,
 ): Promise<TrialRetryState> {
   const wire = trialRetryStateSchema.parse(
-    await traceJson(`/trials/${encodeURIComponent(trialId)}`),
+    detail ?? await traceJson(`/trials/${encodeURIComponent(trialId)}`),
   );
   return {
     retryable: wire.grading_retryable,

@@ -285,16 +285,14 @@ now also asserts the folder is gone). Once that row is committed,
 `_remove_shipped_local_output` removes the folder off the event loop, but only
 while the durable row still names the digest just verified (a later ship's
 differing digest keeps it); a removal failure logs and the next terminalization
-pass retries it. A regrade of a local-lane trial builds a `type: local` source
-when the folder is still there, and `prepare_grading_retry` (`jobs.py`) rebuilds
-just that trial
+pass retries it. A regrade of a local-lane trial reads only the shipped tree
+(2026-10-15): `prepare_grading_retry` (`jobs.py`) rebuilds just that trial
 from the bucket into `regrade-sources/<job>-shipped` (`materialise_dir`, selected
 by `trial_subtree`; `_discard_grading_retry_wrapper` removes that tree with the
-wrapper at the terminal ack) and rehashes it with the same `bounded_tree_digest` the
-on-disk path already runs, refusing the launch if it drifts from
-`source_evidence_digest`; a folder still present is read unchanged, and neither
-folder nor digest is the same `grading retry source outputs are unavailable`
-refusal as a source with no output at all. `ship_run_folder` (`run_outputs.py`)
+wrapper at the terminal ack) and rehashes it with `bounded_tree_digest`, refusing
+the launch if it drifts from `source_evidence_digest`. A folder still on disk is
+never read, and a source with no shipped tree is the same `grading retry source
+outputs are unavailable` refusal as a source with no output at all. `ship_run_folder` (`run_outputs.py`)
 is the one writer, used by the worker and the backfill. It acts only when
 `output_dir` is `<job_dir>/jobs/<job_id>`
 (`local_run_folder`), absolute and with `<job_dir>` itself named for the job: a CLI

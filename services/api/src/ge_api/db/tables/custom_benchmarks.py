@@ -7,7 +7,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
@@ -63,6 +63,7 @@ class CustomBenchmark(Base):
     leaderboard_ignore_task_versions: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
+    leaderboard_groups: Mapped[list[dict] | None] = mapped_column(JSONB)
     deletion_started_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

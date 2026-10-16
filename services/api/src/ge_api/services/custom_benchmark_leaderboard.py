@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Sequence
-from math import fsum
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-
-# Harbor is commit-pinned; the adapter test imports and exercises these helpers.
-# A broken upgrade fails that test before deployment; no local estimator fallback.
-from harbor.utils.pass_at_k import _eligible_k_values, _pass_at_k_for_task
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -31,16 +26,20 @@ from ge_api.db.tables import (
 )
 from ge_api.leaderboard_budget import ReadBudget, capacity_error
 from ge_api.schemas import (
-    BenchmarkLeaderboardEvidence,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRevision,
-    BenchmarkLeaderboardRow,
 )
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import (
-    _public_configuration,
     eligible_round_trials,
 )
+from ge_api.services.leaderboard_groups import comparison_leaderboard, saved_groups
+from ge_api.services.leaderboard_scoring import (
+    BenchmarkRevisionNotFound,
+    aggregate_configuration,
+    rank_rows,
+)
+from ge_api.services.leaderboard_scoring import binary_pass_at_k as binary_pass_at_k
 from ge_api.services.leaderboard_settings import selected_members
 from ge_api.services.leaderboard_sources import (
     ANY_TASK_VERSION,
@@ -48,7 +47,6 @@ from ge_api.services.leaderboard_sources import (
     task_sources,
 )
 from ge_api.services.run_groups import (
-    canonical_run_group_digest,
     custom_benchmark_membership_digest,
 )
 from ge_api.services.run_groups import (
@@ -56,10 +54,6 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
-
-
-class BenchmarkRevisionNotFound(LookupError):
-    """The requested revision has no proven full benchmark membership."""
 
 
 def _snapshot_visible(principal: Principal) -> sa.ColumnElement[bool]:
@@ -266,79 +260,6 @@ async def leaderboard_snapshots(
     return current_id, snapshots, pools, unresolved, source_unavailable
 
 
-def binary_pass_at_k(samples: list[list[bool]]) -> dict[str, float]:
-    """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation."""
-    rounds = min(map(len, samples), default=0)
-    return {
-        str(k): fsum(
-            _pass_at_k_for_task(rounds, sum(task[:rounds]), k) for task in samples
-        )
-        / len(samples)
-        for k in _eligible_k_values(rounds)
-    }
-
-
-def aggregate_configuration(
-    rows: list[dict[str, Any]], members: dict[str, str]
-) -> BenchmarkLeaderboardRow:
-    """Select balanced complete rounds and delegate binary pass@k to Harbor."""
-    samples: dict[str, list[dict[str, Any]]] = {task: [] for task in members}
-    ordered = sorted(rows, key=lambda row: row["sample_rank"])
-    seen: set[UUID] = set()
-    for row in ordered:
-        if row["root_trial_id"] not in seen:
-            samples[str(row["task_id"])].append(row)
-            seen.add(row["root_trial_id"])
-    rounds = min((len(task) for task in samples.values()), default=0)
-    selected = [r for task in samples.values() for r in task[:rounds]]
-    judges = Counter(
-        canonical_run_group_digest(r["judge"]) for r in selected or ordered
-    )
-    documents = {
-        canonical_run_group_digest(r["judge"]): r["judge"] for r in selected or ordered
-    }
-    configuration = _public_configuration(
-        rows[0]["config"],
-        [
-            {"judge": documents[key], "trial_count": count}
-            for key, count in sorted(judges.items())
-        ],
-    )
-    evidence = [
-        BenchmarkLeaderboardEvidence(
-            task_id=row.get("executed_task_id", UUID(task_id)),
-            task_digest=row["task_digest"],
-            task_name=row["task_name"],
-            trial_id=row["trial_id"],
-            job_id=row["job_id"],
-            group_id=UUID(row["round_pool"]),
-            round_number=index + 1,
-            score=float(row["reward"]),
-            included=index < rounds,
-        )
-        for task_id, task in samples.items()
-        for index, row in enumerate(task)
-    ]
-    return BenchmarkLeaderboardRow(
-        configuration_id=rows[0]["config_digest"],
-        configuration=configuration,
-        mean_score=fsum(float(row["reward"]) for row in selected) / len(selected)
-        if selected
-        else None,
-        completed_rounds=rounds,
-        covered_tasks=sum(bool(task) for task in samples.values()),
-        task_count=len(members),
-        next_round_covered_tasks=sum(len(task) > rounds for task in samples.values()),
-        pass_at_k=binary_pass_at_k(
-            [
-                [float(r["reward"]) >= 1 for r in task[:rounds]]
-                for task in samples.values()
-            ]
-        ),
-        evidence=evidence,
-    )
-
-
 async def _matching_trials(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -351,6 +272,7 @@ async def _matching_trials(
     eligible = eligible_round_trials(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
         rank_samples=True,
+        include_run_metrics=False,
     )
     selected_pools = list(pools)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -437,8 +359,20 @@ async def benchmark_leaderboard(
     revision: str | None,
     limit: int,
     offset: int,
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
 ) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within one revision for the benchmark owner."""
+    """Rank complete rounds within a saved group or legacy benchmark revision."""
+    if group_id is not None:
+        group = next(
+            (g for g in saved_groups(benchmark) if g.group_id == group_id), None
+        )
+        if group is None:
+            raise BenchmarkRevisionNotFound("unknown leaderboard group")
+        if not group.legacy:
+            return await comparison_leaderboard(
+                session, benchmark, principal, group, partition_id, limit, offset
+            )
     budget = ReadBudget()
     (
         current,
@@ -469,21 +403,7 @@ async def benchmark_leaderboard(
     if len(grouped) * len(members) > leaderboard_budget.MAX_AGGREGATION_CELLS:
         raise capacity_error()
     rows = [aggregate_configuration(samples, members) for samples in grouped.values()]
-    ranked = sorted(
-        (row for row in rows if row.mean_score is not None),
-        key=lambda row: (
-            -round(row.mean_score if row.mean_score is not None else 0.0, 12),
-            row.configuration_id,
-        ),
-    )
-    previous = None
-    rank = 0
-    for index, row in enumerate(ranked, 1):
-        mean_key = round(row.mean_score, 12) if row.mean_score is not None else None
-        if mean_key != previous:
-            rank = index
-        row.rank = rank
-        previous = mean_key
+    ranked = rank_rows(rows)
     progress = sorted(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),

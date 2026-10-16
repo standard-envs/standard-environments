@@ -2907,6 +2907,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # Immutable full-membership document, captured and hashed whole;
         # selected slots remain relational and SQL never queries this JSON.
         ("benchmark_membership_snapshots", "members"),
+        # Validated comparison settings are replaced whole under the benchmark lock;
+        # SQL reads relational identity/ownership and never queries this JSON.
+        ("custom_benchmarks", "leaderboard_groups"),
         ("endpoint_models", "requested_load_options"),
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),

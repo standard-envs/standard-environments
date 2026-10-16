@@ -17,6 +17,7 @@ import {
   type PlatformJobStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
+import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
   judgeConfigurationRefusal,
   judgeSelectionEnvironment,
@@ -87,7 +88,10 @@ export function TrialGradingRetryControl({
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
-    queryFn: () => fetchTrialRetryState(trialId),
+    queryFn: async () => {
+      const detail = await queryClient.fetchQuery(trialDetailQuery(trialId, devUserId));
+      return fetchTrialRetryState(trialId, detail);
+    },
   });
   const replacementJobId = state.data?.replacementJobId ?? null;
   const stateStatus = state.data?.replacementStatus ?? null;
@@ -116,9 +120,7 @@ export function TrialGradingRetryControl({
     onSuccess: async (jobId) => {
       setPickingJudge(false);
       watched.current = jobId;
-      await queryClient.invalidateQueries({
-        queryKey: ["trial", trialId, "grading-retry", devUserId],
-      });
+      await invalidateTrialDetail(queryClient, trialId, devUserId, "retry");
     },
   });
   useEffect(() => {
@@ -131,8 +133,8 @@ export function TrialGradingRetryControl({
     // The replacement just finished: the verifier, traces and outputs it
     // rewrote are stale until re-read (covers the retry-state key too).
     watched.current = null;
-    void queryClient.invalidateQueries({ queryKey: ["trial", trialId] });
-  }, [active, queryClient, replacementJobId, trialId]);
+    void invalidateTrialDetail(queryClient, trialId, devUserId);
+  }, [active, queryClient, replacementJobId, trialId, devUserId]);
 
   if (state.isError) {
     // Refetch-on-focus is off app-wide, so a failed first read needs a hand

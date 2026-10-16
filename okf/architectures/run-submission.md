@@ -819,10 +819,16 @@ do not become retryable. This adds no credential substitution or budget authorit
   lane with grader-only regrade (docker and the worker-local lanes, gcpbatch). A
   worker-local trial's recorded evidence is complete when its config, result and
   every unit's `agent/` and artifacts manifest exist (each `steps/<name>/` for a
-  multi-step trial, `regrade_policy.recorded_trial_complete`); once its folder is
-  gone, submit takes the trial's digest from the shipped tree's manifest when no
-  digest was retained (`_shipped_trial_digest`), and the worker re-hashes the
-  rebuilt folder against it before running. Since 2026-10-15 a trial whose task
+  multi-step trial, `regrade_policy.recorded_trial_complete`). Since 2026-10-15 a
+  worker-local regrade reads only the tree the run shipped to the bucket
+  (`LOCAL_SHIP_PHASE`), never a folder on any host's disk: submit takes the trial's
+  digest from the shipped tree's manifest under the same entry, byte and manifest
+  bounds the worker's rehash applies (`_shipped_trial_digest`), and the worker
+  re-hashes the rebuilt folder against it before running. A run whose ship never
+  landed (a workspace holding a link, which the bucket's layered store refuses, or
+  a failed upload) is refused as "retained agent outputs are unavailable" until
+  `docker-output-backfill` ships it; a digest the worker retained does not stand in
+  for the tree. This affects the docker and gke lanes. Since 2026-10-15 a trial whose task
   grades any step in shared mode, inside the agent's container, also keeps a
   container state record before each verifier (Harbor
   `harbor.trial.container_state`): `state/` for a single-step trial,
@@ -851,11 +857,11 @@ do not become retryable. This adds no credential substitution or budget authorit
   platform route with no judge credential is still cloned whole, since its env
   then reaches the verifier. A switched judge gets a route rebuilt for it (ticket 445, below). Lane
   follows the source: a worker-local
-  source (docker or gke) symlinks the retained trial tree
-  (`prepare_grading_retry`); when that folder is gone but the source shipped it
-  (`LOCAL_SHIP_PHASE`, 457), `prepare_grading_retry` rebuilds the one trial from
-  the bucket instead (`_shipped_trial_dir`, `trial_subtree`) and rehashes it
-  under the same evidence check; a Batch source builds the same agent-less `cas:`
+  source (docker or gke) has `prepare_grading_retry` rebuild the one trial from
+  the tree it shipped (`LOCAL_SHIP_PHASE`, 457; `_shipped_trial_dir`,
+  `trial_subtree`), whether or not its folder is still on disk, and rehash it
+  under the same evidence check; a trial name that is not one path segment is
+  refused ("retained trial path leaves its source job"); a Batch source builds the same agent-less `cas:`
   `source_jobs` config the run-group grader retry builds and keeps the
   source's sandbox placement; a lane the registry does not list
   (`lane_for`), a remote source with no retained output ref, or a multi-slot
@@ -2090,7 +2096,8 @@ The import records that store's scope beside its private snapshot digest; the co
   phase trees, Skill2Env pinned project snapshots and their private receipt references,
   the runner wheels a Batch job ships (`_code_env` through
   `clients.tree_cas`, since U9 in #620), the run folders local lanes ship
-  (`run_outputs.ship_run_folder`, into the app's storage), and uploaded skill
+  (`run_outputs.ship_run_folder`, into the app's storage; since 2026-10-15 a
+  worker-local regrade reads its trial only from that tree), and uploaded skill
   overlays (`skill_overlays.manifest_digest`), which a lane reads beside its task
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
@@ -2833,6 +2840,6 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses leaderboard task-source head `d842e1c79a30`, following
-selection head `a73d6b904e12` and
-Task QA merge revision `e947b955d610`.
+Runtime schema readiness uses saved comparison-group head `f15c0a8b9e21`, which adds
+nullable `custom_benchmarks.leaderboard_groups` JSONB after task-source revision
+`d842e1c79a30`; it changes no run execution or evidence tables.

@@ -1,0 +1,63 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:47:49Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench and retained-playback passages against client.ts, hooks.ts, trial-stream.ts, trial-detail-query.ts and trial-grading-retry-control.tsx; verified completed task transcript and grade controls with real data in the local app. Other sections were not reverified."
+  details: "Shared identity-scoped trial detail; 30-second freshness only for finished trials and trial-wide invalidation on regrade."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:48:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched trial, regrade, cache and transcript references in these dependency-linked notes; did not reread their broader contracts. The diff only shares existing authorized browser trial-detail reads; server policies, auth transport and run submission are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T22:54:13Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cache paragraph against trial-detail-query.ts and both grading retry invalidation paths; pending source reads are cancelled before dependent query invalidation. Other note sections were not reverified."
+  details: "Review fix prevents a pre-regrade response from repopulating the shared source."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/trial-detail-reads"
+  at: "2026-10-15T23:10:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed cache paragraph against fetchApiTrial payload omission, fetchRecordedTrajectory embedded fallback, and retry versus terminal invalidation scope. The real ge-x543 workspace still renders its completed transcript. Other note sections were not reverified."
+  details: "Keep Harbor payload out of the metadata cache and avoid trace rereads when regrading starts."

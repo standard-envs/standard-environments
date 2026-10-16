@@ -57,6 +57,12 @@ MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
 _MANIFEST_ENTRY_OVERHEAD = 160
 
 
+def manifest_entry_bytes(relative: str) -> int:
+    """The manifest bytes one entry at `relative` is charged: its path as `_encode`
+    writes it (JSON-escaped, quoted) plus the per-entry overhead bound."""
+    return len(json.dumps(relative)) + _MANIFEST_ENTRY_OVERHEAD
+
+
 def _stream_digest(path: Path) -> tuple[str, int]:
     """Content digest and size without holding the file in memory."""
     hasher = hashlib.sha256()
@@ -156,8 +162,7 @@ def tree_entries(
         if max_manifest_bytes is not None:
             # Charged as `_encode` will write it: JSON-escaped, quotes included
             # (Codex PR 397 r4: a control character expands sixfold).
-            relative_bytes = len(json.dumps(path.relative_to(root).as_posix()))
-            manifest_bytes += relative_bytes + _MANIFEST_ENTRY_OVERHEAD
+            manifest_bytes += manifest_entry_bytes(path.relative_to(root).as_posix())
             if manifest_bytes > max_manifest_bytes:
                 raise LayerManifestError(
                     f"tree manifest exceeds {max_manifest_bytes} bytes"

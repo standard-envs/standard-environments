@@ -1,0 +1,7 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/temp-guard-attestations"
+  at: "2026-10-15T23:21:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for allowlist, attestation, /tmp and temp folder: it lists control_plane_allowlist.toml as a source for Skill2Env's storage entries, and this change only removes the outside row for one OKF attestation file. Skill2Env rows and behavior are unchanged; the rest of the note was not re-read."
+  details: "Removed the temp-folder guard's allow row for okf/attestations/2026-10-15-shared-step-regrade-99ad3d.yaml; the guard now leaves every OKF attestation unread."

@@ -3,12 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { Markdown } from "@/components/ui/markdown";
+import { Markdown, MarkdownLink } from "@/components/ui/markdown";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import type { ManifestEntry } from "@/data/dataset-client";
 import {
@@ -66,6 +66,30 @@ function cell(name: string, value: string | undefined): string {
 /** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */
 function withoutComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->\s*/g, "");
+}
+
+/** Index retained Markdown and the one CSV schema supported by the results table. */
+function readablePaths(files: readonly ManifestEntry[]): ReadonlySet<string> {
+  const paths = new Set<string>();
+  for (const entry of files) {
+    const path = entry.path;
+    if (!entry.directory && (/\.md$/i.test(path) || path === "results.csv")) paths.add(path);
+  }
+  return paths;
+}
+
+/** Resolve file-relative citations against an encoded manifest path and retained index. */
+function reportFile(href: string, current: string, paths: ReadonlySet<string>): { path: string; fragment: string } | null {
+  if (/^(?:[a-z][a-z\d+.-]*:|[/\\])/i.test(href)) return null;
+  try {
+    const base = current.split("/").map(encodeURIComponent).join("/");
+    const url = new URL(href, `https://report.invalid/${base}`);
+    const path = decodeURIComponent(url.pathname.slice(1));
+    const fragment = decodeURIComponent(url.hash.slice(1));
+    return paths.has(path) ? { path, fragment } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The report's readable files, grouped as the side list shows them. */
@@ -215,7 +239,9 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["analyses", identity.userId, analysisId] }),
   });
   // The open file belongs to one analysis; navigating to another opens its entry file.
-  const [opened, setOpened] = useState<{ analysisId: string; path: string } | null>(null);
+  const [opened, setOpened] = useState<{ analysisId: string; path: string; fragment?: string } | null>(null);
+  const report = useRef<HTMLElement>(null);
+  const headingPrefix = `${useId()}-report-`;
   const selected = opened?.analysisId === analysisId ? opened.path : null;
   /** Open *next* in this analysis. */
   const setSelected = (next: string) => setOpened({ analysisId, path: next });
@@ -226,7 +252,25 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     queryFn: ({ signal }) => fetchAnalysisFile(analysisId, path!, signal),
     enabled: path !== null && ready,
   });
+  useEffect(
+    /** Scroll only after the cited report has rendered, including repeat fragment clicks. */
+    () => {
+      if (opened?.analysisId !== analysisId || !opened.fragment || file.data?.path !== opened.path) return;
+      const id = headingPrefix + opened.fragment;
+      const heading = Array.from(report.current?.querySelectorAll("[id]") ?? []).find(
+        /** Compare IDs directly so report fragments never become CSS selectors. */
+        (node) => node.id === id,
+      );
+      heading?.scrollIntoView({ block: "start" });
+    },
+    [opened, analysisId, file.data, headingPrefix],
+  );
   const detail = analysis.data;
+  const citationPaths = useMemo(
+    /** Build one membership index per report manifest, rather than scanning per link. */
+    () => readablePaths(detail?.files ?? []),
+    [detail?.files],
+  );
   const groups = detail && ready ? navGroups(detail.files, detail.entryFile) : [];
   const target = detail ? targetOf(detail) : null;
   const others = useQuery({
@@ -264,7 +308,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
     ) : null;
 
   return (
-    <div className="surface-neutral h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         eyebrow={
           head ? (
@@ -368,17 +412,32 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
               );
             })}
           </nav>
-          <section aria-label="Analysis file" className="min-w-0 flex-1">
+          <section ref={report} aria-label="Analysis file" className="min-w-0 flex-1">
             {othersNav}
             {file.isError ? <p role="alert" className="text-sm text-err">{path} could not be read.</p> : null}
             {file.data ? (
               file.data.path.endsWith(".csv") ? (
-                <ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} />
+                <div className="paper paper-report report rounded-xl border px-6 py-6"><ResultsTable key={analysisId} text={file.data.content} comparison={detail.targetKind === "comparison"} /></div>
               ) : (
                 // Review (Codex, PR 783), shown edge-case: only contributors publish, a file
                 // is capped at 2 MiB, and the transcript viewer renders agent-written
                 // Markdown the same way; truncating would hide part of the report.
-                <Markdown images={false}>{withoutComments(file.data.content)}</Markdown>
+                <div className="paper paper-report report rounded-xl border px-6 py-6"><div className="report-prose max-w-[85ch]">
+                <Markdown images={false} headingPrefix={headingPrefix} components={{
+                  /** Open retained citations here and preserve ordinary links elsewhere. */
+                  a: ({ children, href }) => {
+                    const destination = href ? reportFile(href, file.data.path, citationPaths) : null;
+                    if (!destination) return <MarkdownLink href={href}>{children}</MarkdownLink>;
+                    /** Select the decoded manifest path rather than the citation URL. */
+                    const openReport = () => setOpened({ analysisId, ...destination });
+                    return (
+                      <button type="button" className="text-accent underline underline-offset-2" onClick={openReport}>
+                        {children}
+                      </button>
+                    );
+                  },
+                }}>{withoutComments(file.data.content)}</Markdown>
+                </div></div>
               )
             ) : null}
           </section>
