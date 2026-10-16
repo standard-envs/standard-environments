@@ -103,3 +103,17 @@
   status: pass
   method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
   details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:39:49Z"
+  kind: reread
+  status: pass
+  method: "Read report privacy passages against analysis_facts and plugin_runs public_inputs; confirmed sharing preserves private prior inputs and comparison creator restrictions. Other sections were not reread."
+  details: "Correct analysis privacy boundary after full-gate regressions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:39:49Z"
+  kind: reread
+  status: pass
+  method: "Read report privacy passages against analysis_facts and plugin_runs public_inputs; confirmed sharing preserves private prior inputs and comparison creator restrictions. Other sections were not reread."
+  details: "Correct analysis privacy boundary after full-gate regressions."

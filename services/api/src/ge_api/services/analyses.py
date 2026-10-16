@@ -497,7 +497,6 @@ async def analysis_facts(
             )
         )
 
-    shared_source_ids: set[UUID] = set()
     comparison_ids = [
         row.analysis_id for row in rows if row.target_kind == AnalysisTarget.COMPARISON
     ]
@@ -517,16 +516,6 @@ async def analysis_facts(
             if source.target_kind != AnalysisTarget.COMPARISON
         ]
         source_facts = await analysis_facts(session, originals, principal)
-        shared_source_ids = set(
-            await session.scalars(
-                sa.select(Analysis.analysis_id).where(
-                    Analysis.analysis_id.in_(
-                        [source.analysis_id for source in originals]
-                    ),
-                    shared_analysis(principal),
-                )
-            )
-        )
     else:
         source_facts = None
 
@@ -612,7 +601,6 @@ async def analysis_facts(
         if not row.public_inputs and not (
             principal.is_admin
             or row.submitted_by == principal.user_id
-            or row.analysis_id in shared_ids
             or row.target_kind == AnalysisTarget.COMPARISON
         ):
             return False
@@ -627,13 +615,7 @@ async def analysis_facts(
             sources = comparisons.get(row.analysis_id, [])
             return (
                 bool(sources)
-                and (
-                    principal.is_admin
-                    or row.submitted_by == principal.user_id
-                    or all(
-                        source.analysis_id in shared_source_ids for source in sources
-                    )
-                )
+                and (principal.is_admin or row.submitted_by == principal.user_id)
                 and source_facts is not None
                 and all(
                     s.analysis_id in source_facts.readable

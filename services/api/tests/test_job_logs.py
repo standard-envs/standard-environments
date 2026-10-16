@@ -70,6 +70,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         job_id=job_id,
         submitted_by="owner",
         gateway_route=None,
+        harbor_job_config={},
         status="failed",
         log_redaction_by_pattern=False,
         credential_for=lambda role: None,
@@ -77,7 +78,9 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         output_dir=str(root / "jobs" / str(job_id)),
     )
     session = SimpleNamespace(
-        get=AsyncMock(return_value=job), scalars=AsyncMock(return_value=[])
+        get=AsyncMock(return_value=job),
+        scalars=AsyncMock(return_value=[]),
+        scalar=AsyncMock(return_value=False),
     )
     app = FastAPI()
     app.include_router(router)

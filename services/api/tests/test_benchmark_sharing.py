@@ -233,6 +233,16 @@ async def test_shared_report_reads_and_revocation(
         headers={**as_user(STRANGER), **GZIP},
     )
     assert refused.status_code == 404
+    from ge_api.db.tables import Analysis
+
+    await session.execute(
+        sa.update(Analysis)
+        .where(Analysis.analysis_id == published.json()["analysis_id"])
+        .values(public_inputs=False)
+    )
+    await session.commit()
+    assert (await client.get(detail_path, headers=as_user(STRANGER))).status_code == 404
+    assert (await client.get(detail_path, headers=as_user(OWNER))).status_code == 200
     await client.delete(f"{grant_path}/{STRANGER}", headers=as_user(OWNER))
     assert (await client.get(detail_path, headers=as_user(STRANGER))).status_code == 404
 

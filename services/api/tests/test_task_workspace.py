@@ -150,6 +150,7 @@ weight = 2.0
             ],
         },
         "can_edit": True,
+        "can_save_private": True,
         # The corpus task names no agent timeout: short, so no continuation.
         "continue_until_budget": False,
     }
