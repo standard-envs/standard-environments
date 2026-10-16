@@ -244,7 +244,7 @@ Shared editors refresh both owned and shared benchmark lists after field or arch
 
 Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior.
 
-Grants live in `custom_benchmark_shares`; `benchmark_access.py` supplies task and evaluation predicates. Read paths check grants in the database. Grant changes call the user-scope entry point in `task_share_invalidation`, which owns local transaction invalidation and PostgreSQL notification delivery; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
+Grants live in `custom_benchmark_shares`; `benchmark_access.py` supplies task and evaluation predicates. Read paths check grants in the database. Job polling and retained logs use one job-read authorization check, preserving owner/operator access and applying the same shared-evidence boundary. Grant changes call the user-scope entry point in `task_share_invalidation`, which owns local transaction invalidation and PostgreSQL notification delivery; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
 
 ## Forking
 

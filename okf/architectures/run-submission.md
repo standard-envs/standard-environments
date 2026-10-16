@@ -2153,9 +2153,10 @@ until its removal, which needs the principal's yes.
 
 ## Retained job logs (2026-09-10)
 
-`GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
-submitter or an admin, using the same non-disclosing 404 as job status. It does
-not require a Trial row. GCP reads use the phase output manifest and
+`GET /jobs/{job_id}/logs` and job status use one authorization check: the submitter,
+an authorized operator, or a benchmark recipient with readable shared evidence.
+Owner-only evidence stays submitter-only; other callers receive a non-disclosing 404.
+Logs do not require a Trial row. GCP reads use the phase output manifest and
 configured cloud estate (`phase_storage`, which reads a pre-U9 tree only from the CAS once
 `GE_GCPBATCH__LEGACY_TREES_MIGRATED` is set, and `phase_output_digests`: the ingested
 `job_provider_phases` row, else the runner handle in `external_ref`; the trial

@@ -1,0 +1,30 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:48:15Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read Sharing and Retained job logs against the common job-read helper and both endpoint calls; updated their authorization description. Storage, credential scrubbing and other note sections were not re-verified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:48:15Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read Sharing and Retained job logs against the common job-read helper and both endpoint calls; updated their authorization description. Storage, credential scrubbing and other note sections were not re-verified."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:49:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for job logs, retained logs, /jobs/ and authorization. Worker log shipping and Task QA source-authorization passages do not change with the read-helper extraction; these notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:49:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for job logs, retained logs, /jobs/ and authorization. Worker log shipping and Task QA source-authorization passages do not change with the read-helper extraction; these notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:49:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for job logs, retained logs, /jobs/ and authorization. Worker log shipping and Task QA source-authorization passages do not change with the read-helper extraction; these notes were not otherwise re-read."

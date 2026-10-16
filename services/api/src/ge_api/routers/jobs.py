@@ -109,6 +109,28 @@ from ge_core.ports.runner import RunStatus
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
+async def _readable_job(
+    session: DbSession, principal: Principal, job_id: UUID
+) -> JobSubmission:
+    """Resolve a job readable through ownership or a privacy-safe benchmark grant."""
+    job = await session.get(JobSubmission, job_id)
+    if job is None or not (
+        viewer_owns(job, principal)
+        or await session.scalar(
+            sa.select(
+                sa.and_(
+                    shared_job(principal, JobSubmission.job_id),
+                    job_evidence_allowed(principal),
+                )
+            ).where(JobSubmission.job_id == job_id)
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
+        )
+    return job
+
+
 async def _read(
     session: DbSession,
     job: JobSubmission,
@@ -472,21 +494,7 @@ async def get_job(
     principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
 ) -> JobSubmissionRead:
     """Poll readable job evidence, keeping operational fields with its owner/admin."""
-    job = await session.get(JobSubmission, job_id)
-    if job is None or not (
-        viewer_owns(job, principal)
-        or await session.scalar(
-            sa.select(
-                sa.and_(
-                    shared_job(principal, JobSubmission.job_id),
-                    job_evidence_allowed(principal),
-                )
-            ).where(JobSubmission.job_id == job_id)
-        )
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
-        )
+    job = await _readable_job(session, principal, job_id)
     return await _read(session, job, principal, live_relay_store=live_relays)
 
 
@@ -588,20 +596,8 @@ async def retry_agent(
 async def get_job_logs(
     principal: CurrentUser, session: DbSession, services: CoreServices, job_id: UUID
 ) -> list[JobLogRead]:
-    """The job's phase logs, for its submitter or an admin."""
-    job = await session.get(JobSubmission, job_id)
-    if job is None or not (
-        viewer_owns(job, principal)
-        or await session.scalar(
-            sa.select(
-                sa.and_(
-                    shared_job(principal, JobSubmission.job_id),
-                    job_evidence_allowed(principal),
-                )
-            ).where(JobSubmission.job_id == job_id)
-        )
-    ):
-        raise HTTPException(status_code=404, detail=f"no job {job_id}")
+    """Read phase logs under the same ownership and privacy rules as job polls."""
+    job = await _readable_job(session, principal, job_id)
 
     async def read() -> list[JobLogRead]:
         """Every phase's log, read under the log-read admission."""
