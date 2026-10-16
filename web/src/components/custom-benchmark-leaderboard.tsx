@@ -88,6 +88,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
       const params = new URLSearchParams(window.location.search);
+      openEditor();
       setGroupId(params.get("leaderboard_group")); setPartitionId(params.get("leaderboard_partition"));
       setRevision(null); setOffset(0); setNavigationRestored(true);
     }
@@ -96,6 +97,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   }, []);
   /** Keep comparison identities in the URL and reset pagination together. */
   function chooseComparison(id: string | null, partition: string | null = null) {
+    openEditor();
     setGroupId(id); setPartitionId(partition); setRevision(null); setOffset(0);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
@@ -107,6 +109,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   function openEditor(group?: ComparisonGroup) {
     editorSession.current += 1;
     setEditing(group);
+    setEditorError(undefined);
     setEditorLoading(false);
     setEditorRevision(/** Advance the editor key for a new settings snapshot. */ (value) => value + 1);
   }
@@ -132,7 +135,10 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
           break;
         case "edit":
         case "duplicate":
-          if (!current) throw new Error("This group was removed. Reload the group list.");
+          if (!current) {
+            void groupsQuery.refetch();
+            throw new Error("This group was removed. Choose another group from the refreshed list.");
+          }
           nextGroup = current;
           if (mode === "duplicate") {
             nextGroup = current.legacy ? newComparisonGroup(settings, `${current.name} copy`)
