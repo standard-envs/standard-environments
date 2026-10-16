@@ -1415,6 +1415,7 @@ it("keeps asking for every version on later pages", async () => {
   );
 });
 
+/** Custom batch expansion uses trial counts without substituting job counts. */
 it("batches custom trial counts independently of zero or unknown job counts", async () => {
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
   serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);

@@ -17,6 +17,7 @@ function setup(ids: string[], userId = "viewer") {
   });
 }
 
+/** Loaded detail chunks remain visible while failed chunks retry. */
 it("loads serial chunks of 100, retains completed details on failure and retries only missing IDs", async () => {
   const ids = Array.from({ length: 205 }, (_, index) => `trial-${index}`);
   const pending: { resolve: (value: Readonly<Record<string, api.RunTrialSummary>>) => void; reject: (error: Error) => void }[] = [];
@@ -41,6 +42,7 @@ it("loads serial chunks of 100, retains completed details on failure and retries
   await waitFor(() => expect(Object.keys(view.result.current.summaries)).toHaveLength(205));
 });
 
+/** Collapse cancels pending reads; reopening reuses only the same viewer's cache. */
 it("cancels collapsed inventories and scopes retained details to the viewer", async () => {
   const signals: AbortSignal[] = [];
   const load = vi.spyOn(api, "fetchRunTrialSummaries").mockImplementation((_ids, signal) => {

@@ -1241,6 +1241,7 @@ describe("BenchmarkDetail", () => {
     await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Completed graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
+  /** Batch expansion follows trial counts and checks missing counts only for truncated membership. */
   it.each([false, true])("batches visible trial counts independently of job counts (truncated %s)", async (truncated) => {
     const tasks = [task(1), task(2), task(3)];
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);

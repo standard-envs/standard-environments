@@ -292,6 +292,7 @@ describe("run row menu", () => {
     expect(screen.queryByRole("button", { name: "Actions for run ccccdddd" })).toBeNull();
   });
 
+  /** Each owned job offers its menu on its first trial row. */
   it("keeps real job menus on the first owned child and leaves grouped summaries clear", async () => {
     const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
     const group = [own, theirs].map((member, index) => ({ ...member, taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: index === 0 ? ["own-first", "own-second"] : ["other"] }));

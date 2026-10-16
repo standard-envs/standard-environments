@@ -497,6 +497,7 @@ it("keeps trial summaries keyed by retained trial id", async () => {
   expect(result?.items[0].trialSummaries?.[id]).toEqual(summary);
 });
 
+/** Detail requests carry only the explicitly requested trial IDs. */
 it("marks deferred details and fetches one explicit trial summary batch", async () => {
   const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], cost_usd: null, retained_metrics: null, n_input_tokens: null, n_cache_tokens: null, n_output_tokens: null };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([runWire({ trial_summaries_deferred: true })])).mockResolvedValueOnce(json({ [TRIAL_ID]: summary })));
