@@ -240,6 +240,8 @@ My tasks keeps My benchmarks owner-scoped and adds Shared with me. View includes
 
 Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
 
+Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior.
+
 Grants live in `custom_benchmark_shares`; `benchmark_access.py` supplies task and evaluation predicates. Read paths check grants in the database. Grant changes invalidate the recipient's stream authorization cache locally and through the existing PostgreSQL notification channel; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
 
 ## Forking

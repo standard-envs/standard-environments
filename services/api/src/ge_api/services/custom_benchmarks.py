@@ -153,14 +153,17 @@ async def load_owned(
     *,
     for_update: bool = False,
     for_share: bool = False,
-    edit: bool = True,
+    edit: bool | None = None,
 ) -> CustomBenchmark:
-    """The benchmark if the caller owns it or is an admin.
-    Anyone else gets not found, never forbidden."""
+    """Load for owners/admins by default; explicit edit opts in to shared access.
+    Anyone without the required access gets not found, never forbidden."""
     query = sa.select(CustomBenchmark).where(
         CustomBenchmark.benchmark_id == benchmark_id
     )
-    query = query.where(benchmark_access(principal, edit=edit))
+    if edit is not None:
+        query = query.where(benchmark_access(principal, edit=edit))
+    elif not principal.is_admin:
+        query = query.where(CustomBenchmark.owner_id == principal.user_id)
     if for_update:
         query = query.with_for_update()
     elif for_share:
@@ -331,7 +334,9 @@ async def update_custom_benchmark(
     fields: BenchmarkFields,
 ) -> CustomBenchmark:
     """Replaces a live benchmark's fields after registry validation."""
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_update=True, edit=True
+    )
     require_live(benchmark)
     valid = validate_fields(fields)
     benchmark.name = valid.name
@@ -350,7 +355,9 @@ async def archive_custom_benchmark(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> CustomBenchmark:
     """Stamps a live benchmark archived; its members and runs are kept."""
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_update=True, edit=True
+    )
     require_live(benchmark)
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
@@ -398,7 +405,9 @@ async def set_member_order(
     expected_task_ids: Sequence[UUID],
 ) -> CustomBenchmark:
     """Reorder or drop existing members without adding tasks."""
-    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    benchmark = await load_owned(
+        session, principal, benchmark_id, for_update=True, edit=True
+    )
     require_live(benchmark)
     if len(set(task_ids)) != len(task_ids):
         raise CustomBenchmarkInvalid("a task may appear only once")

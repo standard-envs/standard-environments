@@ -110,7 +110,7 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
@@ -1265,7 +1265,9 @@ async def retry_agent_job(
     draft_run = await session.get(DraftRevisionRun, source.job_id)
     if source.task_id is not None:
         task = await session.scalar(
-            sa.select(Task).where(Task.task_id == source.task_id, visible_to(principal))
+            sa.select(Task).where(
+                Task.task_id == source.task_id, runnable_to(principal)
+            )
         )
         if task is None:
             raise JobSubmissionRefused(f"no task {source.task_id}")

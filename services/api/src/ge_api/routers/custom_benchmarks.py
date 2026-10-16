@@ -664,7 +664,7 @@ async def update_leaderboard_settings(
         async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
             async with leaderboard_admission.admission(slot):
                 benchmark = await load_owned(
-                    session, principal, benchmark_id, for_update=True
+                    session, principal, benchmark_id, for_update=True, edit=True
                 )
                 require_live(benchmark)
                 result = await write_settings(session, benchmark, body, principal)

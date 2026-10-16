@@ -98,7 +98,7 @@ from ge_api.services.sandbox_stage import (
 )
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import counted_evidence
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
@@ -649,7 +649,9 @@ async def _select_custom_tasks(
     try:
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
-        benchmark = await load_owned(session, principal, benchmark_id, for_share=True)
+        benchmark = await load_owned(
+            session, principal, benchmark_id, for_share=True, edit=True
+        )
         require_live(benchmark)
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
@@ -805,7 +807,7 @@ async def select_tasks(
         )
         .where(
             CanonicalDatasetTask.dataset_id == body.dataset_id,
-            visible_to(principal),
+            runnable_to(principal),
         )
         .order_by(CanonicalDatasetTask.ordinal)
     )

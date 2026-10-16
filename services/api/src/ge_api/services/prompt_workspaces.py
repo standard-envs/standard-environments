@@ -177,8 +177,6 @@ async def load_base(
     anyone else's, and refused until imported (or archived, when *writable*)."""
     try:
         benchmark = await load_owned(session, principal, benchmark_id)
-        if benchmark.owner_id != principal.user_id and not principal.is_admin:
-            raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
         if writable:
             require_live(benchmark)
     except CustomBenchmarkNotFound as exc:

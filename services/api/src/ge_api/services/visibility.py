@@ -67,6 +67,18 @@ def _invalidate_trial_stream_authorization_for_write(
 
 def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     """Return the SQL predicate for tasks readable by *principal* (None: a visitor)."""
+    return _task_access(principal, benchmark_edit=False)
+
+
+def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Preserve task execution rights while requiring Edit for benchmark grants."""
+    return _task_access(principal, benchmark_edit=True)
+
+
+def _task_access(
+    principal: Principal | None, *, benchmark_edit: bool
+) -> sa.ColumnElement[bool]:
+    """Combine existing task access with the required benchmark grant level."""
     # Generated imports commit their private task and origin in one transaction.
     # Other sessions cannot read the intermediate row; triggers guard publication.
     if principal is None:
@@ -91,7 +103,9 @@ def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             )
         ),
     )
-    return sa.or_(own, curated, published, shared, shared_task(principal))
+    return sa.or_(
+        own, curated, published, shared, shared_task(principal, edit=benchmark_edit)
+    )
 
 
 def private_job(job: JobSubmission) -> bool:

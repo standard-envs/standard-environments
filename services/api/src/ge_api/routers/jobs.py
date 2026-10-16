@@ -94,7 +94,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.visibility import job_evidence_allowed, visible_to
+from ge_api.services.visibility import job_evidence_allowed, runnable_to
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -221,33 +221,10 @@ async def create_job(
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
-    """Queue one job. It is durable the moment this returns.
-
-    **Visibility decides who can run what**, rather than a second rule invented
-    here. A caller who cannot see a task gets the same 404 every other route
-    gives them, so "does not exist" and "is not yours" stay indistinguishable
-    (007) -- and a caller who *can* see it may run it. That is the deliberate
-    difference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate
-    run writes a verdict onto someone else's task, and this writes trials that
-    belong to the person who asked for them.
-
-    The runner is the security boundary behind that rule (ticket 022). Harbor
-    receives a fixed bootstrap environment, then exact pairs from the reviewed
-    `job_env` selector registry,
-    then only the platform/vault credential layers. A contributor-controlled
-    `${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider
-    state exported by the worker host; a required absent name fails Harbor's
-    preflight before task execution. Narrowing this route to author-or-admin
-    would not provide that property -- the author is the easiest exfiltration
-    path -- so the boundary remains at process launch where every task phase
-    shares it.
-
-    Nothing is launched here. The worker claims the row, materialises the
-    bundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.
-    """
+    """Queue a task executable by the caller, or their own pinned draft revision."""
     if body.task_id is not None:
         subject: Task | DraftRunSubject | None = await session.scalar(
-            sa.select(Task).where(Task.task_id == body.task_id, visible_to(principal))
+            sa.select(Task).where(Task.task_id == body.task_id, runnable_to(principal))
         )
         if subject is None:
             raise HTTPException(
