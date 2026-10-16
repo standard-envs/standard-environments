@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_dataset_reads_api import (
     READER,
@@ -26,6 +27,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.completed_rounds import register_completed_rounds
+from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
@@ -343,3 +345,15 @@ async def test_an_import_on_an_older_version_still_counts_as_imported(
     [row] = (await _board(client, new))["items"]
 
     assert (row["imported_task_count"], row["older_version_task_count"]) == (1, 1)
+
+
+def test_version_ranking_runs_once_per_statement() -> None:
+    """Postgres guesses one row per CTE, so an inlined version rank re-ran per trial
+    (14 s on a 1,652-trial dataset); materialized, it is computed once."""
+    sql = str(
+        eligible_round_trials(community_scope(UUID(int=1))).compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert "represented_trials AS MATERIALIZED" in sql

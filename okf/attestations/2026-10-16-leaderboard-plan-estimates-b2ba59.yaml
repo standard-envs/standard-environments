@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-plan-estimates"
+  at: "2026-10-16T19:55:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the community leaderboard materialization paragraph against eligible_round_trials in dataset_leaderboard.py (represented_trials, agent_retry_root_order, agent_attempt_counts); rest of the note not re-read."
+  details: "The newest-version ranking CTE is materialized; records why (one-row CTE estimate, 1,652-trial leaderboard past the ten-second deadline)."

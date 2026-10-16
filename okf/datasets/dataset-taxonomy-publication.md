@@ -669,7 +669,11 @@ filtered totals retain their existing meaning. Query-work tests bound examined
 rows across all scan executions, including filtered rows and empty probes.
 
 Community leaderboards materialize retry ancestry, root ordering and attempt
-counts once per query. These intermediate results live only for the statement;
+counts once per query. Since 2026-10-16 the newest-version ranking per round
+(`represented_trials` in `dataset_leaderboard.py`) is materialized too: inlined,
+Postgres's one-row CTE estimate reran it once per trial after the retained-metrics
+join, and a 1,652-trial dataset's leaderboard went past the ten-second deadline.
+These intermediate results live only for the statement;
 they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 The one-per-principal and four-per-process admission limits still apply; their

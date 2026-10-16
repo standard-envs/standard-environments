@@ -480,6 +480,9 @@ def eligible_round_trials(
         )
         .label("version_rank"),
     ).cte("represented_trials")
+    # Postgres guesses one row per CTE and, inlined, reran this window per trial
+    # in the joins below: 14 s on a 1,652-trial dataset.
+    represented = represented.prefix_with("MATERIALIZED")
     numbered = (
         sa.select(represented)
         .where(represented.c.version_rank == 1)
