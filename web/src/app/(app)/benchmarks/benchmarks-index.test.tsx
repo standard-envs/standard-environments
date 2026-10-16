@@ -364,6 +364,7 @@ describe("BenchmarksPage", () => {
     await waitFor(() => expect(within(viewport).getAllByRole("row")).toHaveLength(6));
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(viewport).toHaveStyle({ maxHeight: "270px" });
+    expect(within(viewport).getByRole("columnheader", { name: "Mean score" }).closest("thead")).toHaveClass("sticky", "top-0");
     expect(within(viewport).getByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
     expect(activity).not.toHaveBeenCalled();
   });
