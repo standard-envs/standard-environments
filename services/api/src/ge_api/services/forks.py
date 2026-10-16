@@ -42,10 +42,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CustomBenchmark,
+    CustomBenchmarkTask,
     Skill2EnvTaskOrigin,
     Task,
     TaskDraft,
 )
+from ge_api.services.benchmark_access import benchmark_grant
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
@@ -54,6 +56,7 @@ from ge_api.services.bundles import (
     TaskOrgRefused,
     harbor_content_digest_from_entries,
     index_prepared_bundle,
+    lock_task_identity,
     parse_bundle,
 )
 from ge_api.services.custom_benchmarks import (
@@ -65,7 +68,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.orgs import fork_org
 from ge_api.services.task_images import inherit_image_bindings
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -328,7 +331,13 @@ def _fork_stem(parent_name: str) -> str:
 # Reviewed (2026-09-30): naming is one query per parent however many names are held;
 # the principal chose no per-owner fork quota, as a whole 12k-task benchmark may be
 # forked, and a request already carries at most 50 ids.
-async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> str:
+async def _free_fork_name(
+    session: AsyncSession,
+    org: str,
+    parent_name: str,
+    *,
+    reserved: set[str] | None = None,
+) -> str:
     """`<stem>-fork`, then `-fork-2` and up with no ceiling, past every identity held.
     One query reads every name under the stem, however many there are."""
     stem = _fork_stem(parent_name)
@@ -354,6 +363,7 @@ async def _free_fork_name(session: AsyncSession, org: str, parent_name: str) -> 
             )
         )
     )
+    taken.update(reserved or ())
     n = 1
     while candidate(n) in taken:
         n += 1
@@ -369,10 +379,24 @@ async def fork_for_user(
     benchmark_id: UUID | None = None,
     new_benchmark: BenchmarkFields | None = None,
 ) -> ForkBatch:
-    """Fork visible tasks under the caller's org, optionally into a benchmark.
+    """Fork runnable tasks under the caller's org, optionally into a benchmark.
     Ordinary forks keep accepted state and lanes; generated forks start draft."""
-    # Share-locked in id order before visibility is read: a revocation locks the
-    # task FOR UPDATE, so it lands wholly before this check or waits for the fork.
+    sources = list(
+        await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
+    )
+    names: dict[UUID, str] = {}
+    reserved: set[str] = set()
+    for task in sorted(sources, key=lambda task: (_fork_stem(task.name), task.task_id)):
+        name = await _free_fork_name(
+            session, principal.user_id, task.name, reserved=reserved
+        )
+        names[task.task_id] = name
+        reserved.add(name)
+    identities = {(task.org, task.name) for task in sources}
+    identities.update((principal.user_id, name) for name in names.values())
+    for org, name in sorted(identities):
+        await lock_task_identity(session, org, name)
+    # Identity precedes task rows, matching deletion and authoring lock order.
     parents = {
         task.task_id: task
         for task in await session.scalars(
@@ -383,10 +407,31 @@ async def fork_for_user(
             .execution_options(populate_existing=True)
         )
     }
+    source_benchmarks = sa.and_(
+        CustomBenchmark.benchmark_id.in_(
+            sa.select(CustomBenchmarkTask.benchmark_id).where(
+                CustomBenchmarkTask.task_id.in_(list(parents))
+            )
+        ),
+        benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
+    )
+    if benchmark_id is not None:
+        await load_owned(session, principal, benchmark_id)
+        source_benchmarks = sa.or_(
+            source_benchmarks, CustomBenchmark.benchmark_id == benchmark_id
+        )
+    # Lock the whole source/target union once; per-task ordering can invert in bulk.
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(source_benchmarks)
+        .order_by(CustomBenchmark.benchmark_id)
+        .with_for_update()
+    )
+    # A fork creates an owned runnable copy; benchmark View alone cannot authorize it.
     visible = set(
         await session.scalars(
             sa.select(Task.task_id).where(
-                Task.task_id.in_(list(parents)), visible_to(principal)
+                Task.task_id.in_(list(parents)), runnable_to(principal)
             )
         )
     )
@@ -415,7 +460,7 @@ async def fork_for_user(
             # Reviewed (2026-09-30): the org is the user id, a uuid4 string from
             # identity.py (dev ids are slugs), so it always fits the identifier
             # charset; My tasks uses the same default org for a new draft.
-            name = await _free_fork_name(session, principal.user_id, parent.name)
+            name = names[task_id]
             try:
                 fork = (
                     await fork_task(

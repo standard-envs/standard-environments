@@ -1,0 +1,6 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T20:47:18Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of fork_for_user sorted identity/task/benchmark locking and destination reservation against deletion and grant mutation lock order; focused PostgreSQL race tests recorded separately."

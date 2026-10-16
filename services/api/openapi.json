@@ -31907,7 +31907,7 @@
     },
     "/forks": {
       "post": {
-        "description": "Forks up to 50 visible tasks as private copies.\nThey may join an existing benchmark or a new one.",
+        "description": "Forks up to 50 execution-authorized tasks as private copies.\nThey may join an existing benchmark or a new one.",
         "operationId": "createForks",
         "requestBody": {
           "content": {
@@ -31940,7 +31940,7 @@
             "description": "The new benchmark's fields are invalid"
           }
         },
-        "summary": "Fork visible tasks into private runnable copies",
+        "summary": "Fork execution-authorized tasks into private copies",
         "tags": [
           "forks"
         ]
@@ -41156,7 +41156,7 @@
             "description": "Layered authoring storage unavailable"
           }
         },
-        "summary": "Fork one visible immutable task into a private authoring draft",
+        "summary": "Fork one execution-authorized task into a private authoring draft",
         "tags": [
           "authoring"
         ]

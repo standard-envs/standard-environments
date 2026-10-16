@@ -460,7 +460,7 @@ async def create_authoring_draft(
             "description": "Exact idempotent fork draft resumed",
         },
     },
-    summary="Fork one visible immutable task into a private authoring draft",
+    summary="Fork one execution-authorized task into a private authoring draft",
 )
 async def fork_authoring_draft(
     body: ForkAuthoringDraftCreate,

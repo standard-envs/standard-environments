@@ -50,7 +50,7 @@ from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.upload_secrets import check_written_files
-from ge_api.services.visibility import may_edit, visible_to
+from ge_api.services.visibility import may_edit, runnable_to
 from ge_core.bundle import (
     DIGEST_FILES,
     MAX_TREE_ENTRIES,
@@ -749,28 +749,31 @@ async def create_or_resume_new_draft(
     return _snapshot(draft, revision)
 
 
-async def _visible_fork_parent(
+async def _runnable_fork_parent(
     session: AsyncSession,
     principal: Principal,
     parent_task_id: UUID,
     *,
     for_update: bool = False,
 ) -> Task:
+    """Require execution access, rechecked under source and granting-benchmark locks."""
     statement = sa.select(Task).where(Task.task_id == parent_task_id)
     if not for_update:
-        statement = statement.where(visible_to(principal))
+        statement = statement.where(runnable_to(principal))
     else:
-        statement = statement.with_for_update().execution_options(
+        statement = statement.with_for_update(read=True).execution_options(
             populate_existing=True
         )
     parent = await session.scalar(statement)
     if parent is None:
         raise AuthoringNotFound(f"no task {parent_task_id}")
+    if for_update:
+        await lock_task_benchmark_grants(session, parent, principal)
     if for_update and not await session.scalar(
         sa.select(sa.literal(True)).where(
             sa.exists().where(
                 Task.task_id == parent_task_id,
-                visible_to(principal),
+                runnable_to(principal),
             )
         )
     ):
@@ -845,7 +848,7 @@ async def create_or_resume_fork_draft(
 ) -> ForkDraftCreation:
     """Create one private draft whose only initial content delta is its identity."""
     storage = _require_layered_storage(storage)
-    parent = await _visible_fork_parent(session, principal, parent_task_id)
+    parent = await _runnable_fork_parent(session, principal, parent_task_id)
     if parent.archive_digest is None:
         raise AuthoringValidationError("parent bundle is absent from object storage")
     parent_digest = parent.digest
@@ -867,10 +870,13 @@ async def create_or_resume_fork_draft(
     )
     existing = await session.scalar(existing_query)
     if existing is not None:
-        parent = await _visible_fork_parent(
+        for identity in sorted(
+            {(parent.org, parent.name), (resolved_org, resolved_name)}
+        ):
+            await lock_task_identity(session, *identity)
+        parent = await _runnable_fork_parent(
             session, principal, parent_task_id, for_update=True
         )
-        await lock_task_identity(session, resolved_org, resolved_name)
         if await session.scalar(
             sa.select(sa.literal(True)).where(
                 sa.exists().where(Task.org == resolved_org, Task.name == resolved_name)
@@ -897,7 +903,9 @@ async def create_or_resume_fork_draft(
             "parent bundle is unavailable for fork authoring"
         ) from exc
 
-    parent = await _visible_fork_parent(
+    for identity in sorted({(parent.org, parent.name), (resolved_org, resolved_name)}):
+        await lock_task_identity(session, *identity)
+    parent = await _runnable_fork_parent(
         session, principal, parent_task_id, for_update=True
     )
     if (parent.digest, parent.archive_digest) != (
@@ -905,7 +913,6 @@ async def create_or_resume_fork_draft(
         parent_archive_digest,
     ):
         raise AuthoringConflict("fork parent changed while its bundle was prepared")
-    await lock_task_identity(session, resolved_org, resolved_name)
     if await session.scalar(
         sa.select(sa.literal(True)).where(
             sa.exists().where(Task.org == resolved_org, Task.name == resolved_name)

@@ -248,20 +248,16 @@ Grants live in `custom_benchmark_shares`; `benchmark_access.py` supplies task an
 
 ## Forking
 
-`POST /forks` takes up to 50 visible task ids and, optionally, a target: an
+`POST /forks` takes up to 50 execution-authorized task ids and, optionally, a target: an
 existing live benchmark the caller owns (`benchmark_id`) or the fields to create
-one (`new_benchmark`). One request is one transaction. For each parent,
+one (`new_benchmark`). Both `POST /forks` and `POST /tasks/{task_id}/fork` require execution-authorized sources. Benchmark-derived source access requires Edit on a live benchmark: View alone cannot create an owned runnable copy or fork draft. Public, owned, operator and independent task-share access retain their existing behavior. One request is one transaction. For each parent,
 `fork_for_user` runs the one-step `fork_task` under the caller's own org
 (`org = user_id`), which its first fork claims for the caller, since a fork outside
 its parent's org follows the org rules (`task-orgs.md`), naming it `<parent>-fork`, then `-fork-2` and so on while a
 task or an open new-task draft holds the name, with no ceiling; one query reads
 every name under the stem. The stem is the parent's name with each run of characters outside
 `[A-Za-z0-9._-]` turned into one dash, since ingest accepts any name after the
-slash. Parents are share-locked in id order before visibility is read, so a share
-revocation (which locks the task `FOR UPDATE`) lands wholly before the check or
-waits for the fork. Parents are forked in the order of their new names (stem,
-then id), so any two batches take the identity locks those names need in one
-order, whichever parents they name;
+slash. A batch reserves distinct destination names, then locks the sorted union of source and destination identities before source task rows. It locks the sorted union of granting source benchmarks and the requested target before rechecking execution access. Revocation, downgrade, archive and member removal therefore finish before that check or wait for the fork transaction; direct task-share revocation remains serialized by the source task lock. Draft-fork creation and resume use the same identities-first order, a source task share lock and granting benchmark locks before the final source check. A destination name occupied while the request waits produces the existing fork refusal. Parents are forked in their new-name order (stem, then id);
 the response and the benchmark keep the request's order. The fork is `private`, keeps the
 parent's `provenance` (a fork of a benchmark task is still benchmark-derived),
 records `forked_from_digest` (a fork stores one new object, its renamed `task.toml`,
