@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/pr999-feedback"
+  at: "2026-10-16T03:59:20Z"
+  kind: reread
+  status: pass
+  method: "Read evidence inventory section against labeled execution SQL fields and RowMapping projection; ran endpoint retry-lineage plus existing privacy, budget and legacy inventory tests."
+  details: "Projection uses named fields without changing selection semantics or ReadBudget metrics; a retained attempt-only retry has endpoint coverage."

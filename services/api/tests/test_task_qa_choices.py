@@ -532,3 +532,70 @@ async def test_selected_job_map_requires_exact_run_keys_before_reads(key_error):
             },
         )
     assert error.value.status_code == 422
+
+
+async def test_attempt_only_retry_appears_in_endpoint_group_choices(
+    client, session, users
+):
+    """A retained replacement linked only by attempt lineage remains selectable."""
+    import sqlalchemy as sa
+    from test_custom_benchmark_delete_api import _launched
+
+    from ge_api.db.tables import (
+        RunGroupAttemptCurrentExecution,
+        RunGroupAttemptExecution,
+        RunGroupAttemptInitialJob,
+        RunGroupJob,
+    )
+    from ge_api.testing import as_user
+    from ge_core.ports.runner import RunStatus
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings, run_group_ids=[str(runs[0].group_id)])
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    initial = await _launched(session, runs[0], versions[1][0])
+    initial.status = RunStatus.FAILED
+    retry, trial = await _trial(session, runs[0], versions[1][0])
+    await session.execute(
+        sa.delete(RunGroupJob).where(RunGroupJob.job_id == retry.job_id)
+    )
+    slot_id = await session.scalar(
+        sa.select(RunGroupAttemptInitialJob.slot_id).where(
+            RunGroupAttemptInitialJob.job_id == initial.job_id
+        )
+    )
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot_id,
+            group_id=runs[0].group_id,
+            task_id=retry.task_id,
+            job_id=retry.job_id,
+            attempt_number=1,
+            predecessor_attempt_number=0,
+            predecessor_job_id=initial.job_id,
+        )
+    )
+    await session.flush()
+    current = await session.get(RunGroupAttemptCurrentExecution, slot_id)
+    current.attempt_number, current.job_id = 1, retry.job_id
+    await session.flush()
+    assert (
+        await session.scalar(
+            sa.select(RunGroupJob.job_id).where(RunGroupJob.job_id == retry.job_id)
+        )
+        is None
+    )
+    response = await client.get(
+        f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices",
+        headers=as_user("dev-admin"),
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    chosen = next(row for row in payload["groups"] if row["id"] == group["group_id"])
+    rows = [payload["executions"][i] for i in chosen["choices"]]
+    assert [
+        (row["job_id"], row["trial_id"], row["run_id"])
+        for row in rows
+        if row["job_id"] == str(retry.job_id)
+    ] == [(str(retry.job_id), str(trial.trial_id), str(runs[0].group_id))]

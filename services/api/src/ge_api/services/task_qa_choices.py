@@ -171,7 +171,7 @@ async def _load_executions(
     principal: Principal,
     benchmark: CustomBenchmark,
     budget: ReadBudget,
-) -> list[sa.Row[Any]]:
+) -> list[sa.RowMapping]:
     """Load retained benchmark executions through the shared bounded reader."""
     links = sa.union(
         sa.select(RunGroupJob.group_id, RunGroupJob.job_id),
@@ -182,25 +182,27 @@ async def _load_executions(
         .where(trial_visible_to(principal))
         .cte("visible_trials")
     )
-    return await budget.read(
+    records = await budget.read(
         db,
         sa.select(
-            RunGroup.group_id,
-            RunGroup.created_at,
-            JobSubmission.job_id,
-            JobSubmission.status,
-            JobSubmission.harbor_job_config,
-            Task.task_id,
-            Task.org,
-            Task.name,
-            Task.version,
-            sa.func.coalesce(RunGroupTaskRevision.revision_digest, Task.digest),
-            Trial.trial_id,
-            Trial.agent_name,
-            Trial.model_name,
-            Trial.agent_version,
-            Trial.evaluation_config,
-            Trial.task_digest,
+            RunGroup.group_id.label("run_id"),
+            RunGroup.created_at.label("created_at"),
+            JobSubmission.job_id.label("job_id"),
+            JobSubmission.status.label("status"),
+            JobSubmission.harbor_job_config.label("job_config"),
+            Task.task_id.label("task_id"),
+            Task.org.label("task_org"),
+            Task.name.label("task_name"),
+            Task.version.label("task_version"),
+            sa.func.coalesce(RunGroupTaskRevision.revision_digest, Task.digest).label(
+                "job_task_digest"
+            ),
+            Trial.trial_id.label("trial_id"),
+            Trial.agent_name.label("agent_name"),
+            Trial.model_name.label("model_name"),
+            Trial.agent_version.label("agent_version"),
+            Trial.evaluation_config.label("evaluation_config"),
+            Trial.task_digest.label("trial_task_digest"),
             visible_trials.c.trial_id.is_not(None).label("trial_visible"),
         )
         .join(links, links.c.group_id == RunGroup.group_id)
@@ -229,6 +231,8 @@ async def _load_executions(
         ),
     )
 
+    return [row._mapping for row in records]
+
 
 def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Retain valid configured identities while tolerating old incomplete entries."""
@@ -249,19 +253,25 @@ def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
     return agents
 
 
-def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
+def _execution_choices(records: list[sa.RowMapping]) -> list[dict[str, Any]]:
     """Retain indexed trials and unmatched configured agents from terminal failures."""
     choices: list[dict[str, Any]] = []
-    for _, batch in groupby(records, key=lambda row: (row[0], row[2])):
+    for _, batch in groupby(records, key=lambda row: (row["run_id"], row["job_id"])):
         retained = list(batch)
-        hidden_trials = any(row[10] and not row[16] for row in retained)
-        rows = [row for row in retained if not row[10] or row[16]]
+        hidden_trials = any(
+            row["trial_id"] and not row["trial_visible"] for row in retained
+        )
+        rows = [row for row in retained if not row["trial_id"] or row["trial_visible"]]
         if not rows:
             continue
         first = rows[0]
-        if first[3] not in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
+        if first["status"] not in {
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
             continue
-        configured = _configured_agents(first[4])
+        configured = _configured_agents(first["job_config"])
         if (
             len(rows) * max(len(configured), 1)
             > leaderboard_budget.MAX_AGGREGATION_CELLS
@@ -269,11 +279,11 @@ def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
             raise capacity_error()
         observed = []
         for row in rows:
-            if not row[10]:
+            if not row["trial_id"]:
                 continue
-            metadata = row[14] or {}
-            harness = metadata.get("harness") or row[11]
-            model = metadata.get("model_name") or row[12]
+            metadata = row["evaluation_config"] or {}
+            harness = metadata.get("harness") or row["agent_name"]
+            model = metadata.get("model_name") or row["model_name"]
             matches = [
                 a
                 for a in configured
@@ -283,12 +293,14 @@ def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
             agent = {
                 "harness": harness,
                 "model_name": model,
-                "harness_version": metadata.get("harness_version") or row[13] or pin,
+                "harness_version": metadata.get("harness_version")
+                or row["agent_version"]
+                or pin,
             }
             observed.append(agent)
             choices.append(_execution_choice(row, agent, indexed=True))
         if not hidden_trials and (
-            not observed or first[3] in {RunStatus.FAILED, RunStatus.CANCELLED}
+            not observed or first["status"] in {RunStatus.FAILED, RunStatus.CANCELLED}
         ):
             for agent in configured or ([{}] if not observed else []):
                 if not any(
@@ -307,21 +319,22 @@ def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
 
 
 def _execution_choice(
-    row: sa.Row[Any], agent: dict[str, Any], *, indexed: bool
+    row: sa.RowMapping, agent: dict[str, Any], *, indexed: bool
 ) -> dict[str, Any]:
     """Attach run, job and task identity without borrowing a sibling trial's digest."""
     return {
-        "run_id": str(row[0]),
-        "created_at": row[1].isoformat(),
-        "job_id": str(row[2]),
-        "task_id": str(row[5]),
-        "task_name": row[7],
-        "task_org": row[6],
-        "task_version": row[8],
-        "task_digest": (row[15] if indexed else None) or row[9],
-        "trial_id": str(row[10]) if indexed else None,
+        "run_id": str(row["run_id"]),
+        "created_at": row["created_at"].isoformat(),
+        "job_id": str(row["job_id"]),
+        "task_id": str(row["task_id"]),
+        "task_name": row["task_name"],
+        "task_org": row["task_org"],
+        "task_version": row["task_version"],
+        "task_digest": (row["trial_task_digest"] if indexed else None)
+        or row["job_task_digest"],
+        "trial_id": str(row["trial_id"]) if indexed else None,
         "model": agent.get("model_name") or "Unspecified model",
         "harness": agent.get("harness") or "Unknown",
         "version": agent.get("harness_version") or "Unknown",
-        "status": row[3].value,
+        "status": row["status"].value,
     }
