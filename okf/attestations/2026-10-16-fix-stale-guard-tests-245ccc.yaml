@@ -5,3 +5,10 @@
   status: unknown
   method: "Dependency-only: Searched the runbook for the orchestrator unit, Environment, AGY_CLI_DISABLE_AUTO_UPDATE, self-update and pinned: its Beast's dataset worker section describes where the unit runs from and its overrides file, not the unit's Environment line. The rest of the runbook was not re-read."
   details: "infra/beast/ge-dataset-orchestrator.service now sets claude-code's pinned-CLI settings (DISABLE_AUTOUPDATER, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, IS_SANDBOX) beside agy's; nothing the runbook states changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-stale-guard-tests"
+  at: "2026-10-16T00:10:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for allowlist, attestation, /tmp and temp folder: it lists control_plane_allowlist.toml as a source for Skill2Env's storage entries, and this change only removes the outside row #992 re-added for one OKF attestation file. Skill2Env rows and behavior are unchanged; the rest of the note was not re-read."
+  details: "Removed the temp-folder guard's allow row for okf/attestations/2026-10-15-shared-step-regrade-99ad3d.yaml again; since #991 the guard does not read attestation YAML, so the row failed as unused."
