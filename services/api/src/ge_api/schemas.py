@@ -383,6 +383,7 @@ class TaskDetail(TaskRead):
     """A task plus everything a detail page needs in one round trip."""
 
     can_save_private: bool = False
+    can_run: bool = False
 
     validity_gate: ValidityGateRead | None = None
     credential_provenance: CredentialProvenanceRead = Field(

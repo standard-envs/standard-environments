@@ -101,6 +101,7 @@ const taskWireSchema = z.object({
   ]),
   contributor_id: z.string().min(1),
   can_save_private: z.boolean().optional(),
+  can_run: z.boolean().optional(),
   title: z.string().min(1),
   domain: z.string().min(1).nullable(),
   task_format_version: z.string().nullable(),
@@ -1255,6 +1256,7 @@ export async function loadAuthoringWorkspace(
       domain: task.domain,
       harborVersion: task.task_format_version ?? task.profile_version ?? "unknown",
       contributorId: task.contributor_id,
+      canRun: task.can_run,
       updatedAt: task.created_at,
       apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
       gate: gateChecks(draftGate.validity_gate),
@@ -1285,6 +1287,7 @@ export async function loadTaskPreviewWorkspace(
       criteria: taskCriteriaWireSchema,
       can_edit: z.boolean(),
       can_save_private: z.boolean().optional(),
+      can_run: z.boolean().optional(),
       continue_until_budget: z.boolean().nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
@@ -1312,6 +1315,7 @@ export async function loadTaskPreviewWorkspace(
       visibility: task.visibility,
       canEdit: wire.can_edit,
       canSavePrivate: wire.can_save_private,
+      canRun: wire.can_run,
       continueUntilBudget: wire.continue_until_budget,
     },
     criteria: mapCriteria({

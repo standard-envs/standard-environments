@@ -199,6 +199,7 @@ it("carries the task's continuation default to the launch toggle", async () => {
         criteria: { aggregation: "weighted_mean", criteria: [] },
         can_edit: true,
         can_save_private: true,
+        can_run: false,
         continue_until_budget: true,
       }),
     ),
@@ -208,6 +209,7 @@ it("carries the task's continuation default to the launch toggle", async () => {
 
   expect(workspace.task.continueUntilBudget).toBe(true);
   expect(workspace.task.canSavePrivate).toBe(true);
+  expect(workspace.task.canRun).toBe(false);
 });
 
 // Code review, PR 577: TaskRead always carries visibility; a read without it is a

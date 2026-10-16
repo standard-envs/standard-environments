@@ -84,6 +84,27 @@ def shared_task(
     )
 
 
+async def lock_task_benchmark_grants(
+    session: AsyncSession, task: Task, principal: Principal
+) -> None:
+    """Hold granting benchmark rows through a foreign task write and its final check."""
+    if principal.is_admin or task.contributor_id == principal.user_id:
+        return
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .join(
+            CustomBenchmarkTask,
+            CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+        )
+        .where(
+            CustomBenchmarkTask.task_id == task.task_id,
+            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
+        )
+        .order_by(CustomBenchmark.benchmark_id)
+        .with_for_update(of=CustomBenchmark)
+    )
+
+
 def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
     """A benchmark owner or recipient reads its non-owner-only evaluations."""
     unapproved = (

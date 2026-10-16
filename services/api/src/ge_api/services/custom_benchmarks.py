@@ -190,11 +190,16 @@ def require_live(benchmark: CustomBenchmark) -> None:
 MATCH_CANDIDATES = 100
 
 
-def _task_count() -> sa.ScalarSelect[int]:
-    """A correlated count of a benchmark's members, for list queries."""
+def _task_count(principal: Principal) -> sa.ScalarSelect[int]:
+    """Count benchmark members readable by the caller."""
     return (
         sa.select(sa.func.count())
-        .where(CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id)
+        .select_from(CustomBenchmarkTask)
+        .join(Task, Task.task_id == CustomBenchmarkTask.task_id)
+        .where(
+            CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,
+            visible_to(principal),
+        )
         .correlate(CustomBenchmark)
         .scalar_subquery()
     )
@@ -228,7 +233,7 @@ async def list_owned(
         else _live_owned(principal)
     )
     rows = await session.execute(
-        sa.select(CustomBenchmark, _task_count())
+        sa.select(CustomBenchmark, _task_count(principal))
         .where(*live)
         .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
         .limit(limit)
@@ -321,8 +326,8 @@ async def owned_detail(
     """The caller's benchmark with its member count."""
     benchmark = await load_owned(session, principal, benchmark_id, edit=False)
     count = await session.scalar(
-        sa.select(sa.func.count()).where(
-            CustomBenchmarkTask.benchmark_id == benchmark_id
+        sa.select(_task_count(principal)).where(
+            CustomBenchmark.benchmark_id == benchmark_id
         )
     )
     return OwnedBenchmark(benchmark, count or 0)

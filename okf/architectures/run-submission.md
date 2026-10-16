@@ -1705,7 +1705,7 @@ runs once however many of its versions were asked for, then pages them per asked
 
 Shared `GET /jobs/{id}` reads use the same operational-field boundary as run reads: environment selectors, rejected-selector names and process references remain owner/operator-only, while model arguments are fingerprinted. Published status, trial IDs, costs, diagnostics, sampling and quantization remain available to recipients.
 
-Benchmark View grants authorize task and evaluation reads only. Job admission and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job rechecks task execution access, so downgrading that grant to View prevents a new attempt. This boundary applies across execution lanes.
+Benchmark View grants authorize task and evaluation reads only. Job admission and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job rechecks task execution access, so downgrading that grant to View prevents a new attempt. This boundary applies across execution lanes. Task detail and workspace responses expose `can_run` from the same execution predicate; the workbench refuses launch when it is false.
 
 ## Execution lane registry
 

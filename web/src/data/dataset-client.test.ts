@@ -1230,6 +1230,7 @@ describe("fetchTaskInspection", () => {
               task_toml: '[environment]\ncpus = 2\n',
               criteria: { aggregation: "weighted_mean", criteria: [] },
               can_edit: false,
+              can_run: false,
             }),
           )
         : Promise.resolve(json({ ...taskWire(), bundle_url: "https://gcs/bundle" })),
@@ -1237,6 +1238,7 @@ describe("fetchTaskInspection", () => {
     vi.stubGlobal("fetch", fetch);
 
     const inspection = await fetchTaskInspection(TASK_ID);
+    expect(inspection.canRun).toBe(false);
 
     expect(fetch.mock.calls.every((call) => call[1]?.method === "GET")).toBe(true);
     expect(inspection).toMatchObject({

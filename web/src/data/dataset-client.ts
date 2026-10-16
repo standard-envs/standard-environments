@@ -1534,6 +1534,7 @@ export interface TaskInspection {
   readonly bundleUrl: string | null;
   readonly canEdit: boolean;
   readonly canSavePrivate?: boolean;
+  readonly canRun?: boolean;
   readonly provenance: TaskProvenance;
 }
 
@@ -1548,6 +1549,7 @@ const taskWorkspaceWireSchema = z.object({
   criteria: criteriaWireSchema.omit({ revision_id: true }),
   can_edit: z.boolean(),
   can_save_private: z.boolean().optional(),
+  can_run: z.boolean().optional(),
 });
 
 /**
@@ -1609,6 +1611,7 @@ export async function fetchTaskInspection(
     bundleUrl: detail.bundle_url,
     canEdit: workspace.can_edit,
     canSavePrivate: workspace.can_save_private,
+    canRun: workspace.can_run,
     provenance: detail.provenance,
   };
 }

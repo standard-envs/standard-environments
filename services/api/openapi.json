@@ -21845,6 +21845,11 @@
             ],
             "title": "Bundle Url"
           },
+          "can_run": {
+            "default": false,
+            "title": "Can Run",
+            "type": "boolean"
+          },
           "can_save_private": {
             "default": false,
             "title": "Can Save Private",
@@ -22775,6 +22780,11 @@
         "properties": {
           "can_edit": {
             "title": "Can Edit",
+            "type": "boolean"
+          },
+          "can_run": {
+            "default": false,
+            "title": "Can Run",
             "type": "boolean"
           },
           "can_save_private": {
@@ -32976,7 +32986,7 @@
     },
     "/jobs/{job_id}/logs": {
       "get": {
-        "description": "The job's phase logs, for its submitter or an admin.",
+        "description": "Read phase logs under the same ownership and privacy rules as job polls.",
         "operationId": "getJobLogs",
         "parameters": [
           {

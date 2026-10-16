@@ -13,6 +13,7 @@ import {
 import { apiUrl } from "@/data/test-support";
 
 import { formatViewerTime } from "@/lib/utils";
+import * as identityStore from "@/lib/identity-store";
 import { RunGroupsTable } from "./run-groups-table";
 
 /** The admin has set up in-app analysis and lets everyone launch it. */
@@ -37,6 +38,7 @@ function namesAre(names: Readonly<Record<string, PersonName>>) {
 }
 
 beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.mocked(fetchPersonNames).mockReset();
   namesAre({});
 });
@@ -2070,4 +2072,26 @@ it("shows a group's known partial recorded cost when no estimate is available", 
   renderTable();
   fireEvent.click(await screen.findByText("63e9790c"));
   expect(screen.getByText("$0.2500 recorded · partial (6/8 trajectories)")).toBeVisible();
+});
+
+
+it.each([["contributor", false], ["admin", false], ["contributor", true], ["admin", true]] as const)("gates shared group mutation controls for %s running=%s", async (role, running) => {
+  identityStore.setIdentity(identityStore.PRESETS[role]);
+  const group = groupWire({ submitted_by: "foreign-owner", children: groupWire().children.map((child) => ({ ...child, status: running ? "running" : "failed" })) });
+  const json = (body: unknown) => Promise.resolve(Response.json(body));
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    if (url.endsWith("/retry-state")) return json({ active_count: 0, pending_count: 0, retryable_count: 1, unavailable_count: 0, regradable_count: 1, recoverable_count: 1 });
+    if (url.includes("/analyses")) return json([]);
+    return Promise.resolve(pageResponse(group));
+  }));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  await screen.findByText("execution lineage");
+  await waitFor(() => expect(screen.getByText(/finished on the VM/)).toBeInTheDocument());
+  for (const name of [...(running ? ["Cancel group"] : [/Run again/]), "Recover results (free)", "Retry failed", "Regrade"]) {
+    if (role === "admin") expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    else expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
 });

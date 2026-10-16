@@ -1784,3 +1784,14 @@ it("shows shared tasks without benchmark mutation controls for a viewer", async 
   expect(screen.queryByRole("button", { name: "Move task-1-fork down" })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
 });
+
+
+it("keeps sharing but hides deletion for an owner without write capability", async () => {
+  serve([member(1)]);
+  identityStore.setIdentity(identityStore.PRESETS.lab);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(customBenchmark({ ownerId: identityStore.PRESETS.lab.userId, canShare: true, canEdit: true }));
+  renderDetail();
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  expect(screen.getByRole("menuitem", { name: "Share…" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Delete…" })).not.toBeInTheDocument();
+});

@@ -17,7 +17,11 @@ from ge_api.services.authoring import (
     _require_editable_revision,
     manifest_entries_at,
 )
-from ge_api.services.benchmark_access import may_save_private_task, shared_task
+from ge_api.services.benchmark_access import (
+    lock_task_benchmark_grants,
+    may_save_private_task,
+    shared_task,
+)
 from ge_api.services.bundle_stream import UploadRefused
 
 # Reviewed (2026-09-30): the save records the same gate row an ingest does, so it
@@ -147,6 +151,8 @@ async def save_private_version(
             "draft changed since it was read; reload before saving",
             current_revision_id=draft.current_revision_id,
         )
+    if base is not None:
+        await lock_task_benchmark_grants(session, base, principal)
     # A revision under review belongs to that review; its approval mints it.
     await _require_editable_revision(session, draft.current_revision_id)
     if base_task_id is not None and (

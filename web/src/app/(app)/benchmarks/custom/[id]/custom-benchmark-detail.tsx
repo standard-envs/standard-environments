@@ -250,7 +250,7 @@ function CustomBenchmarkDetailView({
                         },
                       ]
                     : []),
-                  ...(mayManage && canDeleteBenchmark(data, capabilities.isAdmin)
+                  ...(mayManage && capabilities.canWrite && canDeleteBenchmark(data, capabilities.isAdmin)
                     ? [
                         {
                           label: "Delete…",

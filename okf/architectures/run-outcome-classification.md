@@ -1504,6 +1504,8 @@ keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id`
 `GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. Benchmark recipients
 can read that job state with the same non-owner projection as run reads: environment
 selectors and process references stay hidden, and raw model arguments are fingerprinted.
+Shared run-group rows restrict cancellation, rerun, recovery, retry and regrade to
+the submitter or an authorized operator while retaining evidence reads.
 Trial, task-workbench and expanded run-group controls retain shared report reads, but
 permit a new GE Analyze launch only for the target owner or an authorized operator.
 Analysis launch still checks its own target authorization. The run's newest ready

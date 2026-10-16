@@ -87,6 +87,7 @@ from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
     revoke_share,
+    runnable_to,
     set_visibility,
     visible_to,
 )
@@ -353,6 +354,11 @@ async def get_task(
 
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
+    detail.can_run = bool(
+        await session.scalar(
+            sa.select(runnable_to(principal)).where(Task.task_id == task_id)
+        )
+    )
     detail.can_save_private = (
         task.superseded_by_task_id is None
         and await may_save_private_task(session, task, principal)

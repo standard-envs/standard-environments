@@ -1,0 +1,84 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:52Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read shared benchmark counts, execution admission, recipient UI and authoring lock passages against the changed predicates, projections and mutation controls. Reviewed identity/task/draft/benchmark ordering and concurrent PostgreSQL tests. No whole-note or hosted-flow re-verification."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:52Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read shared benchmark counts, execution admission, recipient UI and authoring lock passages against the changed predicates, projections and mutation controls. Reviewed identity/task/draft/benchmark ordering and concurrent PostgreSQL tests. No whole-note or hosted-flow re-verification."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:52Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read shared benchmark counts, execution admission, recipient UI and authoring lock passages against the changed predicates, projections and mutation controls. Reviewed identity/task/draft/benchmark ordering and concurrent PostgreSQL tests. No whole-note or hosted-flow re-verification."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:52Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read shared benchmark counts, execution admission, recipient UI and authoring lock passages against the changed predicates, projections and mutation controls. Reviewed identity/task/draft/benchmark ordering and concurrent PostgreSQL tests. No whole-note or hosted-flow re-verification."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:52Z"
+  kind: reread
+  status: pass
+  method: "Scoped review: read shared benchmark counts, execution admission, recipient UI and authoring lock passages against the changed predicates, projections and mutation controls. Reviewed identity/task/draft/benchmark ordering and concurrent PostgreSQL tests. No whole-note or hosted-flow re-verification."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for can_run, can_save_private, benchmark sharing, task-share, workbench run and revocation-lock claims. Schema changes add execution capability only; listed dependent domains are unchanged and were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for can_run, can_save_private, benchmark sharing, task-share, workbench run and revocation-lock claims. Schema changes add execution capability only; listed dependent domains are unchanged and were not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for can_run, can_save_private, benchmark sharing, task-share, workbench run and revocation-lock claims. Schema changes add execution capability only; listed dependent domains are unchanged and were not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for can_run, can_save_private, benchmark sharing, task-share, workbench run and revocation-lock claims. Schema changes add execution capability only; listed dependent domains are unchanged and were not otherwise re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for can_run, can_save_private, benchmark sharing, task-share, workbench run and revocation-lock claims. Schema changes add execution capability only; listed dependent domains are unchanged and were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:09:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for can_run, can_save_private, benchmark sharing, task-share, workbench run and revocation-lock claims. Schema changes add execution capability only; listed dependent domains are unchanged and were not otherwise re-read."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:10:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for benchmark sharing, draft, identity lock and can_run. Org ownership decisions, Temporal orchestration and worker image preparation are unchanged; authoring retains may_edit but serializes its benchmark grant check. Notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:10:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for benchmark sharing, draft, identity lock and can_run. Org ownership decisions, Temporal orchestration and worker image preparation are unchanged; authoring retains may_edit but serializes its benchmark grant check. Notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T19:10:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched bodies for benchmark sharing, draft, identity lock and can_run. Org ownership decisions, Temporal orchestration and worker image preparation are unchanged; authoring retains may_edit but serializes its benchmark grant check. Notes were not otherwise re-read."

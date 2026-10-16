@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
+from ge_api.services.benchmark_access import lock_task_benchmark_grants
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import (
     BundleError,
@@ -394,7 +395,7 @@ async def _draft_row(
             return None
         statement = sa.select(Task).where(Task.task_id == draft.base_task_id)
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update(key_share=True)
         return await session.scalar(statement.execution_options(populate_existing=True))
 
     async def visible(draft: TaskDraft, task: Task | None) -> bool:
@@ -411,9 +412,10 @@ async def _draft_row(
     if not for_update:
         return draft
 
-    # Visibility/share mutations take the Task lock. Take the same lock first,
-    # then the draft lock, so a revocation either precedes this write or waits
-    # until it is complete; it can never commit halfway through authorization.
+    # Identity precedes row locks as in save/deletion; NO KEY UPDATE permits launch FKs.
+    # Benchmark grants remain locked through the fresh authorization check and write.
+    if task is not None:
+        await lock_task_identity(session, task.org, task.name)
     task = await base_task(draft, lock=True)
     draft = await session.scalar(
         sa.select(TaskDraft)
@@ -421,6 +423,8 @@ async def _draft_row(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+    if task is not None:
+        await lock_task_benchmark_grants(session, task, principal)
     if draft is None or not await visible(draft, task):
         raise AuthoringNotFound(f"no draft {draft_id}")
     return draft
@@ -607,12 +611,18 @@ async def create_or_resume_draft(
     base_task_id: UUID,
 ) -> AuthoringDraft:
     storage = _require_layered_storage(storage)
+    task = await session.get(Task, base_task_id)
+    if task is None:
+        raise AuthoringNotFound(f"no task {base_task_id}")
+    await lock_task_identity(session, task.org, task.name)
     task = await session.scalar(
         sa.select(Task)
         .where(Task.task_id == base_task_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
+    if task is not None:
+        await lock_task_benchmark_grants(session, task, principal)
     if task is None or not await may_edit(session, task, principal):
         raise AuthoringNotFound(f"no task {base_task_id}")
     if task.superseded_by_task_id is not None:
