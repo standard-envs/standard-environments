@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-group-picker"
+  at: "2026-10-16T05:26:04Z"
+  kind: reread
+  status: pass
+  method: "Read the inventory historical-config passage against config_agent_entries, config_agents and config_reasoning_efforts; other note sections were not reread."
+  details: "Reasoning projection reuses the same historical object-entry filter as agent/model projection, with unchanged results."

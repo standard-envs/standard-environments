@@ -161,6 +161,7 @@ retain their task-source and exact-digest rules; an unreadable source disables i
 executions are selectable, including jobs without indexed trials. Running jobs are
 excluded. Partially indexed failed/cancelled jobs retain configured agents that never
 produced a trial; historical malformed agent entries do not break other choices.
+Agent/model and reasoning projections share the historical agent-entry filter.
 A terminal job with neither indexed trials nor valid configured agents remains selectable
 with an unknown identity, unless trial privacy excludes it.
 Job and trial privacy predicates apply even for admins. Visible sibling trials remain

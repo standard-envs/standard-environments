@@ -301,13 +301,8 @@ def config_reasoning_efforts(config: dict[str, Any] | None) -> list[str]:
 
     Malformed historical values remain absent rather than becoming public strings.
     """
-    entries = (config or {}).get("agents")
-    if not isinstance(entries, list):
-        return []
     efforts: list[str] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
+    for entry in config_agent_entries(config):
         effort = public_reasoning_effort(
             harness=entry.get("name"), kwargs=entry.get("kwargs")
         )
