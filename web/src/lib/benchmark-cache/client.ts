@@ -36,7 +36,7 @@ export class BenchmarkCache {
     if (this.closed) throw new Error("Browser cache closed");
     const id = ++this.sequence;
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error("Browser cache timed out")); }, message.operation === "fetch" ? 45_000 : 3_000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(message.operation === "fetch" ? "Benchmark request timed out" : "Browser cache timed out")); }, message.operation === "fetch" ? 45_000 : 3_000);
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
       this.port.postMessage({ ...message, id, scope: this.scope });
     });

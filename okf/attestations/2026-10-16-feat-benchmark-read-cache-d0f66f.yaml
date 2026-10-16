@@ -82,3 +82,10 @@
   status: pass
   method: "Read the browser cache access-failure paragraph against the provider subscription and cross-tab purge predicate; other sections were not reverified."
   details: "Honor access failures from uncached benchmark queries and purge the missing benchmark family without dropping unrelated displayed benchmarks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:03:38Z"
+  kind: reread
+  status: pass
+  method: "Read the worker scheduling paragraph against client fetch timeout classification and its regression test; other sections were not reverified."
+  details: "Treat queued fetch deadlines as request errors without disabling the cache or duplicating direct API reads."

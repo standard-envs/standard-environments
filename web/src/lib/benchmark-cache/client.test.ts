@@ -139,3 +139,25 @@ it("rejects cleanup promptly if IndexedDB cannot start its transaction", async (
   expect(database.close).toHaveBeenCalled();
   expect(broadcasts).toContainEqual({ scope: "", identity: true, purge: true });
 });
+
+it("does not duplicate queued worker reads or disable caching after a fetch deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const { BenchmarkCache, setBenchmarkCache, benchmarkFetch } = await import("./client");
+    const cache = new BenchmarkCache("owner");
+    setBenchmarkCache(cache);
+    const port = (cache as unknown as { port: { postMessage: (command: CacheCommand) => void } }).port;
+    vi.spyOn(port, "postMessage").mockImplementation(() => {});
+    const direct = vi.fn().mockResolvedValue(new Response("duplicate"));
+    vi.stubGlobal("fetch", direct);
+    const request = benchmarkFetch("/api/ge/datasets/apex/leaderboard");
+    const rejected = expect(request).rejects.toThrow("Benchmark request timed out");
+    await vi.advanceTimersByTimeAsync(45_000);
+    await rejected;
+    expect(direct).not.toHaveBeenCalled();
+    const coordinated = vi.spyOn(cache, "fetch").mockResolvedValue(new Response("coordinated"));
+    expect(await (await benchmarkFetch("/api/ge/datasets/apex/leaderboard")).text()).toBe("coordinated");
+    expect(coordinated).toHaveBeenCalledTimes(1);
+    cache.close(); setBenchmarkCache(null);
+  } finally { vi.useRealTimers(); }
+});

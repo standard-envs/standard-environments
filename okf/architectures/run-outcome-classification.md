@@ -1570,6 +1570,8 @@ uses Web Locks across tabs. Two benchmark GETs may run at once, including at mos
 one leaderboard read. Concurrent identical reads share a response; a later manual
 refresh makes a new request. The API retains its independent connection/admission
 limits and 10-second leaderboard deadline.
+A queued worker fetch exceeding the client deadline reports a request error without
+disabling the coordinator or starting a duplicate direct request.
 
 Stored payloads are capped at 500,000,000 bytes, reduced when the browser reports
 less available quota. Writes evict least recently accessed entries. Browser storage
