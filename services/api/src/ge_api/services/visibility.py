@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
+from ge_api.services.benchmark_access import shared_job, shared_task
 from ge_api.services.task_share_invalidation import (
     publish_task_share_invalidation,
 )
@@ -90,7 +91,7 @@ def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             )
         ),
     )
-    return sa.or_(own, curated, published, shared)
+    return sa.or_(own, curated, published, shared, shared_task(principal))
 
 
 def private_job(job: JobSubmission) -> bool:
@@ -145,7 +146,11 @@ def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
         return allowed
     return sa.and_(
         allowed,
-        sa.or_(Trial.submitted_by == principal.user_id, public_task_trial_clause()),
+        sa.or_(
+            Trial.submitted_by == principal.user_id,
+            public_task_trial_clause(),
+            shared_job(principal, Trial.job_id),
+        ),
     )
 
 
@@ -201,6 +206,8 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
 async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> bool:
     """Return whether *principal* may edit *task*."""
     if principal.is_admin or task.contributor_id == principal.user_id:
+        return True
+    if await session.scalar(sa.select(shared_task(principal, task.task_id, edit=True))):
         return True
     if task.visibility is not TaskVisibility.COLLABORATIVE:
         # The ladder rung and share grant must agree, so other visibility

@@ -102,3 +102,28 @@ class CustomBenchmarkTask(Base):
     ordinal: Mapped[int] = mapped_column(sa.Integer)
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class CustomBenchmarkShare(Base):
+    """An explicit account grant to a benchmark and its members and evaluations."""
+
+    __tablename__ = "custom_benchmark_shares"
+
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    can_edit: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    granted_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at()

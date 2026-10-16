@@ -469,3 +469,7 @@ The Harnesses library uses the shared file tree with `revealSelected` to open th
 
 Progressive chart data uses a separate query cache entry. CSV export waits for the
 complete trace query, so an in-progress chart cannot silently shorten an export.
+
+## Benchmark recipients
+
+My tasks lists explicitly shared benchmarks under Shared with me. The benchmark owner or an operator chooses View or Edit by account email in Share. View shows member tasks and ordinary evaluation evidence; Edit also enables benchmark changes and saving private member versions with the original owner retained. Recipients cannot manage sharing; owner-only evidence and provider credentials stay restricted.

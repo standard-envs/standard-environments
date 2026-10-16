@@ -100,6 +100,7 @@ const taskWireSchema = z.object({
     "listed",
   ]),
   contributor_id: z.string().min(1),
+  can_save_private: z.boolean().optional(),
   title: z.string().min(1),
   domain: z.string().min(1).nullable(),
   task_format_version: z.string().nullable(),
@@ -503,9 +504,9 @@ export const REVIEWED_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVi
 export async function fetchDraftBase(
   taskId: string,
   signal?: AbortSignal,
-): Promise<{ readonly visibility: TaskVisibility; readonly contributorId: string }> {
+): Promise<{ readonly visibility: TaskVisibility; readonly contributorId: string; readonly canSavePrivate?: boolean }> {
   const wire = taskWireSchema.parse(await authoringJson(`/tasks/${taskId}`, { signal }));
-  return { visibility: wire.visibility, contributorId: wire.contributor_id };
+  return { visibility: wire.visibility, contributorId: wire.contributor_id, canSavePrivate: wire.can_save_private };
 }
 
 /** Mints the private task's next version from this revision; returns its task id. */

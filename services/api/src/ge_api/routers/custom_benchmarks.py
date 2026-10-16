@@ -9,12 +9,15 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
+import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission, leaderboard_budget
 from ge_api.db.tables import CustomBenchmark
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.identity import User
 from ge_api.deps import (
     ApiConfig,
     Contributor,
@@ -43,9 +46,15 @@ from ge_api.schemas import (
     TaxonomyRegistryRead,
     TaxonomyTermRead,
 )
+from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
+)
+from ge_api.services.benchmark_sharing import (
+    grant_benchmark,
+    invalidate_benchmark_recipient,
+    require_share_manager,
 )
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
@@ -163,10 +172,13 @@ async def list_custom_benchmarks(
     settings: ApiConfig,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    shared: bool = False,
 ) -> Page[CustomBenchmarkRead]:
     """One page of the caller's unarchived benchmarks with their member counts."""
     limit = min(limit, settings.max_page_size)
-    rows, total = await list_owned(session, principal, limit=limit, offset=offset)
+    rows, total = await list_owned(
+        session, principal, limit=limit, offset=offset, shared=shared
+    )
     return Page(
         items=[benchmark_read(row.benchmark, row.task_count) for row in rows],
         total=total,
@@ -227,7 +239,19 @@ async def read_benchmark(
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    return benchmark_read(row.benchmark, row.task_count)
+    return benchmark_read(row.benchmark, row.task_count).model_copy(
+        update={
+            "can_edit": bool(
+                await session.scalar(
+                    sa.select(benchmark_access(principal, edit=True)).where(
+                        CustomBenchmark.benchmark_id == benchmark_id
+                    )
+                )
+            ),
+            "can_share": principal.is_admin
+            or row.benchmark.owner_id == principal.user_id,
+        }
+    )
 
 
 @router.patch(
@@ -599,7 +623,7 @@ async def read_leaderboard_settings(
         async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
             async with leaderboard_admission.admission(slot):
                 benchmark = await load_owned(
-                    session, principal, benchmark_id, for_share=True
+                    session, principal, benchmark_id, for_share=True, edit=False
                 )
                 return leaderboard_response(
                     await read_settings(
@@ -791,3 +815,73 @@ async def comparison_group_operation(
             detail="leaderboard groups query timed out",
             headers={"Retry-After": "1"},
         ) from exc
+
+
+class BenchmarkShareWrite(BaseModel):
+    """One existing account and the requested access level."""
+
+    model_config = {"extra": "forbid"}
+    email: str = Field(min_length=3, max_length=320)
+    can_edit: bool = False
+
+
+@router.get("/{benchmark_id}/shares")
+async def read_benchmark_shares(
+    benchmark_id: UUID, principal: CurrentUser, session: DbSession
+) -> list[dict]:
+    """List recipients only to the owner or an existing operator."""
+    try:
+        await require_share_manager(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    rows = await session.execute(
+        sa.select(CustomBenchmarkShare, User)
+        .join(User, User.user_id == CustomBenchmarkShare.user_id)
+        .where(CustomBenchmarkShare.benchmark_id == benchmark_id)
+        .order_by(User.email, User.user_id)
+    )
+    return [
+        {
+            "user_id": user.user_id,
+            "email": user.email,
+            "display_name": user.display_name,
+            "can_edit": grant.can_edit,
+        }
+        for grant, user in rows
+    ]
+
+
+@router.put("/{benchmark_id}/shares", status_code=204)
+async def put_benchmark_share(
+    benchmark_id: UUID,
+    body: BenchmarkShareWrite,
+    principal: CurrentUser,
+    session: DbSession,
+) -> None:
+    """Grant or change View/Edit access for an exact account email."""
+    try:
+        await grant_benchmark(
+            session, principal, benchmark_id, body.email, body.can_edit
+        )
+        await session.commit()
+    except (CustomBenchmarkNotFound, CustomBenchmarkInvalid) as exc:
+        raise http_error(exc) from exc
+
+
+@router.delete("/{benchmark_id}/shares/{user_id}", status_code=204)
+async def remove_benchmark_share(
+    benchmark_id: UUID, user_id: str, principal: CurrentUser, session: DbSession
+) -> None:
+    """Revoke only this benchmark's grant; independent task shares remain intact."""
+    try:
+        await require_share_manager(session, principal, benchmark_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    await invalidate_benchmark_recipient(session, user_id)
+    await session.execute(
+        sa.delete(CustomBenchmarkShare).where(
+            CustomBenchmarkShare.benchmark_id == benchmark_id,
+            CustomBenchmarkShare.user_id == user_id,
+        )
+    )
+    await session.commit()

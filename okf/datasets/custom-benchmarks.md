@@ -11,6 +11,8 @@ tags:
 timestamp: "2026-10-12T12:58:57.927315+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/benchmark_access.py"
+  - "services/api/src/ge_api/services/benchmark_sharing.py"
   - "services/api/src/ge_api/leaderboard_budget.py"
   - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
@@ -225,10 +227,20 @@ covers:
 A custom benchmark is a user's own ordered list of owned tasks, with a name,
 a description, taxonomy and up to 20 tags of at most 128 characters each. Each taxonomy
 key list holds at most 32 keys of at most 128 characters, bounds above every
-registry cap, so oversized input is refused before the registry reads it. It is private: only its owner (and an admin)
-reads it, and it never enters `/datasets`, the catalog filters or their facets.
+registry cap, so oversized input is refused before the registry reads it. Owners, operators
+and named recipients can read it; it never enters `/datasets`, the catalog filters or their facets.
 The benchmark has no converter, licence or upstream source; individual member
 tasks retain their own provenance and licensing.
+
+## Sharing
+
+The benchmark header's Share action grants View or Edit access by the exact email of an existing, active GE account. The owner and existing operators manage recipients; an editor cannot re-share the benchmark. A recipient must sign in before receiving a grant. Missing or duplicate email matches are refused rather than selecting an arbitrary account.
+
+My tasks keeps My benchmarks owner-scoped and adds Shared with me. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
+
+Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Generated tasks still require security approval before sharing.
+
+Grants live in `custom_benchmark_shares`; `benchmark_access.py` supplies task and evaluation predicates. Read paths check grants in the database. Grant changes invalidate the recipient's stream authorization cache locally and through the existing PostgreSQL notification channel; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
 
 ## Forking
 
@@ -329,7 +341,7 @@ and a fork draft (no base task) save the same way as version 1, private and the
 author's (#908); a fork draft keeps its parent's lineage, and since that lineage is
 immutable on the draft, its next edit starts from the saved task. It is refused for a
 stale revision, an unedited draft ("nothing changed"), and a base the caller does not
-own or that is not private: a shared or collaborative task is edited through a fork.
+own or hold an explicit benchmark Edit grant for, or that is not private. Other shared or collaborative tasks are edited through a fork.
 The review API refuses the same work: a `review_only` submission of a private, shared
 or collaborative task, or of a draft with no public base, answers 409.
 A refused new-task save names its cause: a taken name, the org's refusal, or a
@@ -386,13 +398,13 @@ benchmark, "all" means every member in order and a subset must be members. The
 group's manifest digest is `custom_benchmark_digest` over the whole
 `[ordinal, task_id, digest]` membership, so the comparison fingerprint moves when
 a member's version does. The request digest pops an unset source key, so a
-dataset request hashes exactly as it did before this source existed. Only the
-owner launches, and not over an archived benchmark. Selecting the members
+dataset request hashes exactly as it did before this source existed. Owners, operators
+and named editors can launch, using their own spending authority, and not over an archived benchmark. Selecting the members
 share-locks the benchmark row until the submission commits; every membership
 writer locks it `FOR UPDATE`, so comparison siblings see one membership.
 A run over a custom benchmark can carry analyses (`POST /analyses?group_id=`, 2026-10-10):
-only its owner or an admin publishes, lists or reads them, and anyone else gets the run
-group's own 404, so a private benchmark's reports stay private. Since 2026-10-12 the
+only its submitter or an operator publishes them; named benchmark recipients can also
+list and read reports whose execution inputs are shared with them. Owner-only reports remain restricted. Since 2026-10-12 the
 benchmark card launches no analysis: GE analyze runs from an opened run group on the benchmark's Runs
 view or selected groups in the shared Analyze tab, so an analysis reads a run someone
 picked (`okf/architectures/run-submission.md`). The Runs view omits its GE Analyze button for a fully cancelled group with no completed trial or retried slot (`hasAnalyzableSlots`), while retaining earlier reports and queued-analysis cancellation. Partial groups remain inspectable there. The Analyze picker admits only fully graded groups with no queued, running, failed or cancelled current tasks, on every lane. It shows recorded task names and versions and collapses matching completed rounds. Launches from Prompts open Runs to show progress without replacing completed comparisons. Analyze keeps selection and baseline in per-user, per-benchmark browser storage and

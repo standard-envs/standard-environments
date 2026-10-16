@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
+from ge_api.services.benchmark_access import shared_job
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_api.services.visibility import (
     job_evidence_allowed,
@@ -77,7 +78,11 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
     )
     return sa.and_(
         job_evidence_allowed(principal),
-        sa.or_(own, sa.and_(public_task, ~generated, ~draft)),
+        sa.or_(
+            own,
+            shared_job(principal, JobSubmission.job_id),
+            sa.and_(public_task, ~generated, ~draft),
+        ),
     )
 
 

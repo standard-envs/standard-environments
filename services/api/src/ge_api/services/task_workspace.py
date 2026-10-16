@@ -29,6 +29,7 @@ from ge_api.services.authoring_criteria import (
     is_criteria_source,
     project_criteria_sources,
 )
+from ge_api.services.benchmark_access import may_save_private_task
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.visibility import may_edit, visible_to
 from ge_core.bundle import (
@@ -69,6 +70,7 @@ class TaskWorkspace:
     task_toml: str
     criteria: CriteriaProjection
     can_edit: bool
+    can_save_private: bool = False
 
 
 def _read_text(path: TaskPath, *, label: str) -> str:
@@ -277,6 +279,8 @@ async def read_task_workspace(
         instruction=instruction,
         task_toml=task_toml,
         criteria=criteria,
+        can_save_private=task.superseded_by_task_id is None
+        and await may_save_private_task(session, task, principal),
         can_edit=(
             task.superseded_by_task_id is None
             and await may_edit(session, task, principal)

@@ -313,6 +313,7 @@ class TaskWorkspaceRead(BaseModel):
     task_toml: str
     criteria: TaskCriteriaRead
     can_edit: bool
+    can_save_private: bool = False
     #: The launch toggle's default from task.toml; None when that file is invalid.
     continue_until_budget: bool | None = None
 

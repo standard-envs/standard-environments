@@ -51,6 +51,7 @@ from ge_api.schemas import (
     VisibilityUpdate,
 )
 from ge_api.services.authored_runs import authored_task_run_status
+from ge_api.services.benchmark_access import may_save_private_task
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -352,6 +353,10 @@ async def get_task(
 
     gate = await session.get(ValidityGateResult, task_id)
     detail = TaskDetail.model_validate(task)
+    detail.can_save_private = (
+        task.superseded_by_task_id is None
+        and await may_save_private_task(session, task, principal)
+    )
     await attach_task_taxonomy(session, [detail])
     await attach_run_readiness(session, [task], [detail])
     detail.author_run_status = await authored_task_run_status(session, task)

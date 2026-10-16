@@ -293,6 +293,7 @@ async def read_task_workspace(
         task_toml=workspace.task_toml,
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         can_edit=workspace.can_edit,
+        can_save_private=workspace.can_save_private,
         continue_until_budget=workspace_continuation_default(workspace.task_toml),
     )
 

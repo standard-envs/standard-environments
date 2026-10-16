@@ -5,6 +5,7 @@ import {
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
+  fetchSharedCustomBenchmarks,
   fetchTaxonomyRegistry,
   type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
@@ -155,5 +156,14 @@ export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string,
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
     refetchInterval: (query) =>
       working || query.state.data?.items.some((round) => !round.complete) ? ROUNDS_POLL_MS : false,
+  });
+}
+
+
+/** Benchmarks explicitly shared with the signed-in account. */
+export function useSharedBenchmarks(userId: string) {
+  return useQuery({
+    queryKey: [...customBenchmarkKeys.all(userId), "shared"],
+    queryFn: ({ signal }) => fetchSharedCustomBenchmarks(signal),
   });
 }

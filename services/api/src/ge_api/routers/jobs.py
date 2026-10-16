@@ -55,6 +55,7 @@ from ge_api.schemas import (
     JobSubmissionRead,
     JobSubmitRequest,
 )
+from ge_api.services.benchmark_access import shared_job
 from ge_api.services.continuation import read_task_continuation
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -93,7 +94,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import job_evidence_allowed, visible_to
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -495,7 +496,17 @@ async def get_job(
     else's spend rather than anything the catalog publishes.
     """
     job = await session.get(JobSubmission, job_id)
-    if job is None or not viewer_owns(job, principal):
+    if job is None or not (
+        viewer_owns(job, principal)
+        or await session.scalar(
+            sa.select(
+                sa.and_(
+                    shared_job(principal, JobSubmission.job_id),
+                    job_evidence_allowed(principal),
+                )
+            ).where(JobSubmission.job_id == job_id)
+        )
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
@@ -602,7 +613,17 @@ async def get_job_logs(
 ) -> list[JobLogRead]:
     """The job's phase logs, for its submitter or an admin."""
     job = await session.get(JobSubmission, job_id)
-    if job is None or not viewer_owns(job, principal):
+    if job is None or not (
+        viewer_owns(job, principal)
+        or await session.scalar(
+            sa.select(
+                sa.and_(
+                    shared_job(principal, JobSubmission.job_id),
+                    job_evidence_allowed(principal),
+                )
+            ).where(JobSubmission.job_id == job_id)
+        )
+    ):
         raise HTTPException(status_code=404, detail=f"no job {job_id}")
 
     async def read() -> list[JobLogRead]:

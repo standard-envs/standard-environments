@@ -126,11 +126,16 @@ async def _target(
     principal: Principal,
     *,
     finished_only: bool = False,
+    shared_read: bool = False,
 ) -> CompletedRound | RunGroup | list:
     """The target's rows, or the 404 its own route gives a caller who cannot read it."""
     try:
         return await resolve_target(
-            session, spec, principal, finished_only=finished_only
+            session,
+            spec,
+            principal,
+            finished_only=finished_only,
+            shared_read=shared_read,
         )
     except AnalysisTargetMissing as exc:
         raise HTTPException(
@@ -257,7 +262,7 @@ async def readable_analyses(
     comparisons: bool = False,
 ) -> list[AnalysisRead]:
     """The target's newest analyses the caller may read, of status *only* if given."""
-    await _target(session, spec, principal)
+    await _target(session, spec, principal, shared_read=True)
     listed = await list_analyses(
         session, spec, principal, limit=limit, only=only, comparisons=comparisons
     )

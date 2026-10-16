@@ -146,6 +146,11 @@ class TaskShareAuthorizationListener:
     ) -> None:
         try:
             message = json.loads(payload)
+            if message.get("scope") == "user" and isinstance(
+                message.get("user_id"), str
+            ):
+                self._cache.invalidate_user(message["user_id"])
+                return
             key = (str(message["user_id"]), UUID(str(message["task_id"])))
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             logger.warning("ignored malformed task-share invalidation")

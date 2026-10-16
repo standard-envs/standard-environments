@@ -72,6 +72,7 @@ from ge_api.schemas import (
     RunGroupTargetRead,
     RunSkillOverlayRead,
 )
+from ge_api.services.benchmark_access import may_read_shared_group, shared_group
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -1259,7 +1260,10 @@ async def read_run_group_attempt_slots(
     principal: Principal,
 ) -> tuple[AttemptSlotRead, ...]:
     group = await session.get(RunGroup, group_id)
-    if not can_read_run_group(group, principal):
+    if group is None or not (
+        can_read_run_group(group, principal)
+        or await may_read_shared_group(session, group, principal)
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
     slots = tuple(
         await session.scalars(
@@ -1307,7 +1311,10 @@ async def read_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
     group = await session.get(RunGroup, group_id)
-    if not can_read_run_group(group, principal):
+    if group is None or not (
+        can_read_run_group(group, principal)
+        or await may_read_shared_group(session, group, principal)
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
     return (await _run_group_reads(session, (group,)))[0]
 
@@ -1338,7 +1345,10 @@ async def read_run_groups(
     groups = []
     for group_id in group_ids:
         group = found.get(group_id)
-        if not can_read_run_group(group, principal):
+        if group is None or not (
+            can_read_run_group(group, principal)
+            or await may_read_shared_group(session, group, principal)
+        ):
             raise RunGroupNotFound(f"no run group {group_id}")
         groups.append(group)
     return await _run_group_reads(session, tuple(groups))
@@ -1366,7 +1376,10 @@ async def read_run_group_cohort(
 ) -> RunGroupCohortRead:
     """Page receipt-eligible comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
-    if not can_read_run_group(anchor, principal):
+    if anchor is None or not (
+        can_read_run_group(anchor, principal)
+        or await may_read_shared_group(session, anchor, principal)
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
     if (
         anchor.comparison_fingerprint_version is None
@@ -1434,6 +1447,9 @@ async def read_run_group_cohort(
         )
         .join(RunGroup, RunGroup.group_id == current_jobs.c.group_id)
         .where(
+            sa.true()
+            if can_read_run_group(anchor, principal)
+            else shared_group(principal),
             RunGroup.comparison_fingerprint_version
             == anchor.comparison_fingerprint_version,
             RunGroup.comparison_fingerprint_digest
@@ -1707,7 +1723,9 @@ async def list_run_groups(
         )
     )
     if not principal.is_admin:
-        filters.append(RunGroup.submitted_by == principal.user_id)
+        filters.append(
+            sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))
+        )
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(RunGroup).where(*filters)
     )

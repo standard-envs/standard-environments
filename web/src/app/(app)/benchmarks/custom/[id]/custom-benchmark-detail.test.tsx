@@ -1175,7 +1175,7 @@ it("shows an archived benchmark read-only, with its runs", async () => {
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   // Review (delete menus): Edit and Archive moved into the header menu, so they are checked there.
   await user.click(screen.getByRole("button", { name: "Benchmark actions" }));
-  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Delete…"]);
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Share…", "Delete…"]);
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("tab", { name: "Runs" }));
   expect(screen.getByText(`runs for custom ${BENCHMARK_ID}`)).toBeInTheDocument();
@@ -1772,4 +1772,14 @@ it("refreshes an in-flight leaderboard when the first group read is already sett
   await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
   await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2));
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
+});
+
+it("shows shared tasks without benchmark mutation controls for a viewer", async () => {
+  serve([member(1), member(2)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(customBenchmark({ ownerId: "another-account", canEdit: false, canShare: false }));
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Move task-1-fork down" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Launch benchmark" })).not.toBeInTheDocument();
 });

@@ -69,6 +69,12 @@ class TrialStreamAuthorizationCache:
         self._global_generation += 1
         self._entries.clear()
 
+    def invalidate_user(self, user_id: str) -> None:
+        """Drop cached and in-flight grants for one account across its trial streams."""
+        for key in set(self._entries) | set(self._in_flight):
+            if key[0] == user_id:
+                self.invalidate_key(key)
+
     def invalidate_key(self, key: AuthorizationKey) -> None:
         self._entries.pop(key, None)
         state = self._in_flight.get(key)

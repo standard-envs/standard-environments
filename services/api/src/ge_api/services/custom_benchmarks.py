@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.services.benchmark_access import benchmark_access, benchmark_grant
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     task_graded_run_count,
@@ -152,14 +153,14 @@ async def load_owned(
     *,
     for_update: bool = False,
     for_share: bool = False,
+    edit: bool = True,
 ) -> CustomBenchmark:
     """The benchmark if the caller owns it or is an admin.
     Anyone else gets not found, never forbidden."""
     query = sa.select(CustomBenchmark).where(
         CustomBenchmark.benchmark_id == benchmark_id
     )
-    if not principal.is_admin:
-        query = query.where(CustomBenchmark.owner_id == principal.user_id)
+    query = query.where(benchmark_access(principal, edit=edit))
     if for_update:
         query = query.with_for_update()
     elif for_share:
@@ -204,11 +205,24 @@ def _live_owned(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
 
 
 async def list_owned(
-    session: AsyncSession, principal: Principal, *, limit: int, offset: int
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    limit: int,
+    offset: int,
+    shared: bool = False,
 ) -> tuple[list[OwnedBenchmark], int]:
     """One page of the caller's live benchmarks, most recently changed first,
     and how many there are."""
-    live = _live_owned(principal)
+    live = (
+        (
+            benchmark_grant(principal, CustomBenchmark.benchmark_id),
+            CustomBenchmark.owner_id != principal.user_id,
+            CustomBenchmark.archived_at.is_(None),
+        )
+        if shared
+        else _live_owned(principal)
+    )
     rows = await session.execute(
         sa.select(CustomBenchmark, _task_count())
         .where(*live)
@@ -301,7 +315,7 @@ async def owned_detail(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> OwnedBenchmark:
     """The caller's benchmark with its member count."""
-    benchmark = await load_owned(session, principal, benchmark_id)
+    benchmark = await load_owned(session, principal, benchmark_id, edit=False)
     count = await session.scalar(
         sa.select(sa.func.count()).where(
             CustomBenchmarkTask.benchmark_id == benchmark_id
@@ -515,7 +529,7 @@ async def list_members(
     offset: int,
 ) -> tuple[list[MemberRow], int]:
     """One page of the benchmark's members in ordinal order, and the total."""
-    await load_owned(session, principal, benchmark_id)
+    await load_owned(session, principal, benchmark_id, edit=False)
     query = member_rows_query(benchmark_id, principal)
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(query.order_by(None).subquery())

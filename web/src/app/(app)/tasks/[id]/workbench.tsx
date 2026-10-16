@@ -241,7 +241,7 @@ export function Workbench({
   const ownsPrivately =
     capabilities.canWrite &&
     task?.visibility === "private" &&
-    task.contributorId === identity.userId;
+    (task.contributorId === identity.userId || task.canSavePrivate === true);
   const editsPrivately = ownsPrivately && task?.canEdit === true;
   // Review is the way to public (#908): only a public task's version is submitted.
   const offersSubmit =

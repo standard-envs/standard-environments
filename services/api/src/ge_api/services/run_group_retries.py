@@ -44,6 +44,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
+from ge_api.services.benchmark_access import may_read_shared_group
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -440,7 +441,10 @@ async def read_run_group_attempt_execution_history(
     if slot is None:
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     group = await session.get(RunGroup, slot.group_id)
-    if not can_read_run_group(group, principal):
+    if group is None or not (
+        can_read_run_group(group, principal)
+        or await may_read_shared_group(session, group, principal)
+    ):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     current = await session.get(RunGroupAttemptCurrentExecution, slot_id)
     if current is None:
@@ -478,7 +482,10 @@ async def list_run_group_attempt_execution_history(
     cursor: LineageCursor | None,
 ) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
     group = await session.get(RunGroup, group_id)
-    if not can_read_run_group(group, principal):
+    if group is None or not (
+        can_read_run_group(group, principal)
+        or await may_read_shared_group(session, group, principal)
+    ):
         raise RunGroupNotFound(f"no run group {group_id}")
 
     total = int(

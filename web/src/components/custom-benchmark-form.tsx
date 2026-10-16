@@ -280,7 +280,7 @@ export function CustomBenchmarkFieldsEditor({
         </p>
       ) : null}
       <p className="font-mono text-[11px] text-faint">
-        Visibility: private. Only you can see this benchmark and its tasks.
+        Visibility: private. Access is limited to its owner, operators and people it is shared with.
       </p>
     </div>
   );

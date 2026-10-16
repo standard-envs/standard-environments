@@ -75,11 +75,10 @@ async def _run_group_snapshot_sources(
 ) -> SnapshotSources:
     """Authorize the group owner before describing its retained source rows."""
     sources: list[tuple[Any, Any]] = []
-    owner = await session.scalar(
-        sa.select(RunGroup.submitted_by).where(RunGroup.group_id == target_id)
-    )
-    if owner is None or (not principal.is_admin and owner != principal.user_id):
-        raise HTTPException(404, "Run unavailable")
+    try:
+        await read_run_group(session, target_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(404, "Run unavailable") from exc
     sources.extend(
         (table, table.group_id == target_id)
         for table in (

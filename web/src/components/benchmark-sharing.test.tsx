@@ -1,0 +1,51 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { BenchmarkSharing } from "./benchmark-sharing";
+
+/** Mount the real sharing client with a fresh query cache. */
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(<QueryClientProvider client={client}><BenchmarkSharing benchmarkId="benchmark" userId="owner" onClose={() => undefined} /></QueryClientProvider>);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("grants View, changes to Edit and revokes the named recipient", async () => {
+  let people: { user_id: string; email: string; display_name: string; can_edit: boolean }[] = [];
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)); writes.push(body);
+      people = [{ user_id: "friend", email: body.email, display_name: "Friend", can_edit: body.can_edit }];
+    }
+    if (init?.method === "DELETE") { writes.push("revoke"); people = []; }
+    return new Response(JSON.stringify(people), { status: 200 });
+  }));
+  const user = userEvent.setup();
+  mount();
+  await user.type(screen.getByLabelText("Account email"), "friend@example.com");
+  await user.click(screen.getByRole("button", { name: "Share" }));
+  await screen.findByText("Friend");
+  expect(writes[0]).toEqual({ email: "friend@example.com", can_edit: false });
+  await user.selectOptions(screen.getByLabelText("Access for friend@example.com"), "edit");
+  await waitFor(() => expect(writes[1]).toEqual({ email: "friend@example.com", can_edit: true }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(screen.queryByText("Friend")).not.toBeInTheDocument());
+  expect(writes[2]).toBe("revoke");
+});
+
+it("keeps the email and permission when a share fails so it can be retried", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) =>
+    new Response(JSON.stringify(init?.method === "PUT" ? { detail: "The recipient must sign in first." } : []), { status: init?.method === "PUT" ? 422 : 200 })));
+  const user = userEvent.setup();
+  mount();
+  await user.type(screen.getByLabelText("Account email"), "friend@example.com");
+  await user.selectOptions(screen.getByLabelText("Access", { exact: true }), "edit");
+  await user.click(screen.getByRole("button", { name: "Share" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The recipient must sign in first.");
+  expect(screen.getByLabelText("Account email")).toHaveValue("friend@example.com");
+  expect(screen.getByLabelText("Access", { exact: true })).toHaveValue("edit");
+});

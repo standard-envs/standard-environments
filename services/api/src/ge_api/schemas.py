@@ -382,6 +382,8 @@ class CredentialProvenanceRead(BaseModel):
 class TaskDetail(TaskRead):
     """A task plus everything a detail page needs in one round trip."""
 
+    can_save_private: bool = False
+
     validity_gate: ValidityGateRead | None = None
     credential_provenance: CredentialProvenanceRead = Field(
         default_factory=CredentialProvenanceRead
@@ -2085,6 +2087,8 @@ class CustomBenchmarkRead(BaseModel):
 
     benchmark_id: UUID
     owner_id: str
+    can_edit: bool = False
+    can_share: bool = False
     name: str
     description: str
     visibility: str
