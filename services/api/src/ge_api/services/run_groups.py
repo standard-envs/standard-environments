@@ -644,8 +644,8 @@ async def _select_custom_tasks(
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
 ) -> TaskSelection:
-    """The live benchmark's whole-membership digest, the selected members, and the
-    member count and full snapshot; a selection naming a non-member is refused."""
+    """Retain the full membership digest and snapshot while checking selected tasks.
+    Refuse any selected non-member or task without current execution authority."""
     try:
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
@@ -660,19 +660,29 @@ async def _select_custom_tasks(
     # Reviewed (2026-09-30): "all" is uncapped here as for catalog benchmarks, which
     # already run whole at 12k tasks; spend ceilings and worker limits bound a run,
     # and the principal chose no size cap on a custom benchmark.
-    members = tuple(
-        SelectedTask(membership.ordinal, task)
-        for membership, task in await session.execute(
-            member_rows_query(benchmark_id, principal)
+    records = (
+        await session.execute(
+            member_rows_query(benchmark_id, principal).add_columns(
+                runnable_to(principal)
+            )
         )
+    ).all()
+    members = tuple(
+        SelectedTask(membership.ordinal, task) for membership, task, _ in records
     )
+    # Execution rights gate the selection without shrinking the source snapshot.
+    runnable_ids = {task.task_id for _, task, runnable in records if runnable}
     rows = tuple(
         row
         for row in members
         if selected_ids is None or row.task.task_id in selected_ids
     )
     expected = len(selected_ids) if selected_ids is not None else len(members)
-    if not rows or len(rows) != expected:
+    if (
+        not rows
+        or len(rows) != expected
+        or any(row.task.task_id not in runnable_ids for row in rows)
+    ):
         raise RunGroupRefused("the exact task selection is not runnable")
     digest = custom_benchmark_digest(
         benchmark_id, [(row.ordinal, row.task) for row in members]

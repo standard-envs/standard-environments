@@ -1,0 +1,6 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T21:21:18Z"
+  kind: reread
+  status: pass
+  method: "Scoped custom-group member execution-authority audit against single-job, dataset, comparison/rerun and retry admission callers; preserve full membership snapshot. Focused tests recorded separately; no full-note or provider validation."
