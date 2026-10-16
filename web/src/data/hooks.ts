@@ -47,6 +47,7 @@ import {
   LISTING_DEADLINE_MS,
   LISTING_POLL_MS,
   listingPollInterval,
+  listingStalledMessage,
   stalledIfOverdue,
   withListingWait,
   withoutListingWait,
@@ -828,9 +829,17 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
         row ? withoutListingWait(row) : row,
       );
       await queryClient.refetchQueries({ queryKey, exact: true });
+      const other = queued.find((listing) => listing.harness === pick.harness);
+      if (!relisted && other && release !== undefined) {
+        throw new Error(
+          `The platform lists ${pick.harness} ${other.version} again, not ${release}; pick ${other.version} for its new models.`,
+        );
+      }
+      if (!relisted || before === undefined) return;
       // A good list keeps serving until the new one lands: re-read until it does.
       const deadline = Date.now() + LISTING_DEADLINE_MS;
-      while (relisted && before !== undefined && listedAt() === before && Date.now() < deadline) {
+      while (listedAt() === before) {
+        if (Date.now() >= deadline) throw new Error(listingStalledMessage(pick.harness));
         await new Promise((resolve) => setTimeout(resolve, LISTING_POLL_MS));
         await queryClient.refetchQueries({ queryKey, exact: true });
       }

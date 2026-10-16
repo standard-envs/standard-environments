@@ -18,7 +18,11 @@ import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
-import { LISTING_POLL_MS } from "@/lib/harness-versions";
+import {
+  LISTING_DEADLINE_MS,
+  LISTING_POLL_MS,
+  listingStalledMessage,
+} from "@/lib/harness-versions";
 import { MODULE_REGISTRY } from "@/modules/registry";
 import {
   queryKeys,
@@ -4378,10 +4382,49 @@ describe("usePickerRoster", () => {
     await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
 
     await act(async () => {
-      await mounted.result.current.relist(pick, "cred-1");
+      await expect(mounted.result.current.relist(pick, "cred-1")).rejects.toThrow(
+        "The platform lists antigravity-cli 1.3.6 again, not 1.3.4; pick 1.3.6 for its new models.",
+      );
     });
 
     expect(models).toHaveBeenCalledTimes(2);
+  });
+
+  it("says so when the refreshed list has not landed by the deadline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
+      verdicts: [verdict("antigravity-cli")],
+      unreadable: [],
+    });
+    const unchanged = {
+      ...row("antigravity-cli"),
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: ["antigravity/gemini-3.8-flash"],
+        freshness: "fresh" as const,
+        observedAt: "2026-10-15T19:42:39Z",
+        userListed: true,
+        listedRelease: "1.3.6",
+      },
+    };
+    vi.spyOn(api, "fetchAgentModels").mockResolvedValue(unchanged as never);
+    vi.spyOn(api, "refreshCredentialModels").mockResolvedValue([
+      { harness: "antigravity-cli", version: "1.3.6" },
+    ]);
+    const pick = { harness: "antigravity-cli" };
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", [pick]), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.rows.size).toBe(1));
+
+    const relisted = mounted.result.current.relist(pick, "cred-1");
+    const settled = expect(relisted).rejects.toThrow(listingStalledMessage("antigravity-cli"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + LISTING_POLL_MS);
+    });
+    await settled;
+    vi.useRealTimers();
   });
 
 const listingRow = () => ({
