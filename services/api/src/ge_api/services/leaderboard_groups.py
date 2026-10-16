@@ -494,27 +494,14 @@ def _partition_rows(
             )
             revision_label = canonical_run_group_digest(vector)[7:15]
             parts.append(f"{version_label} · revision set {revision_label}")
-        if group.harnesses == "separate":
-            dimensions["harness"] = config["harness"]
-            parts.append(config["harness"])
-        if group.harness_version_mode == "separate":
-            dimensions["harness_version"] = [
-                config["harness"],
-                config["harness_version"],
-            ]
-            harness_label = (
-                config["harness"] if group.harnesses == "combine" else "Harness"
-            )
-            parts.append(harness_label + " v" + config["harness_version"])
         pid = canonical_run_group_digest(
             {"group_id": str(group.group_id), **dimensions}
         )
         labels[pid] = " · ".join(parts) or "All allowed values combined"
-        projected = dict(config)
-        if group.harnesses == "combine":
-            projected.pop("harness", None)
-        if group.harness_version_mode == "combine":
-            projected.pop("harness_version", None)
+        projected = {
+            key: config[key]
+            for key in ("model_provider", "model_name", "reasoning_effort")
+        }
         record = {
             **source,
             "executed_task_id": source["task_id"],
@@ -583,7 +570,7 @@ async def comparison_leaderboard(
         grouped[record["config_digest"]].append(record)
     aggregated = []
     for records in grouped.values():
-        row = aggregate_configuration(records, members)
+        row = aggregate_configuration(records, members, include_pass_at_1=True)
         originals = {r["original_config_digest"]: r["config"] for r in records}
         row.original_configurations = [
             {
@@ -592,14 +579,30 @@ async def comparison_leaderboard(
             }
             for key, value in sorted(originals.items())
         ]
-        for field in ("harness", "harness_version"):
-            values = {r["config"][field] for r in records}
+        for field in ("harness", "harness_version", "model_quantization"):
+            values = {r["config"].get(field) for r in records}
             if len(values) > 1:
                 setattr(
                     row.configuration,
                     field,
-                    "Mixed (" + ", ".join(sorted(values)) + ")",
+                    "Mixed ("
+                    + ", ".join(sorted(value or "Unspecified" for value in values))
+                    + ")",
                 )
+        for field in ("model_parameters", "model_load_settings"):
+            variants = [r["config"].get(field) for r in records]
+            if any(value != variants[0] for value in variants[1:]):
+                setattr(row.configuration, field, None)
+        agent_options = [r["config"]["agent_options"] for r in records]
+        row.configuration.agent_options = {
+            key: agent_options[0][key]
+            if all(
+                key in option and option[key] == agent_options[0].get(key)
+                for option in agent_options
+            )
+            else "Mixed"
+            for key in set().union(*(option.keys() for option in agent_options))
+        }
         row.configuration.digest = public_evaluation_configuration_digest(
             row.configuration.model_dump(
                 mode="json",

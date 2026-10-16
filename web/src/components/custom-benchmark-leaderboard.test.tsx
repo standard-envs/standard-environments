@@ -237,7 +237,8 @@ it("keeps group and partition navigation in requests and URLs without stale comp
   expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBe(second);
   finish(page({ items: [row({ mean_score: 0.95 })], partition_id: CURRENT, partitions: [{ partition_id: CURRENT, label: "Combined", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 }] }));
   expect(await screen.findByText("0.9500")).toBeInTheDocument();
-  expect(screen.getByLabelText("Comparison partition")).toHaveValue(CURRENT);
+  expect(screen.queryByLabelText("Comparison partition")).not.toBeInTheDocument();
+  expect(screen.getByText("Tasks: 10/10 · Contributing runs: 1")).toBeInTheDocument();
   window.history.replaceState(null, "", "/");
 });
 
@@ -367,4 +368,99 @@ it.each([null, OLD])("recovers a removed group link with a sole remaining group 
     const request = new URL(url, "http://localhost");
     return request.searchParams.get("group_id") === ID && !request.searchParams.has("partition_id");
   })).toBe(true);
+});
+
+
+it("keeps saved scores while group edits are hidden and discards them only on cancel", async () => {
+  const fetch = mount((url) => url.endsWith("/groups") ? groupSettings() : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved comparison" } });
+  fireEvent.change(screen.getByLabelText("Task versions To"), { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Hide group settings" }));
+  await act(async () => { await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }); });
+  expect(screen.getByRole("option", { name: "Group 1" })).toBeInTheDocument();
+  expect(screen.getByText("Task versions: v1–v3 · Combined")).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
+  expect(fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Show group settings" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved comparison");
+  expect(screen.getByLabelText("Task versions To")).toHaveValue("2");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("button", { name: "Show group settings" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Edit group" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Group 1");
+  expect(screen.getByLabelText("Task versions To")).toHaveValue("3");
+});
+
+
+it("preserves saved groups when creating and saving a second comparison", async () => {
+  let settings = { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
+  const writes: string[][] = [];
+  const fetch = mount((url, init) => {
+    if (!url.endsWith("/groups")) return page();
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      expect(body.version).toBe(settings.version);
+      writes.push(body.groups.map((group: { name: string }) => group.name));
+      settings = { ...settings, version: `token-${writes.length}`, groups: body.groups };
+    }
+    return settings;
+  });
+  for (const name of ["First comparison", "Second comparison"]) {
+    fireEvent.click(await screen.findByRole("button", { name: "Create group" }));
+    fireEvent.change(screen.getByLabelText("Group name"), { target: { value: name } });
+    fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+    await screen.findByRole("option", { name });
+    await waitFor(() => expect(screen.queryByLabelText("Comparison group settings")).not.toBeInTheDocument());
+  }
+  expect(writes).toEqual([["Group 1", "First comparison"], ["Group 1", "First comparison", "Second comparison"]]);
+  expect(new Set(settings.groups.map((group) => group.group_id)).size).toBe(3);
+  for (const name of ["Group 1", "First comparison", "Second comparison"]) {
+    expect(screen.getByRole("option", { name })).toBeInTheDocument();
+  }
+  await act(async () => { await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard("owner", ID) }); });
+  expect(screen.getByRole("option", { name: "First comparison" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Second comparison" })).toBeInTheDocument();
+});
+
+
+it("describes model and reasoning aggregation and labels mixed execution settings", async () => {
+  mount((url) => url.endsWith("/groups") ? groupSettings() : page({ items: [row({
+    configuration: { ...roundWire().configuration, model_quantization: "Mixed (q4, q8)", model_parameters: null, model_load_settings: null, agent_options: { max_steps: "Mixed" } },
+    original_configurations: [{ configuration_id: CURRENT, model_parameters: { temperature: 0.1 } }, { configuration_id: OLD, model_parameters: { temperature: 0.8 } }],
+  })] }));
+  expect(await screen.findByText(/Runs aggregate into one row per model and reasoning setting/)).toBeInTheDocument();
+  expect(screen.queryByText(/Model, reasoning and other frozen settings remain distinct/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByText(/Execution settings vary across contributing runs/)).toBeVisible();
+  expect(screen.getByText(/max_steps="Mixed"/)).toBeVisible();
+  expect(screen.getByText("Original configurations (2)")).toBeVisible();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("Mixed (q4, q8)");
+});
+
+
+it("shows single-comparison coverage and pass@1 without a partition selector", async () => {
+  mount((url) => url.endsWith("/groups") ? groupSettings() : page({
+    partition_id: CURRENT,
+    partitions: [{ partition_id: CURRENT, label: "All allowed values combined", run_group_ids: [ID], covered_tasks: 10, task_count: 10, eligible_trials: 10 }],
+    items: [row({ completed_rounds: 1, pass_at_k: { "1": 0.5 } })],
+  }));
+  expect(await screen.findByRole("columnheader", { name: "pass@1" })).toBeInTheDocument();
+  expect(screen.getByRole("table", { name: "Ranked configurations" })).toHaveTextContent("50.00%");
+  expect(screen.queryByLabelText("Comparison partition")).not.toBeInTheDocument();
+  expect(screen.getByText("Tasks: 10/10 · Contributing runs: 1")).toBeInTheDocument();
+});
+
+
+it("waits for group metadata before requesting restored comparison scores", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}`);
+  let finish!: (value: object) => void;
+  const fetch = mount((url) => url.endsWith("/groups") ? new Promise<object>((resolve) => { finish = resolve; }) : page());
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("/groups"))).toBe(true));
+  expect(fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"))).toHaveLength(0);
+  await act(async () => { finish(groupSettings()); });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
+  expect(scores).toHaveLength(1);
+  expect(new URL(scores[0][0], "http://localhost").searchParams.get("group_id")).toBe(SECOND);
 });

@@ -1,0 +1,63 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:02:21Z"
+  kind: reread
+  status: pass
+  method: "Read only the edited Overall leaderboard passage against LeaderboardGroupEditor and CustomBenchmarkLeaderboard; regressions cover mounted draft and preview retention, unchanged saved scores through refresh, and Cancel discarding edits. The rest of the note was not re-read."
+  details: "The complete group editor can be hidden and reopened without saving or discarding its draft."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:29:26Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Overall leaderboard passages against LeaderboardGroupEditor, CustomBenchmarkLeaderboard, LeaderboardComparisonGroup and leaderboard_groups scoring; focused regressions cover normalization, model and reasoning pooling, fractional mean, pass@2, provenance and retained drafts. The rest of the note was not re-read."
+  details: "Group editors collapse without losing drafts; explicit groups combine allowed execution settings into model and reasoning rows, including older harness split settings."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:30:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for LeaderboardComparisonGroup, harness_version_mode, harnesses, leaderboard/groups, saved comparison groups and Overall leaderboard. No passage describes the changed schema defaults; these notes were not otherwise read. The private group behavior is documented in custom-benchmarks.md."
+  details: "Only the shared OpenAPI document changed: saved comparison harness flags now default to combine."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:30:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for LeaderboardComparisonGroup, harness_version_mode, harnesses, leaderboard/groups, saved comparison groups and Overall leaderboard. No passage describes the changed schema defaults; these notes were not otherwise read. The private group behavior is documented in custom-benchmarks.md."
+  details: "Only the shared OpenAPI document changed: saved comparison harness flags now default to combine."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:30:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for LeaderboardComparisonGroup, harness_version_mode, harnesses, leaderboard/groups, saved comparison groups and Overall leaderboard. No passage describes the changed schema defaults; these notes were not otherwise read. The private group behavior is documented in custom-benchmarks.md."
+  details: "Only the shared OpenAPI document changed: saved comparison harness flags now default to combine."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:30:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for LeaderboardComparisonGroup, harness_version_mode, harnesses, leaderboard/groups, saved comparison groups and Overall leaderboard. No passage describes the changed schema defaults; these notes were not otherwise read. The private group behavior is documented in custom-benchmarks.md."
+  details: "Only the shared OpenAPI document changed: saved comparison harness flags now default to combine."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:30:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for LeaderboardComparisonGroup, harness_version_mode, harnesses, leaderboard/groups, saved comparison groups and Overall leaderboard. No passage describes the changed schema defaults; these notes were not otherwise read. The private group behavior is documented in custom-benchmarks.md."
+  details: "Only the shared OpenAPI document changed: saved comparison harness flags now default to combine."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:30:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for LeaderboardComparisonGroup, harness_version_mode, harnesses, leaderboard/groups, saved comparison groups and Overall leaderboard. No passage describes the changed schema defaults; these notes were not otherwise read. The private group behavior is documented in custom-benchmarks.md."
+  details: "Only the shared OpenAPI document changed: saved comparison harness flags now default to combine."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:33:50Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Overall leaderboard passages against the editor, leaderboard UI, shared schema, group scorer and opt-in Harbor k=1 adapter. Focused tests cover draft preservation, legacy flag normalization, pooling/provenance, binary pass@1/pass@2, single partition coverage and initial score-read sequencing. The rest of the note was not re-read."
+  details: "Group settings collapse without losing drafts; explicit comparisons aggregate by model and reasoning, show pass@1, hide a sole partition selector and wait for initial group metadata before reading scores."

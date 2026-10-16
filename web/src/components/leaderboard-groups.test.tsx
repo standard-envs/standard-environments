@@ -77,3 +77,59 @@ it("clears an older explicit run filter when saving task and version settings", 
   const body = JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body));
   expect(body.groups[0].run_group_ids).toBeNull();
 });
+
+
+it("hides the whole editor while retaining its unsaved draft and preview", async () => {
+  const { fetch, saved, close } = mount();
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Pending comparison" } });
+  fireEvent.click(screen.getByText("Tasks (2 selected)"));
+  fireEvent.click(screen.getByLabelText(/Beta/));
+  fireEvent.change(screen.getByLabelText("Find group tasks"), { target: { value: "Alpha" } });
+  fireEvent.change(screen.getByLabelText("Task versions To"), { target: { value: "3" } });
+  fireEvent.click(screen.getByText("Harnesses and versions (2 selected)"));
+  fireEvent.click(screen.getByLabelText("claude-code"));
+  fireEvent.click(screen.getByRole("button", { name: "Preview comparisons" }));
+  const preview = await screen.findByLabelText("Group preview");
+  const input = screen.getByLabelText("Group name");
+  const hide = screen.getByRole("button", { name: "Hide group settings" });
+  expect(hide).toHaveAttribute("aria-expanded", "true");
+  const content = document.getElementById(hide.getAttribute("aria-controls")!);
+  expect(content).toContainElement(input);
+  fireEvent.click(hide);
+  const show = screen.getByRole("button", { name: "Show group settings" });
+  expect(show).toHaveAttribute("aria-expanded", "false");
+  expect(input).toBeInTheDocument();
+  expect(input).not.toBeVisible();
+  expect(preview).not.toBeVisible();
+  expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+  expect(saved).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(show);
+  expect(screen.getByLabelText("Group name")).toBe(input);
+  expect(input).toHaveValue("Pending comparison");
+  expect(screen.getByLabelText("Find group tasks")).toHaveValue("Alpha");
+  expect(screen.getByLabelText("Task versions To")).toHaveValue("3");
+  expect(screen.getByLabelText("claude-code")).not.toBeChecked();
+  expect(screen.getByText("Tasks (1 selected)").closest("details")).toHaveAttribute("open");
+  expect(preview).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body));
+  expect(body.version).toBe("opened");
+  expect(body.groups[0]).toMatchObject({ name: "Pending comparison", task_ids: [ID], task_version_to: 3, harness_versions: { codex: ["1.0", "2.0"] } });
+  expect(Object.keys(body.groups[0].harness_versions)).toEqual(["codex"]);
+});
+
+
+it("combines allowed harnesses and versions without offering split controls", async () => {
+  const { fetch, saved } = mount({}, false, { harnesses: "separate", harness_version_mode: "separate" });
+  expect(screen.queryByLabelText("Harness comparisons")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Harness version comparisons")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Task version comparisons")).toBeInTheDocument();
+  expect(newComparisonGroup(settings, "New group")).toMatchObject({ harnesses: "combine", harness_version_mode: "combine" });
+  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  const body = JSON.parse(String(fetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1]?.body));
+  expect(body.groups[0]).toMatchObject({ harnesses: "combine", harness_version_mode: "combine" });
+});

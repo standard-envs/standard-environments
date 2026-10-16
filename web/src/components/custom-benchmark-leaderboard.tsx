@@ -10,7 +10,7 @@ import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format"
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, type ComparisonGroup, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 
-/** Show the model's frozen sampling, quantization and load settings. */
+/** Show the model and its uniform or mixed execution-setting labels. */
 function modelLabel(configuration: BenchmarkLeaderboardRow["configuration"]) {
   const quantization = configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : "";
   return `${configuration.modelName}${quantization}${frozenSuffix(configuration)}`;
@@ -24,6 +24,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
       <p className="my-2 whitespace-normal">
         Provider: {row.configuration.modelProvider} · {optionsText(row.configuration.agentOptions)} · Judges: {judgesText(row.configuration.judges)}
       </p>
+      {row.original_configurations.length > 1 && <p className="my-2 whitespace-normal">Execution settings vary across contributing runs. Original configurations retain each variant.</p>}
       {row.original_configurations.length > 0 && <details><summary>Original configurations ({row.original_configurations.length})</summary><pre className="whitespace-pre-wrap">{JSON.stringify(row.original_configurations, null, 2)}</pre></details>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
       <table className="w-full text-left">
@@ -105,6 +106,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
 
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const query = useQuery({
+    enabled: !groupsQuery.isPending,
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), effectiveGroupId, partitionId, revision, offset],
     queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
     refetchInterval: working ? 10_000 : 30_000,
@@ -168,7 +170,8 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
       {settings}
-      {data.partitions.length > 0 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={/** Select a partition and reset its page. */ (e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map(/** Render each independent comparison partition. */ (part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
+      {data.partitions.length > 1 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={/** Select a partition and reset its page. */ (e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map(/** Render each independent comparison partition. */ (part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
+      {data.partitions.length === 1 && <p className="text-sm text-muted">Tasks: {data.partitions[0].covered_tasks}/{data.partitions[0].task_count} · Contributing runs: {data.partitions[0].run_group_ids.length}</p>}
       {Object.entries(data.exclusions).some(/** Show exclusions only when some evidence was excluded. */ ([, count]) => count > 0) && <details><summary>Evidence exclusions</summary>{Object.entries(data.exclusions).map(/** Render each evidence exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</details>}
       {data.revisions.length > 0 && <label>
         Benchmark revision{" "}
@@ -186,7 +189,8 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       </label>}
       <p className="text-sm">Task versions: {selectedGroup && !selectedGroup.legacy ? `v${selectedGroup.task_version_from}–v${selectedGroup.task_version_to} · ${selectedGroup.task_versions === "combine" ? "Combined" : "Separate version sets"}` : data.ignore_task_versions ? "Any version" : "Exact versions"}</p>
       <p className="text-sm text-muted">
-        Ranked by mean score across complete rounds. Each round includes every selected task under the group’s comparison rules. Model, reasoning and other frozen settings remain distinct.
+        Ranked by mean score across complete rounds. Each round includes every selected task under the group’s comparison rules.
+        {" "}{selectedGroup && !selectedGroup.legacy ? "Runs aggregate into one row per model and reasoning setting." : "Model, reasoning and other frozen settings remain distinct."}
         {" "}Pass@k estimates the chance of a full-mark score (≥ 1) in k attempts; fractional grades remain unchanged in the mean.
       </p>
       {data.unresolved_group_ids.length > 0 ? (

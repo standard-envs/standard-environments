@@ -699,12 +699,20 @@ responses share the 8 MiB leaderboard response limit, checked before committing;
 a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
 Initial links and browser history restore both the selected group and partition.
+The first score read waits for group metadata to settle, avoiding concurrent reads
+for the temporary default and restored group. A metadata failure still permits
+the existing legacy fallback.
 A failed partition lookup offers Show available partitions, clearing the partition
 from state and the URL while keeping the selected group. If a saved group was
 removed, Show available groups clears both group and partition URL parameters
 and loads the first remaining group.
 Saving refreshes the group list and its concurrency token through their shared
 leaderboard query prefix, so a second edit uses the newly saved version.
+The group editor's Hide group settings / Show group settings toggle keeps the
+whole draft mounted, including task and harness selections, version ranges,
+search and preview. Hiding neither saves nor discards edits; the leaderboard
+continues to show the saved comparison until Save group and recalculate succeeds.
+Cancel discards the draft, and a new edit starts from saved settings.
 The web client passes revision, page offset, cancellation signal, group and
 partition together as named request options.
 
@@ -727,31 +735,45 @@ compatibility. Duplication can retain harness versions already persisted in visi
 available groups after their graded evidence is removed; arbitrary new values
 remain refused. New runs contribute only when their values
 match those selections; new task versions outside the saved range stay excluded.
-Separate creates independent leaderboard partitions; Combine pools only allowed
-values. Task-version partitions preserve each run's full selected version/digest
+Task-version Separate creates independent leaderboard partitions; Combine pools
+allowed task versions. Allowed harnesses and harness versions always contribute to
+the same comparison. Old saved or submitted harness split flags normalize to
+Combine when read, previewed or saved, without changing retained evidence. An old
+harness partition link returns 404 and the page offers Show available partitions
+while retaining the group. A single partition shows task/run coverage as text; only
+multiple task-version partitions show a selector. Task-version partitions preserve
+each run's full selected version/digest
 set, using retained membership proof for partial launches and execution overrides
 for drafts. Each family retains every selected version/digest pair in canonical
 order; an executed slot replaces only its matching task ID's snapshot digest.
 Thus a run containing v1 and v2 stays separate from a v2-only revision set.
-Harness-version partitions identify the harness as well as its version in both
-their identity and selector label, even when harnesses otherwise combine.
-Model, reasoning, sampling, quantization, load settings and other frozen fields
-remain distinct rows unless the group explicitly combines the harness fields.
+Each explicit group's rows aggregate by model provider, model name and reasoning
+setting. Sampling, quantization, load settings, harness options, credentials and
+execution environment do not split those rows. The group's selected task and
+harness values define which evidence can contribute. The editor has no harness
+separation controls. Untouched legacy comparisons retain their existing scoring.
 
 Preview reports resulting partitions, contributing runs, task coverage and exclusion
 counts before saving. Every lane uses the existing graded-evidence eligibility and
 retry-root deduplication; each partition ranks only balanced complete rounds with
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
-comparisons through `leaderboard_scoring.py`. Public leaderboard, Run scores and
+comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
+with one or more complete rounds, using Harbor's estimator at k=1: the mean
+full-mark fraction per selected task. Higher k values keep Harbor's existing
+eligibility rule; legacy comparisons keep their existing columns.
+Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in
 `leaderboard_serialization.py`; shared scoring does not import a dataset mapper.
 Snapshot reconstruction and row
 partition projection remain separate from that scoring. Details retain public
 original configuration variants and each executed task ID, version, digest and
-trial. Mixed harness fields say Mixed rather than displaying the first variant.
+trial. Mixed harness and quantization fields say Mixed; differing agent-option
+values also say Mixed. Varying sampling or load maps are omitted from the summary,
+and the page directs readers to each original configuration.
 The public configuration digest covers the displayed public settings, including
 Mixed labels; the separate configuration ID retains the full projected identity.
-Differences confined to private fields keep distinct rows with the same public digest.
+Private execution differences retain original configuration IDs without splitting
+the model and reasoning row or exposing private fields.
 Unavailable saved task families or private source runs are masked and the comparison
 is refused instead of shrinking its required task set or disclosing private IDs.
 Group edits never change task membership, launches, grades, trials or retained files.

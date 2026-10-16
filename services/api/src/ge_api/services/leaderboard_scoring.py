@@ -17,20 +17,26 @@ class BenchmarkRevisionNotFound(LookupError):
     """The requested revision has no proven full benchmark membership."""
 
 
-def binary_pass_at_k(samples: list[list[bool]]) -> dict[str, float]:
+def binary_pass_at_k(
+    samples: list[list[bool]], *, include_pass_at_1: bool = False
+) -> dict[str, float]:
     """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation."""
     rounds = min(map(len, samples), default=0)
+    ks = ([1] if include_pass_at_1 and rounds else []) + _eligible_k_values(rounds)
     return {
         str(k): fsum(
             _pass_at_k_for_task(rounds, sum(task[:rounds]), k) for task in samples
         )
         / len(samples)
-        for k in _eligible_k_values(rounds)
+        for k in ks
     }
 
 
 def aggregate_configuration(
-    rows: list[dict[str, Any]], members: dict[str, str]
+    rows: list[dict[str, Any]],
+    members: dict[str, str],
+    *,
+    include_pass_at_1: bool = False,
 ) -> BenchmarkLeaderboardRow:
     """Select balanced complete rounds and delegate binary pass@k to Harbor."""
     samples: dict[str, list[dict[str, Any]]] = {task: [] for task in members}
@@ -86,7 +92,8 @@ def aggregate_configuration(
             [
                 [float(r["reward"]) >= 1 for r in task[:rounds]]
                 for task in samples.values()
-            ]
+            ],
+            include_pass_at_1=include_pass_at_1,
         ),
         evidence=evidence,
     )
