@@ -220,3 +220,32 @@ it("uses the server identity budget and permits narrowing an oversized group", a
     delete data.max_selected_execution_identities;
   }
 });
+
+/** Global model/harness filters retain exact matching evidence in every run. */
+it("freezes matching jobs and trials across multiple runs", () => {
+  const executions = ["run-a", "run-b"].flatMap((run_id) =>
+    ["model-a", "model-b"].map((model) => ({
+      ...data.executions[0],
+      run_id,
+      model,
+      job_id: `${run_id}-${model}`,
+      trial_id: `${run_id}-${model}-trial`,
+      harness: model === "model-a" ? "codex" : "claude-code",
+    })),
+  );
+  const choices = {
+    ...data,
+    groups: [{ ...data.groups[0], choices: [0, 1, 2, 3] }],
+    executions,
+  };
+  const filter = {
+    comparison_id: "group", model: "model-a", harness: "codex",
+    version: "1", run_id: "",
+  };
+  const saved = executionContext(context, filterExecutions(choices, filter), filter);
+  expect(saved.group_ids).toEqual(["run-a", "run-b"]);
+  expect(saved.selected_jobs).toEqual({
+    "run-a": ["run-a-model-a"], "run-b": ["run-b-model-a"],
+  });
+  expect(saved.trial_ids).toEqual(["run-a-model-a-trial", "run-b-model-a-trial"]);
+});

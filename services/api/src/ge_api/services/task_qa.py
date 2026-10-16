@@ -37,7 +37,11 @@ from ge_api.services.plugin_runs import load, parties_active
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
-from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_api.services.visibility import (
+    job_evidence_allowed,
+    trial_visible_to,
+    visible_to,
+)
 from ge_api.task_qa_schemas import (
     MAX_SELECTED_EXECUTION_IDENTITIES,
     MAX_SELECTED_RUNS,
@@ -331,7 +335,7 @@ def _check_execution_count(count: int) -> None:
 
 
 async def validate_execution_capacity(
-    db: AsyncSession, context: dict[str, Any]
+    db: AsyncSession, context: dict[str, Any], principal: Principal
 ) -> None:
     """Bound implicit expansion before snapshots, execution or artifact preparation."""
     from ge_api.db.tables import Trial
@@ -344,15 +348,39 @@ async def validate_execution_capacity(
         if value not in (context.get("selected_jobs") or {})
         and value not in (context.get("jobs_by_group") or {})
     }
+    group_ids = {UUID(value) for value in context.get("group_ids", [])}
+    readable_groups = sa.select(RunGroup.group_id).where(
+        RunGroup.group_id.in_(group_ids),
+        sa.or_(
+            RunGroup.submitted_by == principal.user_id,
+            sa.and_(sa.literal(principal.is_admin), RunGroup.owner_only.is_(False)),
+        ),
+    )
+    if group_ids and set(await db.scalars(readable_groups)) != group_ids:
+        raise HTTPException(404, "A selected run is unavailable in this workspace")
     if implicit_groups:
-        selected = sa.union(
+        membership = sa.union(
             sa.select(RunGroupJob.job_id).where(
                 RunGroupJob.group_id.in_(implicit_groups)
             ),
             sa.select(RunGroupAttemptExecution.job_id).where(
                 RunGroupAttemptExecution.group_id.in_(implicit_groups)
             ),
-        ).limit(MAX_SELECTED_EXECUTION_IDENTITIES + 1)
+        ).subquery()
+        hidden_job = await db.scalar(
+            sa.select(membership.c.job_id)
+            .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
+            .where(~job_evidence_allowed(principal))
+            .limit(1)
+        )
+        if hidden_job is not None:
+            raise HTTPException(404, "A selected execution is unavailable")
+        selected = (
+            sa.select(membership.c.job_id)
+            .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
+            .where(job_evidence_allowed(principal))
+            .limit(MAX_SELECTED_EXECUTION_IDENTITIES + 1)
+        )
         jobs.update(await db.scalars(selected))
     _check_execution_count(len(jobs))
     trials = context.get("trial_ids")
@@ -361,7 +389,7 @@ async def validate_execution_capacity(
             list(
                 await db.scalars(
                     sa.select(Trial.trial_id)
-                    .where(Trial.job_id.in_(jobs))
+                    .where(Trial.job_id.in_(jobs), trial_visible_to(principal))
                     .limit(MAX_SELECTED_EXECUTION_IDENTITIES - len(jobs) + 1)
                 )
             )
@@ -601,7 +629,9 @@ async def create_session(
     db: AsyncSession, principal: Principal, request: QaCreate
 ) -> TaskQaSession:
     """Freeze the admin's plugin pick when starting a private conversation."""
-    await validate_execution_capacity(db, request.context.model_dump(mode="json"))
+    await validate_execution_capacity(
+        db, request.context.model_dump(mode="json"), principal
+    )
     settings = await db.get(PluginSettings, PLUGIN)
     if (
         settings is None
@@ -616,7 +646,7 @@ async def create_session(
     context = await authorize_context(
         db, principal, request.benchmark_id, request.context.model_dump(mode="json")
     )
-    await validate_execution_capacity(db, context)
+    await validate_execution_capacity(db, context, principal)
     row = TaskQaSession(
         owner_id=principal.user_id,
         benchmark_id=request.benchmark_id,
@@ -654,7 +684,7 @@ async def submit_message(
                 409, "This message ID was already used for different content"
             )
         return existing
-    await validate_execution_capacity(db, row.context)
+    await validate_execution_capacity(db, row.context, principal)
     await runtime_allowed(db, row, principal)
     if row.context_revision != request.context_revision:
         raise HTTPException(409, "Evidence selection changed; review it before sending")
@@ -665,7 +695,7 @@ async def submit_message(
     ):
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
     context = await authorize_context(db, principal, row.benchmark_id, row.context)
-    await validate_execution_capacity(db, context)
+    await validate_execution_capacity(db, context, principal)
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
         .where(TaskQaTurn.session_id == row.session_id)

@@ -184,7 +184,10 @@ all-trial selections use bounded database probes before starting new work. Expli
 trial selections count only their selected IDs. The same admission policy applies to
 private benchmarks and My Tasks; oversized scopes return 413 with narrowing guidance. Older
 oversized chats remain readable and can clear or narrow evidence; all current and
-historical source privacy checks still apply. Clear run evidence remains available
+historical source privacy checks still apply. Admission counts only visible implicit
+executions after checking selected run visibility; an implicit run containing a
+private job is refused before expansion.
+Session ownership is checked before context-update admission. Clear run evidence remains available
 while inventory is loading or has failed, and can be applied even after prior report
 discovery fails or is cancelled. Report discovery
 runs four requests at a time and stops on cancellation. The inventory publishes both
