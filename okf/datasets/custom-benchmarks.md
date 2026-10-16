@@ -699,9 +699,10 @@ responses share the 8 MiB leaderboard response limit, checked before committing;
 a refusal rolls back the settings write. The initial Group 1 preserves the legacy task-source settings and
 scores until customized; the existing settings and revision endpoints still work.
 Initial links and browser history restore both the selected group and partition.
-The first score read waits for group metadata to settle, avoiding concurrent reads
-for the temporary default and restored group. A metadata failure still permits
-the existing legacy fallback.
+The first score read and display wait for initial URL restoration and for group
+metadata to settle, including when default-group scores are cached. A metadata
+failure still permits the restored group/partition request, or the legacy view
+when no group is selected.
 A failed partition lookup offers Show available partitions, clearing the partition
 from state and the URL while keeping the selected group. If a saved group was
 removed, Show available groups clears both group and partition URL parameters

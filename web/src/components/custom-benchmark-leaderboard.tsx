@@ -61,6 +61,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   const [offset, setOffset] = useState(0);
   const [groupId, setGroupId] = useState<string | null>(null);
   const [partitionId, setPartitionId] = useState<string | null>(null);
+  const [navigationRestored, setNavigationRestored] = useState(false);
   const [editing, setEditing] = useState<ComparisonGroup>();
   const [editorRevision, setEditorRevision] = useState(0);
   const editorSession = useRef(0);
@@ -74,7 +75,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     function restore() {
       const params = new URLSearchParams(window.location.search);
       setGroupId(params.get("leaderboard_group")); setPartitionId(params.get("leaderboard_partition"));
-      setRevision(null); setOffset(0);
+      setRevision(null); setOffset(0); setNavigationRestored(true);
     }
     restore(); window.addEventListener("popstate", restore);
     return /** Detach comparison navigation when the view closes. */ () => window.removeEventListener("popstate", restore);
@@ -106,7 +107,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
 
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const query = useQuery({
-    enabled: !groupsQuery.isPending,
+    enabled: navigationRestored && !groupsQuery.isPending,
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), effectiveGroupId, partitionId, revision, offset],
     queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
     refetchInterval: working ? 10_000 : 30_000,
@@ -139,7 +140,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
     }} />}
     </>}
   </div>;
-  if (query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
+  if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError) {
     return (
       <section aria-label="Overall leaderboard" className="space-y-4 p-4">

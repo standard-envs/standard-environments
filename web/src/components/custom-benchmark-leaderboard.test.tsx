@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 
@@ -463,4 +464,66 @@ it("waits for group metadata before requesting restored comparison scores", asyn
   const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
   expect(scores).toHaveLength(1);
   expect(new URL(scores[0][0], "http://localhost").searchParams.get("group_id")).toBe(SECOND);
+});
+
+
+it("restores a cached comparison link before requesting or displaying scores", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}&leaderboard_partition=${encodeURIComponent(OLD)}`);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const prefix = customBenchmarkKeys.leaderboard("owner", ID);
+  client.setQueryData([...prefix, "groups"], groupSettings());
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(page({ items: [row({ mean_score: 0.99 })] })))));
+  const cachedScores = await fetchBenchmarkLeaderboard(ID, { groupId: ID, revision: null, offset: 0 });
+  client.setQueryData([...prefix, ID, null, null, 0], cachedScores);
+  let finishGroups!: (value: Response) => void;
+  let finishScores!: (value: Response) => void;
+  const fetch = vi.fn(async (url: string) => url.endsWith("/groups")
+    ? new Promise<Response>((resolve) => { finishGroups = resolve; })
+    : new URL(url, "http://localhost").searchParams.get("group_id") === SECOND
+      ? new Promise<Response>((resolve) => { finishScores = resolve; })
+      : new Response(JSON.stringify(page({ items: [row({ mean_score: 0.99 })] }))));
+  vi.stubGlobal("fetch", fetch);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  let showedWrongComparison = false;
+  const observer = new MutationObserver((records) => {
+    showedWrongComparison ||= records.some((record) => [...record.addedNodes, ...record.removedNodes].some((node) => node.textContent?.includes("0.9900")));
+  });
+  observer.observe(container, { childList: true, subtree: true });
+  try {
+    render(<QueryClientProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" /></QueryClientProvider>, { container });
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url, "http://localhost").searchParams.get("group_id") === SECOND)).toBe(true));
+    expect.soft(showedWrongComparison).toBe(false);
+    expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+    const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
+    expect.soft(scores).toHaveLength(1);
+    const params = new URL(scores[0][0], "http://localhost").searchParams;
+    expect.soft(params.get("group_id")).toBe(SECOND);
+    expect.soft(params.get("partition_id")).toBe(OLD);
+    await act(async () => {
+      finishGroups(new Response(JSON.stringify(groupSettings())));
+      finishScores(new Response(JSON.stringify(page({ items: [row({ mean_score: 0.42 })] }))));
+    });
+    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.4200");
+    expect(screen.queryByText("0.9900")).not.toBeInTheDocument();
+  } finally {
+    observer.disconnect();
+  }
+});
+
+
+it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (group) => {
+  if (group) window.history.replaceState(null, "", `/?leaderboard_group=${group}&leaderboard_partition=${encodeURIComponent(OLD)}`);
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups")) throw new Error("group metadata offline");
+    return page();
+  });
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
+  expect(screen.getByRole("status")).toHaveTextContent("Could not load comparison groups: group metadata offline");
+  expect(screen.getByRole("button", { name: "Retry groups" })).toBeInTheDocument();
+  const scores = fetch.mock.calls.filter(([url]) => !url.endsWith("/groups"));
+  expect(scores).toHaveLength(1);
+  const params = new URL(scores[0][0], "http://localhost").searchParams;
+  expect(params.get("group_id")).toBe(group);
+  expect(params.get("partition_id")).toBe(group ? OLD : null);
 });

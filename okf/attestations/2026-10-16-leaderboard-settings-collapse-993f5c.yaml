@@ -61,3 +61,10 @@
   status: pass
   method: "Read the edited Overall leaderboard passages against the editor, leaderboard UI, shared schema, group scorer and opt-in Harbor k=1 adapter. Focused tests cover draft preservation, legacy flag normalization, pooling/provenance, binary pass@1/pass@2, single partition coverage and initial score-read sequencing. The rest of the note was not re-read."
   details: "Group settings collapse without losing drafts; explicit comparisons aggregate by model and reasoning, show pass@1, hide a sole partition selector and wait for initial group metadata before reading scores."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-settings-collapse"
+  at: "2026-10-16T00:51:58Z"
+  kind: reread
+  status: pass
+  method: "Read the changed initial-read passage against navigationRestored, the score query enabled condition and the rendering guard. The cached-metadata/cached-score regression failed on the prior head for wrong visible scores and duplicate requests; both metadata-error fallback cases pass. The rest of the note was not re-read."
+  details: "Initial comparison requests and cached score display wait for URL restoration; metadata errors retain legacy and restored-group score fallbacks."
