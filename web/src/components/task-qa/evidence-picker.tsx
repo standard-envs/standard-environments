@@ -3,7 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchAnalyses } from "@/data/analyses-client";
-import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import {
+  qaRequest,
+  type QaContext,
+  type QaSession,
+} from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 import { GroupPicker } from "./group-picker";
 import type { TaskOption } from "./types";
@@ -84,7 +88,15 @@ export function EvidencePicker({
   });
 
   /** Stage checkbox changes locally; only Apply changes expands the model's scope. */
-  function toggle(field: "task_ids" | "group_ids" | "job_ids" | "analysis_ids" | "editable_paths", value: string) {
+  function toggle(
+    field:
+      | "task_ids"
+      | "group_ids"
+      | "job_ids"
+      | "analysis_ids"
+      | "editable_paths",
+    value: string,
+  ) {
     setDraft((current) => ({
       ...current,
       [field]: current[field].includes(value)
@@ -99,16 +111,17 @@ export function EvidencePicker({
         runs · {row.context.task_ids.length} tasks ·{" "}
         {row.context.editable_paths.length} editable prompts
       </summary>
-      <fieldset
-        disabled={disabled}
-        className="space-y-3 py-3"
-      >
+      <fieldset disabled={disabled} className="space-y-3 py-3">
         <p className="text-xs text-muted">
           Selections apply to future messages. Reports and trajectories are
           readable; only selected prompt text can be proposed for editing.
         </p>
         {benchmarkId ? (
-          <GroupPicker benchmarkId={benchmarkId} draft={draft} onChange={setDraft} />
+          <GroupPicker
+            benchmarkId={benchmarkId}
+            draft={draft}
+            onChange={setDraft}
+          />
         ) : (
           <>
             <p>{taskIds.length} tasks currently selected in My Tasks.</p>
@@ -148,29 +161,33 @@ export function EvidencePicker({
             </div>
           </>
         )}
-        <details><summary>Tasks ({draft.task_ids.length} selected)</summary>
-        {availableTasks.map((task) => (
-          <label key={task.id} className="flex gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={draft.task_ids.includes(task.id)}
-              onChange={() => toggle("task_ids", task.id)}
-            />
-            {task.title}
-          </label>
-        ))}
+        <details>
+          <summary>Tasks ({draft.task_ids.length} selected)</summary>
+          {availableTasks.map((task) => (
+            <label key={task.id} className="flex gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={draft.task_ids.includes(task.id)}
+                onChange={() => toggle("task_ids", task.id)}
+              />
+              {task.title}
+            </label>
+          ))}
         </details>
-        <details><summary>Analysis reports ({draft.analysis_ids.length} selected)</summary>
-        {analyses.data?.map((analysis) => (
-          <label key={analysis.analysisId} className="flex gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={draft.analysis_ids.includes(analysis.analysisId)}
-              onChange={() => toggle("analysis_ids", analysis.analysisId)}
-            />
-            Report: {analysis.producer} · {analysis.createdAt}
-          </label>
-        ))}
+        <details>
+          <summary>
+            Analysis reports ({draft.analysis_ids.length} selected)
+          </summary>
+          {analyses.data?.map((analysis) => (
+            <label key={analysis.analysisId} className="flex gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={draft.analysis_ids.includes(analysis.analysisId)}
+                onChange={() => toggle("analysis_ids", analysis.analysisId)}
+              />
+              Report: {analysis.producer} · {analysis.createdAt}
+            </label>
+          ))}
         </details>
         <details>
           <summary>
@@ -188,12 +205,17 @@ export function EvidencePicker({
           ))}
           {prompts.error ? <p role="alert">{prompts.error.message}</p> : null}
         </details>
-        {analyses.error ? (
-          <p role="alert">{analyses.error?.message}</p>
-        ) : null}
+        {analyses.error ? <p role="alert">{analyses.error?.message}</p> : null}
         <button
           className="button-primary"
-          disabled={analyses.isFetching || Boolean(analyses.error)}
+          disabled={
+            analyses.isFetching ||
+            Boolean(analyses.error) ||
+            Boolean(
+              draft.evidence_filter?.comparison_id &&
+                draft.group_ids.length === 0,
+            )
+          }
           onClick={() =>
             void onSave({
               selected_jobs: draft.selected_jobs,
@@ -215,4 +237,3 @@ export function EvidencePicker({
     </details>
   );
 }
-

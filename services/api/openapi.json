@@ -14981,6 +14981,118 @@
         "title": "QaCreate",
         "type": "object"
       },
+      "QaEvidenceChoices": {
+        "additionalProperties": false,
+        "description": "Typed comparison choices for the private benchmark evidence picker.",
+        "properties": {
+          "executions": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceExecution"
+            },
+            "title": "Executions",
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups",
+          "executions"
+        ],
+        "title": "QaEvidenceChoices",
+        "type": "object"
+      },
+      "QaEvidenceExecution": {
+        "additionalProperties": false,
+        "description": "A retained execution and the configuration used to filter its evidence.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task_digest": {
+            "title": "Task Digest",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "task_org": {
+            "title": "Task Org",
+            "type": "string"
+          },
+          "task_version": {
+            "title": "Task Version",
+            "type": "integer"
+          },
+          "trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Id"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "created_at",
+          "job_id",
+          "task_id",
+          "task_name",
+          "task_org",
+          "task_version",
+          "task_digest",
+          "trial_id",
+          "model",
+          "harness",
+          "version",
+          "status"
+        ],
+        "title": "QaEvidenceExecution",
+        "type": "object"
+      },
       "QaEvidenceFilter": {
         "additionalProperties": false,
         "description": "Display choices for the frozen execution selection, not live group settings.",
@@ -15014,6 +15126,39 @@
           "comparison_id"
         ],
         "title": "QaEvidenceFilter",
+        "type": "object"
+      },
+      "QaEvidenceGroup": {
+        "additionalProperties": false,
+        "description": "A saved comparison and indices into the shared execution inventory.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unavailable",
+          "choices"
+        ],
+        "title": "QaEvidenceGroup",
         "type": "object"
       },
       "QaFeedback": {
@@ -37710,9 +37855,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Benchmarkevidencechoices",
-                  "type": "object"
+                  "$ref": "#/components/schemas/QaEvidenceChoices"
                 }
               }
             },

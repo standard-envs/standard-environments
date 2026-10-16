@@ -162,7 +162,11 @@ executions are selectable, including jobs without indexed trials. Running jobs a
 excluded. Choices use the leaderboard's bounded metadata reader and refuse oversized
 history instead of showing a partial selection. The My Tasks picker remains task-based.
 
+The evidence-choices response publishes typed group and execution schemas in OpenAPI.
+Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
+Trial IDs select artifacts globally; one model/harness filter spans all selected runs,
+so shared job membership does not imply independently filtered views of the same trial.
 A shared job cannot expose an unselected model's trial through QA tools or refinement
 staging. Subsequent runs and group edits do not expand the saved selection. Whole-run
 summaries remain available for context; reports are attached separately and may cover

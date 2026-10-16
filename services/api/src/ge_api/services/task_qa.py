@@ -377,6 +377,8 @@ async def authorize_context(
             raise HTTPException(404, "A selected task run is unavailable")
         if any(job.status not in TERMINAL_JOBS for job in jobs):
             raise HTTPException(409, "Select completed task runs")
+    # Trial IDs identify artifacts globally; run membership only authorizes their jobs.
+    # The picker applies one filter across all selected runs, not per-run model choices.
     trial_ids = context.get("trial_ids")
     if trial_ids is not None:
         from ge_api.db.tables import Trial

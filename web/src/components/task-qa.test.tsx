@@ -45,7 +45,7 @@ let notify: Parameters<typeof qa.qaStream>[2];
 afterEach(() => vi.restoreAllMocks());
 
 /** Render real assistant-ui primitives against retained server state. */
-function mount() {
+function mount(benchmarkId?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -53,6 +53,7 @@ function mount() {
   return render(
     <QueryClientProvider client={client}>
       <TaskQa
+        benchmarkId={benchmarkId}
         availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
       />
     </QueryClientProvider>,
@@ -491,6 +492,7 @@ it("applies streamed evidence revisions before a history refresh completes", asy
 });
 
 
+/** Failed transport must return the draft for either submission gesture. */
 it.each(["Enter", "Send"])("restores a rejected %s submission for retry", async (trigger) => {
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
@@ -509,6 +511,7 @@ it.each(["Enter", "Send"])("restores a rejected %s submission for retry", async 
   await waitFor(() => expect(input).toHaveValue("Keep my question"));
 });
 
+/** Acknowledged turns remain visible while retained history catches up. */
 it("shows a pending question and acknowledgement before history catches up", async () => {
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
@@ -526,4 +529,40 @@ it("shows a pending question and acknowledgement before history catches up", asy
   await act(async () => { finish({ turn_id: "accepted", message: "Review my tasks", answer: "", status: "queued", context_revision: 1, usage: {}, evidence: [], feedback: null }); });
   expect(await screen.findByText("Waiting for the conversation runtime…")).toBeInTheDocument();
   expect(screen.getByText("Review my tasks")).toBeInTheDocument();
+});
+
+
+/** Applying a narrowed group must preserve its exact jobs and trials in the request. */
+it("persists narrowed group evidence through the chat Apply request", async () => {
+  row = { ...row, turns: [] };
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [row], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return {
+      groups: [{ id: "comparison", name: "Code review", unavailable: false, choices: [0, 1] }],
+      executions: ["model-a", "model-b"].map((model, index) => ({
+        run_id: "run", job_id: "shared-job", task_id: "task", task_name: "Review",
+        trial_id: `trial-${index}`, model, harness: "codex", version: "1", status: "succeeded",
+        created_at: "2026-10-15T12:00:00Z",
+      })),
+    };
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText(/^Evidence ·/));
+  await user.selectOptions(await screen.findByLabelText("Evidence group"), "comparison");
+  await user.click(screen.getByText("Narrow selection"));
+  await user.selectOptions(screen.getByLabelText("Evidence model"), "model-a");
+  await user.click(screen.getByRole("button", { name: "Apply selection" }));
+  await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/context", "PUT", {
+    expected_revision: 1,
+    context: {
+      group_ids: ["run"], task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: [],
+      selected_jobs: { run: ["shared-job"] }, trial_ids: ["trial-0"],
+      evidence_filter: { comparison_id: "comparison", model: "model-a", harness: "", version: "", run_id: "" },
+    },
+  }));
 });

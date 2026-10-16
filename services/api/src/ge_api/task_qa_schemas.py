@@ -14,6 +14,40 @@ class QaModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class QaEvidenceExecution(QaModel):
+    """A retained execution and the configuration used to filter its evidence."""
+
+    run_id: UUID
+    created_at: str
+    job_id: UUID
+    task_id: UUID
+    task_name: str
+    task_org: str
+    task_version: int
+    task_digest: str
+    trial_id: UUID | None
+    model: str
+    harness: str
+    version: str
+    status: str
+
+
+class QaEvidenceGroup(QaModel):
+    """A saved comparison and indices into the shared execution inventory."""
+
+    id: str
+    name: str
+    unavailable: bool
+    choices: list[int]
+
+
+class QaEvidenceChoices(QaModel):
+    """Typed comparison choices for the private benchmark evidence picker."""
+
+    groups: list[QaEvidenceGroup]
+    executions: list[QaEvidenceExecution]
+
+
 class QaEvidenceFilter(QaModel):
     """Display choices for the frozen execution selection, not live group settings."""
 

@@ -30,6 +30,9 @@ async def test_group_choices_keep_failures_and_fixed_versions(client, session, u
     result = await evidence_choices(
         session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
     )
+    from ge_api.task_qa_schemas import QaEvidenceChoices
+
+    QaEvidenceChoices.model_validate(result)
     chosen = next(g for g in result["groups"] if g["id"] == group["group_id"])
     rows = [result["executions"][i] for i in chosen["choices"]]
     assert str(failed.trial_id) in {r["trial_id"] for r in rows}
@@ -193,3 +196,65 @@ async def test_indexed_failure_keeps_its_recorded_harness_pin(client, session, u
     assert str(trial.trial_id) in {
         result["executions"][i]["trial_id"] for i in chosen["choices"]
     }
+
+
+async def test_evidence_choices_response_has_a_closed_schema():
+    """Generated clients can inspect the endpoint's execution and group fields."""
+    from ge_api.main import create_app
+
+    document = create_app().openapi()
+    schema = document["paths"]["/task-qa/benchmarks/{benchmark_id}/evidence-choices"][
+        "get"
+    ]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/QaEvidenceChoices"}
+    execution = document["components"]["schemas"]["QaEvidenceExecution"]
+    assert execution["additionalProperties"] is False
+    assert {"trial_id", "run_id", "model", "harness", "version"} <= set(
+        execution["required"]
+    )
+
+
+@pytest.mark.parametrize("stage", ["settings", "executions", "legacy_tasks"])
+async def test_evidence_choices_reports_capacity_without_partial_results(
+    session, client, users, monkeypatch, stage
+):
+    """Every bounded read stage refuses excessive history with an explicit 413."""
+    from ge_api.leaderboard_budget import capacity_error
+    from ge_api.services import task_qa_choices as choices
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    original = choices.ReadBudget.read
+    calls = 0
+
+    async def bounded_read(self, *args):
+        """Exhaust the selected inventory stage after real settings reads."""
+        nonlocal calls
+        calls += 1
+        if calls == (1 if stage == "executions" else 2):
+            raise capacity_error()
+        return await original(self, *args)
+
+    async def settings(*args):
+        """Read saved groups before injecting the inventory budget failure."""
+        result = await read_groups(*args)
+        if stage == "settings":
+            raise capacity_error()
+        return result
+
+    async def legacy(*args):
+        """Read legacy settings before constraining the inventory's own reads."""
+        result = await read_settings(*args)
+        monkeypatch.setattr(choices.ReadBudget, "read", bounded_read)
+        return result
+
+    read_groups, read_settings = choices.read_groups, choices.read_settings
+    monkeypatch.setattr(choices, "read_groups", settings)
+    monkeypatch.setattr(choices, "read_settings", legacy)
+    with pytest.raises(HTTPException) as error:
+        await evidence_choices(
+            session,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            benchmark.benchmark_id,
+        )
+    assert error.value.status_code == 413
+    assert "capacity" in error.value.detail

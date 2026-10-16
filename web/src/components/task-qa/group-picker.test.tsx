@@ -2,52 +2,157 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
-import { GroupPicker, executionContext, filterExecutions, type EvidenceChoices } from "./group-picker";
+import {
+  GroupPicker,
+  executionContext,
+  filterExecutions,
+  type EvidenceChoices,
+} from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "owner" } }) }));
+vi.mock("@/lib/identity", () => ({
+  useIdentity: () => ({ identity: { userId: "owner" } }),
+}));
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: async () => data }));
-const context: QaContext = { group_ids: [], task_ids: [], job_ids: [], analysis_ids: [], editable_paths: [] };
-const data: EvidenceChoices = { groups: [{ id: "group", name: "Code review", unavailable: false, choices: [0, 1, 2] }], executions: [
-  { run_id: "run-a", job_id: "shared", task_id: "task", task_name: "Review", trial_id: "trial-a", model: "model-a", harness: "codex", version: "1", status: "succeeded", created_at: "2026-10-15T12:00:00Z" },
-  { run_id: "run-a", job_id: "shared", task_id: "task", task_name: "Review", trial_id: "trial-b", model: "model-b", harness: "claude-code", version: "2", status: "failed", created_at: "2026-10-15T12:00:00Z" },
-  { run_id: "run-b", job_id: "other", task_id: "task", task_name: "Review", trial_id: null, model: "model-a", harness: "codex", version: "2", status: "cancelled", created_at: "2026-10-15T13:00:00Z" },
-] };
+const context: QaContext = {
+  group_ids: [],
+  task_ids: [],
+  job_ids: [],
+  analysis_ids: [],
+  editable_paths: [],
+};
+const data: EvidenceChoices = {
+  groups: [
+    {
+      id: "group",
+      name: "Code review",
+      unavailable: false,
+      choices: [0, 1, 2],
+    },
+  ],
+  executions: [
+    {
+      run_id: "run-a",
+      job_id: "shared",
+      task_id: "task",
+      task_name: "Review",
+      trial_id: "trial-a",
+      model: "model-a",
+      harness: "codex",
+      version: "1",
+      status: "succeeded",
+      created_at: "2026-10-15T12:00:00Z",
+    },
+    {
+      run_id: "run-a",
+      job_id: "shared",
+      task_id: "task",
+      task_name: "Review",
+      trial_id: "trial-b",
+      model: "model-b",
+      harness: "claude-code",
+      version: "2",
+      status: "failed",
+      created_at: "2026-10-15T12:00:00Z",
+    },
+    {
+      run_id: "run-b",
+      job_id: "other",
+      task_id: "task",
+      task_name: "Review",
+      trial_id: null,
+      model: "model-a",
+      harness: "codex",
+      version: "2",
+      status: "cancelled",
+      created_at: "2026-10-15T13:00:00Z",
+    },
+  ],
+};
 /** Retain staged context exactly as the surrounding evidence picker does. */
 function Harness() {
   const [draft, setDraft] = useState(context);
-  return <><GroupPicker benchmarkId="benchmark" draft={draft} onChange={setDraft} /><output data-testid="selection">{JSON.stringify(draft)}</output></>;
+  return (
+    <>
+      <GroupPicker benchmarkId="benchmark" draft={draft} onChange={setDraft} />
+      <output data-testid="selection">{JSON.stringify(draft)}</output>
+    </>
+  );
 }
+/** Model and harness narrowing preserves exact identities within shared jobs. */
 it("starts with a named group and narrows through model, harness version and one run", async () => {
-  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
-  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("Evidence group"), {
+    target: { value: "group" },
+  });
   expect(screen.getByText("2 runs · 1 task · 2 trials")).toBeInTheDocument();
-  expect(screen.getByText("Narrow selection").closest("details")).not.toHaveAttribute("open");
-  fireEvent.change(screen.getByLabelText("Evidence model"), { target: { value: "model-a" } });
-  fireEvent.change(screen.getByLabelText("Evidence harness"), { target: { value: "codex" } });
-  fireEvent.change(screen.getByLabelText("Evidence harness version"), { target: { value: "1" } });
-  fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
+  expect(
+    screen.getByText("Narrow selection").closest("details"),
+  ).not.toHaveAttribute("open");
+  fireEvent.change(screen.getByLabelText("Evidence model"), {
+    target: { value: "model-a" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence harness"), {
+    target: { value: "codex" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence harness version"), {
+    target: { value: "1" },
+  });
+  fireEvent.change(screen.getByLabelText("Evidence run"), {
+    target: { value: "run-a" },
+  });
   const saved = JSON.parse(screen.getByTestId("selection").textContent!);
   expect(saved.group_ids).toEqual(["run-a"]);
   expect(saved.selected_jobs).toEqual({ "run-a": ["shared"] });
   expect(saved.trial_ids).toEqual(["trial-a"]);
   expect(saved.evidence_filter.run_id).toBe("run-a");
   fireEvent.click(screen.getByText("Use whole group"));
-  expect(JSON.parse(screen.getByTestId("selection").textContent!).trial_ids).toEqual(["trial-a", "trial-b"]);
+  expect(
+    JSON.parse(screen.getByTestId("selection").textContent!).trial_ids,
+  ).toEqual(["trial-a", "trial-b"]);
 });
+/** Changing scope drops reports instead of carrying them into another comparison. */
 it("keeps empty results empty and removes reports belonging to the previous scope", () => {
-  const filter = { comparison_id: "group", model: "absent", harness: "", version: "", run_id: "" };
-  const selected = executionContext({ ...context, analysis_ids: ["old"] }, filterExecutions(data, filter), filter);
+  const filter = {
+    comparison_id: "group",
+    model: "absent",
+    harness: "",
+    version: "",
+    run_id: "",
+  };
+  const selected = executionContext(
+    { ...context, analysis_ids: ["old"] },
+    filterExecutions(data, filter),
+    filter,
+  );
   expect(selected.selected_jobs).toEqual({});
   expect(selected.trial_ids).toEqual([]);
   expect(selected.analysis_ids).toEqual([]);
   expect(data.groups[0].choices).toEqual([0, 1, 2]);
 });
 
+/** Clearing runs retains task choices for open-ended source questions. */
 it("clears run evidence while preserving task-only context", async () => {
-  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
-  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("Evidence group"), {
+    target: { value: "group" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
-  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toMatchObject({
-    group_ids: [], job_ids: [], task_ids: ["task"], selected_jobs: null, trial_ids: null, evidence_filter: null,
+  expect(
+    JSON.parse(screen.getByTestId("selection").textContent!),
+  ).toMatchObject({
+    group_ids: [],
+    job_ids: [],
+    task_ids: ["task"],
+    selected_jobs: null,
+    trial_ids: null,
+    evidence_filter: null,
   });
 });

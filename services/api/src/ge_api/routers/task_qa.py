@@ -59,6 +59,7 @@ from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaContextUpdate,
     QaCreate,
+    QaEvidenceChoices,
     QaFeedback,
     QaMessage,
     QaRuntimeEvent,
@@ -159,7 +160,9 @@ def _proposal(row: TaskQaProposal) -> dict[str, Any]:
     }
 
 
-@router.get("/benchmarks/{benchmark_id}/evidence-choices")
+@router.get(
+    "/benchmarks/{benchmark_id}/evidence-choices", response_model=QaEvidenceChoices
+)
 async def benchmark_evidence_choices(
     benchmark_id: UUID,
     principal: Admin,
