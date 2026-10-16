@@ -602,8 +602,16 @@ export function useDatasetLeaderboard(
     },
     enabled: enabled && allCompleted && !!completed.data,
   });
+  /** Refresh both sections, retaining the completed query result and caller refetch options. */
+  const refetch: typeof completed.refetch = async (options) => {
+    const result = await completed.refetch(options);
+    if (allCompleted && result.data) await progress.refetch(options);
+    return result;
+  };
   return {
     ...completed,
+    refetch,
+    isFetching: completed.isFetching || (allCompleted && progress.isFetching),
     data: allCompleted && completed.data && progress.data ? {
       ...completed.data,
       nearestIncompleteRound: progress.data.nearestIncompleteRound,

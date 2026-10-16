@@ -420,6 +420,21 @@ describe("BenchmarksPage", () => {
     expect(within(screen.getByRole("table", { name: "Benchmark leaderboard" })).getByText("0.730")).toBeInTheDocument();
     expect(progress).toHaveBeenCalledTimes(2);
     expect(snapshot).toHaveBeenCalledTimes(1);
+
+    snapshot.mockResolvedValue({ ...completed, items: completed.items.map((row) => ({ ...row, score: 0.81 })) });
+    progress.mockResolvedValue({
+      ...completed, items: [], total: 0, incompleteRoundTotal: 1,
+      nearestIncompleteRound: {
+        configuration, contributors: [], roundNumber: 3, coveredTaskCount: 476,
+        olderVersionTaskCount: 0, taskCount: 480, latestCompletedAt: "2026-10-03T10:00:00Z",
+        missingTaskTotal: 4, missingTaskLimit: 20, missingTaskOffset: 0, missingTasks: [],
+      },
+    });
+    await user.click(within(screen.getByRole("region", { name: "Completed benchmark rounds" })).getByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByText("0.810")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent("476/480 tasks complete · 4 remaining"));
+    expect(progress).toHaveBeenCalledTimes(3);
+    expect(snapshot).toHaveBeenCalledTimes(2);
   });
 
   it.each([

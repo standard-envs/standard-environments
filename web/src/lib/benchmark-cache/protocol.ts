@@ -4,7 +4,7 @@ export const FRESH_MS = 30_000;
 export type CacheEntry = { key: string; value: unknown; updatedAt: number; epoch: number };
 export type WireResponse = { body: string; status: number; statusText: string; headers: [string, string][] };
 export type CacheCommand = {
-  id: number; scope: string; operation: "open" | "get" | "put" | "clear" | "logout" | "fetch";
+  id: number; scope: string; operation: "open" | "get" | "put" | "clear" | "synchronize" | "logout" | "fetch";
   key?: string; entry?: CacheEntry; epoch?: number; url?: string;
 };
 export type CacheReply = { id: number; value?: unknown; error?: string };

@@ -166,6 +166,7 @@ async function dispatch(command: CacheCommand): Promise<unknown> {
       case "open": return active.scope === command.scope ? { ...active, changed: false }
         : { ...await clear(database, command.scope), changed: true };
       case "clear": return active.scope === command.scope ? clear(database, command.scope) : active;
+      case "synchronize": return !database && !("onconnect" in globalThis) && active.scope === command.scope ? clear(null, command.scope) : active;
       case "logout": return clear(database, "");
       case "get": return read(command.key!, command.scope);
       case "put": return put(command.entry!, command.scope);

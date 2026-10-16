@@ -15,6 +15,8 @@ vi.mock("./client", () => ({
     constructor(readonly scope: string) {}
     /** Return the shared fake generation and consume its identity-change flag. */
     async open() { await fake.open(); this.epoch = fake.epoch; const changed = fake.changed; fake.changed = false; return changed; }
+    /** Adopt the generation already advanced by the originating tab. */
+    async synchronize() { this.epoch = fake.epoch; }
     /** Read a persisted fixture and record the lookup. */
     async get(key: string) { await fake.get(key); return fake.entries.get(key); }
     /** Persist a fixture only while its generation remains current. */

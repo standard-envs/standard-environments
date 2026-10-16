@@ -18,12 +18,13 @@ class Locks {
 let send: <T>(operation: CacheCommand["operation"], extra?: Partial<CacheCommand>) => Promise<T>;
 
 /** Start a fresh worker against the selected browser storage implementation. */
-async function startWorker(storage?: unknown) {
+async function startWorker(storage?: unknown, shared = false) {
   vi.resetModules();
   vi.stubGlobal("indexedDB", storage);
   vi.stubGlobal("onconnect", null);
+  if (!shared) Reflect.deleteProperty(globalThis, "onconnect");
+  vi.stubGlobal("onmessage", null);
   Object.defineProperty(navigator, "locks", { configurable: true, value: new Locks() });
-  await import("./worker");
   let sequence = 0;
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   const port = {
@@ -37,7 +38,10 @@ async function startWorker(storage?: unknown) {
       pending.delete(reply.id);
     },
   };
-  (globalThis as unknown as { onconnect: (event: { ports: typeof port[] }) => void }).onconnect({ ports: [port] });
+  vi.stubGlobal("postMessage", port.postMessage);
+  await import("./worker");
+  if (shared) (globalThis as unknown as { onconnect: (event: { ports: typeof port[] }) => void }).onconnect({ ports: [port] });
+  else port.onmessage = (globalThis as unknown as { onmessage: typeof port.onmessage }).onmessage;
   send = <T,>(operation: CacheCommand["operation"], extra: Partial<CacheCommand> = {}) => new Promise<T>((resolve, reject) => {
     const id = ++sequence;
     pending.set(id, { resolve: (value) => resolve(value as T), reject });
@@ -115,7 +119,7 @@ it("reports identity changes only when opening a different cache scope", async (
   expect(await send("open", { scope: "another account" })).toMatchObject({ changed: false });
 });
 
-it.each(["clear", "identity"])("rejects responses spanning a %s change", async (change) => {
+it.each(["clear", "synchronize", "identity"])("rejects responses spanning a %s change", async (change) => {
   let finish!: () => void;
   const fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = () => resolve(new Response('old scores')); }));
   vi.stubGlobal("fetch", fetch);
@@ -123,7 +127,7 @@ it.each(["clear", "identity"])("rejects responses spanning a %s change", async (
   const request = send<WireResponse>("fetch", { url });
   const rejected = expect(request).rejects.toThrow("Benchmark cache changed");
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  if (change === "clear") await send("clear");
+  if (change === "clear" || change === "synchronize") await send(change);
   else await send("open", { scope: "another account" });
   finish();
   await rejected;
@@ -201,6 +205,8 @@ it("persists entries and generation changes across worker restarts", async () =>
   await send("put", { entry });
   await startWorker(database);
   expect(await send("get", { key: "saved" })).toEqual(entry);
+  expect(await send("synchronize")).toMatchObject({ epoch });
+  expect(await send("get", { key: "saved" })).toEqual(entry);
   const cleared = await send<{ epoch: number }>("clear");
   expect(cleared.epoch).toBe(epoch + 1);
   await startWorker(database);
@@ -213,4 +219,13 @@ it("classifies a failed persistent lookup for direct network fallback", async ()
   await startWorker(database);
   database.failReads = true;
   await expect(send("fetch", { url: `${location.origin}/api/ge/datasets/apex` })).rejects.toThrow("Browser cache unavailable");
+});
+
+it("adopts shared-worker invalidation without clearing another tab's fresh memory entry", async () => {
+  await startWorker(undefined, true);
+  const { epoch } = await send<{ epoch: number }>("clear");
+  const entry = { key: "fresh", epoch, updatedAt: Date.now(), value: "After invalidation" };
+  await send("put", { entry });
+  expect(await send("synchronize")).toMatchObject({ epoch });
+  expect(await send("get", { key: "fresh" })).toEqual(entry);
 });

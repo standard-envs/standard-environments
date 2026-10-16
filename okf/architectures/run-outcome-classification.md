@@ -1568,7 +1568,7 @@ entry is restored into TanStack Query; the whole database is never hydrated.
 A shared worker owns storage and request scheduling. The dedicated-worker fallback
 uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
 one leaderboard read. Concurrent identical reads share a response; a later manual
-refresh makes a new request. The API retains its independent connection/admission
+refresh rereads completed scores and progress. The API retains its independent connection/admission
 limits and 10-second leaderboard deadline.
 A queued worker fetch exceeding the client deadline reports a request error without
 disabling the coordinator or starting a duplicate direct request.
@@ -1590,7 +1590,9 @@ Access failures from uncached benchmark reads also purge saved results; a missin
 private benchmark reported by its members or editor read clears that benchmark across tabs.
 
 Benchmark invalidation requests clear stored reads and notify other tabs, including
-keys absent from memory. Unrelated keyed invalidations and successful mutations
+keys absent from memory. Dedicated workers without IndexedDB advance their local
+generation on remote invalidation; shared workers and persisted state adopt the
+originating invalidation without clearing another tab's fresh results. Unrelated keyed invalidations and successful mutations
 without a benchmark invalidation leave the cache intact. Generation checks
 reject network responses, writes and restores from reads that started before invalidation. Identity
 changes and logout clear stored results; cached data never authorizes an API call.

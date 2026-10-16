@@ -85,7 +85,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
         if (invalidating) { pendingInvalidation = !remote || pendingInvalidation === "local" ? "local" : "remote"; return; }
         invalidating = true;
         try {
-          try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
+          try { if (cache) { if (remote) await cache.synchronize(); else await cache.clear(); } }
           catch { disableCache(); }
           if (!alive || identityBlocked) return;
           if (!remote) channel?.postMessage({ scope });
@@ -99,7 +99,7 @@ export function BenchmarkCacheProvider({ children }: { children: ReactNode }) {
       /** Purge a missing result or benchmark, or all displayed results when authorization fails. */
       const purge = async (remote: boolean, missingQuery?: string, missingBenchmark?: readonly unknown[]) => {
         if (!alive || identityBlocked) return;
-        try { if (cache) { if (remote) await cache.open(); else await cache.clear(); } }
+        try { if (cache) { if (remote) await cache.synchronize(); else await cache.clear(); } }
         catch { disableCache(); }
         if (!alive || identityBlocked) return;
         if (!remote) channel?.postMessage({ scope, purge: true, missingQuery, missingBenchmark });

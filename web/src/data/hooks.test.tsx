@@ -179,6 +179,34 @@ describe("useDatasetLeaderboard", () => {
       client.clear();
     }
   });
+
+  it.each([false, true])("preserves refetch return and throwOnError=%s for progress failures", async (throwOnError) => {
+    const page: datasetApi.DatasetLeaderboardPage = {
+      items: [], total: 0, limit: 1000, offset: 0, taskCount: 480,
+      incompleteRoundTotal: 0, incompleteRoundOffset: 0, nearestIncompleteRound: null,
+    };
+    const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(page);
+    const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(page);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useDatasetLeaderboard("dataset-1", "dev-contributor", true, {}, true), { wrapper: Wrapper });
+    try {
+      await waitFor(() => expect(mounted.result.current.progressPending).toBe(false));
+      const error = new Error("Progress temporarily unavailable");
+      progress.mockRejectedValue(error);
+      await act(async () => {
+        const refresh = mounted.result.current.refetch({ throwOnError, cancelRefetch: false });
+        if (throwOnError) await expect(refresh).rejects.toBe(error);
+        else expect(await refresh).toMatchObject({ data: page, isSuccess: true });
+      });
+      expect(snapshot).toHaveBeenCalledTimes(2);
+      expect(progress).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(mounted.result.current.progressError).toBe(error));
+      expect(mounted.result.current.data).toEqual(page);
+    } finally {
+      mounted.unmount(); client.clear();
+    }
+  });
+
 });
 
 const COMPARISON_DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";

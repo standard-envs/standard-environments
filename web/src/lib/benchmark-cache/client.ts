@@ -67,6 +67,12 @@ export class BenchmarkCache {
     this.epoch = (await this.call<{ epoch: number }>({ operation: "clear" })).epoch;
   }
 
+  /** Adopt shared invalidation, advancing local generations when persistence is unavailable. */
+  async synchronize(): Promise<void> {
+    this.epoch = -1;
+    this.epoch = (await this.call<{ epoch: number }>({ operation: "synchronize" })).epoch;
+  }
+
   /** Read through the worker's cross-tab request coordinator. */
   async fetch(url: string, signal?: AbortSignal | null): Promise<Response> {
     signal?.throwIfAborted();

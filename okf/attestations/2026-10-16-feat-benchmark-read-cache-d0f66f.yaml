@@ -103,3 +103,10 @@
   status: pass
   method: "Read refresh-failure sentences against benchmark list rendering and progress offset reconciliation; other sections were not reverified."
   details: "Retain saved list cards and failed progress-page selections during transient refresh errors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-read-cache"
+  at: "2026-10-16T19:46:23Z"
+  kind: reread
+  status: pass
+  method: "Read browser cache scheduling and invalidation sentences against the combined refetch hook and worker synchronization operation; other sections were not reverified."
+  details: "Refresh scores and progress together, advance dedicated memory-worker generations remotely, and preserve shared fresh results."
