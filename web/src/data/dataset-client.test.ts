@@ -1401,10 +1401,12 @@ describe("fetchTaxonomyFacets", () => {
         items: [
           {
             run_count: 3,
+            graded_trial_count: 5,
             task: taskWire({ org: "agencybench", name: "world131-ib-05" }),
           },
           {
             run_count: 0,
+            graded_trial_count: 0,
             task: taskWire({
               task_id: "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
               org: "agencybench",
@@ -1437,6 +1439,7 @@ describe("fetchTaxonomyFacets", () => {
       ["agencybench/world131-ib-05", 3],
       ["agencybench/world226-ta-01", 0],
     ]);
+    expect(result.gradedTrialCounts?.get("agencybench/world131-ib-05")).toBe(5);
     expect(result.truncated).toBe(false);
     expect(fetch.mock.calls[0]?.[0]).toContain("limit=200&offset=0");
     expect(fetch.mock.calls[0]?.[0]).toContain(

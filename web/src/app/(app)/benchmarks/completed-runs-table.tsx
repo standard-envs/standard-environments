@@ -1,11 +1,10 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { RowMenu } from "@/components/ui/row-menu";
-import { FourRowScroll } from "@/components/four-row-scroll";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { retainedCostLabel, retainedRunCostsLabel, retainedTokenLabel, type RetainedMetrics } from "@/lib/retained-metrics";
+import { retainedCostLabel, retainedRunCostsLabel, retainedRunMetrics, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
 
 import {
@@ -17,6 +16,9 @@ import {
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { RunDeleteMenu } from "@/components/run-delete";
+import { useRunTrialSummaries } from "@/data/runs-hooks";
+import { useIdentity } from "@/lib/identity";
+import { Button } from "@/components/ui/button";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
@@ -132,34 +134,17 @@ function elapsedLabel(start: string | null, finish: string | null): string | nul
   return formatDuration(ms);
 }
 
-/** A count is complete only when every expected trajectory supplied that category.
- * Recorded aggregate costs can be known independently of token inventory. */
-function completeTokens(covered: number, metrics: RetainedMetrics): boolean {
-  return metrics.total_trajectories > 0 && covered === metrics.total_trajectories
-    && !metrics.missing_trajectory_inventory;
-}
-
 /** Each subtotal keeps its own coverage; cache and reasoning are not added again. */
-function RunTokens({ metrics }: { metrics?: RetainedMetrics | null }) {
-  if (!metrics) return <span aria-label="Token usage not recorded">—</span>;
-  const input = metrics.known_prompt_tokens;
-  const output = metrics.known_completion_tokens;
-  const total = input !== null && output !== null ? input + output : null;
-  const complete = completeTokens(metrics.prompt_tokens_covered_trajectories, metrics)
-    && completeTokens(metrics.completion_tokens_covered_trajectories, metrics);
-  const counts = [
-    ["Input", "prompt", input, metrics.prompt_tokens_covered_trajectories],
-    ["Output", "completion", output, metrics.completion_tokens_covered_trajectories],
-    ["Cached input", "cached", metrics.known_cached_tokens, metrics.cached_tokens_covered_trajectories],
-  ] as const;
+function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | null; counters?: readonly Pick<Run, "retainedMetrics" | "inputTokens" | "cachedTokens" | "outputTokens">[] }) {
+  const counts = retainedRunTokenCounts(metrics, counters);
+  if (!metrics && counts.every(({ value }) => value === null)) return <span aria-label="Token usage not recorded">—</span>;
+  const input = counts[0], output = counts[1];
+  const total = input.value !== null && output.value !== null ? input.value + output.value : null;
+  const partial = input.partial || output.partial;
   return (
     <details className="min-w-32 max-w-56" title="Total is input plus output. Cached input is included in input; reasoning tokens are included in output.">
-      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${complete ? "" : " · partial"}`}</summary>
-      {counts.map(([label, kind, value, covered]) => (
-        <div key={label} className="text-muted">
-          {label}: {retainedTokenLabel(completeTokens(covered, metrics) ? value : null, metrics, kind)}
-        </div>
-      ))}
+      <summary className="cursor-pointer">{total === null ? "Total not recorded" : `${total.toLocaleString("en-US")} total${partial ? " · partial" : ""}`}</summary>
+      {counts.map(({ label, text }) => <div key={label} className="text-muted">{label}: {text}</div>)}
     </details>
   );
 }
@@ -168,23 +153,6 @@ function RunTokens({ metrics }: { metrics?: RetainedMetrics | null }) {
 function hasConfigurationNote(run: Run): boolean {
   const resolved = (run.evaluationConfigurationUnresolvedCount ?? 0) === 0 && Boolean(run.evaluationConfigurations?.length);
   return resolved || Boolean(runContinuationLabel(run)) || Boolean(runSkillOverlayLabel(run));
-}
-
-/** Trial scores stay paired with their retained IDs; missing grades are never zero.
- * Singletons keep the established View run link name, with their score beside it. */
-function RoundDetails({ run, onToggle, expanded, grouped = false, moreRoundsAvailable = false }: { run: Run; onToggle: () => void; expanded: boolean; grouped?: boolean; moreRoundsAvailable?: boolean }) {
-  const items = run.trialIds.length > 1 || moreRoundsAvailable || expanded ? [{ label: expanded ? "Hide rounds" : "Show all rounds", onSelect: onToggle }] : [];
-  return <div className="flex flex-col items-start gap-1">
-    <div className="max-h-[4lh] overflow-auto">
-      {run.trialIds.map((trialId, index) => <div key={trialId}>
-        <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">
-          {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1} · ${run.trialRewards?.[trialId]?.toFixed(2) ?? "—"}`}
-        </Link>
-        {run.trialIds.length === 1 && <span> · {run.trialRewards?.[trialId]?.toFixed(2) ?? "—"}</span>}
-      </div>)}
-    </div>
-    {grouped ? <RowMenu label="Actions for rounds" items={items} /> : <RunDeleteMenu run={run} items={items} />}
-  </div>;
 }
 
 /** Combine only proven matching configurations of the same task version. */
@@ -214,6 +182,7 @@ export function CompletedRunsTable({
   groupRounds = false,
   moreRoundsAvailable = false,
   onShowAllRounds,
+  active = true,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
@@ -225,8 +194,15 @@ export function CompletedRunsTable({
   groupRounds?: boolean;
   moreRoundsAvailable?: boolean;
   onShowAllRounds?: () => void;
+  active?: boolean;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const { identity } = useIdentity();
+  const groups = completedRunGroups(runs, groupRounds);
+  const requestedTrialIds = [...new Set(groups.flatMap(([key, members]) => expanded.has(key)
+    ? members.filter((member) => member.trialSummariesDeferred).flatMap((member) => member.trialIds.filter((id) => !member.trialSummaries?.[id]))
+    : []))];
+  const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
   // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
   const showConfiguration = runs.some(hasConfigurationNote);
   const headings = [
@@ -246,6 +222,9 @@ export function CompletedRunsTable({
   ];
   return (
     <div className={scrollContained ? undefined : "overflow-x-auto"}>
+      {details.error ? <div role="alert" className="text-err">
+        Trial details could not be loaded. <Button size="sm" onClick={() => void details.retry()}>Retry trial details</Button>
+      </div> : null}
       <table aria-label={ariaLabel} className="w-full text-left">
         <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
           <tr className="border-b border-border-soft text-faint">
@@ -257,97 +236,119 @@ export function CompletedRunsTable({
           </tr>
         </thead>
         <tbody>
-          {/* Grouping is opt-in; expanded jobs reuse these columns with grouping disabled.
-              Keeping one renderer preserves cost, configuration and deletion behavior in both views. */}
-          {completedRunGroups(runs, groupRounds).map(([groupKey, members]) => {
+          {groups.map(([groupKey, members]) => {
             const grouped = members.length > 1;
+            const trials = new Map<string, Run>();
+            for (const member of members) {
+              for (const id of member.trialIds) if (!trials.has(id)) trials.set(id, member);
+            }
+            const trialIds = [...trials.keys()];
+            const firstTrialByJob = new Map<string, string>();
+            for (const [trialId, owner] of trials) {
+              if (!firstTrialByJob.has(owner.jobId)) firstTrialByJob.set(owner.jobId, trialId);
+            }
             const first = members[0];
             const rewards = members.flatMap((member) => member.reward === null ? [] : [member.reward]);
-            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds: members.flatMap((member) => member.trialIds),
+            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds, retainedMetrics: retainedRunMetrics(members),
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
               reward: rewards.length ? Math.max(...rewards) : null } : first;
-            const date = run.startedAt ?? run.submittedAt;
-            const runtime = elapsedLabel(run.startedAt, run.finishedAt);
-            const queued = elapsedLabel(run.submittedAt, run.startedAt);
-            return (
-              <Fragment key={groupKey}><tr className="border-b border-border-soft align-top">
-                <td className="whitespace-nowrap px-3 py-2">
-                  <time dateTime={date} suppressHydrationWarning>
-                    {formatViewerTimestamp(date)}
-                  </time>
+            const expandable = trialIds.length > 1 || expanded.has(groupKey) || (groupRounds && groupKey !== first.jobId && moreRoundsAvailable);
+            // Review: keep the trial projection beside the single shared column renderer.
+            // A one-use wrapper would add indirection without changing the tested column contract.
+            const rows = [{ run, trialId: null as string | null, detailsState: "available" }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
+              const owner = trials.get(trialId)!;
+              const evidence = owner.trialSummaries?.[trialId] ?? details.summaries[trialId];
+              const loaded = !owner.trialSummariesDeferred || trialId in details.summaries;
+              return { trialId, detailsState: evidence ? "available" : loaded ? "unavailable" : "loading", run: {
+                ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
+                startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
+                model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
+                reasoningEfforts: evidence?.reasoning_efforts ?? [],
+                costUsd: evidence?.cost_usd ?? null, retainedMetrics: evidence?.retained_metrics ?? null,
+                inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
+              } };
+            }) : [])];
+            return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsState }, index) => {
+              const child = trialId !== null;
+              const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
+              const runtime = elapsedLabel(row.startedAt, row.finishedAt);
+              const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
+              return <tr key={trialId ?? "summary"} data-trial-row={child ? trialId : undefined}
+                className={`border-b border-border-soft align-top${child ? " bg-elev" : ""}`}>
+                <td className={`whitespace-nowrap py-2 pr-3 ${child ? "border-l-2 border-border pl-6" : "px-3"}`}>
+                  {child ? <div className="text-faint">Trial {index}</div> : null}
+                  {date ? <time dateTime={date} suppressHydrationWarning>{formatViewerTimestamp(date)}</time> : "—"}
                 </td>
                 {showTask ? (
                   <td className="px-3 py-2">
-                    {run.taskId ? (
+                    {row.taskId ? (
                       <Link
-                        href={`/tasks/${run.taskId}/inspect`}
+                        href={`/tasks/${row.taskId}/inspect`}
                         className="whitespace-nowrap underline"
                       >
-                        {run.org ? `${run.org}/` : ""}{run.taskName ?? run.taskId}
+                        {row.org ? `${row.org}/` : ""}{row.taskName ?? row.taskId}
                       </Link>
-                    ) : run.taskName ?? "—"}
+                    ) : row.taskName ?? "—"}
                   </td>
                 ) : null}
                 {showVersion ? (
                   <td className="whitespace-nowrap px-3 py-2">
-                    {run.taskVersion === null ? "—" : `v${run.taskVersion}`}
+                    {row.taskVersion === null ? "—" : `v${row.taskVersion}`}
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">
-                  <span title={grouped ? undefined : "Run start to completion, including setup, waits, and grading."} aria-label={!grouped && runtime === null ? "Run elapsed not recorded" : undefined}>{grouped ? `${run.trialIds.length} ${moreRoundsAvailable ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
-                  {!grouped && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
+                  <span title={grouped && !child ? undefined : child ? "Trial start to completion." : "Run start to completion, including setup, waits, and grading."} aria-label={(!grouped || child) && runtime === null ? "Run elapsed not recorded" : undefined}>{grouped && !child ? `${trialIds.length} ${moreRoundsAvailable ? "loaded rounds" : "rounds"}` : runtime ?? "—"}</span>
+                  {(!grouped || child) && queued !== null ? <div className="text-muted" title="Submission to run start; separate from run elapsed time.">Queued: {queued}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">
-                  {runModelLabel(run)}
-                  {runSamplingLabel(run) ? <div>{runSamplingLabel(run)}</div> : null}
+                  {child ? row.model ?? "—" : runModelLabel(row)}
+                  {!child && runSamplingLabel(row) ? <div>{runSamplingLabel(row)}</div> : null}
                 </td>
-                <td className="px-3 py-2 text-muted">{runHarnessLabel(run)}</td>
-                <td className="px-3 py-2 text-muted">{runReasoningLabel(run)}</td>
+                <td className="px-3 py-2 text-muted">{child ? row.agent ?? "—" : runHarnessLabel(row)}</td>
+                <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
                 {showConfiguration ? <td className="px-3 py-2 text-muted">
-                  {(run.evaluationConfigurationUnresolvedCount ?? 0) > 0 ? (
+                  {(row.evaluationConfigurationUnresolvedCount ?? 0) > 0 ? (
                     <span aria-label="Evaluation configuration unresolved; not comparable">
                       Not comparable
                     </span>
-                  ) : run.evaluationConfigurations?.length ? (
+                  ) : row.evaluationConfigurations?.length ? (
                     "Configuration recorded"
                   ) : (
                     "Configuration unavailable"
                   )}
-                  {runContinuationLabel(run) ? (
-                    <div>{runContinuationLabel(run)}</div>
+                  {runContinuationLabel(row) ? (
+                    <div>{runContinuationLabel(row)}</div>
                   ) : null}
-                  {runSkillOverlayLabel(run) ? <div>{runSkillOverlayLabel(run)}</div> : null}
+                  {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td> : null}
-                <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}{grouped && moreRoundsAvailable ? " · partial history" : ""}</td>
-                <td className="px-3 py-2">{run.trialIds.length}</td>
-                <td className="px-3 py-2">{grouped ? <span>See rounds</span> : <RunTokens metrics={run.retainedMetrics} />}</td>
+                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{grouped && !child && moreRoundsAvailable ? " · partial history" : ""}</td>
+                <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"
+                    className="inline-flex items-center gap-1 underline decoration-dotted" aria-label={`${trialIds.length} ${trialIds.length === 1 ? "trial" : "trials"}`}
+                    aria-expanded={expanded.has(groupKey)} onClick={() => {
+                      if (!expanded.has(groupKey)) onShowAllRounds?.();
+                      setExpanded((current) => {
+                        const next = new Set(current);
+                        if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
+                        return next;
+                      });
+                    }}>
+                    {expanded.has(groupKey) ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}{trialIds.length}
+                  </button> : trialIds.length}</td>
+                <td className="px-3 py-2"><RunTokens metrics={row.retainedMetrics} counters={child ? [row] : members} /></td>
                 <td className="px-3 py-2">
-                  <span title={grouped ? undefined : [retainedCostLabel(run.costUsd, run.retainedMetrics), run.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped ? retainedRunCostsLabel(members) : retainedCostLabel(run.costUsd, run.retainedMetrics, "Not recorded", false)}{grouped && moreRoundsAvailable ? " · partial history" : ""}</span>
+                  <span title={grouped && !child ? undefined : [retainedCostLabel(row.costUsd, row.retainedMetrics), row.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ")}>{grouped && !child ? retainedRunCostsLabel(members) : retainedCostLabel(row.costUsd, row.retainedMetrics, "Not recorded", false)}{grouped && !child && moreRoundsAvailable ? " · partial history" : ""}</span>
                 </td>
                 <td className="px-3 py-2">
-                  <RoundDetails run={run} grouped={grouped} moreRoundsAvailable={groupRounds && groupKey !== first.jobId && moreRoundsAvailable} expanded={expanded.has(groupKey)} onToggle={() => {
-                    if (!expanded.has(groupKey)) onShowAllRounds?.();
-                    setExpanded((current) => {
-                    const next = new Set(current);
-                    if (next.has(groupKey)) next.delete(groupKey); else next.add(groupKey);
-                    return next;
-                  });
-                  }} />
+                  {child ? <div className="flex flex-col items-start gap-1">
+                      {detailsState === "available" ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
+                      {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
+                    </div> : <div className="flex flex-col items-start gap-1">
+                      {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}
+                      {!grouped ? <RunDeleteMenu run={first} /> : null}
+                    </div>}
                 </td>
-              </tr>
-              {expanded.has(groupKey) && <tr data-round-expansion><td colSpan={headings.length} className="p-3">
-                <FourRowScroll label="All rounds">
-                  {grouped ? <CompletedRunsTable runs={members} ariaLabel="Individual rounds" scrollContained /> : <table className="w-full text-left" aria-label="Round scores">
-                    <thead className="sticky top-0 bg-panel"><tr><th>Round</th><th>Score</th><th>Details</th></tr></thead>
-                    <tbody>{run.trialIds.map((trialId, index) => <tr key={trialId} className="border-b border-border-soft">
-                      <td className="py-2">{index + 1}</td><td>{run.trialRewards?.[trialId]?.toFixed(2) ?? "—"}</td>
-                      <td><Link className="underline" href={`/trials/${trialId}`}>View round {index + 1}</Link></td>
-                    </tr>)}</tbody>
-                  </table>}
-                </FourRowScroll>
-              </td></tr>}
-              </Fragment>
-            );
+              </tr>;
+            })}</Fragment>;
           })}
         </tbody>
       </table>

@@ -5250,6 +5250,12 @@
       "CustomBenchmarkTaskRead": {
         "description": "One member at its ordinal, with the caller's graded run count on it.",
         "properties": {
+          "graded_trial_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graded Trial Count",
+            "type": "integer"
+          },
           "ordinal": {
             "title": "Ordinal",
             "type": "integer"
@@ -6926,6 +6932,12 @@
           "environment_type": {
             "title": "Environment Type",
             "type": "string"
+          },
+          "graded_trial_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Graded Trial Count",
+            "type": "integer"
           },
           "harbor_name": {
             "title": "Harbor Name",
@@ -18959,6 +18971,17 @@
             "title": "Models",
             "type": "array"
           },
+          "n_cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cache Tokens"
+          },
           "n_cancelled_trials": {
             "anyOf": [
               {
@@ -18991,6 +19014,28 @@
               }
             ],
             "title": "N Errored Trials"
+          },
+          "n_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Input Tokens"
+          },
+          "n_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Output Tokens"
           },
           "n_pending_trials": {
             "anyOf": [
@@ -19279,6 +19324,21 @@
             },
             "title": "Trial Rewards",
             "type": "object"
+          },
+          "trial_summaries": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RunTrialSummaryRead"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Trial Summaries",
+            "type": "object"
+          },
+          "trial_summaries_deferred": {
+            "default": false,
+            "title": "Trial Summaries Deferred",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19377,6 +19437,148 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "RunTrialSummaryBatchRequest": {
+        "additionalProperties": false,
+        "description": "A bounded set of retained trial IDs whose inline details were expanded.",
+        "properties": {
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trial_ids"
+        ],
+        "title": "RunTrialSummaryBatchRequest",
+        "type": "object"
+      },
+      "RunTrialSummaryRead": {
+        "description": "A visible authoritative trial's own retained evidence for inline run history.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "n_cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cache Tokens"
+          },
+          "n_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Input Tokens"
+          },
+          "n_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Output Tokens"
+          },
+          "reasoning_efforts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoning Efforts",
+            "type": "array"
+          },
+          "retained_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetainedMetricsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "title": "RunTrialSummaryRead",
+        "type": "object"
       },
       "SamplingFieldRead": {
         "description": "One sampling field a model's owner may set, as the registry states it.",
@@ -35192,6 +35394,55 @@
           }
         },
         "summary": "Preview",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/trial-summaries": {
+      "post": {
+        "description": "Return only readable authoritative details from at most 100 requested IDs.",
+        "operationId": "runTrialSummaries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunTrialSummaryBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/RunTrialSummaryRead"
+                  },
+                  "propertyNames": {
+                    "format": "uuid"
+                  },
+                  "title": "Response Runtrialsummaries",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Trial Summaries",
         "tags": [
           "runs"
         ]

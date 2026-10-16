@@ -15,9 +15,11 @@ import {
   fetchActiveRuns,
   fetchTaskRunBatch,
   fetchRuns,
+  fetchRunTrialSummaries,
   isActiveRunStatus,
   type RunPage,
   type RunQuery,
+  type RunTrialSummary,
 } from "./runs-client";
 
 export const runKeys = {
@@ -27,7 +29,43 @@ export const runKeys = {
     ["runs", "active", devUserId, query] as const,
   taskBatch: (devUserId: string, taskIds: readonly string[], limit: number) =>
     ["runs", "task-batch", devUserId, taskIds, limit] as const,
+  trialSummary: (userId: string, trialId: string) => ["runs", "trial-summary", userId, trialId] as const,
+  trialSummaries: (userId: string, trialIds: readonly string[]) => ["runs", "trial-summaries", userId, trialIds] as const,
 };
+
+/** Cache completed trial details by viewer and fetch expanded IDs in serial bounded chunks. */
+export function useRunTrialSummaries(userId: string, trialIds: readonly string[]) {
+  const client = useQueryClient();
+  const queryKey = runKeys.trialSummaries(userId, trialIds);
+  /** Reuse resolved details, including explicit unavailable results, when groups change. */
+  function cached() {
+    const summaries: Record<string, RunTrialSummary | null> = {};
+    for (const id of trialIds) {
+      const value = client.getQueryData<RunTrialSummary | null>(runKeys.trialSummary(userId, id));
+      if (value !== undefined) summaries[id] = value;
+    }
+    return summaries;
+  }
+  const query = useQuery({
+    queryKey, enabled: trialIds.length > 0, initialData: cached, staleTime: 0, retry: false,
+    queryFn: async ({ signal }) => {
+      const summaries = cached();
+      const missing = trialIds.filter((id) => !(id in summaries));
+      for (let offset = 0; offset < missing.length; offset += 100) {
+        signal.throwIfAborted();
+        const chunk = missing.slice(offset, offset + 100);
+        const response = await fetchRunTrialSummaries(chunk, signal);
+        for (const id of chunk) {
+          summaries[id] = response[id] ?? null;
+          client.setQueryData(runKeys.trialSummary(userId, id), summaries[id]);
+        }
+        client.setQueryData(queryKey, { ...summaries });
+      }
+      return summaries;
+    },
+  });
+  return { summaries: query.data, error: query.error, retry: query.refetch };
+}
 
 /** A run in flight moves; the surface that shows it has to move with it. */
 const ACTIVE_POLL_INTERVAL_MS = 5_000;

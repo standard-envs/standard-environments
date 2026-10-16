@@ -6,6 +6,7 @@ import {
   fetchActiveRuns,
   fetchTaskRunBatch,
   fetchRuns,
+  fetchRunTrialSummaries,
   FINISHED_RUN_STATUSES,
   runQueryString,
 } from "./runs-client";
@@ -143,6 +144,7 @@ describe("fetchRuns", () => {
       reward: 1,
       costUsd: 0.36,
       retainedMetrics: null,
+      inputTokens: null, cachedTokens: null, outputTokens: null,
       lastError: null,
       failureStage: null,
       failureReason: null,
@@ -157,6 +159,8 @@ describe("fetchRuns", () => {
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
       trialRewards: {},
+      trialSummaries: {},
+      trialSummariesDeferred: false,
       reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
@@ -481,4 +485,24 @@ describe("displayRunModels", () => {
     expect(displayRunModels("openai/b")).toBe("openai/b");
     expect(displayRunModels(null)).toBeNull();
   });
+});
+
+
+/** Inline history receives lightweight per-trial evidence without borrowing run aggregates. */
+it("keeps trial summaries keyed by retained trial id", async () => {
+  const id = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: "1.0", model: "openai/gpt-6.1", reasoning_efforts: ["high"], cost_usd: 0.25, retained_metrics: null, n_input_tokens: 100, n_cache_tokens: 30, n_output_tokens: 20 };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ trial_ids: [id], trial_summaries: { [id]: summary } })])));
+  const result = await fetchRuns();
+  expect(result?.items[0].trialSummaries?.[id]).toEqual(summary);
+});
+
+/** Detail requests carry only the explicitly requested trial IDs. */
+it("marks deferred details and fetches one explicit trial summary batch", async () => {
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], cost_usd: null, retained_metrics: null, n_input_tokens: null, n_cache_tokens: null, n_output_tokens: null };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([runWire({ trial_summaries_deferred: true })])).mockResolvedValueOnce(json({ [TRIAL_ID]: summary })));
+  expect((await fetchRuns())?.items[0].trialSummariesDeferred).toBe(true);
+  expect(await fetchRunTrialSummaries([TRIAL_ID])).toEqual({ [TRIAL_ID]: summary });
+  expect(lastRequestUrl()).toContain("/runs/trial-summaries");
+  expect(JSON.parse(vi.mocked(fetch).mock.calls.at(-1)![1]!.body as string)).toEqual({ trial_ids: [TRIAL_ID] });
 });

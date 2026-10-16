@@ -50,6 +50,7 @@ from ge_api.services.run_visibility import (
     job_visible_to,
     pinned_version_of,
     task_graded_run_count,
+    task_graded_trial_count,
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
@@ -88,9 +89,12 @@ class PublicationListing:
 
 @dataclass(frozen=True, slots=True)
 class MembershipRow:
+    """Membership with its job count and visible graded trial count."""
+
     membership: CanonicalDatasetTask
     task: Task
     run_count: int
+    graded_trial_count: int
 
 
 def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]]:
@@ -341,8 +345,9 @@ async def list_publication_tasks(
         sa.select(sa.func.count()).select_from(join).where(where)
     )
     run_count = task_graded_run_count(principal)
+    trial_count = task_graded_trial_count(principal)
     rows = await session.execute(
-        sa.select(CanonicalDatasetTask, Task, run_count)
+        sa.select(CanonicalDatasetTask, Task, run_count, trial_count)
         .select_from(join)
         .where(where)
         .order_by(CanonicalDatasetTask.ordinal.asc())
@@ -355,8 +360,9 @@ async def list_publication_tasks(
                 membership=membership,
                 task=task,
                 run_count=task_run_count,
+                graded_trial_count=task_trial_count,
             )
-            for membership, task, task_run_count in rows.all()
+            for membership, task, task_run_count, task_trial_count in rows.all()
         ),
         total or 0,
     )

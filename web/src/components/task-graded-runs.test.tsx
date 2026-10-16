@@ -209,15 +209,14 @@ it("fills short viewports without IntersectionObserver before waiting for scroll
 });
 
 /** Opening all rounds drains continuation pages without needing more scroll events. */
-it("loads all older rounds serially from the disclosure menu", async () => {
+it("loads all older rounds serially from the trial disclosure", async () => {
   const first = { ...page(0, 1, 41), items: [run({ trialIds: ["a", "b"] })], limit: 1 };
   let finish: ((value: Map<string, ReturnType<typeof page>>) => void) | undefined;
   const load = vi.spyOn(api, "fetchTaskRunBatch")
     .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
     .mockResolvedValueOnce(new Map([["task", page(21, 20, 41)]]));
   setup({ batchResult: { page: first, unavailable: false, error: null } });
-  fireEvent.click(await screen.findByRole("button", { name: /Actions for run/ }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  fireEvent.click(await screen.findByRole("button", { name: "2 trials" }));
   await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
   expect(load).toHaveBeenLastCalledWith(["task"], 20, expect.anything(), 1);
   await act(async () => finish?.(new Map([["task", page(1, 20, 41)]])));

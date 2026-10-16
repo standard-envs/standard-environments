@@ -147,6 +147,23 @@ export const evaluationConfigurationWireSchema = z.object({
   }),
 });
 
+const trialSummaryWireSchema = z.object({
+  started_at: z.string().datetime({ offset: true }).nullable(),
+  finished_at: z.string().datetime({ offset: true }).nullable(),
+  agent: z.string(),
+  agent_version: z.string().nullable(),
+  model: z.string().nullable(),
+  reasoning_efforts: z.array(z.string()),
+  n_input_tokens: z.number().nullable().optional(),
+  n_cache_tokens: z.number().nullable().optional(),
+  n_output_tokens: z.number().nullable().optional(),
+  cost_usd: z.number().nullable(),
+  retained_metrics: retainedMetricsSchema.nullable(),
+});
+
+/** A visible authoritative trial's retained evidence, independent of its job totals. */
+export type RunTrialSummary = z.infer<typeof trialSummaryWireSchema>;
+
 const runWireSchema = z.object({
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
@@ -188,6 +205,9 @@ const runWireSchema = z.object({
     .nullable()
     .default(null),
   best_reward: z.number().nullable().default(null),
+  n_input_tokens: z.number().nullable().default(null),
+  n_cache_tokens: z.number().nullable().default(null),
+  n_output_tokens: z.number().nullable().default(null),
   retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nullable().default(null),
   /**
@@ -211,6 +231,8 @@ const runWireSchema = z.object({
   submitted_by: z.string().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
   trial_rewards: z.record(z.string(), z.number().nullable()).default({}),
+  trial_summaries: z.record(z.string(), trialSummaryWireSchema).default({}),
+  trial_summaries_deferred: z.boolean().default(false),
   evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
   evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
@@ -267,6 +289,9 @@ export interface Run {
   /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
   readonly reward: number | null;
   readonly retainedMetrics?: RetainedMetrics | null;
+  readonly inputTokens?: number | null;
+  readonly cachedTokens?: number | null;
+  readonly outputTokens?: number | null;
   readonly costUsd: number | null;
   readonly lastError: string | null;
   readonly failureStage: "agent" | "grader" | null;
@@ -283,6 +308,8 @@ export interface Run {
   readonly submittedBy: string | null;
   readonly trialIds: readonly string[];
   readonly trialRewards?: Readonly<Record<string, number | null>>;
+  readonly trialSummaries?: Readonly<Record<string, RunTrialSummary>>;
+  readonly trialSummariesDeferred?: boolean;
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
   readonly evaluationConfigurationUnresolvedCount?: number;
 }
@@ -476,6 +503,9 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
     retainedMetrics: wire.retained_metrics,
+    inputTokens: wire.n_input_tokens,
+    cachedTokens: wire.n_cache_tokens,
+    outputTokens: wire.n_output_tokens,
     costUsd: wire.cost_usd,
     lastError: wire.last_error,
     failureStage: wire.failure_stage,
@@ -491,6 +521,8 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
     trialRewards: wire.trial_rewards,
+    trialSummaries: wire.trial_summaries,
+    trialSummariesDeferred: wire.trial_summaries_deferred,
     evaluationConfigurations: wire.evaluation_configurations.map(
       evaluationConfigurationFromWire,
     ),
@@ -535,6 +567,16 @@ export function fetchRuns(
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
   return runsPage(`/runs?${runQueryString(query)}`, signal);
+}
+
+/** Load one bounded chunk of explicitly expanded trial details. */
+export async function fetchRunTrialSummaries(
+  trialIds: readonly string[], signal?: AbortSignal,
+): Promise<Readonly<Record<string, RunTrialSummary>>> {
+  return z.record(z.string(), trialSummaryWireSchema).parse(await runsJson("/runs/trial-summaries", signal, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ trial_ids: trialIds }),
+  }));
 }
 
 /** A graded page for many tasks, served by one database-backed request. */

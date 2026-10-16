@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Run } from "@/data/runs-client";
+import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
@@ -217,7 +218,7 @@ afterEach(() => {
 
 /** Renders under a query client, as every page holding the table does. */
 function renderTable(table: ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   const reread = vi.spyOn(client, "invalidateQueries");
   const view = render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
   return { client, reread, ...view };
@@ -289,6 +290,26 @@ describe("run row menu", () => {
     renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own, theirs]} />);
     expect(screen.getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Actions for run ccccdddd" })).toBeNull();
+  });
+
+  /** Each owned job offers its menu on its first trial row. */
+  it("keeps real job menus on the first owned child and leaves grouped summaries clear", async () => {
+    const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+    const group = [own, theirs].map((member, index) => ({ ...member, taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: index === 0 ? ["own-first", "own-second"] : ["other"] }));
+    const preview = vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z" });
+    const user = userEvent.setup();
+    renderTable(<CompletedRunsTable ariaLabel="Grouped deletions" runs={group} groupRounds />);
+    expect(screen.queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "3 trials" });
+    await user.click(toggle);
+    const children = screen.getByRole("table").querySelectorAll<HTMLElement>("[data-trial-row]");
+    expect(within(children[0]).getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
+    expect(within(children[1]).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    expect(within(children[2]).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    expect(within(toggle.closest("tr")!).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    await openDelete(user);
+    expect(preview).toHaveBeenCalledWith([own.jobId]);
+    expect(screen.getByText("Delete this run and its 2 trials?")).toBeInTheDocument();
   });
 
   it("previews the one run, confirms, deletes it and rereads the run lists", async () => {
@@ -483,17 +504,6 @@ it("formats elapsed durations spanning days", () => {
   expect(screen.getByText("33:42:06")).toBeInTheDocument();
 });
 
-/** Each retained trial keeps its own grade and can expand into round rows. */
-it("shows round scores and opens all rounds from the row menu", async () => {
-  const user = userEvent.setup();
-  renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[run({ trialIds: ["trial-a", "trial-b"], trialRewards: { "trial-a": 0, "trial-b": 0.55 } })]} />);
-  expect(screen.getByRole("link", { name: "Trial 1 · 0.00" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Trial 2 · 0.55" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /Actions for run/ }));
-  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
-  expect(screen.getByRole("region", { name: "All rounds" })).toBeInTheDocument();
-});
-
 /** Separate jobs with identical recorded task/configuration share a disclosure row. */
 it("aggregates matching jobs while keeping versions and unknown configurations apart", async () => {
   const user = userEvent.setup();
@@ -512,12 +522,13 @@ it("aggregates matching jobs while keeping versions and unknown configurations a
   expect(within(table).getByText("3 loaded rounds")).toBeInTheDocument();
   expect(within(table).getByText("1.00 · partial history")).toBeInTheDocument();
   expect(within(table).getByText("$0.00 · partial history")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Actions for rounds" }));
-  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  await user.click(screen.getByRole("button", { name: "3 trials" }));
   // Jobs a, b and f match; speed-only differences do not split f from the group.
-  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
+  expect(table.querySelectorAll("[data-trial-row]")).toHaveLength(3);
+  expect(within(table).queryAllByRole("table")).toHaveLength(0);
   rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Grouped runs" groupRounds runs={[{ ...first, jobId: "newer", trialIds: ["new-trial"] }, ...members]} /></QueryClientProvider>);
-  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(5);
+  expect(table.querySelectorAll("[data-trial-row]")).toHaveLength(4);
+  expect(screen.getByRole("button", { name: "4 trials" })).toHaveAttribute("aria-expanded", "true");
 });
 
 /** A singleton can request older matching rounds before their page has loaded. */
@@ -527,16 +538,241 @@ it("offers all rounds for a paginated singleton and omits first-job aggregate to
   const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6-luna", modelQuantization: null, harness: "codex", harnessVersion: "0.162.1", reasoningEffort: "low", agentOptions: { skill_overlay: "same-content" }, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
   const first = run({ taskId: "task", taskVersion: 1, jobId: "one", trialIds: ["one-trial"], costUsd: 1, modelParallelSlots: 8, skillOverlay: { overlayId: "upload-one", label: "first upload", folders: ["review"], manifestDigest: "same-content" }, evaluationConfigurations: [config] });
   const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="History" groupRounds moreRoundsAvailable onShowAllRounds={load} runs={[first]} />);
-  await user.click(screen.getByRole("button", { name: /Actions for run/ }));
-  await user.click(screen.getByRole("menuitem", { name: "Show all rounds" }));
+  await user.click(screen.getByRole("button", { name: "1 trial" }));
   expect(load).toHaveBeenCalledOnce();
   rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="History" groupRounds runs={[first, { ...first, jobId: "two", trialIds: ["two-trial"], costUsd: 2, skillOverlay: { ...first.skillOverlay!, overlayId: "upload-two", label: "second upload" } }, { ...first, jobId: "different-skills", evaluationConfigurations: [{ ...config, digest: "different-skill-config", agentOptions: { skill_overlay: "different-content" } }], trialIds: ["different-skill-trial"], costUsd: 4, skillOverlay: { ...first.skillOverlay!, manifestDigest: "different-content" } }, { ...first, jobId: "non-owned", trialIds: ["non-owned-trial"], costUsd: 3, skillOverlay: undefined }]} /></QueryClientProvider>);
-  expect(screen.getByRole("table", { name: "Individual rounds" })).toBeInTheDocument();
-  expect(within(screen.getByRole("table", { name: "Individual rounds" })).getAllByRole("row")).toHaveLength(4);
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+  expect(screen.getByRole("table").querySelectorAll("[data-trial-row]")).toHaveLength(3);
   expect(screen.getByText("$6.00")).not.toHaveAttribute("title");
   const aggregate = screen.getByText("3 rounds").closest("tr")!;
   expect(within(aggregate).queryByText(/lanes 8/)).not.toBeInTheDocument();
   expect(within(aggregate).queryByText(/first upload/)).not.toBeInTheDocument();
   expect(screen.getByText("3 rounds")).not.toHaveAttribute("title");
   expect(screen.getByText("3 rounds")).not.toHaveAttribute("aria-label");
+});
+
+/** Explicitly deferred details load only on expansion and never look unavailable while pending. */
+it("loads deferred trial details only after expansion", async () => {
+  const user = userEvent.setup();
+  let resolve!: (value: Record<string, NonNullable<Run["trialSummaries"]>[string]>) => void;
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries").mockImplementation(() => new Promise((done) => { resolve = done; }));
+  renderTable(<CompletedRunsTable ariaLabel="Deferred" runs={[run({
+    trialIds: ["first", "second", "third"], trialSummariesDeferred: true,
+    trialRewards: { first: 0 },
+  })]} />);
+  expect(load).not.toHaveBeenCalled();
+  const toggle = screen.getByRole("button", { name: "3 trials" });
+  await user.click(toggle);
+  expect(load).toHaveBeenCalledWith(["first", "second", "third"], expect.any(AbortSignal));
+  expect(screen.getAllByText("Loading trial details…").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Trial details unavailable")).not.toBeInTheDocument();
+  resolve({ first: { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null } });
+  expect(await screen.findByRole("link", { name: "View trial 1" })).toHaveAttribute("href", "/trials/first");
+  expect(screen.getAllByText("Trial details unavailable")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "3 trials" })).toHaveAttribute("aria-expanded", "true");
+});
+
+/** The rendered retry control recovers failed detail reads without losing trial rows. */
+it("recovers deferred rows through the Retry trial details button", async () => {
+  const user = userEvent.setup();
+  const trialIds = ["first", "second", "third"];
+  const evidence = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null };
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries")
+    .mockRejectedValueOnce(new Error("Temporary failure"))
+    .mockResolvedValueOnce(Object.fromEntries(trialIds.map((id) => [id, evidence])));
+  renderTable(<CompletedRunsTable ariaLabel="Retry details" runs={[run({
+    trialIds, trialSummariesDeferred: true, trialRewards: { first: 0 },
+  })]} />);
+  const toggle = screen.getByRole("button", { name: "3 trials" });
+  await user.click(toggle);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Trial details could not be loaded.");
+  expect(screen.getAllByText("Trial details not loaded")).toHaveLength(3);
+  expect(screen.queryByText("Trial details unavailable")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /View trial/ })).not.toBeInTheDocument();
+  expect(load).toHaveBeenCalledTimes(1);
+  await user.click(within(alert).getByRole("button", { name: "Retry trial details" }));
+  expect(await screen.findByRole("link", { name: "View trial 3" })).toHaveAttribute("href", "/trials/third");
+  expect(screen.getAllByRole("link", { name: /View trial/ })).toHaveLength(3);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText("Trial details not loaded")).not.toBeInTheDocument();
+  expect(screen.getByRole("table").querySelectorAll("[data-trial-row]")).toHaveLength(3);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenLastCalledWith(trialIds, expect.any(AbortSignal));
+});
+
+/** Unavailable summaries retain inventory without claiming readable individual evidence. */
+it.each([false, true])("labels unavailable trial details without leaking individual evidence (older API %s)", async (olderApi) => {
+  const user = userEvent.setup();
+  const evidence = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null };
+  renderTable(<CompletedRunsTable ariaLabel="Unavailable trial" runs={[run({
+    trialIds: ["readable", "unavailable"], trialRewards: { readable: 0, unavailable: 0.99 },
+    trialSummaries: olderApi ? undefined : { readable: evidence }, reward: 0.99,
+    costUsd: 42, inputTokens: 900, outputTokens: 100,
+  })]} />);
+  const toggle = screen.getByRole("button", { name: "2 trials" });
+  await user.click(toggle);
+  const table = screen.getByRole("table", { name: "Unavailable trial" });
+  const missing = table.querySelector<HTMLElement>('[data-trial-row="unavailable"]')!;
+  expect(table.querySelectorAll("[data-trial-row]")).toHaveLength(2);
+  expect(toggle).toHaveTextContent("2");
+  expect(within(missing).getByText("Trial details unavailable")).toBeInTheDocument();
+  expect(within(missing).queryByRole("link", { name: /View trial/ })).not.toBeInTheDocument();
+  expect(within(missing).queryByText("0.99")).not.toBeInTheDocument();
+  expect(within(missing).queryByText("$42.00")).not.toBeInTheDocument();
+  expect(within(missing).queryByText("1,000 total")).not.toBeInTheDocument();
+  if (!olderApi) {
+    const readable = table.querySelector<HTMLElement>('[data-trial-row="readable"]')!;
+    expect(within(readable).getByRole("link", { name: "View trial 1" })).toBeInTheDocument();
+    expect(within(readable).getByText("0.00")).toBeInTheDocument();
+    expect(within(readable).queryByText("Trial details unavailable")).not.toBeInTheDocument();
+  }
+});
+
+/** Five retained trials use the parent table's columns and native keyboard disclosure. */
+it("expands five trials as sibling rows under one header without copying job totals", async () => {
+  const user = userEvent.setup();
+  const trialIds = Array.from({ length: 5 }, (_, index) => `trial-${index}`);
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null };
+  renderTable(<CompletedRunsTable ariaLabel="Five trials" runs={[run({ trialIds, trialSummaries: Object.fromEntries(trialIds.map((id) => [id, summary])), trialRewards: { "trial-0": 0, "trial-1": 0.75 }, costUsd: 42 })]} />);
+  const toggle = screen.getByRole("button", { name: "5 trials" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("link", { name: "View trial 1" })).not.toBeInTheDocument();
+  toggle.focus();
+  await user.keyboard("{Enter}");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(toggle).toHaveTextContent("5");
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+  const table = screen.getByRole("table", { name: "Five trials" });
+  const rows = within(table).getAllByRole("row");
+  expect(rows).toHaveLength(7);
+  const columns = within(table).getAllByRole("columnheader").length;
+  for (const child of rows.slice(2)) {
+    expect(within(child).getAllByRole("cell")).toHaveLength(columns);
+    expect(child).toHaveAttribute("data-trial-row");
+    expect(within(child).queryByText("$42.00")).not.toBeInTheDocument();
+  }
+  expect(within(rows[2]).getByText("0.00")).toBeInTheDocument();
+  expect(within(rows[4]).queryByText("0.00")).not.toBeInTheDocument();
+  expect(within(rows[6]).getByRole("link", { name: "View trial 5" })).toHaveAttribute("href", "/trials/trial-4");
+  await user.keyboard(" ");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getAllByRole("row")).toHaveLength(2);
+});
+
+
+/** Group totals preserve coverage while each disclosed trial displays only its own evidence. */
+it("sums grouped usage once and expands mixed groups independently", async () => {
+  const user = userEvent.setup();
+  const configuration = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const metrics = retainedMetricsSchema.parse({ total_trajectories: 1, observed_trajectories: 1,
+    known_prompt_tokens: 100, prompt_tokens_covered_trajectories: 1,
+    known_completion_tokens: 20, completion_tokens_covered_trajectories: 1,
+    known_cached_tokens: 50, cached_tokens_covered_trajectories: 1, known_cost_usd: 0.25, cost_usd_covered_trajectories: 1 });
+  const evidence = { started_at: "2026-09-16T10:00:00Z", finished_at: "2026-09-16T10:00:12Z", agent: "codex", agent_version: "1.0", model: "openai/gpt-6.1", reasoning_efforts: ["high"], retained_metrics: metrics, cost_usd: 0.25 };
+  const first = run({ jobId: "a", taskId: "task", taskVersion: 1, evaluationConfigurations: [configuration], trialIds: ["a"], trialRewards: { a: 0 }, retainedMetrics: metrics, costUsd: 0.25, trialSummaries: { a: evidence } });
+  const members = [first, { ...first, jobId: "b", trialIds: ["b", "c"], trialRewards: { b: null, c: 1 }, trialSummaries: { b: { ...evidence, cost_usd: null, retained_metrics: null }, c: evidence }, costUsd: 0.5 },
+    { ...first, jobId: "d", trialIds: ["d"], retainedMetrics: null, costUsd: null },
+    { ...first, jobId: "other", taskVersion: 2, trialIds: ["e", "f"], trialSummaries: {} }];
+  renderTable(<CompletedRunsTable ariaLabel="Mixed" runs={members} groupRounds showTask showVersion />);
+  const summary = screen.getByRole("button", { name: "4 trials" }).closest("tr")!;
+  expect(within(summary).getByText("240 total · partial")).toBeInTheDocument();
+  expect(within(summary).getByText("$0.75 recorded · partial (2/3 runs)")).toBeInTheDocument();
+  expect(screen.queryByText("See rounds")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "4 trials" }));
+  expect(screen.getByRole("button", { name: "2 trials" })).toHaveAttribute("aria-expanded", "false");
+  const children = screen.getByRole("table").querySelectorAll("[data-trial-row]");
+  expect(children).toHaveLength(4);
+  expect(within(children[0] as HTMLElement).getByText("120 total")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("12.0s")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("openai/gpt-6.1")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("codex 1.0")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("high")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("0.00")).toBeInTheDocument();
+  expect(within(children[0] as HTMLElement).getByText("Configuration recorded")).toBeInTheDocument();
+  expect(within(children[1] as HTMLElement).getByLabelText("Token usage not recorded")).toBeInTheDocument();
+  expect(within(children[1] as HTMLElement).queryByText("1.00")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "2 trials" }));
+  expect(screen.getByRole("table").querySelectorAll("[data-trial-row]")).toHaveLength(6);
+  await user.click(screen.getByRole("button", { name: "4 trials" }));
+  expect(screen.getByRole("table").querySelectorAll("[data-trial-row]")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "4 trials" })).toHaveAttribute("aria-expanded", "false");
+});
+
+
+/** Promoted trial totals predate retained trajectory inventory and still name real usage. */
+it("shows historical trial counters without borrowing aggregate usage", async () => {
+  const user = userEvent.setup();
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null, n_input_tokens: 100, n_cache_tokens: 30, n_output_tokens: 20 };
+  renderTable(<CompletedRunsTable ariaLabel="Historical" runs={[run({ trialIds: ["known", "missing"], trialSummaries: { known: summary } })]} />);
+  await user.click(screen.getByRole("button", { name: "2 trials" }));
+  const known = screen.getByRole("link", { name: "View trial 1" }).closest("tr")!;
+  expect(within(known).getByText("120 total")).toBeInTheDocument();
+  expect(within(known).getByText("Cached input: 30")).toBeInTheDocument();
+  expect(within(known).queryByText(/trajectories/)).not.toBeInTheDocument();
+  const missing = screen.getByRole("table").querySelector<HTMLElement>('[data-trial-row="missing"]')!;
+  expect(within(missing).getByLabelText("Token usage not recorded")).toBeInTheDocument();
+  expect(within(missing).getByText("Trial details unavailable")).toBeInTheDocument();
+});
+
+
+/** Old job counters remain aggregate evidence and cache is already part of input. */
+it("sums historical job counters with partial coverage without allocating them to trials", async () => {
+  const user = userEvent.setup();
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const first = run({ taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: ["one"], inputTokens: 100, cachedTokens: 30, outputTokens: 20 });
+  renderTable(<CompletedRunsTable ariaLabel="Old totals" groupRounds runs={[first,
+    { ...first, jobId: "two", trialIds: ["two"], inputTokens: 200, cachedTokens: 60, outputTokens: 40 },
+    { ...first, jobId: "three", trialIds: ["three"], inputTokens: null, cachedTokens: null, outputTokens: null }]} />);
+  expect(screen.getByText("360 total · partial")).toBeInTheDocument();
+  expect(screen.getByText("Input: 300 · partial")).toBeInTheDocument();
+  expect(screen.getByText("Cached input: 90 · partial")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "3 trials" }));
+  for (const child of screen.getByRole("table").querySelectorAll<HTMLElement>("[data-trial-row]")) expect(within(child).getByLabelText("Token usage not recorded")).toBeInTheDocument();
+});
+
+/** Modern trajectory subtotals and historical job counters both contribute once. */
+it("includes legacy job counters beside modern metrics without inventing trajectory counts", () => {
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const metrics = retainedMetricsSchema.parse({ total_trajectories: 2, observed_trajectories: 1,
+    known_prompt_tokens: 1000, prompt_tokens_covered_trajectories: 1,
+    known_completion_tokens: 20, completion_tokens_covered_trajectories: 1,
+    known_cached_tokens: 100, cached_tokens_covered_trajectories: 1 });
+  const modern = run({ taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: ["modern"], retainedMetrics: metrics, inputTokens: 1000, outputTokens: 20, cachedTokens: 100 });
+  renderTable(<CompletedRunsTable ariaLabel="Mixed token storage" groupRounds runs={[modern,
+    { ...modern, jobId: "legacy", trialIds: ["legacy"], retainedMetrics: null, inputTokens: 200, cachedTokens: 60, outputTokens: 40 },
+    { ...modern, jobId: "missing", trialIds: ["missing"], retainedMetrics: null, inputTokens: null, cachedTokens: null, outputTokens: null }]} />);
+  expect(screen.getByText("1,260 total · partial")).toBeInTheDocument();
+  expect(screen.getByText("Input: 1,200 · partial (1/2 retained trajectories; 1/2 runs with aggregate counts)")).toBeInTheDocument();
+  expect(screen.getByText("Output: 60 · partial (1/2 retained trajectories; 1/2 runs with aggregate counts)")).toBeInTheDocument();
+  expect(screen.getByText("Cached input: 160 · partial (1/2 retained trajectories; 1/2 runs with aggregate counts)")).toBeInTheDocument();
+});
+
+/** Trial effort labels use the same frozen-default vocabulary as their summary. */
+it("formats a trial's provider default through its owning run", async () => {
+  const user = userEvent.setup();
+  const evidence = { started_at: null, finished_at: null, agent: "opencode", agent_version: null, model: null, reasoning_efforts: ["provider_default"], retained_metrics: null, cost_usd: null };
+  renderTable(<CompletedRunsTable ariaLabel="Trial reasoning" runs={[run({ trialIds: ["a", "b"], modelReasoning: { supports: true, defaultEffort: "high" }, trialSummaries: { a: evidence } })]} />);
+  await user.click(screen.getByRole("button", { name: "2 trials" }));
+  const child = screen.getByRole("link", { name: "View trial 1" }).closest("tr")!;
+  expect(within(child).getByText("model default: high")).toBeInTheDocument();
+  expect(within(child).queryByText("provider_default")).not.toBeInTheDocument();
+});
+
+/** A singleton remains directly accessible and collapsible after older history finishes. */
+it("keeps a paginated singleton link and its expanded toggle when history ends", async () => {
+  const user = userEvent.setup();
+  const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const evidence = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null };
+  const singleton = run({ taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: ["only"], trialSummaries: { only: evidence } });
+  const { client, rerender } = renderTable(<CompletedRunsTable ariaLabel="Singleton" runs={[singleton]} groupRounds moreRoundsAvailable />);
+  expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute("href", "/trials/only");
+  await user.click(screen.getByRole("button", { name: "1 trial" }));
+  rerender(<QueryClientProvider client={client}><CompletedRunsTable ariaLabel="Singleton" runs={[singleton]} groupRounds /></QueryClientProvider>);
+  expect(screen.getByRole("link", { name: "View trial 1" })).toBeInTheDocument();
+  const toggle = screen.getByRole("button", { name: "1 trial" });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await user.click(toggle);
+  expect(screen.queryByRole("link", { name: "View trial 1" })).not.toBeInTheDocument();
 });

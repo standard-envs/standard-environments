@@ -1335,7 +1335,7 @@ function gradedRun(taskId: string): Run {
 }
 
 it("expands a member's graded runs into the completed runs table", async () => {
-  const first = { ...member(1), runCount: 2 };
+  const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [gradedRun(first.task.id)],
@@ -1346,8 +1346,8 @@ it("expands a member's graded runs into the completed runs table", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  expect(await screen.findByText("0 graded runs")).toBeInTheDocument();
-  await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
+  expect(await screen.findByText("0 graded trials")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
   const table = await screen.findByRole("table", { name: "Completed graded runs" });
   expect(within(table).getByRole("link", { name: "View run" })).toHaveAttribute(
@@ -1358,12 +1358,12 @@ it("expands a member's graded runs into the completed runs table", async () => {
   expect(batch).toHaveBeenCalledWith(
     [first.task.id], 20, expect.anything(),
   );
-  await user.click(screen.getByRole("button", { name: "2 graded runs" }));
+  await user.click(screen.getByRole("button", { name: "2 graded trials" }));
   expect(screen.queryByRole("table", { name: "Completed graded runs" })).not.toBeInTheDocument();
 });
 
 it("lists the runs of every version of a member, each marked with its version", async () => {
-  const first = { ...member(1), runCount: 2 };
+  const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);
   const earlier = {
     ...gradedRun("0b5e8d1c-7a2f-4c3b-9d6e-5f4a3b2c1d0e"),
@@ -1380,7 +1380,7 @@ it("lists the runs of every version of a member, each marked with its version", 
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
+  await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
   const table = await screen.findByRole("table", { name: "Completed graded runs" });
   expect(within(table).getByRole("columnheader", { name: "Version" })).toBeInTheDocument();
@@ -1394,7 +1394,7 @@ it("lists the runs of every version of a member, each marked with its version", 
 });
 
 it("keeps asking for every version on later pages", async () => {
-  const first = { ...member(1), runCount: 25 };
+  const first = { ...member(1), runCount: 25, gradedTrialCount: 25 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (_taskIds, _limit, _signal, offset = 0) => new Map([[first.task.id, {
     items: [{ ...gradedRun(first.task.id), taskVersion: 2 }],
@@ -1405,7 +1405,7 @@ it("keeps asking for every version on later pages", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  await user.click(await screen.findByRole("button", { name: "25 graded runs" }));
+  await user.click(await screen.findByRole("button", { name: "25 graded trials" }));
   fireEvent.scroll(await screen.findByRole("region", { name: /Graded runs for task/ }));
 
   await waitFor(() =>
@@ -1415,8 +1415,25 @@ it("keeps asking for every version on later pages", async () => {
   );
 });
 
+/** Custom batch expansion uses trial counts without substituting job counts. */
+it("batches custom trial counts independently of zero or unknown job counts", async () => {
+  const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
+  serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
+    new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),
+  );
+  const user = userEvent.setup();
+  renderDetail();
+  expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+  expect(screen.getByText("0 graded trials")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything()));
+  expect(screen.getAllByRole("table", { name: "Completed graded runs" })).toHaveLength(1);
+  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(2);
+});
+
 it("shows every graded task's runs from one batch read", async () => {
-  const first = { ...member(1), runCount: 2 };
+  const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
     new Map([[first.task.id, { items: [gradedRun(first.task.id)], hasMore: false, limit: 20, offset: 0 }]]),

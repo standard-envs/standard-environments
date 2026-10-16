@@ -2054,6 +2054,7 @@ class DatasetTaskRead(BaseModel):
     environment_type: str
     verifier_environment_mode: str
     run_count: int
+    graded_trial_count: int = Field(default=0, ge=0)
     task: TaskRead
 
 
@@ -2114,6 +2115,7 @@ class CustomBenchmarkTaskRead(BaseModel):
 
     ordinal: int
     run_count: int
+    graded_trial_count: int = Field(default=0, ge=0)
     task: TaskRead
 
 
@@ -3796,6 +3798,29 @@ class RunContinuationRead(BaseModel):
     unsupported: list[str] = Field(default_factory=list)
 
 
+class RunTrialSummaryRead(BaseModel):
+    """A visible authoritative trial's own retained evidence for inline run history."""
+
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    agent: str
+    agent_version: str | None = None
+    model: str | None = None
+    reasoning_efforts: list[str] = Field(default_factory=list)
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
+    cost_usd: float | None = None
+    retained_metrics: RetainedMetricsRead | None = None
+
+
+class RunTrialSummaryBatchRequest(BaseModel):
+    """A bounded set of retained trial IDs whose inline details were expanded."""
+
+    model_config = ConfigDict(extra="forbid")
+    trial_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -3893,6 +3918,9 @@ class RunRead(BaseModel):
     #: Harbor's `JobStats.cost_usd`, verbatim. Null until the job is ingested.
     retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
     n_total_trials: int | None = None
     n_completed_trials: int | None = None
     n_errored_trials: int | None = None
@@ -3910,6 +3938,8 @@ class RunRead(BaseModel):
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
     trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
+    trial_summaries: dict[UUID, RunTrialSummaryRead] = Field(default_factory=dict)
+    trial_summaries_deferred: bool = False
     #: Distinct compatibility classes across authoritative trials; plural
     #: keeps mixed historical jobs honest instead of guessing one identity.
     evaluation_configurations: list[EvaluationConfigurationRead] = Field(

@@ -65,7 +65,10 @@ from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
-from ge_api.services.run_visibility import task_graded_run_count
+from ge_api.services.run_visibility import (
+    task_graded_run_count,
+    task_graded_trial_count,
+)
 from ge_api.services.runs import (
     HARBOR_RUN_KIND,
     config_agents,
@@ -374,6 +377,17 @@ def _row(page: dict, job: JobSubmission) -> dict:
 
 async def _page(client, who: str, query: str = "") -> dict:
     response = await client.get(f"/runs{query}", headers=as_user(who))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _trial_summaries(client, row: dict, who: str = RUNNER) -> dict:
+    """Read the explicitly expanded trial inventory through its bounded endpoint."""
+    response = await client.post(
+        "/runs/trial-summaries",
+        json={"trial_ids": row["trial_ids"]},
+        headers=as_user(who),
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -1697,6 +1711,7 @@ async def test_successful_regrade_supersedes_source_trial_in_run_aggregates(
 
     assert source_row["best_reward"] is None
     assert source_row["trial_ids"] == []
+    assert source_row["trial_summaries"] == {}
     assert replacement_row["best_reward"] == 0.3
     assert replacement_row["trial_ids"] == [str(replacement_trial.trial_id)]
 
@@ -2297,6 +2312,8 @@ async def test_run_trial_cost_fallback_requires_measured_zero(
     trial.cost_measurement_source = source
     row = _row(await _page(client, RUNNER), job)
     assert row["cost_usd"] == expected
+    summary = (await _trial_summaries(client, row))[str(trial.trial_id)]
+    assert summary["cost_usd"] == expected
 
 
 async def test_superseded_attempt_keeps_its_measured_spend(client, session, corpus):
@@ -2332,6 +2349,7 @@ async def test_superseded_attempt_keeps_its_measured_spend(client, session, corp
     assert source_row["cost_usd"] == 0.7
     assert source_row["best_reward"] is None
     assert source_row["trial_ids"] == []
+    assert source_row["trial_summaries"] == {}
     assert _row(page, replacement)["cost_usd"] == 0.2
 
 
@@ -2391,6 +2409,7 @@ async def test_superseded_run_keeps_retained_usage_without_restoring_grade_autho
     replacement_row = _row(page, replacement)
     assert source_row["best_reward"] is None
     assert source_row["trial_ids"] == []
+    assert source_row["trial_summaries"] == {}
     assert source_row["evaluation_configurations"] == []
     assert replacement_row["best_reward"] == 0.3
     assert replacement_row["trial_ids"] == [str(replacement_trial.trial_id)]
@@ -2527,6 +2546,23 @@ async def test_run_hides_restricted_trial_scores(
     stranger = _row(await _page(client, STRANGER), corpus["bench_failed"])
     assert str(trial.trial_id) in stranger["trial_ids"]
     assert str(trial.trial_id) not in stranger["trial_rewards"]
+    stranger_summaries = await _trial_summaries(client, stranger, STRANGER)
+    assert str(trial.trial_id) not in stranger_summaries
+    assert str(readable.trial_id) in stranger_summaries
+    visible_count = await session.scalar(
+        sa.select(
+            task_graded_trial_count(Principal(user_id=STRANGER, role=Role.CONTRIBUTOR))
+        )
+        .select_from(Task)
+        .where(Task.task_id == corpus["benchmark_task"].task_id)
+    )
+    assert visible_count == 1
+    anonymous_count = await session.scalar(
+        sa.select(task_graded_trial_count(None))
+        .select_from(Task)
+        .where(Task.task_id == corpus["benchmark_task"].task_id)
+    )
+    assert anonymous_count == 1
     owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
     assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
 
@@ -2549,3 +2585,343 @@ async def test_trial_scores_bind_large_inventory_as_one_array() -> None:
         dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
     )
     assert len(compiled.params) == 1
+
+
+async def test_run_trial_summaries_keep_individual_metrics(
+    client, session, corpus
+) -> None:
+    """Trial rows retain their own evidence rather than borrowing the job total."""
+    trial = corpus["succeeded_trial"]
+    trial.started_at = NOW
+    trial.finished_at = NOW + timedelta(seconds=12)
+    trial.agent_version = "1.2.3"
+    trial.cost_usd = 0.5
+    trial.cost_measurement_source = "harbor_context"
+    trial.harbor_payload = {
+        "_ge_retained_metrics": {
+            "total_trajectories": 1,
+            "observed_trajectories": 1,
+            "known_prompt_tokens": 10,
+            "prompt_tokens_covered_trajectories": 1,
+            "known_completion_tokens": 4,
+            "completion_tokens_covered_trajectories": 1,
+        }
+    }
+    await session.flush()
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    summary = (await _trial_summaries(client, row))[str(trial.trial_id)]
+    assert summary["retained_metrics"]["known_prompt_tokens"] == 10
+    assert summary["retained_metrics"]["known_completion_tokens"] == 4
+    assert summary["cost_usd"] == 0.5
+    assert summary["agent"] == trial.agent_name
+    assert summary["agent_version"] == "1.2.3"
+    assert summary["model"] == trial.model_name
+    assert summary["started_at"] == NOW.isoformat().replace("+00:00", "Z")
+    assert summary["finished_at"] == (NOW + timedelta(seconds=12)).isoformat().replace(
+        "+00:00", "Z"
+    )
+
+
+async def test_task_trial_count_distinguishes_five_trials_from_one_job(
+    client, session, corpus
+) -> None:
+    """Task history counts visible authoritative graded trials independently of jobs."""
+    job = corpus["private_succeeded"]
+    trials = [corpus["succeeded_trial"]]
+    for index in range(4):
+        trials.append(
+            await _trial(
+                session,
+                job=job,
+                task=corpus["private_task"],
+                submitted_by=RUNNER,
+                rewards={"reward": index / 4},
+            )
+        )
+    for trial in trials:
+        trial.finished_at = NOW
+        trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    stats = await session.get(Job, job.job_id)
+    stats.n_total_trials = stats.n_completed_trials = 5
+    await session.flush()
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    counts = (
+        await session.execute(
+            sa.select(
+                task_graded_run_count(principal), task_graded_trial_count(principal)
+            )
+            .select_from(Task)
+            .where(Task.task_id == corpus["private_task"].task_id)
+        )
+    ).one()
+    assert counts == (1, 5)
+    page = await client.post(
+        "/runs/by-tasks",
+        headers=as_user(RUNNER),
+        json={"task_ids": [str(corpus["private_task"].task_id)]},
+    )
+    [run] = page.json()["tasks"][0]["items"]
+    assert run["trial_summaries"] == {}
+    assert run["trial_summaries_deferred"] is True
+    assert len(await _trial_summaries(client, run)) == 5
+    assert len(run["trial_ids"]) == 5
+    benchmark = CustomBenchmark(
+        benchmark_id=uuid4(),
+        owner_id=RUNNER,
+        name="Trial counts",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    task = corpus["private_task"]
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    members = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks", headers=as_user(RUNNER)
+    )
+    assert members.status_code == 200, members.text
+    assert members.json()["items"][0]["run_count"] == 1
+    assert members.json()["items"][0]["graded_trial_count"] == 5
+
+
+async def test_trial_summary_keeps_promoted_tokens_when_inventory_is_absent(
+    client, session, corpus
+) -> None:
+    """Keep historical counters without inventing trajectory coverage."""
+    trial = corpus["succeeded_trial"]
+    trial.n_input_tokens = 100
+    trial.n_cache_tokens = 30
+    trial.n_output_tokens = 20
+    trial.harbor_payload = {}
+    await session.flush()
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    summary = (await _trial_summaries(client, row))[str(trial.trial_id)]
+    assert summary["n_input_tokens"] == 100
+    assert summary["n_cache_tokens"] == 30
+    assert summary["n_output_tokens"] == 20
+    assert summary["retained_metrics"] is None
+
+
+async def test_run_keeps_promoted_job_tokens_without_trial_allocation(
+    client, session, corpus
+) -> None:
+    """Historical job usage stays aggregate and does not become a child's usage."""
+    job = corpus["private_succeeded"]
+    stats = await session.get(Job, job.job_id)
+    stats.n_input_tokens = 100
+    stats.n_cache_tokens = 30
+    stats.n_output_tokens = 20
+    await session.flush()
+    row = _row(await _page(client, RUNNER), job)
+    assert (row["n_input_tokens"], row["n_cache_tokens"], row["n_output_tokens"]) == (
+        100,
+        30,
+        20,
+    )
+    summary = (await _trial_summaries(client, row))[
+        str(corpus["succeeded_trial"].trial_id)
+    ]
+    assert summary["n_input_tokens"] is None
+    assert summary["n_output_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    "evidence,expected",
+    [
+        ("retained", ["xhigh"]),
+        ("configured", ["high"]),
+        ("kwargs", ["medium"]),
+        ("default", ["provider_default"]),
+        ("invalid", []),
+    ],
+)
+async def test_trial_summary_reasoning_prefers_retained_evidence(
+    client, session, corpus, evidence, expected
+) -> None:
+    """Trial reasoning follows retained, evaluated and validated-kwargs evidence."""
+    trial = corpus["succeeded_trial"]
+    payload = {}
+    if evidence == "retained":
+        payload = {"_ge_reasoning_efforts": ["xhigh", "unvalidated", "xhigh"]}
+    elif evidence != "configured":
+        trial.evaluation_config = None
+        trial.evaluation_config_digest = None
+        if evidence in {"kwargs", "invalid"}:
+            payload = {
+                "config": {
+                    "agent": {
+                        "kwargs": {
+                            "reasoning_effort": "medium"
+                            if evidence == "kwargs"
+                            else "unvalidated"
+                        }
+                    }
+                }
+            }
+    trial.harbor_payload = payload
+    await session.flush()
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    summary = (await _trial_summaries(client, row))[str(trial.trial_id)]
+    assert summary["reasoning_efforts"] == expected
+    assert summary["cost_usd"] is None
+
+
+async def test_trial_count_excludes_a_superseded_sibling_in_a_still_graded_job(
+    session, corpus
+) -> None:
+    """A job with another authoritative trial keeps only that sibling in its count."""
+    task = corpus["private_task"]
+    original = await _graded(session, task, by=RUNNER)
+    replaced = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == original.job_id)
+    )
+    sibling = await _trial(
+        session, job=original, task=task, submitted_by=RUNNER, rewards={"reward": 0}
+    )
+    sibling.finished_at = NOW
+    sibling.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+    stats = await session.get(Job, original.job_id)
+    stats.n_total_trials = stats.n_completed_trials = 2
+    replacement = await _graded(session, task, by=RUNNER)
+    replacement.retry_of_trial_id = replaced.trial_id
+    await session.flush()
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    counts = (
+        await session.execute(
+            sa.select(
+                task_graded_run_count(principal), task_graded_trial_count(principal)
+            )
+            .select_from(Task)
+            .where(Task.task_id == task.task_id)
+        )
+    ).one()
+    assert counts == (2, 2)
+
+
+@pytest.mark.parametrize("older_public", [False, True])
+async def test_trial_count_uses_each_versions_visibility(session, users, older_public):
+    """Both pinned versions count trials by the visibility of the task each ran."""
+    older = await _task(
+        session,
+        name="mixed-visibility-history",
+        visibility=TaskVisibility.BENCHMARK if older_public else TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE
+        if older_public
+        else TaskProvenance.CONTRIBUTED,
+    )
+    newer = await _version(session, older, owner=RUNNER)
+    if not older_public:
+        newer.provenance = TaskProvenance.BENCHMARK_REFERENCE
+    newer.visibility = (
+        TaskVisibility.PRIVATE if older_public else TaskVisibility.BENCHMARK
+    )
+    await _graded(session, older, by=RUNNER)
+    await _graded(session, newer, by=RUNNER)
+    for principal, expected in [
+        (None, 1),
+        (Principal(user_id=STRANGER, role=Role.CONTRIBUTOR), 1),
+        (Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), 2),
+    ]:
+        rows = await session.execute(
+            sa.select(Task.task_id, task_graded_trial_count(principal))
+            .where(Task.task_id.in_([older.task_id, newer.task_id]))
+            .order_by(Task.version)
+        )
+        assert rows.all() == [(older.task_id, expected), (newer.task_id, expected)]
+
+
+async def test_run_lists_defer_trial_details_and_batch_bounds_them(client, corpus):
+    """Ordinary lists retain inventory while detail reads have a strict input bound."""
+    source = corpus["private_succeeded"]
+    row = _row(await _page(client, RUNNER), source)
+    assert row["trial_ids"]
+    assert row["trial_summaries"] == {}
+    assert row["trial_summaries_deferred"] is True
+    response = await client.post(
+        "/runs/trial-summaries",
+        json={"trial_ids": row["trial_ids"]},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 200, response.text
+    assert set(response.json()) == set(row["trial_ids"])
+    oversized = await client.post(
+        "/runs/trial-summaries",
+        json={"trial_ids": [str(uuid4()) for _ in range(101)]},
+        headers=as_user(RUNNER),
+    )
+    assert oversized.status_code == 422
+
+
+async def test_trial_detail_batch_checks_job_visibility_and_authority(
+    client, session, corpus, api_app, monkeypatch
+):
+    """Knowing an ID does not bypass job access or expose a superseded trial."""
+    private = corpus["private_succeeded"]
+    row = _row(await _page(client, RUNNER), private)
+    assert await _trial_summaries(client, row, STRANGER) == {}
+    replacement = await _graded(session, corpus["private_task"], by=RUNNER)
+    replacement.retry_of_trial_id = corpus["succeeded_trial"].trial_id
+    await session.flush()
+    assert await _trial_summaries(client, row) == {}
+    public = await _graded(session, corpus["benchmark_task"], by=RUNNER)
+    public_row = _row(await _page(client, RUNNER), public)
+    from ge_api.deps import get_optional_user
+
+    def anonymous_user():
+        """Read the batch as a visitor rather than the development default viewer."""
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setitem(api_app.dependency_overrides, get_optional_user, anonymous_user)
+        response = await client.post(
+            "/runs/trial-summaries", json={"trial_ids": public_row["trial_ids"]}
+        )
+    assert response.status_code == 200, response.text
+    assert set(response.json()) == set(public_row["trial_ids"])
+
+
+async def test_large_trial_inventory_stays_deferred_and_details_stay_bounded(
+    client, session, corpus
+):
+    """A 5000-trial job keeps every ID without adding 5000 per-trial projections."""
+    job = corpus["private_succeeded"]
+    task = corpus["private_task"]
+    await session.execute(
+        sa.insert(Trial),
+        [
+            {
+                "trial_id": uuid4(),
+                "job_id": job.job_id,
+                "trial_name": f"large-history-{index}",
+                "task_id": task.task_id,
+                "task_name": f"{task.org}/{task.name}",
+                "agent_name": "codex",
+                "model_name": "openai/gpt-6.1",
+                "model_provider": "openai",
+                "submitted_by": RUNNER,
+                "credential_source": CredentialSource.UNKNOWN,
+                "harbor_payload": {},
+            }
+            for index in range(4999)
+        ],
+    )
+    row = _row(await _page(client, RUNNER), job)
+    assert len(row["trial_ids"]) == 5000
+    assert row["trial_summaries"] == {}
+    assert row["trial_summaries_deferred"] is True
+    response = await client.post(
+        "/runs/trial-summaries",
+        json={"trial_ids": row["trial_ids"][:100]},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 100

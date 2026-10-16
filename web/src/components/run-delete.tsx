@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { RowMenu, type RowMenuItem } from "@/components/ui/row-menu";
+import { RowMenu } from "@/components/ui/row-menu";
 import { forgetDeletedRuns, rereadAfterDelete } from "@/data/delete-reread";
 import { ACTIVE_RUN_STATUSES, type Run } from "@/data/runs-client";
 import { deleteOwnerRuns, previewOwnerRunDeletion } from "@/data/skill2env-client";
@@ -14,7 +14,7 @@ import { errorText } from "./delete-notes";
 
 /** Render optional row actions; only writable, owned, finished runs offer deletion.
  * Deletion is previewed and confirmed in place. */
-export function RunDeleteMenu({ run, items = [] }: { run: Run; items?: readonly RowMenuItem[] }) {
+export function RunDeleteMenu({ run }: { run: Run }) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
@@ -74,7 +74,7 @@ export function RunDeleteMenu({ run, items = [] }: { run: Run; items?: readonly 
         <RowMenu
           label={`Actions for run ${run.jobId.slice(0, 8)}`}
           disabled={busy}
-          items={[...items, ...(canDelete ? [{ label: "Delete run…", tone: "danger" as const, onSelect: () => void start() }] : [])]}
+          items={canDelete ? [{ label: "Delete run…", tone: "danger", onSelect: () => void start() }] : []}
         />
       )}
       {error ? (
