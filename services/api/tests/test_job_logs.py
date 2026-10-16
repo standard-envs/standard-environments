@@ -62,6 +62,7 @@ async def test_manifest_digest_mismatch_is_refused():
     "admin,owner,status", [(False, False, 404), (False, True, 200), (True, False, 200)]
 )
 async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, status):
+    """Retained job logs admit owners and admins without requiring ingested trials."""
     job_id = uuid4()
     root = tmp_path / "run"
     (root / "jobs" / str(job_id)).mkdir(parents=True)

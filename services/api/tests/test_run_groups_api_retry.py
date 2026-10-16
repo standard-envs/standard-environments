@@ -1816,6 +1816,7 @@ async def test_group_lineage_projects_server_owned_automatic_retry_state(
 async def test_group_retry_state_projects_bounded_current_slot_counts(
     client, session, users
 ) -> None:
+    """Retry state summarizes current slots without loading all attempt history."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",

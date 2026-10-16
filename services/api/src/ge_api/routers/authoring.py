@@ -470,6 +470,7 @@ async def fork_authoring_draft(
     response: Response,
     task_id: UUID,
 ) -> AuthoringDraftDetailRead:
+    """Create or resume a private fork draft from an execution-authorized task."""
     result = await create_or_resume_fork_draft(
         session,
         storage,
