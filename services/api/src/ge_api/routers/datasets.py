@@ -413,6 +413,8 @@ async def _read_dataset_leaderboard(
     section: Literal["all", "completed", "progress"] = "all",
 ) -> DatasetLeaderboardPage:
     """Share admission, existence checks and deadlines across leaderboard routes."""
+    # Keep the service's typed keyword options explicit; both routes clamp their own limits.
+    # A second options model would duplicate this existing contract without adding validation.
     # Visitors share one slot: they are one anonymous caller to this limiter.
     principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)
