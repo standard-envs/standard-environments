@@ -446,14 +446,12 @@ async def test_configless_unindexed_failures_remain_selectable(
     assert rows[0]["model"] == "Unspecified model"
 
 
-async def test_context_rejects_excessive_run_selection_before_reads():
-    """Oversized direct requests cannot begin per-run authorization or snapshots."""
-    from ge_api.services.task_qa import authorize_context
+def test_context_rejects_excessive_run_selection_before_reads():
+    """Oversized new selections cannot begin per-run authorization or snapshots."""
+    from ge_api.services.task_qa import validate_selection_capacity
 
     with pytest.raises(HTTPException, match="100 runs") as error:
-        await authorize_context(
-            None, None, None, {"group_ids": [str(uuid4()) for _ in range(101)]}
-        )
+        validate_selection_capacity({"group_ids": [str(uuid4()) for _ in range(101)]})
     assert error.value.status_code == 413
 
 
@@ -510,3 +508,27 @@ async def test_legacy_choices_endpoint_preserves_source_matching(
         }
         assert {row["task_version"] for row in rows} == {1, 2, 3, 4}
         assert str(changed.trial_id) in {row["trial_id"] for row in rows}
+
+
+@pytest.mark.parametrize("key_error", ["missing", "extra"])
+async def test_selected_job_map_requires_exact_run_keys_before_reads(key_error):
+    """A missing map entry cannot silently expand a run to all of its jobs."""
+    from ge_api.services.task_qa import authorize_context
+
+    run_id, job_id = str(uuid4()), str(uuid4())
+    selected = (
+        {}
+        if key_error == "missing"
+        else {run_id: [job_id], str(uuid4()): [str(uuid4())]}
+    )
+    with pytest.raises(HTTPException, match="name each selected run") as error:
+        await authorize_context(
+            None,
+            None,
+            None,
+            {
+                "group_ids": [run_id],
+                "selected_jobs": selected,
+            },
+        )
+    assert error.value.status_code == 422

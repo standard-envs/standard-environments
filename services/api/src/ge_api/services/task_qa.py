@@ -297,6 +297,14 @@ async def task_sources(
     return _checked_sources(context, sources)
 
 
+def validate_selection_capacity(context: dict[str, Any]) -> None:
+    """Bound new work without preventing authorized reads of retained history."""
+    if len(context.get("group_ids", [])) > MAX_SELECTED_RUNS:
+        raise HTTPException(
+            413, f"Select at most {MAX_SELECTED_RUNS} runs; narrow the evidence group"
+        )
+
+
 async def authorize_context(
     db: AsyncSession,
     principal: Principal,
@@ -304,10 +312,6 @@ async def authorize_context(
     context: dict[str, Any],
 ) -> dict[str, Any]:
     """Resolve selected sources and freeze report identities without widening scope."""
-    if len(context.get("group_ids", [])) > MAX_SELECTED_RUNS:
-        raise HTTPException(
-            413, f"Select at most {MAX_SELECTED_RUNS} runs; narrow the evidence group"
-        )
     if benchmark_id is not None:
         try:
             await load_owned(db, principal, benchmark_id)
@@ -524,6 +528,7 @@ async def create_session(
     db: AsyncSession, principal: Principal, request: QaCreate
 ) -> TaskQaSession:
     """Freeze the admin's plugin pick when starting a private conversation."""
+    validate_selection_capacity(request.context.model_dump(mode="json"))
     settings = await db.get(PluginSettings, PLUGIN)
     if (
         settings is None
@@ -574,6 +579,7 @@ async def submit_message(
                 409, "This message ID was already used for different content"
             )
         return existing
+    validate_selection_capacity(row.context)
     await runtime_allowed(db, row, principal)
     if row.context_revision != request.context_revision:
         raise HTTPException(409, "Evidence selection changed; review it before sending")

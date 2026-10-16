@@ -170,7 +170,10 @@ Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
 limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
 Oversized history returns 413 instead of a partial selection. Interactive selections
 are limited to 100 runs before report discovery or per-run authorization; larger saved
-groups remain browsable and must be narrowed, never silently truncated. Report discovery
+groups remain browsable and must be narrowed, never silently truncated. Capacity is
+checked on creation, selection changes and new turns, not retained-history reads. Older
+oversized chats remain readable and can clear or narrow evidence; all current and
+historical source privacy checks still apply. Report discovery
 runs four requests at a time and stops on cancellation. The inventory publishes the run
 limit; retained clients use the same compatibility default. The My Tasks picker remains task-based.
 

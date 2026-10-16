@@ -1035,3 +1035,82 @@ async def test_task_run_picker_filters_private_jobs_before_pagination(
     assert result.json()["next_offset"] is None
     for job in jobs:
         assert str(job.job_id) not in result.text
+
+
+async def test_oversized_legacy_chat_can_reopen_and_clear_without_widening(
+    client, session, qa, monkeypatch
+):
+    """Admission limits preserve recovery and privacy checks on retained history."""
+    from leaderboard_groups_support import seed_comparison_evidence
+
+    from ge_api.db.tables.task_qa import TaskQaTurn
+    from ge_api.services import task_qa
+    from ge_core.ports.identity import Principal, Role
+
+    row, _ = qa
+    _, versions, runs = await seed_comparison_evidence(session)
+    selection = {
+        "group_ids": [str(run.group_id) for run in runs[:2]],
+        "task_ids": [
+            str(task.task_id) for version in (1, 2) for task in versions[version]
+        ],
+    }
+    frozen = await task_qa.authorize_context(
+        session, Principal(user_id=ADMIN, role=Role.ADMIN), None, selection
+    )
+    stored = await session.get(TaskQaSession, UUID(row["session_id"]))
+    stored.context = frozen
+    session.add(
+        TaskQaTurn(
+            session_id=stored.session_id,
+            request_id=uuid4(),
+            message="Retained question",
+            context=frozen,
+            context_revision=1,
+            status="completed",
+            answer="Retained answer",
+        )
+    )
+    await session.commit()
+    monkeypatch.setattr(task_qa, "MAX_SELECTED_RUNS", 1)
+    path = f"/task-qa/sessions/{row['session_id']}"
+    history = await client.get(path, headers=as_user(ADMIN))
+    assert history.status_code == 200, history.text
+    assert history.json()["turns"][0]["answer"] == "Retained answer"
+    assert (
+        await client.post(
+            "/task-qa/sessions", json={"context": selection}, headers=as_user(ADMIN)
+        )
+    ).status_code == 413
+    assert (
+        await client.put(
+            path + "/context",
+            json={"expected_revision": 1, "context": selection},
+            headers=as_user(ADMIN),
+        )
+    ).status_code == 413
+    assert (
+        await client.post(
+            path + "/messages",
+            json={
+                "request_id": str(uuid4()),
+                "message": "Too broad",
+                "context_revision": 1,
+            },
+            headers=as_user(ADMIN),
+        )
+    ).status_code == 413
+    cleared = await client.put(
+        path + "/context",
+        json={"expected_revision": 1, "context": {}},
+        headers=as_user(ADMIN),
+    )
+    assert cleared.status_code == 200, cleared.text
+    history = await client.get(path, headers=as_user(ADMIN))
+    assert history.status_code == 200, history.text
+    assert history.json()["context"]["group_ids"] == []
+    assert history.json()["turns"][0]["context"]["group_ids"] == selection["group_ids"]
+    await message(client, history.json())
+    runs[0].owner_only = True
+    await session.commit()
+    assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404

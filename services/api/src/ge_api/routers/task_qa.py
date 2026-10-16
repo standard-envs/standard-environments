@@ -53,6 +53,7 @@ from ge_api.services.task_qa import (
     selected_context,
     session_for,
     submit_message,
+    validate_selection_capacity,
 )
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.services.task_tree import TaskTreeError, read_manifest_file
@@ -281,6 +282,7 @@ async def update_context(
     storage: Storage,
 ) -> dict[str, Any]:
     """Explicit selection changes affect future turns, never an in-flight question."""
+    validate_selection_capacity(body.context.model_dump(mode="json"))
     row = await session_for(db, principal, session_id, lock=True)
     if row.context_revision != body.expected_revision:
         raise HTTPException(409, "Evidence selection changed in another tab")
