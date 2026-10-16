@@ -4242,6 +4242,7 @@ describe("usePickerRoster", () => {
       verdicts: [verdict("antigravity-cli")],
       unreadable: [],
     });
+    /** An agy row whose stored list was taken at `observedAt`. */
     const listed = (observedAt: string, choices: string[]) => ({
       ...row("antigravity-cli"),
       modelCatalog: {
@@ -4300,6 +4301,7 @@ describe("usePickerRoster", () => {
       verdicts: [verdict("antigravity-cli")],
       unreadable: [],
     });
+    /** One sign-in's stored list, taken at `observedAt`. */
     const catalog = (observedAt: string, choices: string[]) => ({
       state: "credential_derived" as const,
       choices,
@@ -4310,6 +4312,7 @@ describe("usePickerRoster", () => {
     });
     // Two sign-ins: the row's own catalog is empty and each choice carries its list
     // (dev-admin's AGY 1 and AGY 2, 2026-10-15).
+    /** The agy row with AGY 1 holding `agyOne` and AGY 2 its old list. */
     const twoSignIns = (agyOne: ReturnType<typeof catalog>) => ({
       ...row("antigravity-cli"),
       modelCatalog: { state: "credential_derived" as const, choices: [] },

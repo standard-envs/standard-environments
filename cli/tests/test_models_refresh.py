@@ -58,7 +58,9 @@ def test_refresh_names_one_credential(login, monkeypatch) -> None:  # noqa: F811
     result = runner.invoke(app, ["models", "refresh", "--credential", AGY])
 
     assert result.exit_code == 0, result.output
-    assert [r.method for r in seen] == ["POST"]
+    assert [(r.method, r.url.path.removeprefix(PREFIX)) for r in seen] == [
+        ("POST", f"/settings/credentials/{AGY}/models/refresh")
+    ]
 
 
 def test_refresh_reports_a_refusal(login, monkeypatch) -> None:  # noqa: F811
