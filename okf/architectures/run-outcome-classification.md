@@ -527,15 +527,13 @@ model and harness lists, it remains available when the full evaluation identity 
 unresolved for an unrelated judge or credential reason and exposes no arbitrary
 kwargs. The completed-runs view unions submitted model and harness targets with
 resolved configuration labels, keeping unresolved targets visible without
-repeating targets already represented by resolved configurations. Its Configuration
-column shows only when some listed run has a resolved configuration, a continuation
-or a skill overlay (`completed-runs-table.tsx`, every lane); when every run would read
-"Not comparable" or "Configuration unavailable", the column is left out. The table only
-receives one page of a paginated graded-runs list, so it decides per page: a page holding
-a resolved run shows the column and one without it does not.
+repeating targets already represented by resolved configurations. It has no
+Configuration column since 2026-10-16 (`completed-runs-table.tsx`, every lane): a run's
+continuation and skill-overlay notes show under its Harness cell, and whether its
+configuration resolved is not shown in the table.
 
 A self-hosted run resolves an evaluation configuration since 2026-10-06, on every
-lane: the Configuration column no longer reads "Not comparable" for it. Its identity is
+lane, so it can join comparisons. Its identity is
 `model_provider` `self-hosted`, `model_name` the server's own model id, and
 `model_quantization`; `model_parameters` holds every value the route froze for the
 model (each set sampling field, and `context_length`), and since 2026-10-06 `compact_at`,

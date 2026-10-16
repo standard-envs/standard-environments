@@ -229,38 +229,25 @@ it("prefers recorded effort over an unresolved configured default", () => {
   expect(runReasoningLabel(run({ reasoningEfforts: ["high"], evaluationConfigurations: [{ digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "provider_default", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } }] }))).toBe("high");
 });
 
-/** The Configuration column only shows when some run has something to say in it. */
-it("hides the Configuration column when no run has a recorded configuration or a note", () => {
+/** No Configuration column; continuation and prompt-overlay notes sit under the harness. */
+it("shows no Configuration column and keeps run notes in the Harness cell", () => {
   const recorded = { digest: "sha256:" + "a".repeat(64), modelProvider: "openrouter", modelName: "vendor/model", modelQuantization: null, harness: "codex", harnessVersion: "1.0.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
-  renderTable(<CompletedRunsTable ariaLabel="Unresolved runs" runs={[
-    run({ jobId: "unresolved", evaluationConfigurationUnresolvedCount: 1 }), run({ jobId: "unavailable" }),
-    // Resolved configurations beside unresolved trials still read "Not comparable".
-    run({ jobId: "partly", evaluationConfigurationUnresolvedCount: 1, evaluationConfigurations: [recorded] }),
-  ]} />);
-  const unresolved = screen.getByRole("table", { name: "Unresolved runs" });
-  expect(within(unresolved).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
-  expect(within(unresolved).queryByText("Not comparable")).not.toBeInTheDocument();
-  cleanup();
-
-  renderTable(<CompletedRunsTable ariaLabel="Mixed runs" runs={[
-    run({ jobId: "unresolved", evaluationConfigurationUnresolvedCount: 1 }), run({ jobId: "recorded", evaluationConfigurations: [recorded] }),
-  ]} />);
-  const mixed = screen.getByRole("table", { name: "Mixed runs" });
-  expect(within(mixed).getByRole("columnheader", { name: "Configuration" })).toBeInTheDocument();
-  expect(within(mixed).getByText("Not comparable")).toBeInTheDocument();
-  cleanup();
-
-  // A continuation or a skill overlay alone keeps the column, with its note.
   const overlay = { overlayId: "8e37a62f-4dc0-4ad3-99b4-76f0f3e24110", label: null, folders: ["review-security"], manifestDigest: `sha256:${"d".repeat(64)}` };
-  for (const [name, noted, note] of [
-    ["Continued runs", run({ jobId: "continued", evaluationConfigurationUnresolvedCount: 1, continuation: { applied: ["codex"], unsupported: [] } }), "continuation"],
-    ["Overlay runs", run({ jobId: "overlaid", evaluationConfigurationUnresolvedCount: 1, skillOverlay: overlay }), "prompts: review-security"],
-  ] as const) {
-    renderTable(<CompletedRunsTable ariaLabel={name} runs={[noted, run({ jobId: "plain", evaluationConfigurationUnresolvedCount: 1 })]} />);
-    const table = screen.getByRole("table", { name });
-    expect(within(table).getByRole("columnheader", { name: "Configuration" })).toBeInTheDocument();
-    expect(within(table).getByText(note)).toBeInTheDocument();
-    cleanup();
+  renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[
+    run({ jobId: "recorded", evaluationConfigurations: [recorded] }),
+    run({ jobId: "unresolved", evaluationConfigurationUnresolvedCount: 1 }),
+    run({ jobId: "continued", continuation: { applied: ["codex"], unsupported: [] } }),
+    run({ jobId: "overlaid", skillOverlay: overlay }),
+  ]} />);
+  const table = screen.getByRole("table", { name: "Runs" });
+  expect(within(table).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
+  for (const text of ["Configuration recorded", "Configuration unavailable", "Not comparable"]) {
+    expect(within(table).queryByText(text)).not.toBeInTheDocument();
+  }
+  const harnessColumn = within(table).getAllByRole("columnheader").findIndex((cell) => cell.textContent === "Harness");
+  for (const note of ["continuation", "prompts: review-security"]) {
+    const row = within(table).getByText(note).closest("tr")!;
+    expect(row.querySelectorAll("td")[harnessColumn]).toContainElement(within(row).getByText(note));
   }
 });
 
@@ -690,7 +677,6 @@ it("sums grouped usage once and expands mixed groups independently", async () =>
   expect(within(children[0] as HTMLElement).getByText("codex 1.0")).toBeInTheDocument();
   expect(within(children[0] as HTMLElement).getByText("high")).toBeInTheDocument();
   expect(within(children[0] as HTMLElement).getByText("0.00")).toBeInTheDocument();
-  expect(within(children[0] as HTMLElement).getByText("Configuration recorded")).toBeInTheDocument();
   expect(within(children[1] as HTMLElement).getByLabelText("Token usage not recorded")).toBeInTheDocument();
   expect(within(children[1] as HTMLElement).queryByText("1.00")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "2 trials" }));

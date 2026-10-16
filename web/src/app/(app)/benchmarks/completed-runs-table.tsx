@@ -149,12 +149,6 @@ function RunTokens({ metrics, counters = [] }: { metrics?: RetainedMetrics | nul
   );
 }
 
-/** Whether a run's Configuration cell says anything: a resolved configuration, a continuation or an overlay. */
-function hasConfigurationNote(run: Run): boolean {
-  const resolved = (run.evaluationConfigurationUnresolvedCount ?? 0) === 0 && Boolean(run.evaluationConfigurations?.length);
-  return resolved || Boolean(runContinuationLabel(run)) || Boolean(runSkillOverlayLabel(run));
-}
-
 /** Combine only proven matching configurations of the same task version. */
 function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Run[]][] {
   const groups = new Map<string, Run[]>();
@@ -203,8 +197,6 @@ export function CompletedRunsTable({
     ? members.filter((member) => member.trialSummariesDeferred).flatMap((member) => member.trialIds.filter((id) => !member.trialSummaries?.[id]))
     : []))];
   const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
-  // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
-  const showConfiguration = runs.some(hasConfigurationNote);
   const headings = [
     "Date ran",
     ...(showTask ? ["Task"] : []),
@@ -213,7 +205,6 @@ export function CompletedRunsTable({
     "Model",
     "Harness",
     "Reasoning",
-    ...(showConfiguration ? ["Configuration"] : []),
     "Best grade",
     "Trials",
     "Tokens",
@@ -304,23 +295,12 @@ export function CompletedRunsTable({
                   {child ? row.model ?? "—" : runModelLabel(row)}
                   {!child && runSamplingLabel(row) ? <div>{runSamplingLabel(row)}</div> : null}
                 </td>
-                <td className="px-3 py-2 text-muted">{child ? row.agent ?? "—" : runHarnessLabel(row)}</td>
-                <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                {showConfiguration ? <td className="px-3 py-2 text-muted">
-                  {(row.evaluationConfigurationUnresolvedCount ?? 0) > 0 ? (
-                    <span aria-label="Evaluation configuration unresolved; not comparable">
-                      Not comparable
-                    </span>
-                  ) : row.evaluationConfigurations?.length ? (
-                    "Configuration recorded"
-                  ) : (
-                    "Configuration unavailable"
-                  )}
-                  {runContinuationLabel(row) ? (
-                    <div>{runContinuationLabel(row)}</div>
-                  ) : null}
+                <td className="px-3 py-2 text-muted">
+                  {child ? row.agent ?? "—" : runHarnessLabel(row)}
+                  {runContinuationLabel(row) ? <div>{runContinuationLabel(row)}</div> : null}
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
-                </td> : null}
+                </td>
+                <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
                 <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{grouped && !child && moreRoundsAvailable ? " · partial history" : ""}</td>
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"
                     className="inline-flex items-center gap-1 underline decoration-dotted" aria-label={`${trialIds.length} ${trialIds.length === 1 ? "trial" : "trials"}`}
