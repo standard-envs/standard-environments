@@ -810,12 +810,13 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
     // staying stalled on the wait that ran out.
     async (pick: CardPick, credentialId: string) => {
       const queryKey = queryKeys.agentModels(devUserId, pick.harness, pick.harnessVersion);
-      // A row offering several sign-ins carries each one's list on its choice.
+      /** This sign-in's stored list: a row offering several carries each on its choice. */
       const catalog = () => {
         const row = queryClient.getQueryData<AgentRosterEntry>(queryKey);
         const choice = row?.credentialChoices?.find((c) => c.credentialId === credentialId);
         return choice?.modelCatalog ?? row?.modelCatalog;
       };
+      /** When that list was taken; a new listing moves it. */
       const listedAt = () => catalog()?.observedAt;
       const before = listedAt();
       const release = catalog()?.listedRelease;

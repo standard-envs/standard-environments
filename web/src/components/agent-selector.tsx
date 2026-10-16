@@ -2062,6 +2062,8 @@ export function AgentSelector({
                   disabled={relisting}
                   onClick={() => {
                     const key = cardRowKey(target);
+                    // A retry starts clean: an earlier refresh's failure no longer applies.
+                    setPickRefusal(null);
                     setRelistingKeys((keys) => new Set(keys).add(key));
                     onRelist(target, relistCredentialId)
                       .catch((error: unknown) =>

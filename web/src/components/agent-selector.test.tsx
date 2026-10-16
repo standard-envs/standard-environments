@@ -4717,6 +4717,26 @@ describe("stored CLI lists (main VM)", () => {
     );
   });
 
+  it("clears a failed refresh's message when the card is refreshed again", async () => {
+    const onRelist = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("The main VM has not listed this sign-in's codex models yet."))
+      .mockResolvedValue(undefined);
+    renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-6.1-sol")], choices: ["gpt-6.1-sol"] }),
+      card,
+      onRelist,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+    expect(await screen.findByText(/has not listed this sign-in's codex models/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Refresh codex models" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(/has not listed this sign-in's codex models/)).toBeNull(),
+    );
+  });
+
   it("refreshes the native sign-in's list on a gateway-routed card, not its API key", async () => {
     const onRelist = vi.fn().mockResolvedValue(undefined);
     renderCard(
