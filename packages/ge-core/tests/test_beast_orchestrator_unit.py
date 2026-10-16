@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from ge_core.config import Settings
-from ge_core.pinned_clis import PINNED_CLIS
 
 ROOT = Path(__file__).resolve().parents[3]
 BEAST = ROOT / "infra" / "beast"
@@ -67,8 +66,8 @@ def test_the_override_is_a_deployed_environment_the_settings_accept(
 
 
 def test_the_unit_runs_the_pinned_clis_without_self_update() -> None:
-    """The taxonomy fallback's agy and codex are the release's pinned binaries,
-    and every row's own settings (agy's update switch) reach the unit."""
+    """The taxonomy fallback's agy and codex are the release's pinned binaries; their
+    settings come from each registry row at launch, so the unit copies none."""
     unit = configparser.ConfigParser(interpolation=None, strict=False)
     unit.optionxform = str  # type: ignore[assignment,method-assign]
     unit.read_string((BEAST / "ge-dataset-orchestrator.service").read_text())
@@ -80,8 +79,7 @@ def test_the_unit_runs_the_pinned_clis_without_self_update() -> None:
     path = env["PATH"].split(":")
     assert path[0] == "%h/ge-release/.ge-data/tools/clis/bin"
     assert "%h/.local/bin" not in path
-    for row in PINNED_CLIS:
-        assert row.env.items() <= env.items(), row.name
+    assert set(env) == {"PATH"}
 
 
 def test_beast_template_selects_no_taxonomy_fallback() -> None:
