@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-stale-guard-tests"
+  at: "2026-10-16T00:08:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for the orchestrator unit, Environment, AGY_CLI_DISABLE_AUTO_UPDATE, self-update and pinned: its Beast's dataset worker section describes where the unit runs from and its overrides file, not the unit's Environment line. The rest of the runbook was not re-read."
+  details: "infra/beast/ge-dataset-orchestrator.service now sets claude-code's pinned-CLI settings (DISABLE_AUTOUPDATER, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, IS_SANDBOX) beside agy's; nothing the runbook states changed."
