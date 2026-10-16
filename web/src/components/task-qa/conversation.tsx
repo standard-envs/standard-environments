@@ -71,7 +71,10 @@ export function Conversation({
     spec: QaExperiment;
   } | null>(null);
   const turns =
-    submitted && !row?.turns.some((turn) => turn.turn_id === submitted.turn_id)
+    submitted && !row?.turns.some((turn) =>
+      turn.turn_id === submitted.turn_id ||
+      (submitted.request_id && turn.request_id === submitted.request_id),
+    )
       ? [...(row?.turns ?? []), submitted]
       : row?.turns ?? [];
   const active = turns.some((turn) =>
@@ -170,6 +173,7 @@ export function Conversation({
       pending.current = { message: text, id: crypto.randomUUID() };
     setSubmitted({
       turn_id: pending.current.id,
+      request_id: pending.current.id,
       message: text,
       answer: "Sending your message…",
       status: "queued",

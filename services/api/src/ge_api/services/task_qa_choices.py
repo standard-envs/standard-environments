@@ -1,5 +1,7 @@
 """Saved leaderboard filters over retained executions, including unscored failures."""
 
+import json
+from itertools import groupby
 from typing import Any
 from uuid import UUID
 
@@ -7,6 +9,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import leaderboard_budget
 from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
@@ -17,11 +20,16 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.leaderboard_budget import LeaderboardCapacityExceeded, ReadBudget
+from ge_api.leaderboard_budget import (
+    LeaderboardCapacityExceeded,
+    ReadBudget,
+    capacity_error,
+)
 from ge_api.schemas import BenchmarkLeaderboardSettings, LeaderboardGroupsRead
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.leaderboard_groups import comparison_exclusion, read_groups
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.runs import config_agent_entries
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.harbor.harness_releases import pinned_version
 from ge_core.ports.identity import Principal
@@ -43,9 +51,12 @@ async def evidence_choices(
         records = await _load_executions(db, principal, benchmark, budget)
         choices = _execution_choices(records)
         groups = await _group_choices(db, budget, settings, legacy, choices)
+        result = {"groups": groups, "executions": choices}
+        if len(json.dumps(result).encode()) > leaderboard_budget.MAX_RESPONSE_BYTES:
+            raise capacity_error()
     except LeaderboardCapacityExceeded as exc:
         raise HTTPException(413, str(exc)) from exc
-    return {"groups": groups, "executions": choices}
+    return result
 
 
 async def _group_choices(
@@ -56,6 +67,10 @@ async def _group_choices(
     choices: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Project saved and legacy comparison rules onto the execution inventory."""
+    if (len(settings.groups) + 1) * max(
+        len(choices), 1
+    ) > leaderboard_budget.MAX_AGGREGATION_CELLS:
+        raise capacity_error()
     families = {t.task_id: (t.org, t.task_name) for t in settings.tasks}
     source_tasks = (
         next(
@@ -198,71 +213,92 @@ async def _load_executions(
     )
 
 
-def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
-    """Normalize retained trials and failed launches using recorded harness pins."""
-    choices = []
-    for row in records:
-        (
-            gid,
-            created,
-            job,
-            status,
-            config,
-            tid,
-            org,
-            name,
-            version,
-            digest,
-            trial,
-            harness,
-            model,
-            hv,
-            frozen,
-            trial_digest,
-        ) = row[:16]
-        if status not in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
+def _configured_agents(config: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Retain valid configured identities while tolerating old incomplete entries."""
+    agents = []
+    for entry in config_agent_entries(config):
+        name, model = entry.get("name"), entry.get("model_name")
+        if not isinstance(name, str) or not name:
             continue
-        agents = [
+        agents.append(
             {
-                "harness": a["name"],
-                "model_name": a.get("model_name"),
-                "harness_version": pinned_version(a["name"], a.get("kwargs") or {}),
+                "harness": name,
+                "model_name": model if isinstance(model, str) else None,
+                "harness_version": pinned_version(name, entry.get("kwargs")),
             }
-            for a in (config or {}).get("agents", [])
-        ]
-        if trial:
-            metadata = frozen or {}
-            harness = metadata.get("harness") or harness
-            model = metadata.get("model_name") or model
+        )
+        if len(agents) > leaderboard_budget.MAX_READ_ROWS:
+            raise capacity_error()
+    return agents
+
+
+def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
+    """Retain indexed trials and unmatched configured agents from terminal failures."""
+    choices: list[dict[str, Any]] = []
+    for _, batch in groupby(records, key=lambda row: (row[0], row[2])):
+        rows = list(batch)
+        first = rows[0]
+        if first[3] not in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
+            continue
+        configured = _configured_agents(first[4])
+        if (
+            len(rows) * max(len(configured), 1)
+            > leaderboard_budget.MAX_AGGREGATION_CELLS
+        ):
+            raise capacity_error()
+        observed = []
+        for row in rows:
+            if not row[10]:
+                continue
+            metadata = row[14] or {}
+            harness = metadata.get("harness") or row[11]
+            model = metadata.get("model_name") or row[12]
             matches = [
                 a
-                for a in agents
+                for a in configured
                 if a["harness"] == harness and a["model_name"] == model
             ]
             pin = matches[0]["harness_version"] if len(matches) == 1 else None
-            agents = [
-                {
-                    "harness": harness,
-                    "model_name": model,
-                    "harness_version": metadata.get("harness_version") or hv or pin,
-                }
-            ]
-        for agent in agents:
-            choices.append(
-                {
-                    "run_id": str(gid),
-                    "created_at": created.isoformat(),
-                    "job_id": str(job),
-                    "task_id": str(tid),
-                    "task_name": name,
-                    "task_org": org,
-                    "task_version": version,
-                    "task_digest": trial_digest or digest,
-                    "trial_id": str(trial) if trial else None,
-                    "model": agent.get("model_name") or "Unspecified model",
-                    "harness": agent.get("harness") or harness or "Unknown",
-                    "version": agent.get("harness_version") or "Unknown",
-                    "status": status.value,
-                }
-            )
+            agent = {
+                "harness": harness,
+                "model_name": model,
+                "harness_version": metadata.get("harness_version") or row[13] or pin,
+            }
+            observed.append(agent)
+            choices.append(_execution_choice(row, agent, indexed=True))
+        if not observed or first[3] in {RunStatus.FAILED, RunStatus.CANCELLED}:
+            for agent in configured:
+                if not any(
+                    a["harness"] == agent["harness"]
+                    and a["model_name"] == agent["model_name"]
+                    and (
+                        not agent["harness_version"]
+                        or a["harness_version"] == agent["harness_version"]
+                    )
+                    for a in observed
+                ):
+                    choices.append(_execution_choice(first, agent, indexed=False))
+        if len(choices) > leaderboard_budget.MAX_READ_ROWS:
+            raise capacity_error()
     return choices
+
+
+def _execution_choice(
+    row: sa.Row[Any], agent: dict[str, Any], *, indexed: bool
+) -> dict[str, Any]:
+    """Attach run, job and task identity without borrowing a sibling trial's digest."""
+    return {
+        "run_id": str(row[0]),
+        "created_at": row[1].isoformat(),
+        "job_id": str(row[2]),
+        "task_id": str(row[5]),
+        "task_name": row[7],
+        "task_org": row[6],
+        "task_version": row[8],
+        "task_digest": (row[15] if indexed else None) or row[9],
+        "trial_id": str(row[10]) if indexed else None,
+        "model": agent.get("model_name") or "Unspecified model",
+        "harness": agent.get("harness") or "Unknown",
+        "version": agent.get("harness_version") or "Unknown",
+        "status": row[3].value,
+    }

@@ -159,8 +159,11 @@ selection without editing the leaderboard. The shared comparison predicate appli
 task families, fixed version ranges and allowed harness versions; legacy groups
 retain their task-source and exact-digest rules. Completed, failed and cancelled
 executions are selectable, including jobs without indexed trials. Running jobs are
-excluded. Choices use the leaderboard's bounded metadata reader and refuse oversized
-history instead of showing a partial selection. The My Tasks picker remains task-based.
+excluded. Partially indexed failed/cancelled jobs retain configured agents that never
+produced a trial; historical malformed agent entries do not break other choices.
+Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
+limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
+Oversized history returns 413 instead of a partial selection. The My Tasks picker remains task-based.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
@@ -555,7 +558,9 @@ for the retained identities and deployment evidence; the earlier local checks
 remain separate.
 
 The composer displays a pending question immediately for Enter and Send, then uses the
-accepted turn returned by the API while history catches up. A rejected submission restores
+accepted turn returned by the API while history catches up. History and optimistic turns
+are reconciled by durable request ID, so SSE-before-POST delivery cannot duplicate a
+question or collapse separate identical questions. A rejected submission restores
 the draft through assistant-ui and retains its request ID for retry; the panel displays the
 error and retry guidance. Evidence saves block submission until the revision refreshes.
 

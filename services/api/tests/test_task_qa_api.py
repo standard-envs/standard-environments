@@ -96,6 +96,9 @@ async def test_messages_are_idempotent_and_conversation_is_private(client, sessi
     path = f"/task-qa/sessions/{row['session_id']}"
     again = await client.post(path + "/messages", json=body, headers=as_user(ADMIN))
     assert again.json()["turn_id"] == turn["turn_id"]
+    assert turn["request_id"] == body["request_id"]
+    history = await client.get(path, headers=as_user(ADMIN))
+    assert history.json()["turns"][0]["request_id"] == body["request_id"]
     conflict = await client.post(
         path + "/messages",
         json={**body, "message": "different"},

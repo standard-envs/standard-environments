@@ -297,3 +297,73 @@ async def test_choices_exclude_active_jobs_but_retain_failures(
     jobs = {row["job_id"] for row in result["executions"]}
     assert str(active.job_id) not in jobs
     assert str(failed.job_id) in jobs
+
+
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+async def test_partial_index_keeps_unstarted_configured_agents(
+    client, session, users, status
+):
+    """An indexed agent cannot hide a sibling that failed before producing a trial."""
+    from ge_core.ports.runner import RunStatus
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(session, runs[0], versions[1][0])
+    job.status = RunStatus(status)
+    job.harbor_job_config = {
+        "agents": [
+            {"name": trial.agent_name, "model_name": trial.model_name},
+            {
+                "name": "claude-code",
+                "model_name": "unstarted",
+                "kwargs": {"version": "2.1.0"},
+            },
+        ]
+    }
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    rows = [r for r in result["executions"] if r["job_id"] == str(job.job_id)]
+    assert len(rows) == 2
+    missing = next(r for r in rows if r["model"] == "unstarted")
+    assert missing["trial_id"] is None
+    assert missing["harness"] == "claude-code"
+    assert next(r for r in rows if r["trial_id"])["trial_id"] == str(trial.trial_id)
+
+
+@pytest.mark.parametrize(
+    "agents", [None, "old", [None, "old", {}, {"model_name": "old"}]]
+)
+async def test_historical_agent_shapes_do_not_break_choices(
+    client, session, users, agents
+):
+    """Malformed historical agent metadata cannot hide healthy benchmark executions."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(session, runs[0], versions[1][0], failed=True)
+    job.harbor_job_config = {"agents": agents}
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert str(trial.trial_id) in {r["trial_id"] for r in result["executions"]}
+
+
+@pytest.mark.parametrize("limit", ["MAX_AGGREGATION_CELLS", "MAX_RESPONSE_BYTES"])
+async def test_choices_enforce_materialized_capacity(
+    client, session, users, monkeypatch, limit
+):
+    """Small reads still refuse excessive group expansion or serialized output."""
+    from ge_api import leaderboard_budget
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    before = await evidence_choices(session, principal, benchmark.benchmark_id)
+    maximum = len(before["executions"]) if limit == "MAX_AGGREGATION_CELLS" else 1
+    monkeypatch.setattr(leaderboard_budget, limit, maximum)
+    with pytest.raises(HTTPException) as error:
+        await evidence_choices(
+            session,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            benchmark.benchmark_id,
+        )
+    assert error.value.status_code == 413

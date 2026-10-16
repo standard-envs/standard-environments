@@ -791,6 +791,10 @@ def test_config_agents_survives_every_shape_a_legacy_row_can_hold() -> None:
     """
     assert config_agents(None) == ([], [])
     assert config_agents({}) == ([], [])
+    assert config_agents({"agents": [{"model_name": "legacy-model"}]}) == (
+        [],
+        ["legacy-model"],
+    )
     assert config_agents({"agents": "claude-code"}) == ([], [])
     assert config_agents({"agents": ["claude-code", {"name": "codex"}]}) == (
         ["codex"],

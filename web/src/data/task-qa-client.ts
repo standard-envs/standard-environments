@@ -15,6 +15,7 @@ export interface QaContext {
   editable_paths: string[];
 }
 export interface QaTurn {
+  request_id?: string;
   turn_id: string;
   message: string;
   answer: string;

@@ -566,3 +566,35 @@ it("persists narrowed group evidence through the chat Apply request", async () =
     },
   }));
 });
+
+/** Durable request IDs distinguish a repeated question from its optimistic duplicate. */
+it("reconciles SSE history before POST without collapsing repeated questions", async () => {
+  const question = "Review these tasks";
+  row = { ...row, turns: [{ ...row.turns[0], message: question, status: "completed", answer: "Previous answer" }] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: (turn: qa.QaTurn) => void;
+  let requestId = "";
+  const response = new Promise<qa.QaTurn>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) => {
+    if (path.endsWith("/messages")) {
+      requestId = (args[1] as { request_id: string }).request_id;
+      return response;
+    }
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), `${question}{Enter}`);
+  await screen.findByText("Sending your message…");
+  const accepted = { ...row.turns[0], turn_id: "accepted", request_id: requestId, answer: "", status: "queued" };
+  row = { ...row, cursor: 4, turns: [...row.turns, accepted] };
+  act(() => notify({ sequence: 4, kind: "user", turn_id: "accepted", payload: { message: question } }));
+  await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.turns).toHaveLength(2));
+  try {
+    expect(screen.getAllByText(question)).toHaveLength(2);
+    expect(screen.queryByText("Sending your message…")).not.toBeInTheDocument();
+  } finally {
+    await act(async () => { finish(accepted); });
+  }
+});

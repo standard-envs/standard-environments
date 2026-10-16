@@ -1,0 +1,13 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-codex-review"
+  at: "2026-10-16T03:17:08Z"
+  kind: reread
+  status: pass
+  method: "Read changed inventory normalization, group expansion and response admission, turn serialization and optimistic reconciliation against the selection and composer paragraphs. API48 and UI25 tests pass, plus the shared legacy config reader case. Other architecture sections were not revalidated."
+  details: "Preserve partial-index failures, tolerate historical agent arrays, cap projected choices and serialized output, and reconcile optimistic turns by durable request ID."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-codex-review"
+  at: "2026-10-16T03:17:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note references for runs.py and config/agent coverage. Extracted config_agent_entries preserves config_agents projection, including model-only historical entries, verified by its existing test plus a model-only assertion. Outcome classification sections were not re-read; their logic is untouched."

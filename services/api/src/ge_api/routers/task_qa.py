@@ -120,6 +120,7 @@ def _turn(row: TaskQaTurn, error: str | None = None) -> dict[str, Any]:
         name: getattr(row, name)
         for name in (
             "turn_id",
+            "request_id",
             "message",
             "context_revision",
             "context",
