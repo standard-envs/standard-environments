@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { BenchmarkSharing } from "./benchmark-sharing";
@@ -48,4 +48,18 @@ it("keeps the email and permission when a share fails so it can be retried", asy
   expect(await screen.findByRole("alert")).toHaveTextContent("The recipient must sign in first.");
   expect(screen.getByLabelText("Account email")).toHaveValue("friend@example.com");
   expect(screen.getByLabelText("Access", { exact: true })).toHaveValue("edit");
+});
+
+it("ignores a dispatched access change when a recipient has no email", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify([{ user_id: "friend", email: null, display_name: "Friend", can_edit: false }]), { status: 200 });
+  }));
+  mount();
+  const access = await screen.findByLabelText("Access for Friend");
+  expect(access).toBeDisabled();
+  // Exercise the callback directly; normal user interaction cannot change this disabled select.
+  await act(async () => { fireEvent.change(access, { target: { value: "edit" } }); });
+  expect(writes).toEqual([]);
 });

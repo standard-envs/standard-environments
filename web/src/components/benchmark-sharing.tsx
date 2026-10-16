@@ -58,7 +58,7 @@ export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
             <li key={person.user_id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
               <span className="grow">{person.display_name || person.email || "Unnamed account"}{person.display_name && person.email ? <span className="block text-xs text-muted">{person.email}</span> : null}</span>
               <select aria-label={`Access for ${person.email || person.display_name}`} className="input" value={person.can_edit ? "edit" : "view"} disabled={change.isPending || !person.email}
-                onChange={(event) => change.mutate({ email: person.email!, canEdit: event.target.value === "edit" })}>
+                onChange={(event) => { if (person.email) change.mutate({ email: person.email, canEdit: event.target.value === "edit" }); }}>
                 <option value="view">View</option><option value="edit">Edit</option>
               </select>
               <Button size="sm" variant="ghost" disabled={change.isPending} onClick={() => change.mutate({ userId: person.user_id })}>Remove</Button>
