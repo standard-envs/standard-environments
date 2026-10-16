@@ -2083,17 +2083,33 @@ it.each([["contributor", false], ["admin", false], ["contributor", true], ["admi
   identityStore.setIdentity(identityStore.PRESETS[role]);
   const group = groupWire({ submitted_by: "foreign-owner", children: groupWire().children.map((child) => ({ ...child, status: running ? "running" : "failed" })) });
   const json = (body: unknown) => Promise.resolve(Response.json(body));
-  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
-    if (url.endsWith("/retry-state")) return json({ active_count: 0, pending_count: 0, retryable_count: 1, unavailable_count: 0, regradable_count: 1, recoverable_count: 1 });
+    if (url.includes("/lineage?")) return json({ items: [{
+      slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10", task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      task_ordinal: 0, target_ordinal: 0, sample_ordinal: 0, attempt_number: 0,
+      job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", predecessor_job_id: null,
+      status: "failed", reason_code: null, failure_reason: null, operator_retry_reason: null,
+      next_attempt_at: null, automatic_retry_decision: null, automatic_retry_state: "not_applicable",
+      automatic_retry_error: null, automatic_retry_evaluated_at: null, is_current: true,
+    }], total: 1, limit: 50, next_cursor: null });
+    if (url.endsWith("/retry-state")) return role === "admin" ? json({ active_count: 0, pending_count: 0, retryable_count: 1, unavailable_count: 0, regradable_count: 1, recoverable_count: 1 }) : Promise.resolve(Response.json({ detail: "not found" }, { status: 404 }));
     if (url.includes("/analyses")) return json([]);
     return Promise.resolve(pageResponse(group));
-  }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
   renderTable();
   fireEvent.click(await screen.findByText("63e9790c"));
   await screen.findByText("execution lineage");
-  await waitFor(() => expect(screen.getByText(/finished on the VM/)).toBeInTheDocument());
+  expect(await screen.findByText("current · failed")).toBeVisible();
+  const requestedRetryState = () => fetchMock.mock.calls.some(([input]) => String(input).endsWith("/retry-state"));
+  if (role === "admin") {
+    await waitFor(() => expect(screen.getByText(/finished on the VM/)).toBeInTheDocument());
+    expect(requestedRetryState()).toBe(true);
+  } else {
+    expect(requestedRetryState()).toBe(false);
+    expect(screen.queryByText(/retry state request failed/i)).not.toBeInTheDocument();
+  }
   for (const name of [...(running ? ["Cancel group"] : [/Run again/]), "Recover results (free)", "Retry failed", "Regrade"]) {
     if (role === "admin") expect(screen.getByRole("button", { name })).toBeInTheDocument();
     else expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();

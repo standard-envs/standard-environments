@@ -235,10 +235,11 @@ function GroupRow({
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded,
   );
+  // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
-    expanded,
+    expanded && mayControl,
   );
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   const cancellation = useMutation({

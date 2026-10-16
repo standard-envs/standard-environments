@@ -1504,7 +1504,7 @@ keeps "Analyze". A trial's page offers GE analyze for that trial's run (`job_id`
 `GET /trials/{id}`) once `GET /jobs/{id}` reads it as finished. Benchmark recipients
 can read that job state with the same non-owner projection as run reads: environment
 selectors and process references stay hidden, and raw model arguments are fingerprinted.
-Shared run-group rows restrict mutations to the submitter or an authorized operator.
+Shared run-group rows restrict mutations and operator retry-state requests to the submitter or an authorized operator. Other shared readers retain group evidence and execution lineage without requesting that owner-only state.
 Fresh group launches and agent retries also require current execution access;
 the single-run Retry agent control consumes the server capability.
 Cancellation, recovery and retained-output regrade retain their existing rules.
