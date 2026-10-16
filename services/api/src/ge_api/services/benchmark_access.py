@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupJob,
     RunGroupTask,
+    RunGroupTaskRevision,
     Task,
     Trial,
 )
@@ -106,7 +107,7 @@ async def lock_task_benchmark_grants(
 
 
 def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
-    """A benchmark owner or recipient reads its non-owner-only evaluations."""
+    """Share committed evaluations without exposing private draft revisions."""
     unapproved = (
         sa.select(1)
         .select_from(RunGroupTask)
@@ -120,6 +121,10 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
     )
     return sa.and_(
         group.owner_only.is_(False),
+        ~sa.select(1)
+        .where(RunGroupTaskRevision.group_id == group.group_id)
+        .correlate_except(RunGroupTaskRevision)
+        .exists(),
         sa.select(1)
         .where(
             CustomBenchmark.benchmark_id == group.custom_benchmark_id,
@@ -148,23 +153,35 @@ def benchmark_evaluation_access(
 
 
 def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
-    """Include original and retry execution jobs belonging to a shared benchmark."""
-    # Review premise disproved: the lineage is not evaluated per visible row.
-    # Local EXPLAIN ANALYZE with 5,002 jobs and 500 job analyses showed
-    # Recursive Union and CTE Scan loops=1 in both job and report reads.
+    """Share pinned retries; a changed task version requires independent read access."""
+    from ge_api.services.visibility import visible_to
+
+    # Review premise disproved: lineage is not evaluated per visible result row.
+    # Local EXPLAIN with 5,002 seed jobs, 500 descendants and 500 job reports
+    # kept Recursive Union and CTE Scan loops=1 for job and report reads.
     initial = sa.union(
-        sa.select(RunGroupJob.job_id)
+        sa.select(RunGroupJob.job_id, JobSubmission.task_id)
+        .select_from(RunGroupJob)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
         .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
         .where(shared_group(principal)),
-        sa.select(RunGroupAttemptExecution.job_id)
+        sa.select(RunGroupAttemptExecution.job_id, JobSubmission.task_id)
+        .select_from(RunGroupAttemptExecution)
+        .join(JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id)
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
         .where(shared_group(principal)),
     ).subquery()
-    lineage = sa.select(initial.c.job_id).cte(recursive=True)
+    lineage = sa.select(initial.c.job_id, initial.c.task_id).cte(recursive=True)
     child = aliased(JobSubmission)
     source_trial = aliased(Trial)
+    readable_task = (
+        sa.select(1)
+        .where(Task.task_id == child.task_id, visible_to(principal))
+        .correlate(child)
+        .exists()
+    )
     lineage = lineage.union(
-        sa.select(child.job_id)
+        sa.select(child.job_id, child.task_id)
         .select_from(lineage)
         .outerjoin(source_trial, source_trial.job_id == lineage.c.job_id)
         .join(
@@ -174,6 +191,18 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
                 child.source_agent_job_id == lineage.c.job_id,
                 child.retry_of_trial_id == source_trial.trial_id,
             ),
+        )
+        .where(
+            sa.or_(
+                child.task_id.is_not_distinct_from(lineage.c.task_id),
+                # Legacy aggregate jobs identify an exact source version by trial.
+                sa.and_(
+                    lineage.c.task_id.is_(None),
+                    child.retry_of_trial_id == source_trial.trial_id,
+                    child.task_id == source_trial.task_id,
+                ),
+                readable_task,
+            )
         )
     )
     return job_id.in_(sa.select(lineage.c.job_id))
