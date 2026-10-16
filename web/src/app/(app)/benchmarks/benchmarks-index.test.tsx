@@ -190,7 +190,7 @@ describe("BenchmarksPage", () => {
       refusal: null,
     });
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
-    const leaderboardPage: datasetApi.DatasetLeaderboardPage = {
+    let leaderboardPage: datasetApi.DatasetLeaderboardPage = {
       total: 1_001,
       limit: 20,
       offset: 0,
@@ -348,9 +348,12 @@ describe("BenchmarksPage", () => {
       "href",
       "/tasks/d0be0102-a79e-4db0-aea4-c4017e65d3c7",
     );
-    leaderboardPage.items = Array.from({ length: 5 }, (_, index) => ({
-      ...leaderboardPage.items[0], roundId: `round-${index}`, roundNumber: index + 1,
-    }));
+    leaderboardPage = {
+      ...leaderboardPage,
+      items: Array.from({ length: 5 }, (_, index) => ({
+        ...leaderboardPage.items[0], roundId: `round-${index}`, roundNumber: index + 1,
+      })),
+    };
     await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
     expect(leaderboard).toHaveBeenLastCalledWith(
       APEX_AGENTS.id,
