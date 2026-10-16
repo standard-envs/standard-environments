@@ -15,7 +15,6 @@ class TestWorker {
     /** Mirror MessagePort startup. */
     start() {},
     /** Mirror MessagePort cleanup. */
-    /** Mirror BroadcastChannel cleanup. */
     close() {},
     /** Apply worker commands and reply asynchronously. */
     postMessage: (command: CacheCommand) => {
