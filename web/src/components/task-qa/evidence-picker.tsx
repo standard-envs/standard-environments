@@ -9,7 +9,7 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
-import { GroupPicker, MAX_SELECTED_RUNS } from "./group-picker";
+import { GroupPicker, MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, executionIdentityCount, taskScope, clearRunEvidence } from "./group-picker";
 import type { TaskOption } from "./types";
 
 /** Explicit evidence and edit selection, independent of Analyze's URL selection. */
@@ -73,9 +73,11 @@ export function EvidencePicker({
         signal,
       ),
   });
+  const oversized = draft.group_ids.length > MAX_SELECTED_RUNS ||
+    executionIdentityCount(draft) > MAX_SELECTED_EXECUTION_IDENTITIES;
   const analyses = useQuery({
     queryKey: ["task-qa-reports", identity.userId, draft.group_ids],
-    enabled: draft.group_ids.length <= MAX_SELECTED_RUNS,
+    enabled: !oversized,
     queryFn: async ({ signal }) => {
       const reports = [];
       for (let offset = 0; offset < draft.group_ids.length; offset += 4) {
@@ -101,12 +103,12 @@ export function EvidencePicker({
       | "editable_paths",
     value: string,
   ) {
-    setDraft((current) => ({
-      ...current,
-      [field]: current[field].includes(value)
+    setDraft((current) => {
+      const values = current[field].includes(value)
         ? current[field].filter((id) => id !== value)
-        : [...current[field], value],
-    }));
+        : [...current[field], value];
+      return { ...current, ...(field === "task_ids" ? taskScope(current, values) : { [field]: values }) };
+    });
   }
   return (
     <details className="max-h-[30%] shrink-0 overflow-y-auto border-b border-border-soft p-3 text-sm">
@@ -128,11 +130,14 @@ export function EvidencePicker({
           />
         ) : (
           <>
+            {(draft.group_ids.length > 0 || draft.job_ids.length > 0) && (
+              <button onClick={() => setDraft(clearRunEvidence(draft))}>Clear run evidence</button>
+            )}
             <p>{taskIds.length} tasks currently selected in My Tasks.</p>
             <button
               className="button-secondary"
               onClick={() =>
-                setDraft((current) => ({ ...current, task_ids: taskIds }))
+                setDraft((current) => ({ ...current, ...taskScope(current, taskIds) }))
               }
             >
               Use selected tasks
@@ -209,16 +214,16 @@ export function EvidencePicker({
           ))}
           {prompts.error ? <p role="alert">{prompts.error.message}</p> : null}
         </details>
-        {draft.group_ids.length > MAX_SELECTED_RUNS && (
+        {oversized && (
           <p role="alert">
-            Select at most {MAX_SELECTED_RUNS} runs; narrow or clear run evidence.
+            Select at most {MAX_SELECTED_RUNS} runs and {MAX_SELECTED_EXECUTION_IDENTITIES} jobs and trials combined; narrow or clear run evidence.
           </p>
         )}
         {analyses.error ? <p role="alert">{analyses.error?.message}</p> : null}
         <button
           className="button-primary"
           disabled={
-            draft.group_ids.length > MAX_SELECTED_RUNS ||
+            oversized ||
             analyses.isFetching ||
             Boolean(analyses.error) ||
             Boolean(

@@ -1037,8 +1037,9 @@ async def test_task_run_picker_filters_private_jobs_before_pagination(
         assert str(job.job_id) not in result.text
 
 
+@pytest.mark.parametrize("budget", ["runs", "executions"])
 async def test_oversized_legacy_chat_can_reopen_and_clear_without_widening(
-    client, session, qa, monkeypatch
+    client, session, qa, monkeypatch, budget
 ):
     """Admission limits preserve recovery and privacy checks on retained history."""
     from leaderboard_groups_support import seed_comparison_evidence
@@ -1072,7 +1073,14 @@ async def test_oversized_legacy_chat_can_reopen_and_clear_without_widening(
         )
     )
     await session.commit()
-    monkeypatch.setattr(task_qa, "MAX_SELECTED_RUNS", 1)
+    monkeypatch.setattr(
+        task_qa,
+        "MAX_SELECTED_RUNS"
+        if budget == "runs"
+        else "MAX_SELECTED_EXECUTION_IDENTITIES",
+        1,
+        raising=False,
+    )
     path = f"/task-qa/sessions/{row['session_id']}"
     history = await client.get(path, headers=as_user(ADMIN))
     assert history.status_code == 200, history.text
@@ -1114,3 +1122,102 @@ async def test_oversized_legacy_chat_can_reopen_and_clear_without_widening(
     runs[0].owner_only = True
     await session.commit()
     assert (await client.get(path, headers=as_user(ADMIN))).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "implicit_jobs",
+        "selected_jobs",
+        "direct_jobs",
+        "implicit_trials",
+        "explicit_trials",
+    ],
+)
+async def test_execution_budget_bounds_work_inside_one_run(
+    client, session, qa, monkeypatch, scope
+):
+    """Admission counts jobs and trials even when only one run is selected."""
+    from leaderboard_groups_support import seed_comparison_evidence
+
+    from ge_api.db.tables import RunGroupJob, Trial
+    from ge_api.services import task_qa
+
+    row, _ = qa
+    _, versions, runs = await seed_comparison_evidence(session)
+    group = runs[0]
+    jobs = list(
+        await session.scalars(
+            sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == group.group_id)
+        )
+    )
+    trials = list(await session.scalars(sa.select(Trial).where(Trial.job_id.in_(jobs))))
+    selection = {
+        "group_ids": [str(group.group_id)],
+        "task_ids": [str(t.task_id) for t in versions[1]],
+    }
+    if scope == "selected_jobs":
+        selection["selected_jobs"] = {str(group.group_id): list(map(str, jobs))}
+    elif scope == "direct_jobs":
+        selection.update(group_ids=[], job_ids=list(map(str, jobs)))
+        from ge_api.db.tables import JobSubmission
+
+        for job in await session.scalars(
+            sa.select(JobSubmission).where(JobSubmission.job_id.in_(jobs))
+        ):
+            job.submitted_by = ADMIN
+    elif scope in ("implicit_trials", "explicit_trials"):
+        for trial in trials:
+            trial.job_id = jobs[0]
+        selection["selected_jobs"] = {str(group.group_id): [str(jobs[0])]}
+        if scope == "explicit_trials":
+            selection["trial_ids"] = [str(t.trial_id) for t in trials]
+    await session.commit()
+    monkeypatch.setattr(task_qa, "MAX_SELECTED_EXECUTION_IDENTITIES", 2, raising=False)
+    result = await client.put(
+        f"/task-qa/sessions/{row['session_id']}/context",
+        json={"expected_revision": 1, "context": selection},
+        headers=as_user(ADMIN),
+    )
+    assert result.status_code == 413, result.text
+    assert "jobs and trials" in result.text
+    assert (
+        await client.get(
+            f"/task-qa/sessions/{row['session_id']}", headers=as_user(ADMIN)
+        )
+    ).json()["context_revision"] == 1
+
+
+async def test_execution_budget_counts_frozen_scope_and_deduplicates(
+    session, qa, monkeypatch
+):
+    """Frozen mappings cannot bypass admission and repeated IDs cost only once."""
+    from fastapi import HTTPException
+    from leaderboard_groups_support import seed_comparison_evidence
+
+    from ge_api.db.tables import RunGroupJob, Trial
+    from ge_api.services import task_qa
+
+    _, _, runs = await seed_comparison_evidence(session)
+    jobs = list(
+        await session.scalars(
+            sa.select(RunGroupJob.job_id).where(
+                RunGroupJob.group_id == runs[0].group_id
+            )
+        )
+    )
+    trials = list(
+        await session.scalars(sa.select(Trial.trial_id).where(Trial.job_id.in_(jobs)))
+    )
+    group = str(runs[0].group_id)
+    context = {"group_ids": [group], "jobs_by_group": {group: list(map(str, jobs))}}
+    monkeypatch.setattr(task_qa, "MAX_SELECTED_EXECUTION_IDENTITIES", 3)
+    with pytest.raises(HTTPException) as error:
+        await task_qa.validate_execution_capacity(session, context)
+    assert error.value.status_code == 413
+    context.update(
+        job_ids=[str(jobs[0])] * 2,
+        selected_jobs={group: list(map(str, jobs))},
+        trial_ids=[str(trials[0])] * 2,
+    )
+    await task_qa.validate_execution_capacity(session, context)

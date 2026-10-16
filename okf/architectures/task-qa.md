@@ -169,15 +169,23 @@ job so its identity cannot return as a trial-less fallback.
 Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
 limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
 Oversized history returns 413 instead of a partial selection. Interactive selections
-are limited to 100 runs before report discovery or per-run authorization; larger saved
+are limited to 100 runs and 500 distinct job plus trial identities; larger saved
 groups remain browsable and must be narrowed, never silently truncated. Capacity is
-checked on creation, selection changes and new turns, not retained-history reads. Older
+checked on creation, selection changes, new turns and new refinement preparation or
+artifact collection, not retained-history reads. The 500-identity budget bounds synchronous
+execution work, independently of inventory size and packet byte limits. Direct jobs,
+selected jobs and frozen jobs_by_group are deduplicated; implicit run membership and
+all-trial selections use bounded database probes before starting new work. Explicit
+trial selections count only their selected IDs. The same admission policy applies to
+private benchmarks and My Tasks; oversized scopes return 413 with narrowing guidance. Older
 oversized chats remain readable and can clear or narrow evidence; all current and
 historical source privacy checks still apply. Clear run evidence remains available
 while inventory is loading or has failed, and can be applied even after prior report
 discovery fails or is cancelled. Report discovery
-runs four requests at a time and stops on cancellation. The inventory publishes the run
-limit; retained clients use the same compatibility default. The My Tasks picker remains task-based.
+runs four requests at a time and stops on cancellation. The inventory publishes both
+limits; retained clients use the same compatibility defaults. The My Tasks picker remains
+task-based and also offers Clear run evidence. Switching derived task scope clears old
+prompt editing permissions; clearing only runs preserves task and prompt choices.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.

@@ -39,6 +39,7 @@ from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.visibility import visible_to
 from ge_api.task_qa_schemas import (
+    MAX_SELECTED_EXECUTION_IDENTITIES,
     MAX_SELECTED_RUNS,
     QaContext,
     QaCreate,
@@ -304,6 +305,71 @@ def validate_selection_capacity(context: dict[str, Any]) -> None:
             413, f"Select at most {MAX_SELECTED_RUNS} runs; narrow the evidence group"
         )
 
+    jobs = _explicit_jobs(context)
+    _check_execution_count(len(jobs) + len(set(context.get("trial_ids") or [])))
+
+
+def _explicit_jobs(context: dict[str, Any]) -> set[UUID]:
+    """Deduplicate direct, selected and frozen execution identities."""
+    return {UUID(value) for value in context.get("job_ids", [])} | {
+        UUID(value)
+        for field in ("selected_jobs", "jobs_by_group")
+        for values in (context.get(field) or {}).values()
+        for value in values
+    }
+
+
+def _check_execution_count(count: int) -> None:
+    """Reject oversized interactive work with a recoverable narrowing instruction."""
+    if count > MAX_SELECTED_EXECUTION_IDENTITIES:
+        raise HTTPException(
+            413,
+            f"Select at most {MAX_SELECTED_EXECUTION_IDENTITIES} "
+            "jobs and trials combined; "
+            "narrow the evidence by model, harness or run, or clear run evidence",
+        )
+
+
+async def validate_execution_capacity(
+    db: AsyncSession, context: dict[str, Any]
+) -> None:
+    """Bound implicit expansion before snapshots, execution or artifact preparation."""
+    from ge_api.db.tables import Trial
+
+    validate_selection_capacity(context)
+    jobs = _explicit_jobs(context)
+    implicit_groups = {
+        UUID(value)
+        for value in context.get("group_ids", [])
+        if value not in (context.get("selected_jobs") or {})
+        and value not in (context.get("jobs_by_group") or {})
+    }
+    if implicit_groups:
+        selected = sa.union(
+            sa.select(RunGroupJob.job_id).where(
+                RunGroupJob.group_id.in_(implicit_groups)
+            ),
+            sa.select(RunGroupAttemptExecution.job_id).where(
+                RunGroupAttemptExecution.group_id.in_(implicit_groups)
+            ),
+        ).limit(MAX_SELECTED_EXECUTION_IDENTITIES + 1)
+        jobs.update(await db.scalars(selected))
+    _check_execution_count(len(jobs))
+    trials = context.get("trial_ids")
+    if trials is None:
+        trials = (
+            list(
+                await db.scalars(
+                    sa.select(Trial.trial_id)
+                    .where(Trial.job_id.in_(jobs))
+                    .limit(MAX_SELECTED_EXECUTION_IDENTITIES - len(jobs) + 1)
+                )
+            )
+            if jobs
+            else []
+        )
+    _check_execution_count(len(jobs) + len(set(trials)))
+
 
 async def authorize_context(
     db: AsyncSession,
@@ -340,20 +406,26 @@ async def authorize_context(
             benchmark_id is not None and group.custom_benchmark_id != benchmark_id
         ):
             raise HTTPException(404, "A selected run is unavailable in this workspace")
-        selected = sa.union(
+        requested = (selected_jobs or {}).get(str(group_id))
+        frozen = context.get("jobs_by_group", {}).get(str(group_id))
+        probe = requested if requested is not None else frozen
+        membership = sa.union(
             sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == group_id),
             sa.select(RunGroupAttemptExecution.job_id).where(
                 RunGroupAttemptExecution.group_id == group_id
             ),
-        )
+        ).subquery()
+        selected = sa.select(membership.c.job_id)
+        if probe is not None:
+            selected = selected.where(
+                membership.c.job_id.in_([UUID(value) for value in probe])
+            )
         job_ids = set(await db.scalars(selected))
-        requested = (selected_jobs or {}).get(str(group_id))
         if requested is not None:
             requested_ids = {UUID(value) for value in requested}
             if not requested_ids or not requested_ids <= job_ids:
                 raise HTTPException(404, "A selected execution is outside this run")
             job_ids = requested_ids
-        frozen = context.get("jobs_by_group", {}).get(str(group_id))
         if frozen is not None:
             frozen_ids = {UUID(value) for value in frozen}
             if not frozen_ids.issubset(job_ids):
@@ -528,7 +600,7 @@ async def create_session(
     db: AsyncSession, principal: Principal, request: QaCreate
 ) -> TaskQaSession:
     """Freeze the admin's plugin pick when starting a private conversation."""
-    validate_selection_capacity(request.context.model_dump(mode="json"))
+    await validate_execution_capacity(db, request.context.model_dump(mode="json"))
     settings = await db.get(PluginSettings, PLUGIN)
     if (
         settings is None
@@ -540,13 +612,15 @@ async def create_session(
             409, "Configure a supported Task QA harness in Settings → Plugins first"
         )
     found = load(PLUGIN)
+    context = await authorize_context(
+        db, principal, request.benchmark_id, request.context.model_dump(mode="json")
+    )
+    await validate_execution_capacity(db, context)
     row = TaskQaSession(
         owner_id=principal.user_id,
         benchmark_id=request.benchmark_id,
         title=request.title,
-        context=await authorize_context(
-            db, principal, request.benchmark_id, request.context.model_dump(mode="json")
-        ),
+        context=context,
         plugin_version=found.version,
         skill_text=found.skill_entry.read_text(),
         agent=settings.agent,
@@ -579,7 +653,7 @@ async def submit_message(
                 409, "This message ID was already used for different content"
             )
         return existing
-    validate_selection_capacity(row.context)
+    await validate_execution_capacity(db, row.context)
     await runtime_allowed(db, row, principal)
     if row.context_revision != request.context_revision:
         raise HTTPException(409, "Evidence selection changed; review it before sending")
@@ -590,6 +664,7 @@ async def submit_message(
     ):
         raise HTTPException(409, "Wait for the current turn or stop it before sending")
     context = await authorize_context(db, principal, row.benchmark_id, row.context)
+    await validate_execution_capacity(db, context)
     if not await db.scalar(
         sa.select(TaskQaTurn.turn_id)
         .where(TaskQaTurn.session_id == row.session_id)

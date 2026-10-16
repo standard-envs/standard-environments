@@ -23,7 +23,7 @@ vi.mock("@/data/task-qa-client", () => ({
           ],
           executions: [],
         }
-      : []),
+      : path.includes("/task-runs") ? { items: [], next_offset: null } : []),
 }));
 
 /** An empty preset cannot replace saved evidence, and the user can leave it. */
@@ -84,19 +84,28 @@ it("blocks an empty group selection and lets the user recover to task-only evide
 });
 
 /** Restored oversized scopes cannot start report discovery or be reapplied. */
-it("blocks oversized retained scopes before fetching reports", async () => {
+it.each(["runs", "executions"])("blocks oversized retained %s before fetching reports", async (kind) => {
   vi.mocked(fetchAnalyses).mockClear();
+  const onSave = vi.fn();
   const row = { session_id: "large", context_revision: 1, context: {
-    group_ids: Array.from({ length: 101 }, (_, i) => `run-${i}`),
-    task_ids: [], job_ids: [], analysis_ids: [], editable_paths: [],
+    group_ids: kind === "runs" ? Array.from({ length: 101 }, (_, i) => `run-${i}`) : ["run"],
+    selected_jobs: kind === "executions" ? { run: Array.from({ length: 501 }, (_, i) => `job-${i}`) } : null,
+    task_ids: ["task"], job_ids: [], analysis_ids: [], editable_paths: ["task/instruction.md"],
   } } as unknown as QaSession;
   render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
-    row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={vi.fn()}
+    row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={onSave}
   /></QueryClientProvider>);
   fireEvent.click(screen.getByText(/^Evidence ·/));
   expect(await screen.findByRole("alert")).toHaveTextContent("Select at most 100 runs");
   expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
   expect(fetchAnalyses).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+    group_ids: [], job_ids: [], selected_jobs: null, trial_ids: null,
+    task_ids: ["task"], editable_paths: ["task/instruction.md"],
+  }));
 });
 
 /** Report discovery never fans out beyond four requests and stops after cancellation. */

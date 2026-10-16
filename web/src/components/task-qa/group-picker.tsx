@@ -11,6 +11,7 @@ import { displayModelName } from "@/lib/self-hosted";
 
 // Compatibility default for retained sessions; fresh inventory publishes this server limit.
 export const MAX_SELECTED_RUNS = 100;
+export const MAX_SELECTED_EXECUTION_IDENTITIES = 500;
 
 export interface EvidenceExecution {
   run_id: string;
@@ -26,6 +27,7 @@ export interface EvidenceExecution {
 }
 export interface EvidenceChoices {
   max_selected_runs?: number;
+  max_selected_execution_identities?: number;
   groups: {
     id: string;
     name: string;
@@ -59,14 +61,43 @@ export function filterExecutions(
     );
 }
 
+/** Count distinct jobs and trials, including repeated executions across runs. */
+export function executionIdentityCount(context: QaContext): number {
+  return new Set([
+    ...context.job_ids,
+    ...Object.values(context.selected_jobs ?? {}).flat(),
+  ]).size + new Set(context.trial_ids ?? []).size;
+}
+
+/** Preserve task and prompt choices while removing execution and report evidence. */
+export function clearRunEvidence(context: QaContext): QaContext {
+  return { ...context, group_ids: [], job_ids: [], analysis_ids: [],
+    selected_jobs: null, trial_ids: null, evidence_filter: null };
+}
+
+/** Drop stale editing permissions only when the task scope changes. */
+export function taskScope(context: QaContext, taskIds: string[]) {
+  const unchanged = new Set(context.task_ids).size === new Set(taskIds).size &&
+    taskIds.every((id) => context.task_ids.includes(id));
+  return { task_ids: taskIds, editable_paths: unchanged ? context.editable_paths : [] };
+}
+
+/** Measure execution work independently of the number of containing runs. */
+function rowIdentityCount(rows: EvidenceExecution[]) {
+  return new Set(rows.map((row) => row.job_id)).size +
+    new Set(rows.flatMap((row) => row.trial_id ? [row.trial_id] : [])).size;
+}
+
 /** Freeze exact job and trial identities when a user stages a group or drill-down. */
 export function executionContext(
   context: QaContext,
   rows: EvidenceExecution[],
   filter: QaEvidenceFilter,
   limit = MAX_SELECTED_RUNS,
+  executionLimit = MAX_SELECTED_EXECUTION_IDENTITIES,
 ): QaContext {
-  if (new Set(rows.map((row) => row.run_id)).size > limit) rows = [];
+  if (new Set(rows.map((row) => row.run_id)).size > limit ||
+      rowIdentityCount(rows) > executionLimit) rows = [];
   const jobs: Record<string, string[]> = {};
   for (const row of rows)
     jobs[row.run_id] = [...new Set([...(jobs[row.run_id] ?? []), row.job_id])];
@@ -76,7 +107,7 @@ export function executionContext(
     evidence_filter: filter,
     selected_jobs: jobs,
     group_ids: Object.keys(jobs),
-    task_ids: [...new Set(rows.map((row) => row.task_id))],
+    ...taskScope(context, [...new Set(rows.map((row) => row.task_id))]),
     job_ids: [],
     analysis_ids: [],
     trial_ids: [
@@ -114,19 +145,12 @@ export function GroupPicker({
     const next = { ...filter, ...patch };
     onChange(executionContext(
       draft, filterExecutions(query.data, next), next, query.data.max_selected_runs,
+      query.data.max_selected_execution_identities,
     ));
   }
   const clear = (draft.group_ids.length > 0 || draft.job_ids.length > 0 || filter.comparison_id) && (
     <button
-      onClick={() => onChange({
-        ...draft,
-        group_ids: [],
-        job_ids: [],
-        analysis_ids: [],
-        selected_jobs: null,
-        trial_ids: null,
-        evidence_filter: null,
-      })}
+      onClick={() => onChange(clearRunEvidence(draft))}
     >
       Clear run evidence
     </button>
@@ -144,9 +168,12 @@ export function GroupPicker({
     </>
   );
   const data = query.data!;
+  const matching = filterExecutions(data, filter);
   const oversized =
-    new Set(filterExecutions(data, filter).map((row) => row.run_id)).size >
-    (data.max_selected_runs ?? MAX_SELECTED_RUNS);
+    new Set(matching.map((row) => row.run_id)).size >
+    (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
+    rowIdentityCount(matching) >
+    (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES);
   const group = data.groups.find((group) => group.id === filter.comparison_id);
   const base = filterExecutions(data, {
     ...filter,
@@ -203,7 +230,7 @@ export function GroupPicker({
       </p>
       {oversized && (
         <p role="alert">
-          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
+          Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs and {data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES} jobs and trials combined.
           Narrow by model, harness or individual run before applying.
         </p>
       )}

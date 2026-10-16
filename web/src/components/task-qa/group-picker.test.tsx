@@ -182,3 +182,41 @@ it("uses the published run limit and supports narrowing an oversized group", asy
     expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual(["run-a"]);
   } finally { delete data.max_selected_runs; }
 });
+
+
+/** A new task scope cannot inherit permissions for the previous task files. */
+it("clears prompt permissions only when the derived task scope changes", () => {
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const previous = { ...context, task_ids: ["previous"], editable_paths: ["previous/instruction.md"] };
+  expect(executionContext(previous, data.executions, filter).editable_paths).toEqual([]);
+  const same = { ...previous, task_ids: ["task"] };
+  expect(executionContext(same, data.executions, filter).editable_paths).toEqual(previous.editable_paths);
+});
+
+/** A single run cannot bypass the execution admission budget. */
+it("bounds identities within a single run before staging the selection", () => {
+  const rows = Array.from({ length: 501 }, (_, index) => ({ ...data.executions[0], trial_id: `trial-${index}` }));
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const result = executionContext(context, rows, filter);
+  expect(result.group_ids).toEqual([]);
+  expect(result.selected_jobs).toEqual({});
+  expect(result.trial_ids).toEqual([]);
+});
+
+
+/** Server limits remain visible while users narrow a group into an admissible scope. */
+it("uses the server identity budget and permits narrowing an oversized group", async () => {
+  data.max_selected_execution_identities = 2;
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+    fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("2 jobs and trials combined");
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).group_ids).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Evidence model"), { target: { value: "model-a" } });
+    fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("selection").textContent!).selected_jobs).toEqual({ "run-a": ["shared"] });
+  } finally {
+    delete data.max_selected_execution_identities;
+  }
+});

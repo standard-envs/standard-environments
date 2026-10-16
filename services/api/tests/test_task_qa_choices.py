@@ -180,6 +180,7 @@ async def test_unindexed_cancelled_job_is_selectable(
     )
     assert response.status_code == 200, response.text
     result = response.json()
+    assert result["max_selected_execution_identities"] == 500
     row = next(r for r in result["executions"] if r["job_id"] == str(job.job_id))
     assert row["model"] == "cancelled-model"
     assert row["status"] == "cancelled"
