@@ -13,6 +13,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
+    RunGroupTask,
     Task,
     Trial,
 )
@@ -79,6 +80,17 @@ def shared_task(
 
 def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
     """A benchmark owner or recipient reads its non-owner-only evaluations."""
+    unapproved = (
+        sa.select(1)
+        .select_from(RunGroupTask)
+        .join(Skill2EnvTaskOrigin, Skill2EnvTaskOrigin.task_id == RunGroupTask.task_id)
+        .where(
+            RunGroupTask.group_id == group.group_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
+        .correlate_except(RunGroupTask, Skill2EnvTaskOrigin)
+        .exists()
+    )
     return sa.and_(
         group.owner_only.is_(False),
         sa.select(1)
@@ -86,11 +98,25 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
             CustomBenchmark.benchmark_id == group.custom_benchmark_id,
             sa.or_(
                 CustomBenchmark.owner_id == principal.user_id,
-                benchmark_grant(principal, CustomBenchmark.benchmark_id),
+                sa.and_(
+                    benchmark_grant(principal, CustomBenchmark.benchmark_id),
+                    ~unapproved,
+                ),
             ),
         )
         .correlate_except(CustomBenchmark)
         .exists(),
+    )
+
+
+def benchmark_evaluation_access(
+    principal: Principal, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Read benchmark scores under existing owner/operator or current sharing access."""
+    if principal.is_admin:
+        return sa.true()
+    return sa.or_(
+        group.submitted_by == principal.user_id, shared_group(principal, group)
     )
 
 

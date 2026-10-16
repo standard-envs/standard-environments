@@ -2840,6 +2840,6 @@ uses this snapshot to pool comparable attempts across launches; see
 Owner deletion and admin run purge also remove `trial_metric_projections` rows;
 keeping a trial audit row does not retain its derived metrics.
 
-Runtime schema readiness uses saved comparison-group head `f15c0a8b9e21`, which adds
-nullable `custom_benchmarks.leaderboard_groups` JSONB after task-source revision
-`d842e1c79a30`; it changes no run execution or evidence tables.
+Runtime schema readiness uses benchmark-sharing head `b7e1a6c93f20`, which adds
+`custom_benchmark_shares` after comparison-group revision `f15c0a8b9e21`.
+It changes no run execution or evidence tables.

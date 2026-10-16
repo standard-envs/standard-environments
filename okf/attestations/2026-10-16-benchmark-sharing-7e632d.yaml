@@ -75,3 +75,31 @@
   status: unknown
   method: "Dependency-only: Searched private, owner, sharing, visibility and retry references; did not re-read these notes in full. Changed shared source files add benchmark authorization only; classification, taxonomy, credential refresh and retry execution remain unchanged."
   details: "Benchmark sharing contract is documented in custom-benchmarks and the run and UI notes."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T17:08:11Z"
+  kind: reread
+  status: pass
+  method: "Read owner/access and comparison-source passages against prompt_workspaces.load_base, analysis_facts, benchmark_access, scoring predicates and schema_revision; remaining sections were not re-read."
+  details: "Preserve repository ownership, enforce generated-input approval on shared evidence, include editor evaluations and update runtime migration head."

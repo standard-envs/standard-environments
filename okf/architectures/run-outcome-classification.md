@@ -1495,7 +1495,7 @@ The transcript read model retains the API's task name for trial-page orientation
 
 ## Analyses on a run (2026-10-11)
 
-Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible only to their launcher or an admin who can still read those sources. A private previous report keeps a follow-up report private. Owner-only predecessors
+Benchmark Analyze offers explicit run selection and a baseline. Metrics read retained trial fields and traces; GE Analyze reads saved task findings and master reports. Comparisons retain source analysis IDs, inherit source staleness, and require access to every source. They are visible to their launcher, operators, or benchmark recipients with explicit access to every source, subject to the sources' owner-only restrictions. A private previous report keeps a follow-up report private. Owner-only predecessors
 set the same durable marker on recommendation follow-ups, independent of the current
 active override and retained even when predecessor lineage is removed. Scored means and execution failures remain separate; missing telemetry is not zero.
 

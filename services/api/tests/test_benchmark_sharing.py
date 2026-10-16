@@ -298,3 +298,109 @@ async def test_grant_change_invalidates_cached_stream_access(
     assert await trial_stream_authorization_cache.authorize(key, allow)
     await client.delete(f"{path}/{STRANGER}", headers=as_user(OWNER))
     assert not await trial_stream_authorization_cache.authorize(key, refuse)
+
+
+async def test_viewer_reads_saved_comparison_groups(client, session, users) -> None:
+    """Comparison reads accept View while writes still require Edit."""
+    benchmark_id, _ = await _benchmark_with_forks(session, client, 0)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="friend@example.com")
+    )
+    path = f"/custom-benchmarks/{benchmark_id}"
+    assert (
+        await client.put(
+            f"{path}/shares",
+            headers=as_user(OWNER),
+            json={"email": "friend@example.com"},
+        )
+    ).status_code == 204
+    for suffix in ["leaderboard/groups", "leaderboard/groups/summary"]:
+        response = await client.get(f"{path}/{suffix}", headers=as_user(STRANGER))
+        assert response.status_code == 200, response.text
+
+
+async def test_editor_evaluations_appear_in_scores_and_sources(
+    client, session, users
+) -> None:
+    """Scores include another submitter's ordinary runs on the same benchmark."""
+    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    group.submitted_by = STRANGER
+    await _trial(session, group, tasks[0], submitted_by=STRANGER)
+    await session.commit()
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}"
+    scores = await client.get(f"{path}/rounds", headers=as_user(OWNER))
+    assert scores.status_code == 200, scores.text
+    assert [row["group_id"] for row in scores.json()["items"]] == [str(group.group_id)]
+    settings = await client.get(f"{path}/leaderboard/settings", headers=as_user(OWNER))
+    assert str(group.group_id) in settings.text
+
+
+async def test_later_unapproved_generated_evidence_is_not_shared(
+    client, session, users
+) -> None:
+    """Security approval is rechecked when evaluating a retained benchmark grant."""
+    from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+
+    from ge_api.db.tables import (
+        Skill2EnvGeneration,
+        Skill2EnvSource,
+        Skill2EnvTaskOrigin,
+        Task,
+    )
+    from ge_core.models.task import TaskVisibility
+
+    benchmark, tasks = await _benchmark(session, 1)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="friend@example.com")
+    )
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}"
+    assert (
+        await client.put(
+            f"{path}/shares",
+            headers=as_user(OWNER),
+            json={"email": "friend@example.com"},
+        )
+    ).status_code == 204
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _trial(session, group, tasks[0])
+    source = Skill2EnvSource(
+        owner_id=OWNER, manifest_digest=tasks[0].digest, snapshot={}
+    )
+    session.add(source)
+    await session.flush()
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        source_id=source.source_id,
+        owner_id=OWNER,
+        idempotency_key=str(group.group_id),
+        options={},
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=tasks[0].task_id,
+            digest=tasks[0].digest,
+            generation_id=generation.generation_id,
+        )
+    )
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == tasks[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+    for route in [
+        f"/run-groups/{group.group_id}",
+        f"/jobs/{job.job_id}",
+        f"/trials/{trial.trial_id}",
+    ]:
+        response = await client.get(route, headers=as_user(STRANGER))
+        assert response.status_code == 404, (route, response.text)

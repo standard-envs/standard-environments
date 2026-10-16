@@ -99,7 +99,7 @@ discards it. An instruction has one store: the task's draft, recorded in
 `prompt_workspace_drafts`, so the same routes on an `instruction.md` path write, read
 and reset a draft revision. When a new import moves the benchmark's members, skill and
 template edits stay, and each drafted task's draft is remade on its new version with
-the same instruction text. Only the owner or an admin reaches a workspace; anyone else
+the same instruction text. Only the owner or an operator reaches a workspace, even when the benchmark grants someone else Edit; anyone else
 gets 404, and a lost GitHub grant answers 409 with the reason. Disconnecting the
 repository keeps the workspace; its `import_id` is set null with the source's imports.
 

@@ -16,6 +16,7 @@ from ge_api.db.tables import (
 )
 from ge_api.leaderboard_budget import ReadBudget
 from ge_api.schemas import BenchmarkLeaderboardTask, BenchmarkLeaderboardTaskSource
+from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.run_groups import snapshot_digest
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
@@ -41,7 +42,7 @@ async def task_sources(
             )
             .where(
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                RunGroup.submitted_by == benchmark.owner_id,
+                benchmark_evaluation_access(principal),
                 run_group_evidence_allowed(principal),
             )
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id),
@@ -79,7 +80,7 @@ async def task_sources(
         )
         .where(
             RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-            RunGroup.submitted_by == benchmark.owner_id,
+            benchmark_evaluation_access(principal),
             run_group_evidence_allowed(principal),
             RunGroup.group_id == group_id,
         )

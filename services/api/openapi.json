@@ -3332,6 +3332,28 @@
         "title": "BenchmarkLeaderboardUsage",
         "type": "object"
       },
+      "BenchmarkShareWrite": {
+        "additionalProperties": false,
+        "description": "One existing account and the requested access level.",
+        "properties": {
+          "can_edit": {
+            "default": false,
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "email": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "BenchmarkShareWrite",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -5064,6 +5086,16 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "can_edit": {
+            "default": false,
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "can_share": {
+            "default": false,
+            "title": "Can Share",
+            "type": "boolean"
           },
           "capability_keys": {
             "items": {
@@ -21770,6 +21802,11 @@
             ],
             "title": "Bundle Url"
           },
+          "can_save_private": {
+            "default": false,
+            "title": "Can Save Private",
+            "type": "boolean"
+          },
           "capabilities": {
             "items": {
               "$ref": "#/components/schemas/TaskTaxonomyAssignmentRead"
@@ -22695,6 +22732,11 @@
         "properties": {
           "can_edit": {
             "title": "Can Edit",
+            "type": "boolean"
+          },
+          "can_save_private": {
+            "default": false,
+            "title": "Can Save Private",
             "type": "boolean"
           },
           "continue_until_budget": {
@@ -27458,6 +27500,16 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "shared",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Shared",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -28908,6 +28960,146 @@
           }
         },
         "summary": "A custom benchmark's rounds: one run group's attempt per target",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/shares": {
+      "get": {
+        "description": "List recipients only to the owner or an existing operator.",
+        "operationId": "readBenchmarkShares",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Readbenchmarkshares",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Benchmark Shares",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      },
+      "put": {
+        "description": "Grant or change View/Edit access for an exact account email.",
+        "operationId": "putBenchmarkShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BenchmarkShareWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Benchmark Share",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/shares/{user_id}": {
+      "delete": {
+        "description": "Revoke only this benchmark's grant; independent task shares remain intact.",
+        "operationId": "removeBenchmarkShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Benchmark Share",
         "tags": [
           "custom-benchmarks"
         ]

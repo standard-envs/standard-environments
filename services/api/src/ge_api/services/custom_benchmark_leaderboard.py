@@ -29,6 +29,7 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRevision,
 )
+from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
@@ -213,7 +214,7 @@ async def leaderboard_snapshots(
             sa.select(RunGroup)
             .where(
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-                RunGroup.submitted_by == benchmark.owner_id,
+                benchmark_evaluation_access(principal),
                 run_group_evidence_allowed(principal),
             )
             .order_by(RunGroup.created_at, RunGroup.group_id),

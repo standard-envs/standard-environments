@@ -1284,6 +1284,7 @@ export async function loadTaskPreviewWorkspace(
       instruction: z.string(),
       criteria: taskCriteriaWireSchema,
       can_edit: z.boolean(),
+      can_save_private: z.boolean().optional(),
       continue_until_budget: z.boolean().nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
@@ -1310,6 +1311,7 @@ export async function loadTaskPreviewWorkspace(
       provenance: task.provenance,
       visibility: task.visibility,
       canEdit: wire.can_edit,
+      canSavePrivate: wire.can_save_private,
       continueUntilBudget: wire.continue_until_budget,
     },
     criteria: mapCriteria({

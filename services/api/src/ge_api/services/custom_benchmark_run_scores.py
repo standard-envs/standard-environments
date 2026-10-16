@@ -27,6 +27,7 @@ from ge_api.schemas import (
     CustomBenchmarkRoundRead,
     CustomBenchmarkUnattributedFailuresRead,
 )
+from ge_api.services.benchmark_access import benchmark_evaluation_access
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     eligible_round_trials,
@@ -54,7 +55,7 @@ class CustomBenchmarkRounds:
 def private_group_scope(
     benchmark_id: UUID, owner_id: str, principal: Principal
 ) -> RoundScope:
-    """The owner's run groups of one benchmark: a trial joins by its lineage root job,
+    """Authorized run groups of one benchmark: a trial joins by its lineage root job,
     because retry jobs are not group members; the group id pools its rounds."""
     group = sa.orm.aliased(RunGroup, name="scored_group")
     member = sa.orm.aliased(RunGroupTask, name="scored_group_task")
@@ -81,7 +82,7 @@ def private_group_scope(
             .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
             .where(
                 RunGroup.custom_benchmark_id == benchmark_id,
-                RunGroup.submitted_by == owner_id,
+                benchmark_evaluation_access(principal),
                 run_group_evidence_allowed(principal),
                 RunGroupTask.task_id == Trial.task_id,
                 ran_in_slot(RunGroup.group_id, RunGroupTask),
@@ -100,7 +101,7 @@ def private_group_scope(
                 sa.and_(
                     group.group_id == RunGroupJob.group_id,
                     group.custom_benchmark_id == benchmark_id,
-                    group.submitted_by == owner_id,
+                    benchmark_evaluation_access(principal, group),
                     run_group_evidence_allowed(principal, group),
                 ),
             )

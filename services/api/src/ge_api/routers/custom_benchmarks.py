@@ -766,6 +766,7 @@ async def comparison_group_operation(
                     benchmark_id,
                     for_update=body is not None,
                     for_share=body is None,
+                    edit=body is not None,
                 )
                 result: BaseModel
                 if body is not None:
