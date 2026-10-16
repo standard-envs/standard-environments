@@ -128,7 +128,7 @@ class _Recorder:
     async def job(
         self, job_id: str, selected_trials: set[str] | None = None
     ) -> dict[str, Any] | None:
-        """One job and every trial and task it names."""
+        """Record a job and task, limiting trials to selected_trials when given."""
         p, s = self.principal, self.session
         job = await self.read(
             f"/jobs/{job_id}", get_job(p, s, self.reads.live_relays, UUID(job_id))

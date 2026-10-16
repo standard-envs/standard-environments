@@ -161,6 +161,9 @@ retain their task-source and exact-digest rules. Completed, failed and cancelled
 executions are selectable, including jobs without indexed trials. Running jobs are
 excluded. Partially indexed failed/cancelled jobs retain configured agents that never
 produced a trial; historical malformed agent entries do not break other choices.
+Job and trial privacy predicates apply even for admins. Visible sibling trials remain
+selectable, but any hidden indexed trial disables inferred job-agent choices for that
+job so its identity cannot return as a trial-less fallback.
 Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
 limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
 Oversized history returns 413 instead of a partial selection. The My Tasks picker remains task-based.

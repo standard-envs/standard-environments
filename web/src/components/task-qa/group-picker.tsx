@@ -64,6 +64,7 @@ export function executionContext(
   const jobs: Record<string, string[]> = {};
   for (const row of rows)
     jobs[row.run_id] = [...new Set([...(jobs[row.run_id] ?? []), row.job_id])];
+  // Apply copies request fields explicitly; staged server snapshots are never resubmitted.
   return {
     ...context,
     evidence_filter: filter,

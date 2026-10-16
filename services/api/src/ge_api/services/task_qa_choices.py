@@ -30,7 +30,11 @@ from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owne
 from ge_api.services.leaderboard_groups import comparison_exclusion, read_groups
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.runs import config_agent_entries
-from ge_api.services.visibility import run_group_evidence_allowed
+from ge_api.services.visibility import (
+    job_evidence_allowed,
+    run_group_evidence_allowed,
+    trial_visible_to,
+)
 from ge_core.harbor.harness_releases import pinned_version
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -168,6 +172,11 @@ async def _load_executions(
         sa.select(RunGroupJob.group_id, RunGroupJob.job_id),
         sa.select(RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.job_id),
     ).subquery()
+    visible_trials = (
+        sa.select(Trial.trial_id)
+        .where(trial_visible_to(principal))
+        .cte("visible_trials")
+    )
     return await budget.read(
         db,
         sa.select(
@@ -187,6 +196,7 @@ async def _load_executions(
             Trial.agent_version,
             Trial.evaluation_config,
             Trial.task_digest,
+            visible_trials.c.trial_id.is_not(None).label("trial_visible"),
         )
         .join(links, links.c.group_id == RunGroup.group_id)
         .join(JobSubmission, JobSubmission.job_id == links.c.job_id)
@@ -199,10 +209,12 @@ async def _load_executions(
             ),
         )
         .outerjoin(Trial, Trial.job_id == JobSubmission.job_id)
+        .outerjoin(visible_trials, visible_trials.c.trial_id == Trial.trial_id)
         .where(
             RunGroup.custom_benchmark_id == benchmark.benchmark_id,
             RunGroup.submitted_by == benchmark.owner_id,
             run_group_evidence_allowed(principal),
+            job_evidence_allowed(principal),
         )
         .order_by(
             RunGroup.created_at.desc(),
@@ -236,7 +248,11 @@ def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
     """Retain indexed trials and unmatched configured agents from terminal failures."""
     choices: list[dict[str, Any]] = []
     for _, batch in groupby(records, key=lambda row: (row[0], row[2])):
-        rows = list(batch)
+        retained = list(batch)
+        hidden_trials = any(row[10] and not row[16] for row in retained)
+        rows = [row for row in retained if not row[10] or row[16]]
+        if not rows:
+            continue
         first = rows[0]
         if first[3] not in {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}:
             continue
@@ -266,7 +282,9 @@ def _execution_choices(records: list[sa.Row[Any]]) -> list[dict[str, Any]]:
             }
             observed.append(agent)
             choices.append(_execution_choice(row, agent, indexed=True))
-        if not observed or first[3] in {RunStatus.FAILED, RunStatus.CANCELLED}:
+        if not hidden_trials and (
+            not observed or first[3] in {RunStatus.FAILED, RunStatus.CANCELLED}
+        ):
             for agent in configured:
                 if not any(
                     a["harness"] == agent["harness"]

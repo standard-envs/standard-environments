@@ -367,3 +367,46 @@ async def test_choices_enforce_materialized_capacity(
             benchmark.benchmark_id,
         )
     assert error.value.status_code == 413
+
+
+@pytest.mark.parametrize("privacy", ["sticky_trial", "private_job"])
+async def test_choices_hide_private_trials_without_inferred_agent_fallbacks(
+    client, session, users, privacy
+):
+    """Visible groups cannot expose private trials or inferred identities."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, hidden = await _trial(session, runs[0], versions[1][0], failed=True)
+    _, visible = await _trial(session, runs[0], versions[1][0])
+    visible.job_id = job.job_id
+    hidden.model_name = "private-model"
+    hidden.evaluation_config = {
+        **hidden.evaluation_config,
+        "model_name": "private-model",
+    }
+    hidden.owner_only = privacy == "sticky_trial"
+    visible.model_name = "visible-model"
+    visible.evaluation_config = {
+        **visible.evaluation_config,
+        "model_name": "visible-model",
+    }
+    job.harbor_job_config = {
+        "owner_only": privacy == "private_job",
+        "agents": [
+            {"name": hidden.agent_name, "model_name": "private-model"},
+            {"name": visible.agent_name, "model_name": "visible-model"},
+        ],
+    }
+    await session.flush()
+    admin = await evidence_choices(
+        session, Principal(user_id="dev-admin", role=Role.ADMIN), benchmark.benchmark_id
+    )
+    choices = [r for r in admin["executions"] if r["job_id"] == str(job.job_id)]
+    assert not any(r["model"] == "private-model" for r in choices)
+    assert not any(r["trial_id"] == str(hidden.trial_id) for r in choices)
+    assert {r["trial_id"] for r in choices} == (
+        {str(visible.trial_id)} if privacy == "sticky_trial" else set()
+    )
+    owner = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert str(hidden.trial_id) in {r["trial_id"] for r in owner["executions"]}

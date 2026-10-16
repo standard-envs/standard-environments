@@ -496,8 +496,19 @@ it("applies streamed evidence revisions before a history refresh completes", asy
 it.each(["Enter", "Send"])("restores a rejected %s submission for retry", async (trigger) => {
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const requests: string[] = [];
+  const retained = new Map<string, qa.QaTurn>();
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
-    if (path.endsWith("/messages")) throw new Error("Service unavailable");
+    if (path.endsWith("/messages")) {
+      const id = (args[1] as { request_id: string }).request_id;
+      requests.push(id);
+      if (!retained.has(id)) retained.set(id, {
+        ...(await previous(path, ...args) as qa.QaTurn), turn_id: id, request_id: id,
+      });
+      if (requests.length === 1) throw new Error("Service unavailable");
+      row = { ...row, turns: [...retained.values()] };
+      return retained.get(id);
+    }
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -509,6 +520,11 @@ it.each(["Enter", "Send"])("restores a rejected %s submission for retry", async 
   else await user.click(screen.getByRole("button", { name: "Send" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
   await waitFor(() => expect(input).toHaveValue("Keep my question"));
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[1]).toBe(requests[0]);
+  expect(retained.size).toBe(1);
+  await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.turns).toHaveLength(1));
 });
 
 /** Acknowledged turns remain visible while retained history catches up. */
@@ -534,7 +550,9 @@ it("shows a pending question and acknowledgement before history catches up", asy
 
 /** Applying a narrowed group must preserve its exact jobs and trials in the request. */
 it("persists narrowed group evidence through the chat Apply request", async () => {
-  row = { ...row, turns: [] };
+  const frozen = { ...context, group_ids: ["run"], selected_jobs: { run: ["old-job"] },
+    trial_ids: ["old-trial"], jobs_by_group: { run: ["old-job"] } };
+  row = { ...row, turns: [], context: frozen };
   localStorage.setItem("ge.task-qa:admin:benchmark", "session");
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
