@@ -186,3 +186,47 @@ async def test_trial_outcomes_retain_citable_projection_evidence(retained_tools)
     projected = result["items"][0].model_dump(mode="json")
     assert source["digest"] == digest(json.dumps(projected, sort_keys=True).encode())
     assert tools.turn.evidence == [source]
+
+
+async def test_implicit_trial_listing_omits_private_siblings(retained_tools, session):
+    """Legacy scopes list visible siblings without attempting forbidden reads."""
+    from fastapi import HTTPException
+
+    from ge_api.db.tables import Trial
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.identity import Principal, Role
+
+    tools, visible = retained_tools
+    owner = tools.principal
+    hidden = Trial(
+        trial_id=uuid4(),
+        job_id=visible.job_id,
+        trial_name="private-sibling",
+        task_id=visible.task_id,
+        task_name=visible.task_name,
+        task_digest=visible.task_digest,
+        agent_name="codex",
+        model_name="hidden-model",
+        submitted_by=owner.user_id,
+        owner_only=True,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(hidden)
+    await session.commit()
+    tools.principal = Principal(user_id="dev-admin", role=Role.ADMIN)
+    listed = await tools.trials({})
+    assert {row.trial_id for row in listed["items"]} == {visible.trial_id}
+    tools.turn.context["trial_ids"] = [str(hidden.trial_id)]
+    with pytest.raises(HTTPException) as error:
+        await tools.trial_file(
+            {"trial_id": str(hidden.trial_id), "path": "agent/trajectory.json"}
+        )
+    assert error.value.status_code == 404
+    tools.turn.context.pop("trial_ids")
+    tools.principal = owner
+    owned = await tools.trials({})
+    assert {row.trial_id for row in owned["items"]} == {
+        visible.trial_id,
+        hidden.trial_id,
+    }

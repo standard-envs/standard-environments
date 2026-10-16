@@ -51,9 +51,11 @@ async def evidence_choices(
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(404, "Private benchmark not found") from exc
     try:
-        settings = await read_groups(db, benchmark, principal)
-        legacy = await read_settings(db, benchmark, principal)
         budget = ReadBudget()
+        legacy = await read_settings(db, benchmark, principal, budget)
+        settings = await read_groups(
+            db, benchmark, principal, budget=budget, legacy=legacy
+        )
         records = await _load_executions(db, principal, benchmark, budget)
         choices = _execution_choices(records)
         groups = await _group_choices(db, budget, settings, legacy, choices)

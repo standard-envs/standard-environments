@@ -44,6 +44,7 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_projection import load_trial_detail
+from ge_api.services.visibility import trial_visible_to
 from ge_core.conversation_tools import EVIDENCE_TOOLS
 from ge_core.ports.identity import Principal
 
@@ -219,6 +220,7 @@ class QaTools:
                 sa.select(Trial.trial_id)
                 .where(
                     Trial.job_id.in_(await self.job_ids()),
+                    trial_visible_to(self.principal),
                     sa.true()
                     if self.turn.context.get("trial_ids") is None
                     else Trial.trial_id.in_(

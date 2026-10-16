@@ -260,9 +260,9 @@ async def test_evidence_choices_reports_capacity_without_partial_results(
             raise capacity_error()
         return await original(self, *args)
 
-    async def settings(*args):
+    async def settings(*args, **kwargs):
         """Read saved groups before injecting the inventory budget failure."""
-        result = await read_groups(*args)
+        result = await read_groups(*args, **kwargs)
         if stage == "settings":
             raise capacity_error()
         return result
@@ -653,6 +653,58 @@ async def test_inventory_agent_matching_budget_is_shared_across_jobs(
     maximum = len(result["groups"]) * len(result["executions"])
     assert 8 < maximum < 8 * len(jobs)
     monkeypatch.setattr(leaderboard_budget, "MAX_AGGREGATION_CELLS", maximum)
+    response = await client.get(path, headers=as_user("dev-admin"))
+    assert response.status_code == 413, response.text
+    assert "executions" not in response.json()
+
+
+@pytest.mark.parametrize(
+    "metric,limit", [("rows", "MAX_READ_ROWS"), ("bytes", "MAX_READ_BYTES")]
+)
+async def test_inventory_metadata_and_execution_reads_share_capacity(
+    client,
+    session,
+    users,
+    monkeypatch,
+    metric,
+    limit,
+):
+    """Separate individually admissible stages must share one request allowance."""
+    from ge_api import leaderboard_budget
+    from ge_api.services import task_qa_choices as choices
+    from ge_api.testing import as_user
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    original_read = choices.ReadBudget.read
+    original_groups = choices.read_groups
+    in_groups = False
+    group_usage = 0
+
+    async def read(self, *args, **kwargs):
+        """Measure actual SQL-admitted group metadata for a smaller request budget."""
+        nonlocal group_usage
+        before = getattr(self, metric)
+        result = await original_read(self, *args, **kwargs)
+        if in_groups:
+            group_usage += getattr(self, metric) - before
+        return result
+
+    async def groups(*args, **kwargs):
+        """Identify group metadata work without replacing any database reads."""
+        nonlocal in_groups
+        in_groups = True
+        try:
+            return await original_groups(*args, **kwargs)
+        finally:
+            in_groups = False
+
+    monkeypatch.setattr(choices.ReadBudget, "read", read)
+    monkeypatch.setattr(choices, "read_groups", groups)
+    path = f"/task-qa/benchmarks/{benchmark.benchmark_id}/evidence-choices"
+    baseline = await client.get(path, headers=as_user("dev-admin"))
+    assert baseline.status_code == 200, baseline.text
+    assert group_usage > 0
+    monkeypatch.setattr(leaderboard_budget, limit, group_usage)
     response = await client.get(path, headers=as_user("dev-admin"))
     assert response.status_code == 413, response.text
     assert "executions" not in response.json()

@@ -22,6 +22,7 @@ from ge_api.leaderboard_budget import MAX_AGGREGATION_CELLS, ReadBudget, capacit
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
+    BenchmarkLeaderboardSettings,
     LeaderboardComparisonGroup,
     LeaderboardGroupPartition,
     LeaderboardGroupRunChoice,
@@ -201,10 +202,15 @@ def group_unavailable(
 
 
 async def read_groups(
-    session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    budget: ReadBudget | None = None,
+    legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead:
     """Expose visible task families and observed allowed-value choices with a token."""
-    budget = ReadBudget()
+    budget = budget or ReadBudget()
     rows, slots, runs = await _evidence(session, benchmark, principal, budget)
     eligible_counts = Counter(row["round_pool"] for row in rows)
     families: dict[tuple[str, str], dict[str, Any]] = {}
@@ -237,7 +243,7 @@ async def read_groups(
     harnesses: dict[str, set[str]] = defaultdict(set)
     for row in rows:
         harnesses[row["config"]["harness"]].add(row["config"]["harness_version"])
-    legacy = await read_settings(session, benchmark, principal, budget)
+    legacy = legacy or await read_settings(session, benchmark, principal, budget)
     groups = saved_groups(benchmark)
     return LeaderboardGroupsRead(
         version=canonical_run_group_digest(

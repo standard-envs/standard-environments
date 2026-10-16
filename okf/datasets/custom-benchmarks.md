@@ -848,6 +848,9 @@ and a ten-second deadline including the queue and ownership read. A timeout retu
 503 with Retry-After: 1. Private reads also enforce a cumulative 10,000-row and
 8 MiB uncompressed metadata/trial budget in SQL before decoding, rechecked in the
 read statement. An empty size probe returns immediately at that read snapshot.
+The comparison-group metadata reader accepts a caller-owned budget and previously
+loaded legacy settings; Task QA shares both across its inventory request, while
+standalone comparison-group reads retain their own request budget.
 Exact task/version and namespace/name matching use separate keyed joins over JSON
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.

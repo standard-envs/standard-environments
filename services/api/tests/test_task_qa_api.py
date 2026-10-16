@@ -1221,3 +1221,47 @@ async def test_execution_budget_counts_frozen_scope_and_deduplicates(
         trial_ids=[str(trials[0])] * 2,
     )
     await task_qa.validate_execution_capacity(session, context)
+
+
+async def test_explicit_trial_scope_rechecks_sticky_privacy(client, session, qa):
+    """A readable job never grants another principal access to an owner-only trial."""
+    from leaderboard_groups_support import seed_comparison_evidence
+
+    from ge_api.db.tables import RunGroupJob, Trial
+    from ge_api.services.task_qa import authorize_context
+    from ge_core.ports.identity import Principal, Role
+
+    row, _ = qa
+    _, versions, runs = await seed_comparison_evidence(session)
+    trial = await session.scalar(
+        sa.select(Trial)
+        .join(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
+        .where(RunGroupJob.group_id == runs[0].group_id)
+    )
+    context = {
+        "group_ids": [str(runs[0].group_id)],
+        "task_ids": [str(t.task_id) for t in versions[1]],
+        "trial_ids": [str(trial.trial_id)],
+    }
+    path = f"/task-qa/sessions/{row['session_id']}"
+    saved = await client.put(
+        path + "/context",
+        json={"expected_revision": 1, "context": context},
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    trial.owner_only = True
+    await session.commit()
+    retained = await client.get(path, headers=as_user(ADMIN))
+    assert retained.status_code == 404, retained.text
+    rejected = await client.post(
+        "/task-qa/sessions", json={"context": context}, headers=as_user(ADMIN)
+    )
+    assert rejected.status_code == 404, rejected.text
+    owned = await authorize_context(
+        session,
+        Principal(user_id=trial.submitted_by, role=Role.CONTRIBUTOR),
+        None,
+        context,
+    )
+    assert owned["trial_ids"] == context["trial_ids"]

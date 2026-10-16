@@ -170,6 +170,8 @@ Choices use the leaderboard's bounded metadata reader, a 10,000-choice expansion
 limit, a 250,000-cell projection limit and an 8 MiB serialized response limit.
 Configured-agent matching shares its 250,000-cell allowance across all run/job
 batches in one inventory request; small individual jobs cannot reset that allowance.
+Legacy settings, saved-group metadata, eligible trials, execution inventory and final
+legacy projection share one ReadBudget; legacy settings are loaded only once.
 Oversized history returns 413 instead of a partial selection. Interactive selections
 are limited to 100 runs and 500 distinct job plus trial identities; larger saved
 groups remain browsable and must be narrowed, never silently truncated. Capacity is
@@ -194,6 +196,10 @@ so Clear followed by Apply cannot erase them while recovering from rejected stag
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
+Explicit trial authorization applies the same visibility predicate as inventory,
+including owner-only restrictions for admins, both on admission and retained reads.
+Implicit all-trial tool listings use that predicate before pagination, retaining visible
+siblings without attempting forbidden detail reads.
 Trial IDs select artifacts globally; one model/harness filter spans all selected runs,
 so shared job membership does not imply independently filtered views of the same trial.
 A shared job cannot expose an unselected model's trial through QA tools or refinement

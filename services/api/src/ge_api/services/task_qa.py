@@ -37,7 +37,7 @@ from ge_api.services.plugin_runs import load, parties_active
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_api.task_qa_schemas import (
     MAX_SELECTED_EXECUTION_IDENTITIES,
     MAX_SELECTED_RUNS,
@@ -477,6 +477,7 @@ async def authorize_context(
                 sa.select(Trial.trial_id).where(
                     Trial.trial_id.in_([UUID(value) for value in trial_ids]),
                     Trial.job_id.in_(allowed_jobs),
+                    trial_visible_to(principal),
                 )
             )
         )
