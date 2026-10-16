@@ -807,12 +807,18 @@ Grouped histories place each job's menu on its first trial row; single-job histo
 keep the menu on the summary. Ownership rules still apply, and no trial deletion
 action is synthesized.
 
-`RunRead.trial_summaries` contains lightweight retained evidence keyed by trial
-ID, hydrated only for the selected jobs and only for visible authoritative
-trials, on every lane. Restricted trial IDs retain the existing ID-only contract;
+Ordinary run reads retain the trial IDs and set `trial_summaries_deferred` without
+hydrating individual details. Expanding a group requests lightweight retained
+evidence from `POST /runs/trial-summaries`, at most 100 IDs per request, serially.
+The endpoint applies job visibility and authoritative-trial visibility on every lane.
+Loaded details remain visible during later chunks or errors; collapsing cancels
+pending requests, and reopening reuses details cached for that viewer.
+Restricted trial IDs retain the existing ID-only contract;
 their summaries and rewards are withheld. A child without a summary says
 "Trial details unavailable" and shows no trial link or individual grade, including
-responses from older APIs without summaries. Missing individual usage stays unknown:
+responses without summaries. Deferred rows say "Loading trial details…" until checked;
+failed reads offer Retry instead of treating pending evidence as unavailable.
+Missing individual usage stays unknown:
 job totals are never allocated to children. Historical promoted job and trial token counters
 remain visible when no retained trajectory projection exists, without invented
 trajectory coverage; job counters remain on summaries. Mixed groups add historical

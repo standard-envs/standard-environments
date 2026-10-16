@@ -82,3 +82,24 @@
   status: pass
   method: "Read the inline-history and task-count paragraphs against both benchmark batch filters, count headings and missing-summary child rendering; unrelated sections were not re-read."
   details: "Show all follows graded-trial counts in both benchmark lanes; unavailable trial summaries keep inventory without a trial link or individual grade, and the history note states current behavior without a date."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
+  details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
+  details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/inline-trial-rows"
+  at: "2026-10-16T01:34:27Z"
+  kind: reread
+  status: pass
+  method: "Read deferred detail loading against the run projections, bounded trial-summary endpoint, viewer-scoped query hook and inline table states; unrelated sections were not re-read."
+  details: "Ordinary run reads keep complete trial inventories without individual summary hydration; expanded groups load at most 100 requested IDs per serial request with cancellation, cached reopening and retry that preserves loaded details."

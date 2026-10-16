@@ -40,6 +40,8 @@ from ge_api.deps import ApiConfig, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     Page,
     RunRead,
+    RunTrialSummaryBatchRequest,
+    RunTrialSummaryRead,
     TaskRunBatchRead,
     TaskRunBatchRequest,
     TaskRunPage,
@@ -50,6 +52,7 @@ from ge_api.services.runs import (
     SortOrder,
     list_graded_runs_by_tasks,
     list_runs,
+    read_trial_summaries,
     run_read,
 )
 from ge_core.ports.identity import Principal
@@ -249,6 +252,14 @@ async def list_graded_runs_by_tasks_route(
             for task_id in body.task_ids
         ]
     )
+
+
+@router.post("/trial-summaries", response_model=dict[UUID, RunTrialSummaryRead])
+async def run_trial_summaries(
+    body: RunTrialSummaryBatchRequest, principal: OptionalUser, session: DbSession
+) -> dict[UUID, RunTrialSummaryRead]:
+    """Return only readable authoritative details from at most 100 requested IDs."""
+    return await read_trial_summaries(session, body.trial_ids, principal)
 
 
 @router.get("/active", response_model=Page[RunRead], summary="Runs in flight")

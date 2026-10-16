@@ -6,6 +6,7 @@ import {
   fetchActiveRuns,
   fetchTaskRunBatch,
   fetchRuns,
+  fetchRunTrialSummaries,
   FINISHED_RUN_STATUSES,
   runQueryString,
 } from "./runs-client";
@@ -159,6 +160,7 @@ describe("fetchRuns", () => {
       trialIds: [TRIAL_ID],
       trialRewards: {},
       trialSummaries: {},
+      trialSummariesDeferred: false,
       reasoningEfforts: [],
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
@@ -493,4 +495,13 @@ it("keeps trial summaries keyed by retained trial id", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ trial_ids: [id], trial_summaries: { [id]: summary } })])));
   const result = await fetchRuns();
   expect(result?.items[0].trialSummaries?.[id]).toEqual(summary);
+});
+
+it("marks deferred details and fetches one explicit trial summary batch", async () => {
+  const summary = { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], cost_usd: null, retained_metrics: null, n_input_tokens: null, n_cache_tokens: null, n_output_tokens: null };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page([runWire({ trial_summaries_deferred: true })])).mockResolvedValueOnce(json({ [TRIAL_ID]: summary })));
+  expect((await fetchRuns())?.items[0].trialSummariesDeferred).toBe(true);
+  expect(await fetchRunTrialSummaries([TRIAL_ID])).toEqual({ [TRIAL_ID]: summary });
+  expect(lastRequestUrl()).toContain("/runs/trial-summaries");
+  expect(JSON.parse(vi.mocked(fetch).mock.calls.at(-1)![1]!.body as string)).toEqual({ trial_ids: [TRIAL_ID] });
 });

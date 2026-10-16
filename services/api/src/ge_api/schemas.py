@@ -3814,6 +3814,13 @@ class RunTrialSummaryRead(BaseModel):
     retained_metrics: RetainedMetricsRead | None = None
 
 
+class RunTrialSummaryBatchRequest(BaseModel):
+    """A bounded set of retained trial IDs whose inline details were expanded."""
+
+    model_config = ConfigDict(extra="forbid")
+    trial_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -3932,6 +3939,7 @@ class RunRead(BaseModel):
     trial_ids: list[UUID] = Field(default_factory=list)
     trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
     trial_summaries: dict[UUID, RunTrialSummaryRead] = Field(default_factory=dict)
+    trial_summaries_deferred: bool = False
     #: Distinct compatibility classes across authoritative trials; plural
     #: keeps mixed historical jobs honest instead of guessing one identity.
     evaluation_configurations: list[EvaluationConfigurationRead] = Field(

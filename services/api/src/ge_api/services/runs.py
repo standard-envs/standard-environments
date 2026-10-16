@@ -165,7 +165,6 @@ class RunRow:
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
     trial_rewards: dict[UUID, float | None] | None = None
-    trial_summaries: dict[UUID, RunTrialSummaryRead] | None = None
     retained_cost_usd: float | None = None
     retained_metrics: dict[str, Any] | None = None
 
@@ -479,7 +478,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         best_reward=row.best_reward,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
-        trial_summaries=row.trial_summaries or {},
+        trial_summaries_deferred=bool(row.trial_ids),
         evaluation_configurations=list(row.evaluation_configurations),
         evaluation_configuration_unresolved_count=(
             row.evaluation_configuration_unresolved_count
@@ -891,11 +890,11 @@ def _trial_reasoning_efforts(
     return tuple(dict.fromkeys(efforts or ([fallback] if fallback else [])))
 
 
-async def _visible_trial_summaries(
-    session: AsyncSession, job_ids: Sequence[UUID], principal: Principal | None
+async def read_trial_summaries(
+    session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
-    """Read visible authoritative trial evidence for the selected jobs."""
-    if not job_ids:
+    """Read visible authoritative trial evidence for one bounded requested batch."""
+    if not trial_ids:
         return {}
     rows = await session.execute(
         sa.select(
@@ -917,7 +916,13 @@ async def _visible_trial_summaries(
                 "configured_effort"
             ),
         ).where(
-            Trial.job_id == sa.any_(sa.literal(list(job_ids), sa.ARRAY(sa.Uuid))),
+            Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
+            Trial.job_id.in_(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.kind == HARBOR_RUN_KIND,
+                    job_visible_to(principal),
+                )
+            ),
             authoritative_trial(Trial),
             trial_visible_to(principal) if principal else public_task_trial_clause(),
         )
@@ -963,8 +968,17 @@ async def _hydrate_run_rows(
         retained_costs,
         retained_summaries,
     ) = await _trial_evidence_by_job(session, job_ids)
-    trial_summaries = await _visible_trial_summaries(session, job_ids, principal)
-    readable_trial_ids = list(trial_summaries)
+    readable_trial_ids = (
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.job_id.in_(job_ids),
+                authoritative_trial(Trial),
+                trial_visible_to(principal)
+                if principal
+                else public_task_trial_clause(),
+            )
+        )
+    ).all()
     rewards = await trial_reward_summaries(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     self_hosted = await _self_hosted_models_by_job(session, job_ids)
@@ -980,11 +994,6 @@ async def _hydrate_run_rows(
                 trial_id: rewards.get(trial_id, (None, None))[1]
                 for trial_id in trials.get(row.job.job_id, ())
                 if trial_id in rewards
-            },
-            trial_summaries={
-                trial_id: trial_summaries[trial_id]
-                for trial_id in trials.get(row.job.job_id, ())
-                if trial_id in trial_summaries
             },
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(

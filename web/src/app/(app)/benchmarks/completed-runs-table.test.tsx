@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Run } from "@/data/runs-client";
+import * as runsApi from "@/data/runs-client";
 import * as skill2env from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
@@ -217,7 +218,7 @@ afterEach(() => {
 
 /** Renders under a query client, as every page holding the table does. */
 function renderTable(table: ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   const reread = vi.spyOn(client, "invalidateQueries");
   const view = render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
   return { client, reread, ...view };
@@ -547,6 +548,27 @@ it("offers all rounds for a paginated singleton and omits first-job aggregate to
   expect(within(aggregate).queryByText(/first upload/)).not.toBeInTheDocument();
   expect(screen.getByText("3 rounds")).not.toHaveAttribute("title");
   expect(screen.getByText("3 rounds")).not.toHaveAttribute("aria-label");
+});
+
+/** Explicitly deferred details load only on expansion and never look unavailable while pending. */
+it("loads deferred trial details only after expansion", async () => {
+  const user = userEvent.setup();
+  let resolve!: (value: Record<string, NonNullable<Run["trialSummaries"]>[string]>) => void;
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries").mockImplementation(() => new Promise((done) => { resolve = done; }));
+  renderTable(<CompletedRunsTable ariaLabel="Deferred" runs={[run({
+    trialIds: ["first", "second", "third"], trialSummariesDeferred: true,
+    trialRewards: { first: 0 },
+  })]} />);
+  expect(load).not.toHaveBeenCalled();
+  const toggle = screen.getByRole("button", { name: "3 trials" });
+  await user.click(toggle);
+  expect(load).toHaveBeenCalledWith(["first", "second", "third"], expect.any(AbortSignal));
+  expect(screen.getAllByText("Loading trial details…").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Trial details unavailable")).not.toBeInTheDocument();
+  resolve({ first: { started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null, reasoning_efforts: [], retained_metrics: null, cost_usd: null } });
+  expect(await screen.findByRole("link", { name: "View trial 1" })).toHaveAttribute("href", "/trials/first");
+  expect(screen.getAllByText("Trial details unavailable")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "3 trials" })).toHaveAttribute("aria-expanded", "true");
 });
 
 /** Unavailable summaries retain inventory without claiming readable individual evidence. */

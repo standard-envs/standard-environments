@@ -222,7 +222,7 @@ export function TaskRunExpansion({
         {items.length === 0 ? (
           <p className="text-faint">No completed graded runs.</p>
         ) : (
-          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds
+          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds active={active}
             moreRoundsAvailable={hasNextPage} onShowAllRounds={() => setLoadAllRounds(true)} />
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />

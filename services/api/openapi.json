@@ -19334,6 +19334,11 @@
             },
             "title": "Trial Summaries",
             "type": "object"
+          },
+          "trial_summaries_deferred": {
+            "default": false,
+            "title": "Trial Summaries Deferred",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19432,6 +19437,27 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "RunTrialSummaryBatchRequest": {
+        "additionalProperties": false,
+        "description": "A bounded set of retained trial IDs whose inline details were expanded.",
+        "properties": {
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trial_ids"
+        ],
+        "title": "RunTrialSummaryBatchRequest",
+        "type": "object"
       },
       "RunTrialSummaryRead": {
         "description": "A visible authoritative trial's own retained evidence for inline run history.",
@@ -35368,6 +35394,55 @@
           }
         },
         "summary": "Preview",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/trial-summaries": {
+      "post": {
+        "description": "Return only readable authoritative details from at most 100 requested IDs.",
+        "operationId": "runTrialSummaries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunTrialSummaryBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/RunTrialSummaryRead"
+                  },
+                  "propertyNames": {
+                    "format": "uuid"
+                  },
+                  "title": "Response Runtrialsummaries",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Trial Summaries",
         "tags": [
           "runs"
         ]

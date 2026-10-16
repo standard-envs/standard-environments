@@ -16,6 +16,9 @@ import {
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { RunDeleteMenu } from "@/components/run-delete";
+import { useRunTrialSummaries } from "@/data/runs-hooks";
+import { useIdentity } from "@/lib/identity";
+import { Button } from "@/components/ui/button";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
@@ -179,6 +182,7 @@ export function CompletedRunsTable({
   groupRounds = false,
   moreRoundsAvailable = false,
   onShowAllRounds,
+  active = true,
 }: {
   runs: readonly Run[];
   ariaLabel: string;
@@ -190,8 +194,15 @@ export function CompletedRunsTable({
   groupRounds?: boolean;
   moreRoundsAvailable?: boolean;
   onShowAllRounds?: () => void;
+  active?: boolean;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const { identity } = useIdentity();
+  const groups = completedRunGroups(runs, groupRounds);
+  const requestedTrialIds = [...new Set(groups.flatMap(([key, members]) => expanded.has(key)
+    ? members.filter((member) => member.trialSummariesDeferred).flatMap((member) => member.trialIds.filter((id) => !member.trialSummaries?.[id]))
+    : []))];
+  const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
   // Every row reading "Not comparable" or "unavailable" says nothing, so the column goes.
   const showConfiguration = runs.some(hasConfigurationNote);
   const headings = [
@@ -211,6 +222,9 @@ export function CompletedRunsTable({
   ];
   return (
     <div className={scrollContained ? undefined : "overflow-x-auto"}>
+      {details.error ? <div role="alert" className="text-err">
+        Trial details could not be loaded. <Button size="sm" onClick={() => void details.retry()}>Retry trial details</Button>
+      </div> : null}
       <table aria-label={ariaLabel} className="w-full text-left">
         <thead className={scrollContained ? "sticky top-0 z-10 bg-panel" : undefined}>
           <tr className="border-b border-border-soft text-faint">
@@ -222,7 +236,7 @@ export function CompletedRunsTable({
           </tr>
         </thead>
         <tbody>
-          {completedRunGroups(runs, groupRounds).map(([groupKey, members]) => {
+          {groups.map(([groupKey, members]) => {
             const grouped = members.length > 1;
             const trials = new Map<string, Run>();
             for (const member of members) {
@@ -242,10 +256,11 @@ export function CompletedRunsTable({
             // Review: one row renderer keeps optional columns and their order identical.
             // Trial evidence replaces individual metrics and identity; task/configuration
             // metadata stays with its owner. Separate row trees would duplicate this contract.
-            const rows = [{ run, trialId: null as string | null, detailsAvailable: true }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
+            const rows = [{ run, trialId: null as string | null, detailsState: "available" }, ...(expanded.has(groupKey) ? trialIds.map((trialId) => {
               const owner = trials.get(trialId)!;
-              const evidence = owner.trialSummaries?.[trialId];
-              return { trialId, detailsAvailable: evidence !== undefined, run: {
+              const evidence = owner.trialSummaries?.[trialId] ?? details.summaries[trialId];
+              const loaded = !owner.trialSummariesDeferred || trialId in details.summaries;
+              return { trialId, detailsState: evidence ? "available" : loaded ? "unavailable" : "loading", run: {
                 ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
                 model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
@@ -254,7 +269,7 @@ export function CompletedRunsTable({
                 inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
               } };
             }) : [])];
-            return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsAvailable }, index) => {
+            return <Fragment key={groupKey}>{rows.map(({ run: row, trialId, detailsState }, index) => {
               const child = trialId !== null;
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
@@ -326,7 +341,7 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2">
                   {child ? <div className="flex flex-col items-start gap-1">
-                      {detailsAvailable ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">Trial details unavailable</span>}
+                      {detailsState === "available" ? <Link href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</Link> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
                       {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
                     </div> : <div className="flex flex-col items-start gap-1">
                       {trialIds.length === 1 && trialIds[0] ? <Link href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</Link> : null}

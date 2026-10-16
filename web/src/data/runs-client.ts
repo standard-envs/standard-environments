@@ -232,6 +232,7 @@ const runWireSchema = z.object({
   trial_ids: z.array(z.string().uuid()).default([]),
   trial_rewards: z.record(z.string(), z.number().nullable()).default({}),
   trial_summaries: z.record(z.string(), trialSummaryWireSchema).default({}),
+  trial_summaries_deferred: z.boolean().default(false),
   evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
   evaluation_configuration_unresolved_count: z.number().int().nonnegative().default(0),
 });
@@ -308,6 +309,7 @@ export interface Run {
   readonly trialIds: readonly string[];
   readonly trialRewards?: Readonly<Record<string, number | null>>;
   readonly trialSummaries?: Readonly<Record<string, RunTrialSummary>>;
+  readonly trialSummariesDeferred?: boolean;
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
   readonly evaluationConfigurationUnresolvedCount?: number;
 }
@@ -520,6 +522,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     trialIds: wire.trial_ids,
     trialRewards: wire.trial_rewards,
     trialSummaries: wire.trial_summaries,
+    trialSummariesDeferred: wire.trial_summaries_deferred,
     evaluationConfigurations: wire.evaluation_configurations.map(
       evaluationConfigurationFromWire,
     ),
@@ -564,6 +567,16 @@ export function fetchRuns(
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
   return runsPage(`/runs?${runQueryString(query)}`, signal);
+}
+
+/** Load one bounded chunk of explicitly expanded trial details. */
+export async function fetchRunTrialSummaries(
+  trialIds: readonly string[], signal?: AbortSignal,
+): Promise<Readonly<Record<string, RunTrialSummary>>> {
+  return z.record(z.string(), trialSummaryWireSchema).parse(await runsJson("/runs/trial-summaries", signal, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ trial_ids: trialIds }),
+  }));
 }
 
 /** A graded page for many tasks, served by one database-backed request. */

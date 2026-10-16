@@ -582,6 +582,8 @@ marked with its version) back under those tasks. Membership adds an explicit
 The Graded trials column and Show all use that same count; zero-count tasks stay
 collapsed, and missing counts are checked only when the membership read is truncated.
 Trial counts apply completed-job eligibility plus authoritative-trial visibility.
+Individual trial details are deferred until a group expands, then loaded in serial
+batches of at most 100 IDs without changing the retained trial count or outer viewport.
 The response exposes whether an individual
 task has more runs. Each task expansion scrolls independently and loads those
 older runs automatically as the user approaches the bottom, using an offset on

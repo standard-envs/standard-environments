@@ -577,8 +577,11 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
   Matching task versions and resolved evaluation configurations aggregate in the task history.
   The Trials count and chevron expand sibling trial rows under the same header,
   using the existing four-row viewport. Each child carries its own readable score,
-  usage, timing and identity; a missing summary says "Trial details unavailable"
-  and offers no trial link or individual grade.
+  usage, timing and identity. Details load only for expanded groups in serial
+  batches of at most 100 trial IDs, with progress and retry distinct from unavailable
+  evidence. A checked missing summary says "Trial details unavailable" and offers
+  no trial link or individual grade. Collapse cancels pending detail reads;
+  reopening reuses the viewer's cached details.
   Summaries retain aggregate tokens and costs with partial coverage; only actual
   jobs offer deletion, on their first child row for grouped histories and on the
   summary for a single job. Opening a trial expansion loads remaining history
