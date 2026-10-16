@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Compared the six synthesis values in the hosted acceptance table with retained pair-scores.log trial_rewards rows. The acceptance summary now states both zero results and both measured synthesis declines explicitly. No architecture behavior changed; task-qa.md was not reread in full."
   details: "Added omitted baseline and candidate synthesis values to make the mixed-quality conclusion inspectable."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-hosted-acceptance"
+  at: "2026-10-16T00:07:51Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted acceptance paragraph against the completed browser navigation in real analysis 2526eb68 and exact-commit release logs for PR 989. The paragraph now records the verified citation paths; the rest of this note was not reread."
+  details: "Summary, nested task report and results CSV citations rendered after merge 2fb0ef581 deployed; fragment scrolling remains unit-tested rather than claimed as real-data browser proof."

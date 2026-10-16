@@ -526,7 +526,8 @@ temporary private activation through Cloud Run and GCP Batch. A fresh candidate
 execution completed and rollback restored the shipped skill. The new post-rollback
 analysis has no overlay and completed with the full shipped skill observed in its
 native trace, a rendered report and valid ATIF traces. Relative report citation
-navigation still awaits the fix in PR #989 and hosted verification. See
+navigation passed the October 16 hosted check after PR #989 deployed: summary,
+nested task report and results CSV all opened inside the viewer. See
 [`packages/plugins/trace-to-skill/ACCEPTANCE.md`](../../packages/plugins/trace-to-skill/ACCEPTANCE.md)
 for the retained identities and deployment evidence; the earlier local checks
 remain separate.

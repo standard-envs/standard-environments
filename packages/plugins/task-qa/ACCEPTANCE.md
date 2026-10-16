@@ -14,7 +14,7 @@ is recorded. A fresh analysis completed with the candidate paragraph in its
 native trace, a rendered report and three valid ATIF traces. Rollback restored
 the shipped skill; a new analysis completed with the full shipped skill in its
 native trace, a rendered report and three valid ATIF traces. Relative report
-citation navigation still awaits deployment and verification of PR #989. The
+citation navigation passed the hosted check after PR #989 deployed on October 16 UTC. The
 [hosted refinement record](../trace-to-skill/ACCEPTANCE.md#hosted-acceptance-october-15-2026)
 contains the run identities, release evidence and current limits. The older local
 records below do not establish hosted acceptance for their other cases.

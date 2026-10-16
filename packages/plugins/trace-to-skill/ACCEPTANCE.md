@@ -3,8 +3,7 @@
 The hosted flow has completed open chat, a real Run Analysis report, skill
 refinement, six scored evaluation trials, temporary private activation, candidate
 execution and rollback followed by a fresh execution of the shipped skill.
-Report citation navigation still needs the fix in PR #989; its hosted verification
-is pending.
+Report citation navigation was verified after PR #989 deployed on October 16 UTC.
 
 The browser used `https://dev.general-environments.ai`, the shared Cloud SQL
 application database, Cloud Run plugin execution and GCP Batch evaluations.
@@ -155,11 +154,33 @@ and eight tasks that never ran. The Task QA panel displays the revision as
 `rolled_back`, and retains both evaluation links and review feedback.
 
 The lifecycle check proves candidate delivery and restoration, not improved
-analysis quality. The report viewer still sends relative Markdown citations to
-ordinary application URLs; PR #989 fixes that separate navigation defect and
-requires hosted verification after deployment.
+analysis quality.
+
+## Report citation verification, October 16, 2026
+
+After PR #989 deployed, the hosted browser reloaded analysis
+`2526eb68-1e8e-4dd5-a4e4-9a5cdcf46155` and clicked its `Unclassified` citation.
+The capability summary rendered inside the same viewer. Its nested citation to
+`sections/unclassified/tasks/ge-x632.md` opened the retained task report and
+selected `ge-x632` in the navigation. Returning to the master summary and clicking
+`results.csv` rendered both recorded execution rows. The analysis URL stayed the
+same, and no browser console errors were captured. These checks used the original
+retained report without modifying it or launching another trial.
+
+The deployed task report also rendered prefixed heading IDs. Section-fragment
+scrolling is covered by the failing-before/passing-after UI regression, including
+duplicate headings and repeated same-file clicks; these retained reports contained
+no fragment citations, so the real-data browser check does not establish that case.
 
 ## Release evidence
+
+PR #964's merge `f9c9086ea1d1778dab896342679f4e7daa0eda5f` moved generated
+evaluation inputs to `/opt/analysis-eval/inputs`, outside the skill directory
+that candidate injection replaces. The instruction, image and report collection
+use that location. The three real cases were regenerated and imported through
+the app before the paired evaluations above. Build `38771747165` completed,
+migration `38772338652` reported nothing to apply, and deployment `38772398916`
+reported the exact merge healthy at 16:54:12 UTC.
 
 PR #977's merge `c6a7e135c855b24f05775938ad7dc6c8db60f4a4` built and deployed
 automatically before the successful refinement. Build `38797599636`, migration
@@ -172,6 +193,13 @@ the exact commit healthy and updated plugin execution. The live schema
 `d842e1c79a30` matches the release payload. In the hosted browser, task
 `908fcfd6-d772-4cd4-a005-9bc949ed689a` loaded all 23 rubric criteria, including
 the `answer-leak` criterion with weight -1.
+
+PR #989's merge `2fb0ef581d1cd713007c50095bb5efb3f5e705f0` built through
+`38825841863`; migration `38826593040` reported nothing to apply. Deployment
+`38826626843` reported that exact merge healthy at 00:05:04 UTC on October 16
+and completed the plugin-job and worker updates. Its payload names schema
+`f15c0a8b9e21`. The earlier Deploy run `38825831256` released `1993bf0e`, despite
+showing the newer merge as its workflow head; it is not the citation fix's release.
 
 ## Earlier isolated acceptance
 
