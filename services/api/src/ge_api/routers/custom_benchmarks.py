@@ -818,6 +818,15 @@ async def comparison_group_operation(
         ) from exc
 
 
+class BenchmarkShareRead(BaseModel):
+    """One recipient's identity and granted benchmark access."""
+
+    user_id: str
+    email: str | None
+    display_name: str | None
+    can_edit: bool
+
+
 class BenchmarkShareWrite(BaseModel):
     """One existing account and the requested access level."""
 
@@ -829,7 +838,7 @@ class BenchmarkShareWrite(BaseModel):
 @router.get("/{benchmark_id}/shares")
 async def read_benchmark_shares(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
-) -> list[dict]:
+) -> list[BenchmarkShareRead]:
     """List recipients only to the owner or an existing operator."""
     try:
         await require_share_manager(session, principal, benchmark_id)
@@ -842,12 +851,12 @@ async def read_benchmark_shares(
         .order_by(User.email, User.user_id)
     )
     return [
-        {
-            "user_id": user.user_id,
-            "email": user.email,
-            "display_name": user.display_name,
-            "can_edit": grant.can_edit,
-        }
+        BenchmarkShareRead(
+            user_id=user.user_id,
+            email=user.email,
+            display_name=user.display_name,
+            can_edit=grant.can_edit,
+        )
         for grant, user in rows
     ]
 

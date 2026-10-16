@@ -1,0 +1,49 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:24:43Z"
+  kind: reread
+  status: pass
+  method: "Read sharing response paragraph against BenchmarkShareRead and read_benchmark_shares; checked cache-grant regression and preserved invalid-review performance note. Other sections were not reread."
+  details: "Publish typed recipient fields and document unchanged runtime response shape."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI/openapi/share references; generated contract only adds BenchmarkShareRead and references it from share listing. Full bodies were not reread."
+  details: "No changes to run, generation, taxonomy, authentication or roster behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI/openapi/share references; generated contract only adds BenchmarkShareRead and references it from share listing. Full bodies were not reread."
+  details: "No changes to run, generation, taxonomy, authentication or roster behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI/openapi/share references; generated contract only adds BenchmarkShareRead and references it from share listing. Full bodies were not reread."
+  details: "No changes to run, generation, taxonomy, authentication or roster behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI/openapi/share references; generated contract only adds BenchmarkShareRead and references it from share listing. Full bodies were not reread."
+  details: "No changes to run, generation, taxonomy, authentication or roster behavior."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI/openapi/share references; generated contract only adds BenchmarkShareRead and references it from share listing. Full bodies were not reread."
+  details: "No changes to run, generation, taxonomy, authentication or roster behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/benchmark-sharing"
+  at: "2026-10-16T18:25:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched OpenAPI/openapi/share references; generated contract only adds BenchmarkShareRead and references it from share listing. Full bodies were not reread."
+  details: "No changes to run, generation, taxonomy, authentication or roster behavior."

@@ -128,7 +128,7 @@ def benchmark_evaluation_access(
 
 def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     """Include original and retry execution jobs belonging to a shared benchmark."""
-    # The uncorrelated lineage is evaluated once, not per visible row.
+    # Review premise disproved: the lineage is not evaluated per visible row.
     # Local EXPLAIN ANALYZE with 5,002 jobs and 500 job analyses showed
     # Recursive Union and CTE Scan loops=1 in both job and report reads.
     initial = sa.union(

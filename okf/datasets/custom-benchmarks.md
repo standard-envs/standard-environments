@@ -234,7 +234,7 @@ tasks retain their own provenance and licensing.
 
 ## Sharing
 
-The benchmark header's Share action grants View or Edit access by the exact email of an existing, active GE account. The owner and existing operators manage recipients; an editor cannot re-share the benchmark. A recipient must sign in before receiving a grant. Missing or duplicate email matches are refused rather than selecting an arbitrary account.
+The benchmark header's Share action grants View or Edit access by the exact email of an existing, active GE account. The owner and existing operators manage recipients; an editor cannot re-share the benchmark. Recipient listing uses the typed `BenchmarkShareRead` response (`user_id`, nullable email and display name, and `can_edit`). A recipient must sign in before receiving a grant. Missing or duplicate email matches are refused rather than selecting an arbitrary account.
 
 My tasks keeps My benchmarks owner-scoped and adds Shared with me. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards and task-source choices alongside the owner's runs. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
 

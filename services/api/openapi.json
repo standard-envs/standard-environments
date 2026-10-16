@@ -3332,6 +3332,49 @@
         "title": "BenchmarkLeaderboardUsage",
         "type": "object"
       },
+      "BenchmarkShareRead": {
+        "description": "One recipient's identity and granted benchmark access.",
+        "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "display_name",
+          "can_edit"
+        ],
+        "title": "BenchmarkShareRead",
+        "type": "object"
+      },
       "BenchmarkShareWrite": {
         "additionalProperties": false,
         "description": "One existing account and the requested access level.",
@@ -28987,8 +29030,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/BenchmarkShareRead"
                   },
                   "title": "Response Readbenchmarkshares",
                   "type": "array"
@@ -32736,7 +32778,7 @@
     },
     "/jobs": {
       "post": {
-        "description": "Queue one job. It is durable the moment this returns.\n\n**Visibility decides who can run what**, rather than a second rule invented\nhere. A caller who cannot see a task gets the same 404 every other route\ngives them, so \"does not exist\" and \"is not yours\" stay indistinguishable\n(007) -- and a caller who *can* see it may run it. That is the deliberate\ndifference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate\nrun writes a verdict onto someone else's task, and this writes trials that\nbelong to the person who asked for them.\n\nThe runner is the security boundary behind that rule (ticket 022). Harbor\nreceives a fixed bootstrap environment, then exact pairs from the reviewed\n`job_env` selector registry,\nthen only the platform/vault credential layers. A contributor-controlled\n`${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider\nstate exported by the worker host; a required absent name fails Harbor's\npreflight before task execution. Narrowing this route to author-or-admin\nwould not provide that property -- the author is the easiest exfiltration\npath -- so the boundary remains at process launch where every task phase\nshares it.\n\nNothing is launched here. The worker claims the row, materialises the\nbundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.",
+        "description": "Queue a task executable by the caller, or their own pinned draft revision.",
         "operationId": "createJob",
         "requestBody": {
           "content": {
@@ -32846,7 +32888,7 @@
     },
     "/jobs/{job_id}": {
       "get": {
-        "description": "Poll one job.\n\nSubmitter or admin. A job row carries `last_error` and the external\nreference to a running process, which are operational details about someone\nelse's spend rather than anything the catalog publishes.",
+        "description": "Poll readable job evidence, keeping operational fields with its owner/admin.",
         "operationId": "getJob",
         "parameters": [
           {
