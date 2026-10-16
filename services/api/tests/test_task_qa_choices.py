@@ -1,0 +1,157 @@
+"""Comparison presets retain failures and enforce exact execution boundaries."""
+
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from test_custom_benchmark_rounds_api import OWNER, _trial
+from test_leaderboard_groups import _save, _settings
+from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
+
+from ge_api.services.task_qa_choices import evidence_choices
+from ge_core.ports.identity import Principal, Role
+
+
+async def test_group_choices_keep_failures_and_fixed_versions(client, session, users):
+    """Unscored failures remain selectable; newer versions and foreign tasks do not."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings, task_ids=[str(versions[1][0].task_id)])
+    saved = await _save(client, benchmark, settings, group)
+    assert saved.status_code == 200
+    job, failed = await _trial(
+        session, runs[1], versions[2][0], failed=True, reward=None
+    )
+    failed.evaluation_config = {**failed.evaluation_config, "harness_version": "2.0.0"}
+    await session.flush()
+    before = benchmark.leaderboard_groups
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    chosen = next(g for g in result["groups"] if g["id"] == group["group_id"])
+    rows = [result["executions"][i] for i in chosen["choices"]]
+    assert str(failed.trial_id) in {r["trial_id"] for r in rows}
+    assert {r["task_version"] for r in rows} == {1, 2, 3}
+    assert {r["task_name"] for r in rows} == {versions[1][0].name}
+    assert not any(r["run_id"] == str(runs[4].group_id) for r in rows)
+    assert benchmark.leaderboard_groups == before
+
+
+async def test_group_choices_cannot_read_foreign_benchmark(session, client, users):
+    """Another contributor cannot read a private comparison preset."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    with pytest.raises(HTTPException, match="Private benchmark not found"):
+        await evidence_choices(
+            session,
+            Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR),
+            benchmark.benchmark_id,
+        )
+
+
+async def test_trial_narrowing_rejects_other_model_in_same_job(retained_tools):
+    """Keeping a shared job selected cannot reopen a trial excluded by the picker."""
+    tools, trial = retained_tools
+    tools.turn.context["trial_ids"] = []
+    result = await tools.trials({})
+    assert result["items"] == []
+    with pytest.raises(HTTPException, match="outside this turn"):
+        await tools._trial({"trial_id": str(trial.trial_id)})
+    tools.turn.context["trial_ids"] = [str(trial.trial_id)]
+    assert len((await tools.trials({}))["items"]) == 1
+
+
+async def test_recorder_only_reads_selected_trials(monkeypatch):
+    """Refinement staging excludes sibling model trajectories in a shared job."""
+    from ge_api.plugin_inputs import _Recorder
+
+    first, other, job_id = str(uuid4()), str(uuid4()), str(uuid4())
+
+    async def get_job(*args):
+        """Return the job route's production response shape."""
+        return {"trial_ids": [first, other], "task_id": None}
+
+    async def get_trial(*args):
+        """Record which retained trial body was requested."""
+        return {"trial_id": str(args[-1])}
+
+    monkeypatch.setattr("ge_api.plugin_inputs.get_job", get_job)
+    monkeypatch.setattr("ge_api.plugin_inputs.get_trial", get_trial)
+    recorder = _Recorder(None, SimpleNamespace(live_relays=None, services=None), None)
+    body = await recorder.job(job_id, {first})
+    assert body["trial_ids"] == [first]
+    assert set(recorder.responses) == {f"/jobs/{job_id}", f"/trials/{first}"}
+
+
+async def test_context_freezes_job_subset_and_rejects_foreign_trial(
+    session, client, users
+):
+    """Applying narrowed evidence does not widen to sibling jobs on later turns."""
+    from ge_api.services.task_qa import authorize_context
+    from ge_api.task_qa_schemas import QaContext
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job, trial = await _trial(session, runs[0], versions[1][0], failed=True)
+    sibling_job, sibling_trial = await _trial(session, runs[0], versions[1][1])
+    gid = str(runs[0].group_id)
+    context = QaContext(
+        group_ids=[runs[0].group_id],
+        selected_jobs={runs[0].group_id: [job.job_id]},
+        trial_ids=[trial.trial_id],
+    ).model_dump(mode="json")
+    context["group_snapshots"] = {gid: {"group_id": gid}}
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    frozen = await authorize_context(
+        session, principal, benchmark.benchmark_id, context
+    )
+    assert frozen["jobs_by_group"] == {gid: [str(job.job_id)]}
+    assert (
+        await authorize_context(session, principal, benchmark.benchmark_id, frozen)
+    )["trial_ids"] == [str(trial.trial_id)]
+    with pytest.raises(HTTPException, match="outside these executions"):
+        await authorize_context(
+            session,
+            principal,
+            benchmark.benchmark_id,
+            {**context, "trial_ids": [str(sibling_trial.trial_id)]},
+        )
+    with pytest.raises(HTTPException, match="outside this run"):
+        await authorize_context(
+            session,
+            principal,
+            benchmark.benchmark_id,
+            {**context, "selected_jobs": {gid: [str(uuid4())]}},
+        )
+    assert str(sibling_job.job_id) not in frozen["jobs_by_group"][gid]
+
+
+async def test_unindexed_cancelled_job_is_selectable(client, session, users):
+    """A failed launch without a trial row still appears under its recorded harness."""
+    from ge_api.db.tables import JobSubmission, RunGroupJob
+    from ge_core.ports.runner import RunStatus
+
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=versions[1][0].task_id,
+        status=RunStatus.CANCELLED,
+        harbor_job_config={
+            "agents": [{"name": "codex", "model_name": "cancelled-model", "kwargs": {}}]
+        },
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=runs[0].group_id, task_id=job.task_id, job_id=job.job_id)
+    )
+    await session.flush()
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    row = next(r for r in result["executions"] if r["job_id"] == str(job.job_id))
+    assert row["model"] == "cancelled-model"
+    assert row["status"] == "cancelled"
+    assert row["trial_id"] is None

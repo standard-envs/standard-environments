@@ -3,6 +3,7 @@
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
+  MessageNotSentError,
   ThreadPrimitive,
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
@@ -15,6 +16,7 @@ import {
   type QaContext,
   type QaExperiment,
   type QaSession,
+  type QaTurn,
 } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -59,6 +61,7 @@ export function Conversation({
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [sending, setSending] = useState(false);
+  const [submitted, setSubmitted] = useState<QaTurn | null>(null);
   const [savingContext, setSavingContext] = useState(false);
   const contextSavePending = useRef(false);
   const pending = useRef<{ message: string; id: string } | null>(null);
@@ -67,9 +70,13 @@ export function Conversation({
     proposalId: string;
     spec: QaExperiment;
   } | null>(null);
-  const active =
-    row?.turns.some((turn) => ["queued", "running"].includes(turn.status)) ??
-    false;
+  const turns =
+    submitted && !row?.turns.some((turn) => turn.turn_id === submitted.turn_id)
+      ? [...(row?.turns ?? []), submitted]
+      : row?.turns ?? [];
+  const active = turns.some((turn) =>
+    ["queued", "running"].includes(turn.status),
+  );
   const ready = Boolean(row);
 
   /** Connect once after history loads; reconnect resumes rather than re-sending questions. */
@@ -155,24 +162,42 @@ export function Conversation({
 
   /** Send a retry-safe question using the exact evidence revision displayed. */
   async function send(text: string) {
-    if (!row || contextSavePending.current) return;
+    if (!row || contextSavePending.current)
+      throw new MessageNotSentError("Wait for the evidence selection to finish saving.");
     setError(null);
     setSending(true);
     if (pending.current?.message !== text)
       pending.current = { message: text, id: crypto.randomUUID() };
+    setSubmitted({
+      turn_id: pending.current.id,
+      message: text,
+      answer: "Sending your message…",
+      status: "queued",
+      context_revision: row.context_revision,
+      usage: {},
+      evidence: [],
+      feedback: null,
+    });
     try {
-      await qaRequest(`/sessions/${sessionId}/messages`, "POST", {
+      const accepted = await qaRequest<QaTurn>(`/sessions/${sessionId}/messages`, "POST", {
         request_id: pending.current.id,
         message: text,
         context_revision: row.context_revision,
       });
+      setSubmitted(accepted);
+      client.setQueryData<QaSession>(queryKey, (current) =>
+        !current || current.turns.some((turn) => turn.turn_id === accepted.turn_id)
+          ? current
+          : { ...current, turns: [...current.turns, accepted] },
+      );
       pending.current = null;
     } catch (cause) {
-      setError(String(cause));
-      throw cause;
+      setSubmitted(null);
+      setError(`${String(cause)}. Review the error and send again to retry.`);
+      throw new MessageNotSentError(String(cause));
     } finally {
-      await client.invalidateQueries({ queryKey });
       setSending(false);
+      void client.invalidateQueries({ queryKey });
     }
   }
 
@@ -206,7 +231,7 @@ export function Conversation({
   }
 
   const runtime = useExternalStoreRuntime({
-    messages: messages(row?.turns ?? []),
+    messages: messages(turns),
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
@@ -405,7 +430,9 @@ export function Conversation({
         </ThreadPrimitive.Viewport>
         <footer className="space-y-2 border-t border-border-soft p-3">
           <div aria-live="polite" className="text-xs text-muted">
-            {active
+            {sending
+              ? "Sending…"
+              : active
               ? activity || "Task QA is working…"
               : connected
                 ? `${row?.model ?? "Task QA"} · ready`
@@ -423,7 +450,7 @@ export function Conversation({
               className="min-h-20 w-full resize-none bg-transparent text-sm outline-none"
             />
             <div className="flex justify-end gap-2">
-              <ComposerPrimitive.Cancel className="button-secondary">
+              <ComposerPrimitive.Cancel disabled={sending} className="button-secondary">
                 Stop
               </ComposerPrimitive.Cancel>
               <ComposerPrimitive.Send className="button-primary">

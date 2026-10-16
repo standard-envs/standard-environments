@@ -125,7 +125,9 @@ class _Recorder:
         self.responses[route] = body
         return body
 
-    async def job(self, job_id: str) -> dict[str, Any] | None:
+    async def job(
+        self, job_id: str, selected_trials: set[str] | None = None
+    ) -> dict[str, Any] | None:
         """One job and every trial and task it names."""
         p, s = self.principal, self.session
         job = await self.read(
@@ -133,6 +135,10 @@ class _Recorder:
         )
         if job is None:
             return None
+        if selected_trials is not None:
+            job["trial_ids"] = [
+                t for t in job["trial_ids"] if str(t) in selected_trials
+            ]
         for trial_id in job["trial_ids"]:
             await self.read(
                 f"/trials/{trial_id}",
@@ -186,6 +192,7 @@ async def record_inputs(
     found: Plugin,
     *,
     seen: dict[str, Any] | None = None,
+    selected_trials: set[str] | None = None,
 ) -> list[LayerEntry]:
     """Record *spec*'s responses as *principal* (copied into *seen* when given) and
     stage each served run file; returns the inputs folder's entries, all in the CAS."""
@@ -210,7 +217,7 @@ async def record_inputs(
         job_ids = [str(job_id) for job_id in spec.job_ids]
     trial_ids: list[str] = []
     for job_id in dict.fromkeys(job_ids):
-        job = await recorder.job(job_id)
+        job = await recorder.job(job_id, selected_trials)
         trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
     entries: list[LayerEntry] = []
     for trial_id in dict.fromkeys(trial_ids):

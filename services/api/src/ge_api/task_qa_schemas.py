@@ -14,6 +14,16 @@ class QaModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class QaEvidenceFilter(QaModel):
+    """Display choices for the frozen execution selection, not live group settings."""
+
+    comparison_id: str
+    model: str = ""
+    harness: str = ""
+    version: str = ""
+    run_id: str = ""
+
+
 class QaContext(QaModel):
     """The sources explicitly selected by the user, frozen on every turn."""
 
@@ -23,11 +33,17 @@ class QaContext(QaModel):
     analysis_ids: list[UUID] = Field(default_factory=list)
     editable_paths: list[str] = Field(default_factory=list, max_length=200)
 
+    selected_jobs: dict[UUID, list[UUID]] | None = None
+    trial_ids: list[UUID] | None = None
+    evidence_filter: QaEvidenceFilter | None = None
+
     @model_validator(mode="after")
     def unique(self) -> QaContext:
         """Deduplicate sources without changing their display order."""
         for name in type(self).model_fields:
-            setattr(self, name, list(dict.fromkeys(getattr(self, name))))
+            value = getattr(self, name)
+            if isinstance(value, list):
+                setattr(self, name, list(dict.fromkeys(value)))
         return self
 
 

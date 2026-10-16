@@ -94,6 +94,7 @@ beforeEach(() => {
     if (path === "/sessions") return { items: [row] };
     if (path.endsWith("/prompts")) return [];
     if (path.includes("/task-runs")) return { items: [], next_offset: null };
+    if (path.endsWith("/messages")) return { turn_id: "accepted", message: (body as { message: string }).message, answer: "", status: "queued", context_revision: row.context_revision, usage: {}, evidence: [], feedback: null };
     if (method === "PUT") {
       row = {
         ...row,
@@ -487,4 +488,42 @@ it("applies streamed evidence revisions before a history refresh completes", asy
   expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2);
   await act(async () => { finish(row); });
   expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context.task_ids).toEqual(["unrunnable"]);
+});
+
+
+it.each(["Enter", "Send"])("restores a rejected %s submission for retry", async (trigger) => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.endsWith("/messages")) throw new Error("Service unavailable");
+    return previous(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const input = await screen.findByRole("textbox", { name: "Message Task QA" });
+  await user.type(input, "Keep my question");
+  if (trigger === "Enter") await user.keyboard("{Enter}");
+  else await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
+  await waitFor(() => expect(input).toHaveValue("Keep my question"));
+});
+
+it("shows a pending question and acknowledgement before history catches up", async () => {
+  row = { ...row, turns: [] };
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  let finish!: (turn: qa.QaTurn) => void;
+  const response = new Promise<qa.QaTurn>((resolve) => { finish = resolve; });
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path.endsWith("/messages") ? response : previous(path, ...args),
+  );
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), "Review my tasks{Enter}");
+  expect(await screen.findByText("Sending your message…")).toBeInTheDocument();
+  expect(screen.getByText("Review my tasks")).toBeInTheDocument();
+  await act(async () => { finish({ turn_id: "accepted", message: "Review my tasks", answer: "", status: "queued", context_revision: 1, usage: {}, evidence: [], feedback: null }); });
+  expect(await screen.findByText("Waiting for the conversation runtime…")).toBeInTheDocument();
+  expect(screen.getByText("Review my tasks")).toBeInTheDocument();
 });

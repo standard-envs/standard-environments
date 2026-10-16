@@ -3,14 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { fetchAnalyses } from "@/data/analyses-client";
-import {
-  customBenchmarkSource,
-  fetchRunGroups,
-  type RunGroup,
-} from "@/data/run-groups-client";
 import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
-import { displayModelName } from "@/lib/self-hosted";
+import { GroupPicker } from "./group-picker";
 import type { TaskOption } from "./types";
 
 /** Explicit evidence and edit selection, independent of Analyze's URL selection. */
@@ -33,18 +28,7 @@ export function EvidencePicker({
 }) {
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
-  const [filter, setFilter] = useState("");
   const [offset, setOffset] = useState(0);
-  const groups = useQuery({
-    queryKey: ["task-qa-runs", identity.userId, benchmarkId, offset],
-    enabled: Boolean(benchmarkId),
-    queryFn: ({ signal }) =>
-      fetchRunGroups(
-        customBenchmarkSource(benchmarkId!),
-        { offset, limit: 50 },
-        signal,
-      ),
-  });
   const taskRuns = useQuery({
     queryKey: [
       "task-qa-task-runs",
@@ -100,7 +84,7 @@ export function EvidencePicker({
   });
 
   /** Stage checkbox changes locally; only Apply changes expands the model's scope. */
-  function toggle(field: keyof QaContext, value: string) {
+  function toggle(field: "task_ids" | "group_ids" | "job_ids" | "analysis_ids" | "editable_paths", value: string) {
     setDraft((current) => ({
       ...current,
       [field]: current[field].includes(value)
@@ -123,65 +107,8 @@ export function EvidencePicker({
           Selections apply to future messages. Reports and trajectories are
           readable; only selected prompt text can be proposed for editing.
         </p>
-        <p className="text-xs text-muted">
-          Select tasks from the Tasks page, including tasks that cannot run yet.
-        </p>
-        {availableTasks.map((task) => (
-          <label key={task.id} className="flex gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={draft.task_ids.includes(task.id)}
-              onChange={() => toggle("task_ids", task.id)}
-            />
-            {task.title}
-          </label>
-        ))}
         {benchmarkId ? (
-          <>
-            <input
-              aria-label="Filter runs"
-              placeholder="Filter this page of runs"
-              className="w-full rounded border border-border-soft bg-transparent p-2"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            />
-            {groups.data?.items
-              .filter((group) =>
-                label(group).toLowerCase().includes(filter.toLowerCase()),
-              )
-              .map((group) => (
-                <label key={group.groupId} className="flex gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={draft.group_ids.includes(group.groupId)}
-                    disabled={
-                      group.progress.terminalCount < group.children.length
-                    }
-                    onChange={() => toggle("group_ids", group.groupId)}
-                  />
-                  <span>
-                    {label(group)} · {group.progress.terminalCount}/
-                    {group.children.length} completed
-                  </span>
-                </label>
-              ))}
-            <div className="flex gap-2">
-              <button
-                className="button-secondary"
-                disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - 50))}
-              >
-                Previous runs
-              </button>
-              <button
-                className="button-secondary"
-                disabled={offset + 50 >= (groups.data?.total ?? 0)}
-                onClick={() => setOffset(offset + 50)}
-              >
-                More runs
-              </button>
-            </div>
-          </>
+          <GroupPicker benchmarkId={benchmarkId} draft={draft} onChange={setDraft} />
         ) : (
           <>
             <p>{taskIds.length} tasks currently selected in My Tasks.</p>
@@ -221,6 +148,19 @@ export function EvidencePicker({
             </div>
           </>
         )}
+        <details><summary>Tasks ({draft.task_ids.length} selected)</summary>
+        {availableTasks.map((task) => (
+          <label key={task.id} className="flex gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={draft.task_ids.includes(task.id)}
+              onChange={() => toggle("task_ids", task.id)}
+            />
+            {task.title}
+          </label>
+        ))}
+        </details>
+        <details><summary>Analysis reports ({draft.analysis_ids.length} selected)</summary>
         {analyses.data?.map((analysis) => (
           <label key={analysis.analysisId} className="flex gap-2 text-xs">
             <input
@@ -231,6 +171,7 @@ export function EvidencePicker({
             Report: {analysis.producer} · {analysis.createdAt}
           </label>
         ))}
+        </details>
         <details>
           <summary>
             Allow prompt proposals ({draft.editable_paths.length} selected)
@@ -247,14 +188,17 @@ export function EvidencePicker({
           ))}
           {prompts.error ? <p role="alert">{prompts.error.message}</p> : null}
         </details>
-        {groups.error || analyses.error ? (
-          <p role="alert">{groups.error?.message ?? analyses.error?.message}</p>
+        {analyses.error ? (
+          <p role="alert">{analyses.error?.message}</p>
         ) : null}
         <button
           className="button-primary"
           disabled={analyses.isFetching || Boolean(analyses.error)}
           onClick={() =>
             void onSave({
+              selected_jobs: draft.selected_jobs,
+              trial_ids: draft.trial_ids,
+              evidence_filter: draft.evidence_filter,
               task_ids: draft.task_ids,
               job_ids: draft.job_ids,
               group_ids: draft.group_ids,
@@ -270,10 +214,5 @@ export function EvidencePicker({
       </fieldset>
     </details>
   );
-}
-
-/** The run's recorded model and harness distinguish otherwise identical run names. */
-function label(group: RunGroup) {
-  return `${new Date(group.createdAt).toLocaleString()} · ${group.targets.map((target) => `${displayModelName(target.modelName) ?? target.harness} ${target.reasoningEffort ?? ""}`).join(", ")} · ${group.groupId.slice(0, 8)}`;
 }
 

@@ -66,7 +66,8 @@ def record_evidence(turn: TaskQaTurn, source: dict[str, Any]) -> dict[str, Any]:
 
 def selected_context(context: dict[str, Any]) -> dict[str, Any]:
     """Send selected IDs to the model; frozen run bodies stay behind the read tools."""
-    return {name: context.get(name, []) for name in QaContext.model_fields}
+    defaults = QaContext().model_dump(mode="json")
+    return {name: context.get(name, default) for name, default in defaults.items()}
 
 
 def _published_source(task: Task) -> dict[str, Any]:
@@ -314,6 +315,9 @@ async def authorize_context(
         if found != set(task_ids):
             raise HTTPException(404, "A selected task is unavailable")
     group_ids = [UUID(value) for value in context.get("group_ids", [])]
+    selected_jobs = context.get("selected_jobs")
+    if selected_jobs is not None and set(selected_jobs) != set(map(str, group_ids)):
+        raise HTTPException(422, "Selected executions must name each selected run")
     jobs_by_group = {}
     group_snapshots = {}
     for group_id in group_ids:
@@ -329,6 +333,12 @@ async def authorize_context(
             ),
         )
         job_ids = set(await db.scalars(selected))
+        requested = (selected_jobs or {}).get(str(group_id))
+        if requested is not None:
+            requested_ids = {UUID(value) for value in requested}
+            if not requested_ids or not requested_ids <= job_ids:
+                raise HTTPException(404, "A selected execution is outside this run")
+            job_ids = requested_ids
         frozen = context.get("jobs_by_group", {}).get(str(group_id))
         if frozen is not None:
             frozen_ids = {UUID(value) for value in frozen}
@@ -367,6 +377,23 @@ async def authorize_context(
             raise HTTPException(404, "A selected task run is unavailable")
         if any(job.status not in TERMINAL_JOBS for job in jobs):
             raise HTTPException(409, "Select completed task runs")
+    trial_ids = context.get("trial_ids")
+    if trial_ids is not None:
+        from ge_api.db.tables import Trial
+
+        allowed_jobs = set(direct_jobs) | {
+            UUID(job) for jobs in jobs_by_group.values() for job in jobs
+        }
+        found_trials = set(
+            await db.scalars(
+                sa.select(Trial.trial_id).where(
+                    Trial.trial_id.in_([UUID(value) for value in trial_ids]),
+                    Trial.job_id.in_(allowed_jobs),
+                )
+            )
+        )
+        if found_trials != {UUID(value) for value in trial_ids}:
+            raise HTTPException(404, "A selected trial is outside these executions")
     analysis_ids = [UUID(value) for value in context.get("analysis_ids", [])]
     manifests = {}
     for analysis_id in analysis_ids:

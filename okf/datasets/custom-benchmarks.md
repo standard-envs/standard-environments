@@ -885,3 +885,8 @@ response limit, including when the server clamps the requested page size.
 
 Public leaderboard, Run scores and overall leaderboard share pure configuration
 formatters in `web/src/lib/leaderboard-format.ts`, without page component imports.
+
+Task QA reuses the saved comparison task-family, version, harness and run predicate
+for its evidence picker. It includes retained failed and cancelled executions without
+changing leaderboard scoring or writing comparison settings. Chat selections freeze
+matching jobs and trials; model and harness drill-down affect only that chat.

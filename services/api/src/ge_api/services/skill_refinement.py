@@ -518,6 +518,9 @@ async def _collect_refinement_evidence(
         principal,
         AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(jobs)),
         plugin(PLUGIN, root),
+        selected_trials=set(context["trial_ids"])
+        if context.get("trial_ids") is not None
+        else None,
     )
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
     baseline_entries = await read_manifest(storage, baseline.manifest_digest)

@@ -90,6 +90,8 @@ covers:
   - "web/src/components/task-qa/conversation.tsx"
   - "web/src/components/task-qa/transcript.tsx"
   - "web/src/components/task-qa/evidence-picker.tsx"
+  - "web/src/components/task-qa/group-picker.tsx"
+  - "services/api/src/ge_api/services/task_qa_choices.py"
   - "web/src/components/task-qa/experiment.tsx"
   - "web/src/components/task-qa/types.ts"
   - "web/src/data/client.ts"
@@ -150,6 +152,22 @@ a changed or missing binding refuses the read instead of falling back to publish
 bytes. Explicit task selections without runs continue to read the published bundle.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
+
+Private benchmark evidence starts with a saved leaderboard group or all benchmark
+runs. Model, harness, harness version and individual-run controls narrow that
+selection without editing the leaderboard. The shared comparison predicate applies
+task families, fixed version ranges and allowed harness versions; legacy groups
+retain their task-source and exact-digest rules. Completed, failed and cancelled
+executions are selectable, including jobs without indexed trials. Running jobs are
+excluded. Choices use the leaderboard's bounded metadata reader and refuse oversized
+history instead of showing a partial selection. The My Tasks picker remains task-based.
+
+Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
+A shared job cannot expose an unselected model's trial through QA tools or refinement
+staging. Subsequent runs and group edits do not expand the saved selection. Whole-run
+summaries remain available for context; reports are attached separately and may cover
+other executions in those runs. Tasks, reports and prompt permissions are collapsed
+by default. A filter change clears attached reports before the next explicit Apply.
 
 The trial API and QA tools share `services/trial_projection.py` for authorized
 trial detail, including reward authority, redaction and grading-retry eligibility.
@@ -531,3 +549,8 @@ nested task report and results CSV all opened inside the viewer. See
 [`packages/plugins/trace-to-skill/ACCEPTANCE.md`](../../packages/plugins/trace-to-skill/ACCEPTANCE.md)
 for the retained identities and deployment evidence; the earlier local checks
 remain separate.
+
+The composer displays a pending question immediately for Enter and Send, then uses the
+accepted turn returned by the API while history catches up. A rejected submission restores
+the draft through assistant-ui and retains its request ID for retry; the panel displays the
+error and retry guidance. Evidence saves block submission until the revision refreshes.

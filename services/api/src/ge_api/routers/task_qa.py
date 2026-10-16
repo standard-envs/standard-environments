@@ -159,6 +159,18 @@ def _proposal(row: TaskQaProposal) -> dict[str, Any]:
     }
 
 
+@router.get("/benchmarks/{benchmark_id}/evidence-choices")
+async def benchmark_evidence_choices(
+    benchmark_id: UUID,
+    principal: Admin,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Read saved comparison choices and retained failures without launching work."""
+    from ge_api.services.task_qa_choices import evidence_choices
+
+    return await evidence_choices(db, principal, benchmark_id)
+
+
 @router.get("/sessions")
 async def list_sessions(
     principal: CurrentUser,

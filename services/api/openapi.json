@@ -14857,6 +14857,16 @@
             "title": "Editable Paths",
             "type": "array"
           },
+          "evidence_filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaEvidenceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "group_ids": {
             "items": {
               "format": "uuid",
@@ -14873,6 +14883,27 @@
             "title": "Job Ids",
             "type": "array"
           },
+          "selected_jobs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Jobs"
+          },
           "task_ids": {
             "items": {
               "format": "uuid",
@@ -14880,6 +14911,21 @@
             },
             "title": "Task Ids",
             "type": "array"
+          },
+          "trial_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Ids"
           }
         },
         "title": "QaContext",
@@ -14933,6 +14979,41 @@
           }
         },
         "title": "QaCreate",
+        "type": "object"
+      },
+      "QaEvidenceFilter": {
+        "additionalProperties": false,
+        "description": "Display choices for the frozen execution selection, not live group settings.",
+        "properties": {
+          "comparison_id": {
+            "title": "Comparison Id",
+            "type": "string"
+          },
+          "harness": {
+            "default": "",
+            "title": "Harness",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "run_id": {
+            "default": "",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "comparison_id"
+        ],
+        "title": "QaEvidenceFilter",
         "type": "object"
       },
       "QaFeedback": {
@@ -37605,6 +37686,52 @@
         "summary": "Request Sharing",
         "tags": [
           "skill2env"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/evidence-choices": {
+      "get": {
+        "description": "Read saved comparison choices and retained failures without launching work.",
+        "operationId": "benchmarkEvidenceChoices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Benchmarkevidencechoices",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Evidence Choices",
+        "tags": [
+          "task-qa"
         ]
       }
     },
