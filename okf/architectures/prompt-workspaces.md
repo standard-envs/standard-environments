@@ -28,6 +28,8 @@ covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/skill_overlays.py"
   - "services/api/src/ge_api/services/skill_refinement_targets.py"
+  - "services/api/src/ge_api/services/skill_refinement_drafts.py"
+  - "services/api/tests/test_skill_refinement_drafts.py"
   - "services/api/src/ge_api/routers/prompt_workspaces.py"
   - "services/api/src/ge_api/workspace_errors.py"
   - "services/api/src/ge_api/prompt_workspace_schemas.py"
@@ -52,6 +54,12 @@ Prompts tab on `/benchmarks/custom/{id}`. Its owner opens the repository's promp
 files, edits them on the platform, and runs the edits against the committed prompts
 as one linked comparison, then opens a pull request that carries them to the
 repository under the owner's GitHub account. Edits stay on the platform until then.
+
+Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
+these same drafts, preserving support files and requiring the frozen full bundle,
+repository mapping, ownership, import and edit revisions to remain unchanged. All
+changed files and the retry receipt save atomically. Applying needs no evaluation
+and opens no pull request; the owner can test the drafts here before promoting them.
 
 ## What is listed
 

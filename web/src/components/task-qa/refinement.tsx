@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import {
   fetchCustomBenchmarks,
@@ -53,10 +53,11 @@ type Revision = {
     }[];
   };
   diffs?: { path: string; diff: string }[];
-  feedback: { reason?: string; outcome?: string }[];
+  feedback: { reason?: string; outcome?: string; decision?: string; refinement_id?: string }[];
   evidence_unavailable?: boolean;
   artifact_unavailable?: boolean;
   proposal_id: string | null;
+  candidate_overlay_id?: string | null;
   experiment: (QaExperiment & { benchmark_id: string }) | null;
   evaluation: { group_ids?: string[]; benchmark_id?: string };
 };
@@ -70,7 +71,7 @@ function targetMatchesRevision(target: Target, revision: Revision): boolean {
       : target.overlay_id === revision.target.request.overlay_id;
 }
 
-/** Skill revisions stay in the conversation, separate from prompt workspace edits. */
+/** Review skill revisions and save benchmark candidates into Prompts drafts. */
 export function Refinement({
   row,
   benchmarkId,
@@ -199,8 +200,9 @@ export function Refinement({
         <div className="mt-3 max-h-[65vh] space-y-3 overflow-y-auto">
           <p>
             Use the attached runs and reports to propose a focused skill
-            revision. Review its evidence and diff, compare both revisions on
-            evaluation tasks, then choose whether to activate it privately.
+            revision. {benchmarkId
+              ? "Review its evidence and diff, then apply changes to Prompts drafts to test them before opening a pull request."
+              : "Review its evidence and diff, compare both revisions on evaluation tasks, then choose whether to activate it privately."}
           </p>
           {target?.prompt_workspace ? (
             <p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
@@ -393,6 +395,14 @@ function RevisionCard({
   onRevise: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const queryClient = useQueryClient();
+  const [reviewedPaths, setReviewedPaths] = useState<string[]>([]);
+  const [draftSaved, setDraftSaved] = useState(false);
+  const isPrompts = revision.target.request?.prompt_workspace === true;
+  const applied = draftSaved || revision.feedback.some((item) =>
+    item.decision === "apply_draft" && item.refinement_id === revision.refinement_id,
+  );
+  const diffReviewed = !!revision.diffs?.length && revision.diffs.every((file) => reviewedPaths.includes(file.path));
   const [evaluationBenchmark, setEvaluationBenchmark] = useState(
     revision.target.benchmark_id ?? benchmarkId ?? "",
   );
@@ -449,6 +459,13 @@ function RevisionCard({
         "POST",
         body,
       );
+      if (suffix === "decision" && (body as { decision?: string })?.decision === "apply_draft") {
+        setDraftSaved(true);
+        await queryClient.invalidateQueries({ predicate: ({ queryKey }) =>
+          queryKey[0] === "custom-benchmarks" && queryKey[2] === revision.target.benchmark_id && queryKey[3] === "prompts",
+        });
+        await queryClient.invalidateQueries({ queryKey: ["refinement-targets"] });
+      }
       await onRefresh();
     } catch (cause) {
       setError(String(cause));
@@ -486,7 +503,9 @@ function RevisionCard({
         <p>{revision.candidate.rationale}</p>
       ) : null}
       {revision.diffs?.map((file) => (
-        <details key={file.path}>
+        <details key={file.path} onToggle={(event) => {
+          if (event.currentTarget.open) setReviewedPaths((paths) => paths.includes(file.path) ? paths : [...paths, file.path]);
+        }}>
           <summary>{file.path}</summary>
           <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">
             {file.diff}
@@ -551,6 +570,28 @@ function RevisionCard({
       ))}
       {revision.candidate.evaluation_notes ? (
         <p>{revision.candidate.evaluation_notes}</p>
+      ) : null}
+      {isPrompts && ready ? (
+        <div className="space-y-2">
+          <p>Open each diff above, then save the reviewed changes as drafts in Prompts.</p>
+          <label className="block">
+            Review feedback
+            <textarea className="block w-full border border-border-soft bg-panel p-2"
+              value={reason} onChange={(event) => setReason(event.target.value)}
+              placeholder="Explain your decision, including quality and regressions." />
+          </label>
+          <button className="button-primary"
+            disabled={busy || !diffReviewed || !reason.trim() || !revision.candidate_overlay_id}
+            onClick={() => void action("decision", {
+              decision: "apply_draft", reason,
+              reviewed_candidate_overlay_id: revision.candidate_overlay_id,
+            })}>
+            Apply to Prompts
+          </button>
+        </div>
+      ) : null}
+      {isPrompts && applied ? (
+        <p role="status">Saved as drafts. <a className="underline" href={`/benchmarks/custom/${revision.target.benchmark_id}?view=prompts`}>Open Prompts to test changes</a></p>
       ) : null}
       {ready && !revision.experiment ? (
         <>
@@ -651,7 +692,7 @@ function RevisionCard({
       ))}
       {ready || revision.status === "active" ? (
         <>
-          <label className="block">
+          {!isPrompts || !ready ? <label className="block">
             Review feedback
             <textarea
               className="block w-full border border-border-soft bg-panel p-2"
@@ -659,7 +700,7 @@ function RevisionCard({
               onChange={(event) => setReason(event.target.value)}
               placeholder="Explain your decision, including quality and regressions."
             />
-          </label>
+          </label> : null}
           {ready ? (
             <>
               <button
@@ -671,7 +712,7 @@ function RevisionCard({
               >
                 Reject with feedback
               </button>
-              {revision.evaluation.group_ids?.length ? (
+              {!isPrompts && revision.evaluation.group_ids?.length ? (
                 <button
                   className="button-primary"
                   disabled={busy || !reason.trim()}
@@ -716,6 +757,9 @@ function RevisionCard({
         <button className="button-secondary" onClick={onRevise} disabled={revision.evidence_unavailable}>
           Revise with feedback
         </button>
+      ) : null}
+      {isPrompts && applied && ready ? (
+        <button className="button-secondary" onClick={onRevise}>Refine these drafts with feedback</button>
       ) : null}
     </section>
   );

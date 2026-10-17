@@ -376,6 +376,7 @@ async def create_refinement(
             "uploaded reports have no analyst execution",
         )
     prompt_baseline = None
+    prompt_snapshot = None
     if conversation.benchmark_id is not None and not request.prompt_workspace:
         raise HTTPException(
             422,
@@ -383,6 +384,9 @@ async def create_refinement(
             "to prepare a new refinement",
         )
     if request.prompt_workspace:
+        from ge_api.services.skill_refinement_drafts import prompt_snapshot as snapshot
+        from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
+
         options = (
             await target_options(
                 db,
@@ -393,6 +397,13 @@ async def create_refinement(
             if conversation.benchmark_id
             else []
         )
+        if conversation.benchmark_id is not None and github is not None:
+            try:
+                prompt_snapshot = await snapshot(
+                    db, principal, conversation.benchmark_id, github
+                )
+            except WORKSPACE_FAILURES as exc:
+                raise workspace_error(exc) from exc
         prompt_baseline = await prompt_workspace_baseline(
             db,
             storage,
@@ -414,6 +425,7 @@ async def create_refinement(
             "benchmark_id": str(conversation.benchmark_id),
             "prompt_workspace": True,
             "prompt_baseline_digest": baseline.manifest_digest,
+            "prompt_snapshot": prompt_snapshot,
         }
     elif request.plugin:
         root = plugins_root()
@@ -989,6 +1001,24 @@ async def decide(
         "actor": principal.user_id,
         "at": datetime.now(UTC).isoformat(),
     }
+    if decision.decision == "apply_draft":
+        from ge_api.services.skill_refinement_drafts import apply_prompt_draft
+
+        if storage is None or github is None:
+            raise HTTPException(
+                503, "GitHub repositories are not configured on this deployment"
+            )
+        await apply_prompt_draft(
+            db,
+            principal,
+            row,
+            decision.reviewed_candidate_overlay_id,
+            record,
+            storage,
+            github,
+            key_prefix,
+        )
+        return
     if decision.decision == "reject":
         if row.status != "proposed":
             raise HTTPException(409, "Only an inactive proposal can be rejected")

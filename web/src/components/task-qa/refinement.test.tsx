@@ -129,6 +129,53 @@ it("blocks activation before evaluation and displays the retained diff", async (
   ).toBeDisabled();
 });
 
+it.each([false, true])("applies reviewed Prompts drafts before evaluation, handling refusal=%s", async (refused) => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) {
+      if (refused) throw new Error("Prompts changed; prepare a new refinement");
+      return { saved: true };
+    }
+    return [{
+      refinement_id: "candidate", candidate_overlay_id: "immutable-overlay",
+      objective: "Improve repository prompts",
+      target: { key: "benchmark:benchmark", benchmark_id: "benchmark", paths: ["skill/SKILL.md"], request: { prompt_workspace: true } },
+      status: "proposed", execution_status: "ready", candidate: {},
+      diffs: [{ path: "skill/SKILL.md", diff: "+Check evidence" }],
+      feedback: [], proposal_id: null, experiment: null, evaluation: {},
+      active_refinement_id: null,
+    }];
+  });
+  const { client } = mount();
+  client.setQueryData(["custom-benchmarks", "owner", "benchmark", "prompts"], { edited: false });
+  client.setQueryData(["custom-benchmarks", "owner", "benchmark", "prompts", "file", "skill/SKILL.md"], "old");
+  await user.click(screen.getByText("Refine a skill"));
+  const apply = await screen.findByRole("button", { name: "Apply to Prompts" });
+  await user.type(screen.getByLabelText("Review feedback"), "Reviewed evidence and diff");
+  expect(apply).toBeDisabled();
+  await user.click(screen.getByText("skill/SKILL.md"));
+  await waitFor(() => expect(apply).toBeEnabled());
+  await user.click(apply);
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements/candidate/decision", "POST", {
+      decision: "apply_draft", reason: "Reviewed evidence and diff",
+      reviewed_candidate_overlay_id: "immutable-overlay",
+    },
+  ));
+  if (refused) {
+    expect(await screen.findByRole("alert")).toHaveTextContent("Prompts changed");
+    expect(screen.queryByRole("link", { name: "Open Prompts to test changes" })).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByRole("link", { name: "Open Prompts to test changes" })).toHaveAttribute("href", "/benchmarks/custom/benchmark?view=prompts");
+    expect(client.getQueryState(["custom-benchmarks", "owner", "benchmark", "prompts"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["custom-benchmarks", "owner", "benchmark", "prompts", "file", "skill/SKILL.md"])?.isInvalidated).toBe(true);
+    expect(screen.getByRole("button", { name: "Refine these drafts with feedback" })).toBeInTheDocument();
+  }
+  expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/experiment"))).toBe(false);
+  expect(screen.queryByRole("button", { name: "Activate privately after review" })).not.toBeInTheDocument();
+});
+
 it("reuses the prepare request after response loss", async () => {
   const user = userEvent.setup();
   const requests: { request_id: string }[] = [];

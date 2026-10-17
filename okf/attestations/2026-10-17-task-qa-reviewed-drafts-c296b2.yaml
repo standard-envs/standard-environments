@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-reviewed-drafts"
+  at: "2026-10-17T18:29:48Z"
+  kind: reread
+  status: pass
+  method: "Read the changed refinement draft paragraphs against skill_refinement_drafts.py, skill_refinement.py, refinement_schemas.py, refinement.tsx and their API/component regressions; read the changed entrypoint paragraphs against tasks/page.tsx and custom-benchmark-detail.tsx. Reviewed the existing prompt workspace save, locking and overlay helpers used by this handoff. Remaining architecture sections were not reverified."
+  details: "Reviewed immutable candidates save atomically to existing Prompts drafts before optional testing, refuse stale provenance and user drafts, retain idempotent receipts and support another iteration. My Tasks no longer mounts global Task QA."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-reviewed-drafts"
+  at: "2026-10-17T18:29:48Z"
+  kind: reread
+  status: pass
+  method: "Read the changed refinement draft paragraphs against skill_refinement_drafts.py, skill_refinement.py, refinement_schemas.py, refinement.tsx and their API/component regressions; read the changed entrypoint paragraphs against tasks/page.tsx and custom-benchmark-detail.tsx. Reviewed the existing prompt workspace save, locking and overlay helpers used by this handoff. Remaining architecture sections were not reverified."
+  details: "Reviewed immutable candidates save atomically to existing Prompts drafts before optional testing, refuse stale provenance and user drafts, retain idempotent receipts and support another iteration. My Tasks no longer mounts global Task QA."

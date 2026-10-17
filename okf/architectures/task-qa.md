@@ -104,9 +104,9 @@ covers:
   - "web/src/data/task-qa-client.ts"
 ---
 
-Task QA appears in My Tasks and private benchmark pages for admins. Private
-benchmarks show it as a tab after Prompts, with the chat inline and retained when
-switching tabs. My Tasks keeps its floating panel. Settings →
+Task QA appears in private benchmark pages for admins as a tab after Prompts,
+with the chat inline and retained when switching tabs. My Tasks has no floating
+Task QA entrypoint; conversations begin in the benchmark or eval-set context. Settings →
 Plugins selects Codex or Claude Code, its model, effort and credential; Off disables new turns
 and stops active runtimes. The settings form normalizes a saved Everyone launch
 value to Admins only for conversational plugins, matching the choice it submits.
@@ -375,8 +375,8 @@ overlays are not skill targets. A benchmark without enabled repository skills
 returns an empty target list with guidance to Pick prompts. Attached analyst
 reports and traces are evidence, not a request to refine the analyst plugin.
 
-My Tasks retains registered plugins that opt in through `skill.editable` prose
-paths. Plugin instruction rendering accepts an explicit inputs directory for
+The retained non-benchmark API supports registered plugins that opt in through
+`skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
 evaluation tasks; ordinary launches retain the installed skill's inputs folder.
 New benchmark refinement requests must name the Prompts target; historical
 refinements remain readable and their owned rollback/reset remains available.
@@ -387,6 +387,22 @@ Saving or resetting prompt picks refreshes the benchmark's open refinement targe
 Narrowed selections drop removed paths while retaining the typed objective; Revise
 refuses historical paths outside the enabled selection. Target load errors retain
 visible feedback and offer a retry.
+
+Benchmark proposals offer Apply to Prompts after the user opens each retained diff
+and enters review feedback. This saves immutable candidate bytes as drafts through
+the existing workspace service, without evaluation, activation or a GitHub write.
+The success link opens Prompts for testing; Refine these drafts with feedback
+prepares the next iteration from those saved drafts and retains prior feedback.
+Plugin proposals retain their evaluation-gated private activation flow.
+
+Draft application validates the full frozen bundle and selected file boundaries
+inside one transaction, checking repository ownership, import, enabled skill roots,
+exact source mappings and draft edit revisions against preparation. Changed user
+drafts, including a file edited and restored, require a fresh refinement. An existing
+private active baseline must be reset before this draft handoff. Retained proposals
+prepared before provenance snapshots remain readable but require fresh preparation
+to apply drafts. A receipt in feedback permits retries only while the saved drafts
+remain unchanged; copied parent feedback cannot apply the next candidate implicitly.
 
 Preparation validates context revision, execution capacity and authorized evidence
 before building overlays. Its source benchmark, conversation and workspace locks
