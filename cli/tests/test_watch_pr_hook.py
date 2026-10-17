@@ -344,6 +344,28 @@ def test_arm_recovers_incomplete_config_only_with_inactive_matching_target(
         assert json.loads(path.read_text()) == partial
 
 
+@pytest.mark.parametrize("exit_code", [0, 1, 2])
+def test_arm_clears_exit_code_from_previous_watch(tmp_path, monkeypatch, exit_code):
+    """A new explicit watch starts without the previous worker's terminal result."""
+    path, _ = config(tmp_path, active=False, exit_code=exit_code)
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.subprocess,
+        "run",
+        Mock(return_value=subprocess.CompletedProcess([], 0, "owner\n", "")),
+    )
+
+    hook.arm(
+        hook.argparse.Namespace(
+            thread=THREAD, repo="o/r", pr=1, interval=1, timeout=100
+        )
+    )
+
+    final = json.loads(path.read_text())
+    assert final["active"]
+    assert final["exit_code"] is None
+
+
 @pytest.mark.parametrize("entry", ["launch", "run"])
 def test_legacy_inactive_stub_does_not_start_worker(tmp_path, monkeypatch, entry):
     """A legacy inactive stub stays stopped even without a saved deadline."""

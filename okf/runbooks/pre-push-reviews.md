@@ -213,9 +213,10 @@ later explicit arm. PR closure, timeout or unrecovered
 errors disable rearming. Launch and worker startup persist inactive state when
 the arm expired before a worker could start. To begin a new bounded watch for the
 same PR, explicitly arm the inactive registration again after the old worker has exited; `arm`
-refuses replacement while that worker holds the lock. Its snapshot and receipts
-remain intact; receipt fingerprints include the arm's deadline so a new explicit
-arm can report an identical timeout or failure. A separate registration update
+refuses replacement while that worker holds the lock. The new arm clears the
+previous worker's exit code; its snapshot and receipts remain intact, and receipt
+fingerprints include the arm's deadline so a new explicit arm can report an
+identical timeout or failure. A separate registration update
 lock serializes worker startup, shutdown and disarm so a stale worker write
 cannot restore an inactive registration. The same lock covers delivery admission
 through queue completion, so a completed disarm cannot be followed by a new

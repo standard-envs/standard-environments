@@ -304,6 +304,7 @@ def arm(args: argparse.Namespace) -> None:
                     "expires_at": time.time() + args.timeout,
                     "active": True,
                     "pid": None,
+                    "exit_code": None,
                 },
             )
     print(json.dumps({"event": "hook_armed", "registration": str(path)}))
