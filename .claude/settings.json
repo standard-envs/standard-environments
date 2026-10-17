@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/hooks/worktree_guard.py\"",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/hooks/worktree_guard.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\"",
             "timeout": 10
           }
         ]

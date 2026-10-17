@@ -7,14 +7,18 @@ Reads the hook event on stdin and prints a deny decision, or nothing to allow.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 # `git worktree add` options that take a value, so their value is not the path.
-_VALUED_OPTIONS = {"-b", "-B", "--reason", "--orphan"}
+_VALUED_OPTIONS = {"-b", "-B", "--reason"}
+# git's global options written with their value as the next word.
+_VALUED_GLOBALS = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 _SHELLS = {"sh", "bash", "zsh"}
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _command_text(event: dict[str, object]) -> str:
@@ -44,6 +48,30 @@ def _main_checkout(directory: Path) -> Path | None:
         check=False,
     )
     return Path(result.stdout.strip()).parent if result.returncode == 0 else None
+
+
+def _resolve(word: str, here: Path) -> Path | None:
+    """*word* as an absolute path from *here*; None if only the shell can resolve it."""
+    for name, value in (("PWD", str(here)), ("HOME", str(Path.home()))):
+        word = word.replace("${" + name + "}", value).replace("$" + name, value)
+    if "$" in word or "`" in word:
+        return None
+    try:
+        return (here / Path(word).expanduser()).resolve()
+    except RuntimeError:
+        return None
+
+
+def _git_arguments(words: list[str]) -> list[str] | None:
+    """The words after `git` when *words* runs git, past `VAR=value` and `env`."""
+    index = 0
+    while index < len(words) and (
+        _ASSIGNMENT.match(words[index]) or words[index] == "env"
+    ):
+        index += 1
+    if index < len(words) and Path(words[index]).name == "git":
+        return words[index + 1 :]
+    return None
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -78,23 +106,28 @@ def _worktree_targets(command: str, cwd: Path) -> list[tuple[Path, Path]]:
             targets.extend(_worktree_targets(words[2], cwd))
             continue
         if words[:1] == ["cd"] and len(words) > 1:
-            cwd = (cwd / Path(words[1]).expanduser()).resolve()
+            cwd = _resolve(words[1], cwd) or cwd
             continue
-        if "git" not in words:
+        rest = _git_arguments(words)
+        if rest is None:
             continue
-        rest = words[words.index("git") + 1 :]
-        here = cwd
-        while len(rest) >= 2 and rest[0] == "-C":
-            here = (here / Path(rest[1]).expanduser()).resolve()
-            rest = rest[2:]
-        if rest[:2] != ["worktree", "add"]:
+        here: Path | None = cwd
+        while rest and rest[0].startswith("-") and here is not None:
+            option, rest = rest[0], rest[1:]
+            if option == "-C" and rest:
+                here, rest = _resolve(rest[0], here), rest[1:]
+            elif option in _VALUED_GLOBALS and rest:
+                rest = rest[1:]
+        if here is None or rest[:2] != ["worktree", "add"]:
             continue
         arguments = iter(rest[2:])
         for word in arguments:
             if word in _VALUED_OPTIONS:
                 next(arguments, None)
             elif not word.startswith("-"):
-                targets.append(((here / Path(word).expanduser()).resolve(), here))
+                target = _resolve(word, here)
+                if target is not None:
+                    targets.append((target, here))
                 break
     return targets
 
@@ -119,9 +152,9 @@ def main() -> int:
     """Read one hook event from stdin and print a deny decision when it is refused."""
     try:
         event = json.load(sys.stdin)
-    except ValueError:
+        reason = decide(event) if isinstance(event, dict) else None
+    except Exception:  # noqa: BLE001 - a guard that cannot judge a call lets it run
         return 0
-    reason = decide(event) if isinstance(event, dict) else None
     if reason:
         print(
             json.dumps(

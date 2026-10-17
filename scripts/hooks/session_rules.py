@@ -46,8 +46,11 @@ def split_parts(text: str, limit: int = PART_CHARS) -> list[str]:
     return parts
 
 
-def rules_part(directory: Path, number: int) -> str | None:
-    """Part *number* (from 1) of the checkout's rules with a header; None past it."""
+def rules_part(directory: Path, number: int, wired: int = 0) -> str | None:
+    """Part *number* (from 1) of the rules with a header; None past the end.
+
+    The last of *wired* hook parts names the file when the rules run past it.
+    """
     rules = rules_file(directory)
     if rules is None:
         return None
@@ -57,14 +60,19 @@ def rules_part(directory: Path, number: int) -> str | None:
     header = (
         f"Rules from {rules}, part {number} of {len(parts)}; they bind this session."
     )
-    return f"{header}\n\n{parts[number - 1]}"
+    text = f"{header}\n\n{parts[number - 1]}"
+    if number == wired < len(parts):
+        text += f"\n\nThe rules continue past this part: read the rest of {rules} now."
+    return text
 
 
 def main() -> int:
     """Print one part as plain text, which Codex adds as developer context."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--part", type=int, default=1)
-    context = rules_part(Path.cwd(), parser.parse_args().part)
+    parser.add_argument("--of", type=int, default=0, help="parts the hook config wires")
+    args = parser.parse_args()
+    context = rules_part(Path.cwd(), args.part, args.of)
     if context:
         print(context)
     return 0

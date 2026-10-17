@@ -61,6 +61,10 @@ def event(command: object, cwd: Path) -> dict[str, object]:
         "git worktree list",
         "git status && ls ..",
         "echo 'git worktree add ../x'",
+        "echo git worktree add ../x",
+        'git worktree add "$PWD/.worktrees/b"',
+        "git worktree add --orphan -b nb .worktrees/b",
+        "git worktree add ~nouser-xyz/x",
     ],
 )
 def test_allows_worktrees_under_dot_worktrees_and_other_commands(
@@ -79,6 +83,10 @@ def test_allows_worktrees_under_dot_worktrees_and_other_commands(
         "git -C {root} worktree add {root}/../elsewhere",
         "cd .worktrees/a && git worktree add ../../../ge-stray",
         "bash -lc 'cd .worktrees/a && git worktree add ../../../ge-stray'",
+        "git worktree add --orphan ../ge-stray",
+        "git -c core.hooksPath=x worktree add ../ge-stray",
+        "/usr/bin/git worktree add ../ge-stray",
+        "GIT_TRACE=0 git worktree add ../ge-stray",
     ],
 )
 def test_refuses_a_worktree_anywhere_else(repo: Path, command: str) -> None:
@@ -177,3 +185,32 @@ def test_rules_split_into_parts_codex_keeps_whole(repo: Path) -> None:
     assert len(printed) > 1 and all(len(part) <= 9_500 for part in printed)
     assert all(f"## Section {n}\n" in "".join(printed) for n in range(4))
     assert parts[-1] == ""
+
+
+def test_last_wired_part_says_where_the_rest_is(repo: Path) -> None:
+    """When the rules outgrow the wired parts, the last one names the file to read."""
+    inside = repo / ".worktrees" / "a"
+    sections = [f"## Section {n}\n\n" + f"{n}. rule text\n" * 600 for n in range(4)]
+    (inside / "CLAUDE.md").write_text("# Rules\n\n" + "\n".join(sections))
+    last = session_rules.rules_part(inside, 2, wired=2)
+    assert last is not None and "read the rest of" in last
+    assert "read the rest of" not in (
+        session_rules.rules_part(inside, 1, wired=2) or ""
+    )
+
+
+def test_claude_hook_command_allows_calls_when_the_script_is_absent(
+    tmp_path: Path,
+) -> None:
+    """Without the guard script (an older branch), the Claude hook lets calls run."""
+    settings = json.loads((SCRIPT.parents[2] / ".claude" / "settings.json").read_text())
+    command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    result = subprocess.run(
+        ["sh", "-c", command],
+        input="{}",
+        env={"CLAUDE_PROJECT_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0 and result.stdout == ""
