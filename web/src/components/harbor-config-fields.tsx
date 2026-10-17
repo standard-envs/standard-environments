@@ -310,8 +310,8 @@ function ReadField({
       </div>
     );
   }
-  const resolved = nonNullSchema(schema, node);
   const present = value !== undefined && value !== null;
+  const fallback = node.default ?? nonNullSchema(schema, node).default;
   return (
     <div className="flex items-baseline gap-2 py-0.5 text-[11.5px]" title={hintFor(node) || undefined}>
       <span className="w-[170px] shrink-0 truncate text-muted">{label}</span>
@@ -319,9 +319,7 @@ function ReadField({
         <span className="min-w-0 flex-1 break-all font-mono">{formatValue(value)}</span>
       ) : (
         <span className="min-w-0 flex-1 font-mono text-faint">
-          unset{"default" in resolved || "default" in node
-            ? ` · default ${formatValue((node.default ?? resolved.default) as JsonValue)}`
-            : ""}
+          unset{fallback == null ? "" : ` · default ${formatValue(fallback)}`}
         </span>
       )}
       {annotation ? <span className="shrink-0 font-mono text-[10.5px] text-accent">{annotation}</span> : null}

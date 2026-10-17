@@ -76,6 +76,9 @@ describe("TaskTomlPanel", () => {
     expect(row("verifier.environment_mode")).toHaveTextContent("shared");
     expect(row(`steps.${VALIDATOR}.verifier.environment_mode`)).toHaveTextContent("separate");
     expect(row(`steps.${SECURITY}.verifier.environment_mode`)).toHaveTextContent("unset");
+    // A null schema default names no default rather than printing one.
+    expect(row(`steps.${SECURITY}.verifier.environment_mode`)).not.toHaveTextContent(/default (undefined|null)/);
+    expect(row("verifier.timeout_sec")).toHaveTextContent("120");
     // Harbor's resolution, from the read: a step with no mode of its own runs the task's.
     expect(row("verifier.environment_mode")).toHaveTextContent("runs shared");
     expect(row(`steps.${SECURITY}.verifier.environment_mode`)).toHaveTextContent(
