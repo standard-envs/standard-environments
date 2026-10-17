@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
 import {
@@ -12,11 +12,13 @@ import {
   PromptFileNotText,
   savePromptFile,
   savePromptPicks,
+  savePromptView,
   startPullRequest,
   type InstructionOutcome,
   type PromptFile,
   type PromptListing,
   type PromptTask,
+  type PromptView,
 } from "@/data/prompt-workspaces-client";
 import {
   promptWorkspaceKeys,
@@ -27,9 +29,66 @@ import {
 import { AnalysisRecommendations } from "@/components/analysis-recommendations";
 import { customBenchmarkSource, type RunGroup } from "@/data/run-groups-client";
 import { cn } from "@/lib/utils";
-import { readPromptSelection, writePromptSelection } from "@/data/prompt-workspaces-selection";
 
-const PANEL = "border-b border-border-soft p-4 font-mono text-[11.5px]";
+const PANEL = "border-b border-border-soft p-4 text-[13px]";
+
+/** A view as one comparable string, to tell a change from the saved state. */
+const viewKey = (view: PromptView) => JSON.stringify([view.openPaths, view.selectedTaskIds]);
+
+/** Saves the caller's ticks in order: one PUT in flight, then only the latest state, so
+ * quick clicks cannot land out of order. Reports the last failure until a save succeeds. */
+function useViewSaver(benchmarkId: string, devUserId: string) {
+  const queryClient = useQueryClient();
+  const pending = useRef<PromptView | null>(null);
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const saved = useRef<PromptView | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  /** Puts *view* in the cached listing, which the next visit seeds from before its fetch. */
+  const cache = useCallback(
+    (view: PromptView) =>
+      queryClient.setQueryData<PromptListing>(
+        promptWorkspaceKeys.listing(devUserId, benchmarkId),
+        (listing) => listing && { ...listing, view: { ...view, saved: true } },
+      ),
+    [benchmarkId, devUserId, queryClient],
+  );
+  useEffect(() => {
+    mounted.current = true;
+    // Written on leaving, not per save: a cache write mid-visit counts as this visit's
+    // fetch and would prune against the cached listing.
+    return () => {
+      mounted.current = false;
+      if (saved.current) cache(saved.current);
+    };
+  }, [cache]);
+  const save = useCallback(
+    (view: PromptView) => {
+      pending.current = view;
+      if (inFlight.current) return;
+      inFlight.current = true;
+      void (async () => {
+        try {
+          for (let next = pending.current; next !== null; next = pending.current) {
+            pending.current = null;
+            try {
+              await savePromptView(benchmarkId, next);
+              setFailure(null);
+              saved.current = next;
+              if (!mounted.current) cache(next);
+            } catch (error) {
+              setFailure(error instanceof Error ? error.message : String(error));
+            }
+          }
+        } finally {
+          inFlight.current = false;
+        }
+      })();
+    },
+    [benchmarkId, cache],
+  );
+  return { save, failure };
+}
 
 /** Every path the listing lets an editor open: skill files, templates and instructions. */
 function openablePaths(listing: PromptListing): Set<string> {
@@ -40,7 +99,10 @@ function openablePaths(listing: PromptListing): Set<string> {
   ]);
 }
 const BUTTON =
-  "rounded border border-border-soft px-2 py-1 text-[11px] text-muted hover:bg-elev disabled:opacity-50";
+  "rounded border border-border-soft px-2 py-1 text-[12px] text-muted hover:bg-elev disabled:opacity-50";
+/** A card's one primary action while it can act: the accent fill. */
+const PRIMARY_BUTTON =
+  "rounded border border-accent bg-accent px-2 py-1 text-[12px] font-semibold text-accent-fg hover:opacity-90";
 
 interface PromptsWorkspaceProps {
   readonly benchmarkId: string;
@@ -54,9 +116,9 @@ interface PromptsWorkspaceProps {
 /** A repository benchmark's prompts: tick files to edit them side by side, edit many
  * instructions at once, and run the edits against the committed prompts. */
 export function PromptsWorkspace(props: PromptsWorkspaceProps) {
-  // Keyed by benchmark: another benchmark remounts it, so no open file, draft or
-  // selection carries over from the last one.
-  return <BenchmarkPromptsWorkspace key={props.benchmarkId} {...props} />;
+  // Keyed by benchmark and user: either changing remounts it, so no open file, draft or
+  // tick carries over to another benchmark or into another user's saved view.
+  return <BenchmarkPromptsWorkspace key={`${props.devUserId}:${props.benchmarkId}`} {...props} />;
 }
 
 /** One benchmark's workspace, mounted afresh for each benchmark. */
@@ -67,8 +129,14 @@ function BenchmarkPromptsWorkspace({
   readOnly = false,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
-  // Remembered per benchmark, so the prompts picked to edit stay open on the next visit.
-  const [open, setOpen] = useState<readonly string[]>(() => readPromptSelection(benchmarkId) ?? []);
+  // The caller's ticks, kept in the database per benchmark, so they come back on any
+  // browser or port. Seeded from the first listing on screen (cached or fresh).
+  const [open, setOpen] = useState<readonly string[]>([]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  /** The server's copy as last seen, so seeding alone never sends a save. */
+  const [baseline, setBaseline] = useState<string | null>(null);
+  /** The user ticked something this visit, so a later listing must not replace it. */
+  const [touched, setTouched] = useState(false);
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   /** Records whether the editor of *path* holds unsaved text. */
   const markDirty = useCallback((path: string, unsaved: boolean) => {
@@ -80,23 +148,49 @@ function BenchmarkPromptsWorkspace({
       return next;
     });
   }, []);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [picking, setPicking] = useState(false);
-  // Remembered files the benchmark no longer lists are dropped once, against the first
-  // listing fetched on this visit; a failed fetch prunes nothing, later ones touch nothing.
-  const [pruned, setPruned] = useState(false);
-  if (listing.isSuccess && listing.isFetchedAfterMount && !pruned) {
-    const listed = openablePaths(listing.data);
-    setPruned(true);
-    setOpen(
-      /** Keeps the remembered paths the fresh listing still has, and any with a draft. */
-      (paths) => paths.filter((path) => listed.has(path) || dirty.has(path)),
-    );
+  if (listing.data && baseline === null) {
+    setBaseline(viewKey(listing.data.view));
+    setOpen(listing.data.view.openPaths);
+    setSelected(new Set(listing.data.view.selectedTaskIds));
   }
+  // The first listing fetched this visit drops ticks it no longer lists; untouched ticks
+  // take its view when saved there, and a failed fetch or an unsaved view changes nothing.
+  const [pruned, setPruned] = useState(false);
+  // Not while fetching: the last visit's saver can write the cache first, which already
+  // counts as fetched after mount.
+  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && !pruned) {
+    const fresh = listing.data;
+    const listed = openablePaths(fresh);
+    const tasks = new Set(fresh.tasks.map((task) => task.taskId));
+    const reseed = !touched && fresh.view.saved ? fresh.view : null;
+    setPruned(true);
+    if (reseed) setBaseline(viewKey(fresh.view));
+    setOpen(
+      /** Keeps the ticks the fresh listing still has, and any editor holding a draft. */
+      (paths) => {
+        const base = reseed
+          ? [...reseed.openPaths, ...paths.filter((p) => dirty.has(p) && !reseed.openPaths.includes(p))]
+          : paths;
+        return base.filter((path) => listed.has(path) || dirty.has(path));
+      },
+    );
+    setSelected((ids) => new Set([...(reseed ? reseed.selectedTaskIds : ids)].filter((id) => tasks.has(id))));
+  }
+  const viewSaver = useViewSaver(benchmarkId, devUserId);
+  const saveView = viewSaver.save;
+  const lastSent = useRef<string | null>(null);
   useEffect(
-    /** Saves the open files on every change; the prune only ever narrows them. */
-    () => writePromptSelection(benchmarkId, open),
-    [benchmarkId, open],
+    /** Saves the ticks whenever they differ from what the server last had. */
+    () => {
+      if (baseline === null) return;
+      const view: PromptView = { openPaths: open, selectedTaskIds: [...selected] };
+      const key = viewKey(view);
+      if (key === (lastSent.current ?? baseline)) return;
+      lastSent.current = key;
+      saveView(view);
+    },
+    [baseline, open, saveView, selected],
   );
 
   if (listing.isPending) return <p className={PANEL}>loading…</p>;
@@ -111,26 +205,34 @@ function BenchmarkPromptsWorkspace({
   /** Opens or closes an editor for *path*; one holding unsaved text stays open. */
   const toggleOpen = (path: string) => {
     if (dirty.has(path)) return;
+    setTouched(true);
     setOpen((paths) => (paths.includes(path) ? paths.filter((p) => p !== path) : [...paths, path]));
   };
   /** Adds or removes a task from the bulk edit's selection. */
-  const toggleSelected = (taskId: string) =>
+  const toggleSelected = (taskId: string) => {
+    setTouched(true);
     setSelected((ids) => {
       const next = new Set(ids);
       if (!next.delete(taskId)) next.add(taskId);
       return next;
     });
+  };
 
   return (
     <div>
       <AnalysisRecommendations />
       {failed}
-      <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-faint")}>
+      <div className={cn(PANEL, "flex flex-wrap items-center gap-3 text-muted")}>
         <span className="min-w-0 flex-1">
           {data.fullName} at {data.commit.slice(0, 7)} · prompts{" "}
           {data.picked ? "you picked" : "from ge.toml"}. A skill edit reaches every task in
           the run; a picked file outside a skill folder only goes into the pull request.
           {readOnly ? " This benchmark is read-only here, so its prompts can be read only." : null}
+          {viewSaver.failure ? (
+            <span role="status" className="block text-warn">
+              Your ticks were not saved, so they may not come back next visit: {viewSaver.failure}
+            </span>
+          ) : null}
         </span>
         {readOnly ? null : (
           <>
@@ -159,7 +261,7 @@ function BenchmarkPromptsWorkspace({
         />
         <div className="grid auto-rows-min gap-3 p-4 xl:grid-cols-2">
           {open.length === 0 ? (
-            <p className="font-mono text-[11.5px] text-faint">
+            <p className="text-[13px] text-muted">
               Tick a file, or Open a task&apos;s instruction, to edit it here.
             </p>
           ) : (
@@ -192,7 +294,10 @@ function BenchmarkPromptsWorkspace({
             benchmarkId={benchmarkId}
             devUserId={devUserId}
             tasks={data.tasks.filter((task) => selected.has(task.taskId))}
-            onOpen={(path) => setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]))}
+            onOpen={(path) => {
+              setTouched(true);
+              setOpen((paths) => (paths.includes(path) ? paths : [...paths, path]));
+            }}
           />
           <RunEdits
             benchmarkId={benchmarkId}
@@ -230,29 +335,30 @@ function PromptTree({
   readonly onToggleSelected: (taskId: string) => void;
 }) {
   return (
-    <nav aria-label="Prompts" className="border-r border-border-soft p-4 font-mono text-[11.5px]">
+    <nav aria-label="Prompts" className="border-r border-border-soft p-4 text-[13px]">
       {listing.skills.map((skill) => (
-        <section key={skill.path} className="mb-3">
-          <h3 className="text-faint">{skill.folder}</h3>
+        <section key={skill.path} className="mb-4">
+          <h3 className={RAIL_HEADING}>{skill.folder}</h3>
           {skill.files.map((file) => (
             <FileRow key={file.path} file={file} ticked={open.includes(file.path)} onToggle={onToggleOpen} />
           ))}
         </section>
       ))}
       {listing.files.length > 0 ? (
-        <section className="mb-3">
-          <h3 className="text-faint">Templates</h3>
+        <section className="mb-4">
+          <h3 className={RAIL_HEADING}>Templates</h3>
           {listing.files.map((file) => (
             <FileRow key={file.path} file={file} ticked={open.includes(file.path)} onToggle={onToggleOpen} />
           ))}
         </section>
       ) : null}
       <section>
-        <h3 className="text-faint">Task instructions · {listing.tasks.length}</h3>
+        <h3 className={RAIL_HEADING}>Task instructions · {listing.tasks.length}</h3>
         {listing.tasks.map((task) => (
-          <div key={task.taskId} className="flex items-center gap-2 py-0.5">
+          <div key={task.taskId} className={railRow(selected.has(task.taskId) || open.includes(task.path))}>
             <input
               type="checkbox"
+              className="accent-accent"
               aria-label={`Select ${task.name}`}
               checked={selected.has(task.taskId)}
               onChange={() => onToggleSelected(task.taskId)}
@@ -276,6 +382,16 @@ function PromptTree({
   );
 }
 
+/** A rail section's label: small caps in the faint chrome text. */
+const RAIL_HEADING = "mb-1 px-1.5 text-[12px] font-semibold uppercase tracking-[0.07em] text-faint";
+
+/** A rail row; a ticked one takes the raised fill and full-strength text. */
+const railRow = (ticked: boolean) =>
+  cn(
+    "flex items-center gap-2 rounded px-1.5 py-1 hover:bg-elev",
+    ticked ? "bg-elev text-text" : "text-muted",
+  );
+
 /** One file's tick box, marked when edited or changed upstream. */
 function FileRow({
   file,
@@ -287,8 +403,14 @@ function FileRow({
   readonly onToggle: (path: string) => void;
 }) {
   return (
-    <label className="flex items-center gap-2 py-0.5" title={file.path}>
-      <input type="checkbox" aria-label={file.path} checked={ticked} onChange={() => onToggle(file.path)} />
+    <label className={railRow(ticked)} title={file.path}>
+      <input
+        type="checkbox"
+        className="accent-accent"
+        aria-label={file.path}
+        checked={ticked}
+        onChange={() => onToggle(file.path)}
+      />
       <span className="min-w-0 flex-1 truncate">{file.path.split("/").pop()}</span>
       {file.edited ? <span className="text-accent">edited</span> : null}
       {file.changedUpstream ? <span className="text-warn">changed upstream</span> : null}
@@ -350,18 +472,23 @@ function PromptEditor({
   const changedUnderDraft = draft !== null && file.data !== undefined && file.data !== draftBase;
   const busy = save.isPending || discard.isPending;
   const error = file.error ?? save.error ?? discard.error;
+  const parts = path.split("/");
+  const fileName = parts.at(-1);
+  // The folder holding the file names its skill or task, which tells two SKILL.md apart.
+  const folderName = parts.at(-2) ?? "";
   return (
-    <section aria-label={path} className="flex flex-col rounded border border-border-soft font-mono text-[11.5px]">
-      <header className="flex items-center gap-2 border-b border-border-soft px-3 py-2">
-        <span className="min-w-0 flex-1 truncate" title={path}>
-          {path}
+    <section aria-label={path} className="paper flex flex-col overflow-hidden rounded-xl border text-[13px]">
+      <header className="flex items-center gap-2 border-b border-border-soft px-4 py-2.5">
+        <span className="flex min-w-0 flex-1 items-baseline gap-2" title={path}>
+          <span className="shrink-0 font-semibold">{fileName}</span>
+          <span className="min-w-0 truncate text-[12px] text-faint">{folderName}</span>
         </span>
         {draft !== null ? <span className="text-warn">unsaved</span> : edited ? <span className="text-accent">edited</span> : null}
         {readOnly || notText ? null : (
           <>
             <button
               type="button"
-              className={BUTTON}
+              className={draft !== null && !busy ? PRIMARY_BUTTON : BUTTON}
               aria-label={`Save ${path}`}
               disabled={draft === null || busy}
               onClick={() => save.mutate(text)}
@@ -391,12 +518,12 @@ function PromptEditor({
         </button>
       </header>
       {error ? (
-        <p role="alert" className="px-3 py-2 text-err">
+        <p role="alert" className="px-4 py-2 text-err">
           {error.message}
         </p>
       ) : null}
       {changedUnderDraft ? (
-        <p role="status" className="px-3 py-2 text-warn">
+        <p role="status" className="px-4 py-2 text-warn">
           This file changed since you started editing; Discard to see it, or Save to
           overwrite it.
         </p>
@@ -404,7 +531,7 @@ function PromptEditor({
       {notText ? null : (
         <textarea
           aria-label={`Edit ${path}`}
-          className="min-h-64 resize-y bg-bg p-3 font-mono text-[12px] leading-5 outline-none"
+          className="min-h-64 resize-y bg-panel px-4 py-3 font-mono text-[12.5px] leading-[1.6] text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
           value={text}
           readOnly={readOnly}
           disabled={file.isPending || busy}
@@ -674,7 +801,7 @@ function UnlistedEdits({
   return (
     <section
       aria-label="Edits not in this listing"
-      className="border-t border-border-soft px-4 py-3 font-mono text-[11.5px]"
+      className="border-t border-border-soft px-4 py-3 text-[13px]"
     >
       <p className="text-faint">
         These edits are for files this listing no longer shows. They still go into a pull

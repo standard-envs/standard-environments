@@ -1,0 +1,7 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/feat-prompts-sticky-paper"
+  at: "2026-10-17T17:23:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the persistence paragraph against web/src/components/prompts-workspace.tsx (seeding from listing.view only; prune gated on isFetchedAfterMount and !isFetching); prompts-workspace.test.tsx 'never imports a browser's old ticks' and 'prunes against this visit's fetch' pass. Rest of the note not re-read."
+  details: "Persistence sentence: legacy localStorage ticks are no longer imported (the key names no user)."
