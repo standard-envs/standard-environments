@@ -2069,8 +2069,11 @@ See [Task QA](task-qa.md) for the separate conversation runtime.
 Protected real-agent CLI snapshots retain each discovered step trajectory and
 registry-mapped transcript using the same bounded, steps-first agent inventory.
 Analysis-only projections continue to exclude agent evidence. Analyze charts and CSV
-exports consume compact numeric projections in `trial_metric_projections`, populated
-on a cold authorized read without adding artifact I/O to ingestion. Cache entries bind to the retained
+exports consume compact numeric projections in `trial_metric_projections`. The worker
+populates them for each finished harbor-run trial after the terminal commit and before
+cleanup, reading the trial's trajectory from its local tree or lane bucket
+(`save_trial_metrics`); `ge-ingest trace-metrics-backfill` fills older trials, and a
+cold authorized read still fills any it missed. Cache entries bind to the retained
 source revision and extractor version; changed, unreadable and purged sources do not
 reuse them. Private and public reads apply the existing trace-visibility predicate
 before every cache lookup. The final write check locks the job against purge after
@@ -2672,8 +2675,9 @@ require that same access to every round source's metrics. Run-group and jobs rep
 retain their existing target permissions; a group owner can still read a report
 published by an admin when those permissions allow it.
 
-The shared Analyze tab on private and standard benchmarks selects groups or public
-registered rounds and launches each master. A separate action compares ready reports;
+The shared Analyze tab on standard benchmarks selects groups or public registered
+rounds; on private benchmarks it selects the leaderboard group's model rows or a run
+inside one (see custom-benchmarks.md). It launches each master for a selected run. A separate action compares ready reports;
 the API also permits queued sources and waits before starting synthesis.
 It reads the last ready report even after a newer failure. Its metrics preserve
 missing measurements, sources and coverage, partition recorded model/harness
@@ -2682,7 +2686,7 @@ recorded base-task lineage and retain revision differences; task names never mat
 versions. These means do not replace leaderboard attempt selection. Costs are
 reported subtotals, including failed attempts where measured, and analyst usage is
 separate. Old reports remain readable without metrics. Group changes do not yet
-produce a stale badge, and no automatic artifact backfill runs at ingestion.
+produce a stale badge. Trace-metric projections are saved by the worker at finish (above).
 
 The worker's dispatcher pass starts `PluginRunWorkflow` for each queued plugin analysis
 its own stack launched (`ge_worker.plugin_runs`). The launch stamps `analyses.deployment`

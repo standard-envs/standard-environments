@@ -678,11 +678,24 @@ private load arguments become fingerprints for nonowners. Both observability rou
 private, no-store responses with principal variation headers. Saved-analysis files are a
 fallback for failed indexed requests, except explicit size refusals; Metrics does not
 load those files first or replace refused live data with stale saved measurements.
+A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
+row's leaderboard evidence trial ids, read through the round path: any invisible id
+refuses the whole set with 404, and a set over the snapshot's entry limit is refused
+with 413 before any query. Executions carry the row's `comparison` identity, which keys
+their configuration ahead of `requested`, so pooled harness versions stay one series.
+A row's snapshot is cached in the browser until its trial list changes, and Analyze
+reads the leaderboard page once per comparison instead of polling it.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.
 Cold reads of the same trial serialize through a fixed-size lock pool per API process
-and recheck the cache; successful cache writes commit before waiters proceed.
+and recheck the cache; successful cache writes commit before waiters proceed. No
+process-wide limit on concurrent cold extractions remains (the 2-slot `METRIC_SLOTS`
+had no recorded reason). The worker saves each finished harbor-run trial's projection
+after its terminal commit, before cleanup, through the same `save_trial_metrics` core
+with no viewer; a failure is logged and leaves the first view to extract it.
+`ge-ingest trace-metrics-backfill` saves finished trials with no current projection
+(measured 2026-10-17: a cold extraction took 2.5 to 2.8 s, a saved read 0.21 s).
 Completed traces with deterministic reader or projection refusals cache a small refusal
 tied to source revision and extractor version; changed evidence can be retried.
 When readable siblings survive permanent parse refusals, their partial projection is
