@@ -7,6 +7,8 @@ import {
   ConfigSection,
   applyConfigOperations,
   objectValue,
+  setOperation,
+  valueAt,
 } from "@/components/harbor-config-fields";
 import { Button } from "@/components/ui/button";
 import type { JsonValue, VerifierModes } from "@/contracts";
@@ -30,36 +32,39 @@ export function TaskTomlPanel({
   onClose,
 }: {
   taskToml: string;
-  config: Readonly<Record<string, JsonValue>>;
-  verifierModes: VerifierModes;
+  /** Null when the stored file no longer parses; the raw file is still shown. */
+  config: Readonly<Record<string, JsonValue>> | null;
+  /** Null when the pinned Harbor no longer accepts the file. */
+  verifierModes: VerifierModes | null;
   devUserId: string;
   onSave?: (schemaDigest: string, operations: readonly AuthoringConfigOperation[]) => Promise<unknown>;
   onClose?: () => void;
 }) {
   const schema = useAuthoringTaskSchema(devUserId);
-  const [operations, setOperations] = useState<AuthoringConfigOperation[]>([]);
-  const [editedPaths, setEditedPaths] = useState<ReadonlySet<string>>(new Set());
+  // One edit per field the user touched, in order; the compiler's operations derive from them.
+  const [edits, setEdits] = useState<AuthoringConfigOperation[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
-  const staged = useMemo(() => applyConfigOperations(config, operations), [config, operations]);
-  const properties = objectValue(schema.data?.root.properties);
+  const { operations, staged } = useMemo(() => compileEdits(config ?? {}, edits), [config, edits]);
+  const editedPaths = useMemo(() => new Set(edits.map((item) => item.path.join("."))), [edits]);
+  const properties = config ? objectValue(schema.data?.root.properties) : undefined;
   // Harbor's resolution describes the saved file, so it is hidden while edits are staged.
   const annotations = useMemo(
-    () => (operations.length > 0 ? {} : verifierModeNotes(config, verifierModes)),
+    () => (operations.length > 0 || !config || !verifierModes ? {} : verifierModeNotes(config, verifierModes)),
     [config, operations.length, verifierModes],
   );
 
-  const stage = (operation: AuthoringConfigOperation, editedPath: readonly (string | number)[]) => {
-    setOperations((current) => [
-      ...current.filter((item) => item.path.join(".") !== operation.path.join(".")),
-      operation,
-    ]);
-    setEditedPaths((current) => new Set([...current, editedPath.join(".")]));
+  const stage = (_operation: AuthoringConfigOperation, fieldEdit: AuthoringConfigOperation) => {
+    setEdits((current) => {
+      const others = current.filter((item) => item.path.join(".") !== fieldEdit.path.join("."));
+      // Unsetting a field the saved file never had just drops the edit that added it.
+      const undoesAnAdd = fieldEdit.op === "remove" && valueAt(config ?? {}, fieldEdit.path) === undefined;
+      return undoesAnAdd ? others : [...others, fieldEdit];
+    });
     setSaveError(null);
   };
   const discard = () => {
-    setOperations([]);
-    setEditedPaths(new Set());
+    setEdits([]);
     setSaveError(null);
   };
   const save = () => {
@@ -88,10 +93,10 @@ export function TaskTomlPanel({
           </Button>
         ) : null}
       </div>
-      {operations.length > 0 ? (
+      {edits.length > 0 ? (
         <div className="flex shrink-0 items-center gap-2 border-b border-border bg-panel px-3 py-1.5">
           <span className="font-mono text-[11px] text-warn">
-            {operations.length} change{operations.length === 1 ? "" : "s"} staged
+            {edits.length} change{edits.length === 1 ? "" : "s"} staged
           </span>
           <div className="flex-1" />
           <Button size="sm" variant="ghost" disabled={saving} onClick={discard}>
@@ -126,10 +131,15 @@ export function TaskTomlPanel({
               />
             ))
           : null}
+        {config === null ? (
+          <p className="px-3.5 py-2 text-[11px] text-warn">
+            This task.toml does not parse, so only the raw file is shown.
+          </p>
+        ) : null}
         {schema.isPending ? (
           <p className="px-3.5 py-2 font-mono text-[11px] text-faint">loading the Harbor schema…</p>
         ) : null}
-        <details className="px-3.5 py-2">
+        <details open={config === null} className="px-3.5 py-2">
           <summary className="cursor-pointer font-mono text-[11.5px] text-faint">
             Raw task.toml{operations.length > 0 ? " (as saved; staged changes are not in it yet)" : ""}
           </summary>
@@ -143,6 +153,23 @@ export function TaskTomlPanel({
       </div>
     </section>
   );
+}
+
+/** The compiler's operations for the field edits, each built on the file the earlier ones leave. */
+function compileEdits(
+  config: Readonly<Record<string, JsonValue>>,
+  edits: readonly AuthoringConfigOperation[],
+): { operations: AuthoringConfigOperation[]; staged: Record<string, JsonValue> } {
+  let staged = config as Record<string, JsonValue>;
+  const operations: AuthoringConfigOperation[] = [];
+  for (const fieldEdit of edits) {
+    if (fieldEdit.op === "remove" && valueAt(staged, fieldEdit.path) === undefined) continue;
+    const operation =
+      fieldEdit.op === "set" ? setOperation(staged, fieldEdit.path, fieldEdit.value ?? null) : fieldEdit;
+    operations.push(operation);
+    staged = applyConfigOperations(staged, [operation]);
+  }
+  return { operations, staged };
 }
 
 /** "runs separate" beside each verifier mode, saying when a step inherits the task's. */

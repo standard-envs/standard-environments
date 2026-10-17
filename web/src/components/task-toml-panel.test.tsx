@@ -116,6 +116,75 @@ describe("TaskTomlPanel", () => {
     expect(screen.queryByText("1 change staged")).not.toBeInTheDocument();
   });
 
+  it("shows the raw file when the pinned Harbor no longer parses it", async () => {
+    stubSchema();
+    render(
+      <TaskTomlPanel taskToml={"[task\nname = 1"} config={null} verifierModes={null} devUserId="dev" onSave={vi.fn()} />,
+      { wrapper: wrapper() },
+    );
+
+    expect(await screen.findByText(/does not parse/)).toBeInTheDocument();
+    expect(screen.getByTestId("task-toml-source")).toHaveTextContent("[task");
+    expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+  });
+
+  it("shows fields without Harbor's resolution when the modes are unknown", async () => {
+    stubSchema();
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={null} devUserId="dev" onSave={vi.fn()} />,
+      { wrapper: wrapper() },
+    );
+
+    await screen.findByRole("button", { name: "Edit verifier.environment_mode" });
+    expect(row("verifier.environment_mode")).toHaveTextContent("shared");
+    expect(row("verifier.environment_mode")).not.toHaveTextContent("runs ");
+  });
+
+  it("drops a staged value that is removed again instead of staging a remove", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => undefined);
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={onSave} />,
+      { wrapper: wrapper() },
+    );
+
+    const path = `steps.${SECURITY}.verifier.environment_mode`;
+    await user.click(await screen.findByRole("button", { name: `Edit ${path}` }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "separate");
+    expect(screen.getByText("1 change staged")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: `Edit ${path}` }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "");
+
+    expect(screen.queryByText(/change staged/)).not.toBeInTheDocument();
+    expect(row(path)).not.toHaveTextContent("staged");
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("builds a second edit under a new table on the first, so both compile", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => undefined);
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" onSave={onSave} />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole("button", { name: `Edit steps.${SECURITY}.verifier.environment_mode` }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "separate");
+    await user.click(screen.getByRole("button", { name: `Edit steps.${SECURITY}.verifier.timeout_sec` }));
+    const timeout = screen.getByRole("spinbutton", { name: "Timeout Sec" });
+    await user.clear(timeout);
+    await user.type(timeout, "300");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Save as new version" }));
+
+    expect(onSave).toHaveBeenCalledWith(schemaWire.schema_digest, [
+      { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "separate" } },
+      { op: "set", path: ["steps", SECURITY, "verifier", "timeout_sec"], value: 300 },
+    ]);
+  });
+
   it("offers no Edit without a save path", async () => {
     stubSchema();
     render(<TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} verifierModes={verifierModes} devUserId="dev" />, {
@@ -180,7 +249,7 @@ describe("ConfigSection in edit mode (the draft editor)", () => {
 
     expect(onOperation).toHaveBeenCalledWith(
       { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "shared" } },
-      ["steps", SECURITY, "verifier", "environment_mode"],
+      { op: "set", path: ["steps", SECURITY, "verifier", "environment_mode"], value: "shared" },
     );
     expect(screen.getByText("Edit Steps as JSON")).toBeInTheDocument();
   });

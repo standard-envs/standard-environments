@@ -320,9 +320,10 @@ class TaskWorkspaceRead(BaseModel):
     validity_gate: ValidityGateRead | None
     instruction: str
     task_toml: str
-    #: The parsed task.toml, as the draft workspace states it.
-    config: dict[str, JsonValue]
-    verifier_modes: TaskVerifierModesRead
+    #: The parsed task.toml, as the draft read states it; None when it does not parse.
+    config: dict[str, JsonValue] | None
+    #: None when the pinned Harbor no longer accepts the stored task.toml.
+    verifier_modes: TaskVerifierModesRead | None
     criteria: TaskCriteriaRead
     can_edit: bool
     can_save_private: bool = False

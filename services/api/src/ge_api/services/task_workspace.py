@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import tomllib
 from dataclasses import dataclass
 from threading import Lock
+from typing import Any
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
@@ -75,6 +77,21 @@ class TaskWorkspace:
     can_edit: bool
     can_save_private: bool = False
     can_run: bool = False
+
+
+def parsed_task_toml(
+    task_toml: str,
+) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
+    """The parsed task.toml and Harbor's verifier modes; each None when a stored file no
+    longer parses or no longer passes the pinned Harbor's validation."""
+    try:
+        config = tomllib.loads(task_toml)
+    except tomllib.TOMLDecodeError:
+        return None, None
+    try:
+        return config, effective_verifier_modes(config)
+    except ValueError:
+        return config, None
 
 
 def effective_verifier_modes(config: dict[str, object]) -> dict[str, object]:

@@ -1470,9 +1470,9 @@ export interface TaskInspection {
   readonly createdAt: string;
   readonly instruction: string;
   readonly taskToml: string;
-  /** The parsed task.toml, as the workspace read states it. */
-  readonly config: Readonly<Record<string, JsonValue>>;
-  readonly verifierModes: VerifierModes;
+  /** The parsed task.toml, as the workspace read states it; null when it no longer parses. */
+  readonly config: Readonly<Record<string, JsonValue>> | null;
+  readonly verifierModes: VerifierModes | null;
   readonly criteria: CriteriaSet;
   readonly gate: TaskGate | null;
   /** Presigned object-storage URL for the bundle archive, from the API. */
@@ -1491,8 +1491,8 @@ const taskWorkspaceWireSchema = z.object({
   validity_gate: gateWireSchema.nullable().default(null),
   instruction: z.string(),
   task_toml: z.string(),
-  config: z.record(z.string(), jsonValue),
-  verifier_modes: verifierModesWireSchema,
+  config: z.record(z.string(), jsonValue).nullable().default(null),
+  verifier_modes: verifierModesWireSchema.nullable().default(null),
   criteria: criteriaWireSchema.omit({ revision_id: true }),
   can_edit: z.boolean(),
   can_save_private: z.boolean().optional(),

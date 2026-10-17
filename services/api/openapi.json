@@ -22848,11 +22848,18 @@
             "type": "boolean"
           },
           "config": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
-            },
-            "title": "Config",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config"
           },
           "continue_until_budget": {
             "anyOf": [
@@ -22890,7 +22897,14 @@
             ]
           },
           "verifier_modes": {
-            "$ref": "#/components/schemas/TaskVerifierModesRead"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskVerifierModesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

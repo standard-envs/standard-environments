@@ -124,7 +124,7 @@ from ge_api.services.image_compose import ComposeResult, record_composition
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_reads import task_read as serialize_task
 from ge_api.services.task_reads import task_reads
-from ge_api.services.task_workspace import effective_verifier_modes
+from ge_api.services.task_workspace import parsed_task_toml
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.models.catalog import (
@@ -284,7 +284,7 @@ async def read_task_workspace(
 ) -> TaskWorkspaceRead:
     """A task's read-only workspace, projected from its stored manifest."""
     workspace = await load_task_workspace(session, storage, principal, task_id)
-    config = tomllib.loads(workspace.task_toml)
+    config, verifier_modes = parsed_task_toml(workspace.task_toml)
     task_read = await serialize_task(session, workspace.task)
     task_read.author_run_status = await authored_task_run_status(
         session, workspace.task
@@ -295,8 +295,10 @@ async def read_task_workspace(
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         config=config,
-        verifier_modes=TaskVerifierModesRead.model_validate(
-            effective_verifier_modes(config)
+        verifier_modes=(
+            None
+            if verifier_modes is None
+            else TaskVerifierModesRead.model_validate(verifier_modes)
         ),
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         can_edit=workspace.can_edit,

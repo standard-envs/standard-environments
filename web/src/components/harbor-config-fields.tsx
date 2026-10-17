@@ -58,8 +58,13 @@ function hintFor(node: SchemaNode) {
   return pieces.filter(Boolean).join(" ");
 }
 
+/** Whether the field is fixed for the task's life (its qualified name). */
+function isImmutablePath(path: ConfigPath): boolean {
+  return path.join(".") === "task.name";
+}
+
 /** The value at a path, or undefined when any part of the path is missing. */
-function valueAt(config: JsonValue | undefined, path: ConfigPath): JsonValue | undefined {
+export function valueAt(config: JsonValue | undefined, path: ConfigPath): JsonValue | undefined {
   let node = config;
   for (const part of path) {
     if (node === null || typeof node !== "object") return undefined;
@@ -131,7 +136,7 @@ export function ScalarField({
   onOperation: (operation: AuthoringConfigOperation) => void;
 }) {
   const resolved = nonNullSchema(schema, node);
-  const immutable = path.join(".") === "task.name";
+  const immutable = isImmutablePath(path);
   const nullable = isNullable(node);
   const present = value !== undefined && value !== null;
   const options = Array.isArray(resolved.enum) ? resolved.enum : undefined;
@@ -325,7 +330,7 @@ function ReadField({
       )}
       {annotation ? <span className="shrink-0 font-mono text-[10.5px] text-accent">{annotation}</span> : null}
       {staged ? <span className="font-mono text-[10px] text-warn">staged</span> : null}
-      {editable && path.join(".") !== "task.name" ? (
+      {editable && !isImmutablePath(path) ? (
         <Button size="sm" variant="ghost" aria-label={`Edit ${path.join(".")}`} onClick={() => setEditing(true)}>
           Edit
         </Button>
@@ -523,8 +528,8 @@ export function ConfigSection({
   config: Readonly<Record<string, JsonValue>>;
   /** The config the next operation applies to: the saved one plus earlier staged operations. */
   baseConfig?: Readonly<Record<string, JsonValue>>;
-  /** Told the operation to stage and the field path the user edited. */
-  onOperation: (operation: AuthoringConfigOperation, editedPath: ConfigPath) => void;
+  /** Told the operation to stage and the field edit it came from, at the field's own path. */
+  onOperation: (operation: AuthoringConfigOperation, fieldEdit: AuthoringConfigOperation) => void;
   mode?: FieldMode;
   editable?: boolean;
   stagedPaths?: ReadonlySet<string>;
@@ -543,9 +548,9 @@ export function ConfigSection({
     annotations,
     onOperation: (operation) => {
       if (operation.op === "set") {
-        onOperation(setOperation(baseConfig as JsonObject, operation.path, operation.value ?? null), operation.path);
+        onOperation(setOperation(baseConfig as JsonObject, operation.path, operation.value ?? null), operation);
       } else if (valueAt(baseConfig as JsonObject, operation.path) !== undefined) {
-        onOperation(operation, operation.path);
+        onOperation(operation, operation);
       }
     },
   };

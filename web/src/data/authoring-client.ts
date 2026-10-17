@@ -555,6 +555,9 @@ export async function saveTaskConfigEdits(
   const draftId = await openTaskDraft(task.id, abort);
   const draft = await loadDraftAuthoringWorkspace(draftId, abort);
   // A fresh draft is seeded with the task's own digest; any other means pending edits.
+  // Code review (2026-10-17) asked to accept a draft whose edits match these after a
+  // failed save; it stays refused on purpose: the error links to that draft, whose own
+  // Save version finishes the job, and guessing "same edit" could ship someone's changes.
   if (draft.digest !== task.digest) throw new DraftHasChangesError(draftId);
   const compiled = await compileDraftAuthoring(draft, schemaDigest, operations, [], abort);
   return savePrivateVersion(compiled);
@@ -1326,8 +1329,8 @@ export async function loadTaskPreviewWorkspace(
       can_run: z.boolean().optional(),
       continue_until_budget: z.boolean().nullable().default(null),
       task_toml: z.string(),
-      config: z.record(z.string(), jsonValue),
-      verifier_modes: verifierModesWireSchema,
+      config: z.record(z.string(), jsonValue).nullable().default(null),
+      verifier_modes: verifierModesWireSchema.nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;

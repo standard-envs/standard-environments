@@ -265,6 +265,37 @@ it("carries the raw task.toml and its parsed config for the task.toml panel", as
   expect(task.verifierModes).toEqual(codeReviewTask.verifier_modes);
 });
 
+it("loads a workspace whose task.toml no longer parses, or an API that predates the parsed views", async () => {
+  for (const extra of [{ config: null, verifier_modes: null }, {}]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response({
+          task: {
+            task_id: TASK_ID, org: "acme", name: "stale", version: 1, digest: TASK_DIGEST,
+            state: "draft", provenance: "contributed", visibility: "private",
+            contributor_id: "dev-contributor", title: "Stale", domain: null,
+            task_format_version: "1.4", profile_version: null, app_slugs: [],
+            created_at: "2026-10-17T12:00:00Z", validity_gate: null, author_run_status: "not_run",
+          },
+          validity_gate: null,
+          instruction: "Do it.",
+          task_toml: "[task\nname = 1",
+          ...extra,
+          criteria: { aggregation: "weighted_mean", criteria: [] },
+          can_edit: true,
+        }),
+      ),
+    );
+
+    const { task } = await loadTaskPreviewWorkspace(TASK_ID);
+
+    expect(task.taskToml).toBe("[task\nname = 1");
+    expect(task.config).toBeNull();
+    expect(task.verifierModes).toBeNull();
+  }
+});
+
 describe("saveTaskConfigEdits", () => {
   const schemaDigest = `sha256:${"9".repeat(64)}`;
   const nextRevision = "f9469e6b-8100-475a-b64f-132576118cc3";

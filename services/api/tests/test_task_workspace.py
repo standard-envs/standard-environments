@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import threading
 import tomllib
 from pathlib import Path
@@ -19,6 +20,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.deps import get_object_storage
+from ge_api.routers import authoring as authoring_router
 from ge_api.schemas import TaskRead, ValidityGateRead
 from ge_api.services import task_workspace as task_workspace_service
 from ge_api.services.bundles import ingest_bundle
@@ -539,6 +541,57 @@ async def test_workspace_config_carries_each_steps_verifier_mode(
         "task": task_mode,
         "steps": [security_mode, "separate"],
     }
+
+
+@pytest.mark.parametrize(
+    ("task_toml", "parses"),
+    [
+        ('[task\nname = "acme/widget"\n', False),
+        (
+            '[task]\nname = "acme/widget"\n[verifier]\nenvironment_mode = "nowhere"\n',
+            True,
+        ),
+    ],
+)
+async def test_workspace_survives_a_task_toml_harbor_no_longer_accepts(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    task_toml: str,
+    parses: bool,
+) -> None:
+    """A stored task.toml that no longer parses or validates (a Harbor pin move) still
+    serves the workspace; only the parsed views are absent."""
+    root = write_bundle(tmp_path / f"stale-toml-{parses}")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    real_read = authoring_router.load_task_workspace
+
+    async def stale_read(*args, **kwargs):  # type: ignore[no-untyped-def]
+        """The real read with the stored task.toml swapped for one Harbor rejects."""
+        workspace = await real_read(*args, **kwargs)
+        return dataclasses.replace(workspace, task_toml=task_toml)
+
+    monkeypatch.setattr(authoring_router, "load_task_workspace", stale_read)
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["task_toml"] == task_toml
+    assert body["verifier_modes"] is None
+    if parses:
+        assert body["config"]["verifier"] == {"environment_mode": "nowhere"}
+    else:
+        assert body["config"] is None
 
 
 async def test_a_steps_rubric_is_listed_under_its_step(
