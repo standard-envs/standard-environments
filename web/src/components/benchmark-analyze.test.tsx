@@ -7,6 +7,7 @@ import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, launchAnalysis, launchComparison, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
 import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
+import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunObservability, fetchTrialSetObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -448,6 +449,23 @@ it("reads a selected row's metrics once, from the exact trials its leaderboard r
   expect(fetchRunObservability).not.toHaveBeenCalled();
 });
 
+it("keeps one multi-target run's appearances in different rows separately selectable", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const shared = xhigh.evidence[0].group_id;
+  // One run group that launched both targets pools into both model rows.
+  const page = { ...groupPage, items: groupPage.items.map((row) => row === xhigh ? row : { ...row, evidence: row.evidence.map((item) => ({ ...item, group_id: shared })) }) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  const run = `run ${shared.slice(0, 8)}`;
+  await user.click(await screen.findByRole("checkbox", { name: `Select gpt-6-luna · codex@0.162.1 · xhigh · ${run}` }));
+  expect(screen.getByRole("checkbox", { name: `Select gpt-6-luna · codex@0.162.1 · xhigh · ${run}` })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: `Select gpt-6-luna · codex@0.162.1 · low · ${run}` })).not.toBeChecked();
+  await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
+});
+
 it("points a pooled row to its runs for GE Analyze", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();
@@ -458,7 +476,8 @@ it("points a pooled row to its runs for GE Analyze", async () => {
 
 it("lets only a run's submitter launch GE Analyze on a run inside a row", async () => {
   const run = "a6f63170-5bc1-4773-8131-f7fdfbb0e7d2";
-  window.history.replaceState(null, "", `/?view=analyze&compare=${run}&baseline=${run}`);
+  const pick = `row:sha256:53109caf75f526c9ea3ae9d26f9cb9abf38a040f99a454907d5f7c29e396d337/run:${run}`;
+  window.history.replaceState(null, "", `/?view=analyze&compare=${pick}&baseline=${pick}`);
   const { unmount } = mount("custom");
   await waitFor(() => expect(document.querySelector("[data-launchable='true']")).not.toBeNull());
   unmount();

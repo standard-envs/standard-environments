@@ -106,8 +106,9 @@ function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
     const label = configurationName(comparison);
     const runs = new Map<string, typeof row.evidence>();
     for (const item of row.evidence) runs.set(item.group_id, [...(runs.get(item.group_id) ?? []), item]);
+    // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
-      id: groupId, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison,
+      id: `row:${row.configuration_id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison,
       label: `${label} · run ${groupId.slice(0, 8)}`, configurationLabel: label, groupingKey: groupId,
       tasks: [...new Set(evidence.map((item) => item.task_name))], completion: `${evidence.length} graded attempts`, date: "", configuration: null,
     }));
@@ -304,7 +305,7 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
         <td className="py-2"><details><summary className="cursor-pointer">{row.children?.length ?? 0} runs</summary>
           <table className="mt-2 w-full text-left text-xs"><tbody>{(row.children ?? []).map((run) => <tr key={run.id} className="border-t border-border-soft">
             {controls(run, run.label)}
-            <td className="py-2 pr-3 font-mono">{run.id.slice(0, 8)}</td><td className="py-2 pr-3">{run.completion}</td>
+            <td className="py-2 pr-3 font-mono">{run.groupingKey.slice(0, 8)}</td><td className="py-2 pr-3">{run.completion}</td>
             <td className="py-2">{selected.includes(run.id) && run.target ? <AnalyzeControl target={run.target} launchable={launchable.has(run.id)} /> : null}</td>
           </tr>)}</tbody></table>
         </details></td>
@@ -528,13 +529,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
   const flat = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
-  const ownerReads = useQueries({ queries: flat.filter((c) => custom && c.target?.kind === "run_group" && selected.includes(c.id)).map((c) => ({
-    queryKey: ["analyze-run-owner", identity.userId, c.id], staleTime: Infinity,
-    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(c.id, signal),
+  const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
+  const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && selected.includes(c.id)).flatMap((c) => runId(c) ?? []))].map((groupId) => ({
+    queryKey: ["analyze-run-owner", identity.userId, groupId], staleTime: Infinity,
+    queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunGroup(groupId, signal),
   })) });
   const owners = new Map(ownerReads.flatMap((q) => q.data ? [[q.data.groupId, q.data.submittedBy] as const] : []));
   // A pooled run may be launched only by its submitter or an admin, as on the run list.
-  const available = flat.filter((c) => selected.includes(c.id)).map((c) => owners.has(c.id) ? { ...c, launchable: owners.get(c.id) === identity.userId || capabilities.isAdmin } : c);
+  const available = flat.filter((c) => selected.includes(c.id)).map((c) => { const id = runId(c); return custom && id && owners.has(id) ? { ...c, launchable: owners.get(id) === identity.userId || capabilities.isAdmin } : c; });
   // Excluded or unavailable runs cannot remain the comparison baseline.
   const requestedBaseline = params.get("baseline") ?? selected[0];
   const baseline = available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
