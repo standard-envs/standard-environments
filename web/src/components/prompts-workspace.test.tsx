@@ -264,7 +264,7 @@ it("sends quick ticks in order, only the latest after the save in flight", async
 });
 
 it("never imports a browser's old ticks, which no user owns", async () => {
-  // Review (PR 1026): the old key held only the benchmark id, so the first identity to open
+  // The old key held only the benchmark id, so the first identity to open
   // the tab on that origin would have taken another user's ticks as its own.
   window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
   renderWorkspace();
@@ -275,7 +275,7 @@ it("never imports a browser's old ticks, which no user owns", async () => {
 });
 
 it("prunes against this visit's fetch even when a saver from the last visit lands first", async () => {
-  // Review (PR 1026): the unmounted saver's cache write counted as this visit's fetch, so the
+  // The unmounted saver's cache write counted as this visit's fetch, so the
   // one-shot prune ran against the cached listing and the fresh one never pruned.
   const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
   const user = userEvent.setup();
@@ -322,7 +322,7 @@ it("prunes against this visit's fetch even when a saver from the last visit land
 });
 
 it("comes back to the saved ticks while this visit's listing is still loading", async () => {
-  // Review (2026-10-17): a save left the cached listing's old view, so a return visit seeded
+  // A save left the cached listing's old view, so a return visit seeded
   // stale ticks and a tick made before the refetch landed overwrote the saved ones.
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
