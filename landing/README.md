@@ -10,6 +10,11 @@ Developer sign-in links to
 From the repository root, run `python3 -m http.server 3203 --directory landing/public`
 and open `http://127.0.0.1:3203` to preview the page.
 
+The link-preview image `public/assets/og-image.png` is a 1200×630 screenshot of
+`og-image.html`, which stays outside `public/` so it is not deployed. Regenerate it
+from `landing/` with
+`chrome --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=public/assets/og-image.png og-image.html`.
+
 Every owner merge to `main` that touches `landing/**` deploys it:
 `.github/workflows/deploy-landing.yml` installs the lockfile's wrangler and runs
 `wrangler deploy`, which uploads `public/` as Workers Static Assets using
