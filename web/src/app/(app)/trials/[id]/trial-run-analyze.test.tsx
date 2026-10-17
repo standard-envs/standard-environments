@@ -1,15 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
+import { trialDetail } from "@/data/trial.test-support";
 
 import { TrialRunAnalyze } from "./trial-review";
 
 const TRIAL = "47601005-1236-4425-9c77-c713e1f56d09";
 const RUN_JOB = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+
+/** Provide the shared detail read before resolving the trial association. */
+beforeEach(() => {
+  vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(TRIAL, { job_id: RUN_JOB }));
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,7 +23,7 @@ afterEach(() => {
 
 /** The run as `GET /jobs/{id}` returns it to its submitter, at *status*. */
 function run(status: api.PlatformJob["status"]): api.PlatformJob {
-  return { id: RUN_JOB, status } as api.PlatformJob;
+  return { id: RUN_JOB, status, submittedBy: "dev-admin" } as api.PlatformJob;
 }
 
 /** Render the trial page's GE analyze for a trial in run `RUN_JOB`. */

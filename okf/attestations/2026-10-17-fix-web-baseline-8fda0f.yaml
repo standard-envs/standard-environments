@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/fix-web-baseline"
+  at: "2026-10-17T19:19:07Z"
+  kind: reread
+  status: pass
+  method: "Read the added fixture-contract paragraph against useTrialAssociation/useWorkspace, trialDetailQuery and the seven repaired test suites; the rest of the architecture note was not reverified."
+  details: "Document shared authorized detail fixtures, Analyze run ownership, grouped evidence choices and independent completed/progress reads."
