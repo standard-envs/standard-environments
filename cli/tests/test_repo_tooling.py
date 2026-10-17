@@ -4191,6 +4191,7 @@ def test_codex_receipt_refuses_incomplete_native_reviews(
             "does not record a Codex review",
         ),
         ({"model": "another-model"}, "does not record a Codex review"),
+        ({"instructions": ""}, "does not record a Codex review"),
         ({"events_file": "../elsewhere.codex.jsonl"}, "beside its receipt"),
         ({"events_sha256": "0" * 64}, "hash does not match"),
     ],
@@ -4201,6 +4202,7 @@ def test_codex_receipt_refuses_incomplete_native_reviews(
         "short-head",
         "other-command",
         "model-mismatch",
+        "empty-instructions",
         "foreign-transcript",
         "tampered-stream",
     ],
@@ -4226,8 +4228,15 @@ def test_codex_receipt_refuses_unbound_or_failed_invocations(
         "success",
     ],
 )
+@pytest.mark.parametrize(
+    "instructions",
+    [
+        'Read the toolkit "code-reviewer" instructions.\nDo not delegate.',
+        "Review Unicode 🔍",
+    ],
+)
 def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str, instructions: str
 ) -> None:
     """The runner records explicit model settings and refuses dirty or failed runs."""
     base, head = _two_commit_repo(tmp_path)
@@ -4275,12 +4284,44 @@ def test_codex_review_runner_issues_receipts_only_for_completed_stable_reviews(
     monkeypatch.setattr(module.subprocess, "run", run)
     if changed == "dirty-before":
         (tmp_path / "branch").write_text("uncommitted")
-    result = module.run_codex_review(["--model", "gpt-6.1-sol", "--effort", "high"])
+    result = module.run_codex_review(
+        ["--model", "gpt-6-luna", "--effort", "xhigh", "--instructions", instructions]
+    )
     receipts = list((tmp_path / ".review").glob("*.json"))
     assert (result == 0) == (changed == "success")
     assert bool(receipts) == (changed == "success")
     if changed == "success":
         assert module.reviewed_head(receipts[0], base) == (head, "")
-        assert commands == [module._codex_command(base, "gpt-6.1-sol", "high")]
+        assert commands == [
+            module._codex_command(base, "gpt-6-luna", "xhigh", instructions)
+        ]
+        if instructions:
+            import tomllib
+
+            assert (
+                tomllib.loads(commands[0][-1])["developer_instructions"] == instructions
+            )
+            receipt_data = json.loads(receipts[0].read_text())
+            receipt_data["instructions"] = "different instructions"
+            receipts[0].write_text(json.dumps(receipt_data))
+            assert module.reviewed_head(receipts[0], base)[0] is None
+            del receipt_data["instructions"]
+            receipts[0].write_text(json.dumps(receipt_data))
+            assert module.reviewed_head(receipts[0], base)[0] is None
     elif changed == "dirty-before":
         assert commands == []
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--instructions", ""], ["--instructions", "  "]]
+)
+def test_codex_review_runner_requires_instructions(monkeypatch, arguments):
+    """New runs reject missing or blank instructions before touching Git or Codex."""
+    module = _load_review_receipt()
+
+    def unexpected_git(*args):
+        """Fail if an invalid review request reaches repository inspection."""
+        raise AssertionError("Git must not run before validating instructions")
+
+    monkeypatch.setattr(module, "_git_output", unexpected_git)
+    assert module.run_codex_review(arguments) == 1

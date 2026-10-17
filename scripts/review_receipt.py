@@ -71,9 +71,11 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     return head, ""
 
 
-def _codex_command(base: str, model: str, effort: str) -> list[str]:
+def _codex_command(
+    base: str, model: str, effort: str, instructions: str = ""
+) -> list[str]:
     """Invoke an independent Codex CLI review with explicit model and reasoning."""
-    return [
+    command = [
         "codex",
         "exec",
         "--sandbox",
@@ -89,6 +91,12 @@ def _codex_command(base: str, model: str, effort: str) -> list[str]:
         "--config",
         f'model_reasoning_effort="{effort}"',
     ]
+    if instructions:
+        command += [
+            "--config",
+            f"developer_instructions={json.dumps(instructions, ensure_ascii=False)}",
+        ]
+    return command
 
 
 def _codex_completed(events: list[dict]) -> bool:
@@ -140,11 +148,17 @@ def _codex_reviewed_head(
     ):
         return None, "the Codex review's base is not the merge base"
     model, effort = data.get("model"), data.get("reasoning_effort")
+    # Legacy receipts omitted this field; new receipts require instructions.
+    # Removing it from a new receipt still fails its recorded-command comparison.
+    instructions = data.get("instructions", "")
     if (
         not isinstance(model, str)
         or not model.strip()
         or effort not in ("low", "medium", "high", "xhigh")
-        or data.get("command") != _codex_command(reviewed_base, model, effort)
+        or not isinstance(instructions, str)
+        or ("instructions" in data and not instructions.strip())
+        or data.get("command")
+        != _codex_command(reviewed_base, model, effort, instructions)
     ):
         return None, "the receipt does not record a Codex review invocation"
     if data.get("exit_code") != 0:
@@ -182,7 +196,17 @@ def run_codex_review(argv: list[str]) -> int:
     parser.add_argument(
         "--effort", choices=("low", "medium", "high", "xhigh"), default="high"
     )
+    parser.add_argument(
+        "--instructions",
+        default="",
+        help="Explicit review instructions retained in the receipt",
+    )
     args = parser.parse_args(argv)
+    if not args.instructions.strip():
+        print(
+            "review: --instructions must contain the review workflow", file=sys.stderr
+        )
+        return 1
     if _git_output("status", "--porcelain"):
         print("review: commit all changes before reviewing", file=sys.stderr)
         return 1
@@ -196,7 +220,7 @@ def run_codex_review(argv: list[str]) -> int:
     receipt = directory / f"{head}.codex.json"
     receipt.unlink(missing_ok=True)
     events = directory / f"{head}.{uuid4().hex}.codex.jsonl"
-    command = _codex_command(base, args.model, args.effort)
+    command = _codex_command(base, args.model, args.effort, args.instructions)
     with events.open("wb") as output:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=output)
     if result.returncode != 0:
@@ -211,6 +235,7 @@ def run_codex_review(argv: list[str]) -> int:
         "base_sha": base,
         "model": args.model,
         "reasoning_effort": args.effort,
+        "instructions": args.instructions,
         "command": command,
         "exit_code": result.returncode,
         "events_file": events.name,

@@ -1,0 +1,36 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:20:01Z"
+  kind: reread
+  status: pass
+  method: "Read CLAUDE.md, AGENTS.md, scripts/review_receipt.py, scripts/watch_pr.py and the pre-push hook; documented Luna review instructions, existing changed-surface verification and the read-only event watcher."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:23:26Z"
+  kind: reread
+  status: pass
+  method: "Read the updated review runner and receipt regressions; explicit instructions are bound to the retained Codex command, and legacy receipts without instructions remain valid."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:28:18Z"
+  kind: reread
+  status: pass
+  method: "Validated the Luna toolkit finding against review_receipt.py; four new missing/blank-instruction regressions failed before the fix and the focused Codex receipt tests pass after it; legacy receipts remain supported."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:38:09Z"
+  kind: reread
+  status: pass
+  method: "Read watcher state validation, per-process error alerts and nullable GitHub identity handling; 6 regression cases failed before and 22 watcher tests pass after; receipt Unicode regression failed before and passes after preserving Unicode in TOML overrides."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:40:16Z"
+  kind: reread
+  status: pass
+  method: "Read centralized quota-notice recognition and submitted-review evidence; three regressions failed before and all 25 watcher tests pass after; actual usage-limit reviews report quota, ordinary findings about quota remain completed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:56:28Z"
+  kind: reread
+  status: pass
+  method: "Read watcher quota recognition and stop-on-event tests; standalone known Codex notices remain quota, while review prose and quoted notices remain completed; focused regression cases reproduced false quota classifications before the fix."
