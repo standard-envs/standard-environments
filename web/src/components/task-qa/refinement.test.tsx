@@ -153,6 +153,9 @@ it.each([false, true])("applies reviewed Prompts drafts before evaluation, handl
   expect(apply).toBeDisabled();
   await user.click(screen.getByText("skill/SKILL.md"));
   await waitFor(() => expect(apply).toBeEnabled());
+  expect(screen.getAllByLabelText("Review feedback")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Reject with feedback" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Evaluation benchmark")).toBeInTheDocument();
   await user.click(apply);
   await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
     "/sessions/session/refinements/candidate/decision", "POST", {
@@ -171,6 +174,25 @@ it.each([false, true])("applies reviewed Prompts drafts before evaluation, handl
   }
   expect(vi.mocked(qaRequest).mock.calls.some(([path]) => path.endsWith("/launch") || path.endsWith("/experiment"))).toBe(false);
   expect(screen.queryByRole("button", { name: "Activate privately after review" })).not.toBeInTheDocument();
+});
+
+it("rejects a Prompts candidate with its review feedback", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) return { saved: true };
+    return [{ refinement_id: "candidate", objective: "Reject this Prompts candidate",
+      status: "proposed", execution_status: "ready", candidate: {}, diffs: [],
+      feedback: [], proposal_id: null, experiment: null, evaluation: {},
+      target: { request: { prompt_workspace: true } } }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Reject this Prompts candidate");
+  await userEvent.type(screen.getByLabelText("Review feedback"), "Keep the existing prompt");
+  await userEvent.click(screen.getByRole("button", { name: "Reject with feedback" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/candidate/decision", "POST", {
+    decision: "reject", reason: "Keep the existing prompt",
+  }));
 });
 
 it("reuses the prepare request after response loss", async () => {
@@ -252,6 +274,24 @@ it("keeps rollback available for a metadata-only revoked revision", async () => 
   expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/revoked/decision", "POST", {
     decision: "rollback", reason: "Recover default", expected_active_id: "revoked",
   });
+});
+
+it("keeps rollback available for a historical active Prompts revision", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.endsWith("/decision")) return { saved: true };
+    return [{ refinement_id: "active-prompt", objective: "Historical Prompts revision", status: "active",
+      active_refinement_id: "active-prompt", candidate: {}, feedback: [], experiment: null,
+      evaluation: {}, target: { request: { prompt_workspace: true } } }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await screen.findByText("Historical Prompts revision");
+  await userEvent.type(screen.getByPlaceholderText("Explain your decision, including quality and regressions."), "Restore the previous drafts");
+  await userEvent.click(screen.getByRole("button", { name: "Roll back" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/active-prompt/decision", "POST", {
+    decision: "rollback", reason: "Restore the previous drafts", expected_active_id: "active-prompt",
+  }));
 });
 
 it("withholds adoption while retained review artifacts are unavailable", async () => {

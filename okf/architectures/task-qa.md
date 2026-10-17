@@ -31,6 +31,7 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
@@ -396,6 +397,9 @@ The success link opens Prompts for testing; Refine these drafts with feedback
 prepares the next iteration from those saved drafts and retains prior feedback.
 Plugin proposals retain their evaluation-gated private activation flow. The API
 refuses activation for Prompts targets; historical active revisions can still roll back.
+The Prompts review form, apply/reject actions, applied receipt and cache refresh live
+in `PromptsDraftReview`; candidate evidence and diffs remain shared with plugin revisions.
+Evaluation setup remains in the refinement card.
 
 Draft application validates the full frozen bundle and selected file boundaries
 inside one transaction, checking repository ownership, import, enabled skill roots,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import {
   fetchCustomBenchmarks,
@@ -13,6 +13,7 @@ import {
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
 import { Experiment } from "./experiment";
+import { PromptsDraftReview } from "./prompts-draft-review";
 
 type Target = {
   key: string;
@@ -391,14 +392,7 @@ function RevisionCard({
   onRevise: () => void;
 }) {
   const [reason, setReason] = useState("");
-  const queryClient = useQueryClient();
-  const [reviewedPaths, setReviewedPaths] = useState<string[]>([]);
-  const [draftSaved, setDraftSaved] = useState(false);
   const isPrompts = revision.target.request?.prompt_workspace === true;
-  const applied = draftSaved || revision.feedback.some((item) =>
-    item.decision === "apply_draft" && item.refinement_id === revision.refinement_id,
-  );
-  const diffReviewed = !!revision.diffs?.length && revision.diffs.every((file) => reviewedPaths.includes(file.path));
   const [evaluationBenchmark, setEvaluationBenchmark] = useState(
     revision.target.benchmark_id ?? benchmarkId ?? "",
   );
@@ -455,13 +449,6 @@ function RevisionCard({
         "POST",
         body,
       );
-      if (suffix === "decision" && (body as { decision?: string })?.decision === "apply_draft") {
-        setDraftSaved(true);
-        await queryClient.invalidateQueries({ predicate: ({ queryKey }) =>
-          queryKey[0] === "custom-benchmarks" && queryKey[2] === revision.target.benchmark_id && queryKey[3] === "prompts",
-        });
-        await queryClient.invalidateQueries({ queryKey: ["refinement-targets"] });
-      }
       await onRefresh();
     } catch (cause) {
       setError(String(cause));
@@ -470,6 +457,87 @@ function RevisionCard({
       setBusy(false);
     }
   }
+
+  /** Keep the evidence and diff presentation common to both review paths. */
+  function renderEvidence(onDiffOpened: (path: string) => void) {
+    return (
+      <>
+        {revision.candidate.rationale ? (
+          <p>{revision.candidate.rationale}</p>
+        ) : null}
+        {revision.diffs?.map((file) => (
+          <details key={file.path} onToggle={(event) => {
+            if (event.currentTarget.open) onDiffOpened(file.path);
+          }}>
+            <summary>{file.path}</summary>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">
+              {file.diff}
+            </pre>
+          </details>
+        ))}
+        {revision.candidate.changes?.map((change) => (
+          <details key={change.path}>
+            <summary>Evidence for {change.path}</summary>
+            {change.claims.map((claim, index) => (
+              <div className="space-y-1 py-2" key={index}>
+                <p>
+                  {claim.basis}: {claim.rationale}
+                </p>
+                <p>Expected effect: {claim.expected_effect}</p>
+                <p>{claim.limitations.join(" · ")}</p>
+                <div className="flex flex-wrap gap-2">
+                  {claim.source_ids.map((id, sourceIndex) => (
+                    <button
+                      key={id}
+                      className="button-secondary"
+                      onClick={() => setSourceId(id)}
+                    >
+                      Read source {sourceIndex + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </details>
+        ))}
+        {sourceId ? (
+          <aside className="rounded border border-border-soft p-2">
+            <button className="button-secondary" onClick={() => setSourceId("")}>
+              Close evidence
+            </button>
+            {source.data ? (
+              <>
+                <p>
+                  {source.data.kind} · {source.data.path}
+                </p>
+                <p className="break-all text-xs">{source.data.digest}</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">
+                  {source.data.text}
+                </pre>
+                {source.data.omitted_bytes ? (
+                  <p>
+                    {source.data.omitted_bytes} more bytes remain in the retained
+                    source file.
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <p>{source.error?.message ?? "Loading evidence…"}</p>
+            )}
+          </aside>
+        ) : null}
+        {revision.candidate.counterexamples?.map((value, index) => (
+          <p key={index} className="text-xs">
+            {value}
+          </p>
+        ))}
+        {revision.candidate.evaluation_notes ? (
+          <p>{revision.candidate.evaluation_notes}</p>
+        ) : null}
+      </>
+    );
+  }
+
   return (
     <section className="space-y-3 rounded border border-border-soft p-3">
       <h3 className="font-semibold">{revision.objective}</h3>
@@ -495,100 +563,23 @@ function RevisionCard({
           Launch refinement
         </button>
       ) : null}
-      {revision.candidate.rationale ? (
-        <p>{revision.candidate.rationale}</p>
-      ) : null}
-      {revision.diffs?.map((file) => (
-        <details key={file.path} onToggle={(event) => {
-          if (event.currentTarget.open) setReviewedPaths((paths) => paths.includes(file.path) ? paths : [...paths, file.path]);
-        }}>
-          <summary>{file.path}</summary>
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap text-xs">
-            {file.diff}
-          </pre>
-        </details>
-      ))}
-      {revision.candidate.changes?.map((change) => (
-        <details key={change.path}>
-          <summary>Evidence for {change.path}</summary>
-          {change.claims.map((claim, index) => (
-            <div className="space-y-1 py-2" key={index}>
-              <p>
-                {claim.basis}: {claim.rationale}
-              </p>
-              <p>Expected effect: {claim.expected_effect}</p>
-              <p>{claim.limitations.join(" · ")}</p>
-              <div className="flex flex-wrap gap-2">
-                {claim.source_ids.map((id, sourceIndex) => (
-                  <button
-                    key={id}
-                    className="button-secondary"
-                    onClick={() => setSourceId(id)}
-                  >
-                    Read source {sourceIndex + 1}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </details>
-      ))}
-      {sourceId ? (
-        <aside className="rounded border border-border-soft p-2">
-          <button className="button-secondary" onClick={() => setSourceId("")}>
-            Close evidence
-          </button>
-          {source.data ? (
-            <>
-              <p>
-                {source.data.kind} · {source.data.path}
-              </p>
-              <p className="break-all text-xs">{source.data.digest}</p>
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">
-                {source.data.text}
-              </pre>
-              {source.data.omitted_bytes ? (
-                <p>
-                  {source.data.omitted_bytes} more bytes remain in the retained
-                  source file.
-                </p>
-              ) : null}
-            </>
-          ) : (
-            <p>{source.error?.message ?? "Loading evidence…"}</p>
-          )}
-        </aside>
-      ) : null}
-      {revision.candidate.counterexamples?.map((value, index) => (
-        <p key={index} className="text-xs">
-          {value}
-        </p>
-      ))}
-      {revision.candidate.evaluation_notes ? (
-        <p>{revision.candidate.evaluation_notes}</p>
-      ) : null}
-      {isPrompts && ready ? (
-        <div className="space-y-2">
-          <p>Open each diff above, then save the reviewed changes as drafts in Prompts.</p>
-          <label className="block">
-            Review feedback
-            <textarea className="block w-full border border-border-soft bg-panel p-2"
-              value={reason} onChange={(event) => setReason(event.target.value)}
-              placeholder="Explain your decision, including quality and regressions." />
-          </label>
-          <button className="button-primary"
-            disabled={busy || !diffReviewed || !reason.trim() || !revision.candidate_overlay_id}
-            onClick={() => void action("decision", {
-              decision: "apply_draft", reason,
-              reviewed_candidate_overlay_id: revision.candidate_overlay_id,
-            })}>
-            Apply to Prompts
-          </button>
-        </div>
-      ) : null}
-      {isPrompts && applied ? (
-        <p role="status">Saved as drafts. <a className="underline" href={`/benchmarks/custom/${revision.target.benchmark_id}?view=prompts`}>Open Prompts to test changes</a></p>
-      ) : null}
+      {isPrompts ? (
+        <PromptsDraftReview
+          refinementId={revision.refinement_id}
+          base={base}
+          benchmarkId={revision.target.benchmark_id}
+          candidateOverlayId={revision.candidate_overlay_id}
+          feedback={revision.feedback}
+          diffPaths={revision.diffs?.map((file) => file.path) ?? []}
+          ready={ready}
+          busy={busy}
+          onBusyChange={setBusy}
+          onClearError={() => setError("")}
+          onRefresh={onRefresh}
+          onRevise={onRevise}
+          renderEvidence={renderEvidence}
+        />
+      ) : renderEvidence(() => {})}
       {ready && !revision.experiment ? (
         <>
           <label className="block">
@@ -686,9 +677,9 @@ function RevisionCard({
           Review {index === 0 ? "baseline" : "candidate"} evaluation
         </a>
       ))}
-      {ready || revision.status === "active" ? (
+      {(!isPrompts || !ready) && (ready || revision.status === "active") ? (
         <>
-          {!isPrompts || !ready ? <label className="block">
+          <label className="block">
             Review feedback
             <textarea
               className="block w-full border border-border-soft bg-panel p-2"
@@ -696,7 +687,7 @@ function RevisionCard({
               onChange={(event) => setReason(event.target.value)}
               placeholder="Explain your decision, including quality and regressions."
             />
-          </label> : null}
+          </label>
           {ready ? (
             <>
               <button
@@ -708,7 +699,7 @@ function RevisionCard({
               >
                 Reject with feedback
               </button>
-              {!isPrompts && revision.evaluation.group_ids?.length ? (
+              {revision.evaluation.group_ids?.length ? (
                 <button
                   className="button-primary"
                   disabled={busy || !reason.trim()}
@@ -753,9 +744,6 @@ function RevisionCard({
         <button className="button-secondary" onClick={onRevise} disabled={revision.evidence_unavailable}>
           Revise with feedback
         </button>
-      ) : null}
-      {isPrompts && applied && ready ? (
-        <button className="button-secondary" onClick={onRevise}>Refine these drafts with feedback</button>
       ) : null}
     </section>
   );
