@@ -289,10 +289,12 @@ it("selects every task instruction at once, and clears them the same way", /** H
 
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).toBeChecked();
   expect(all).toBeChecked();
-  await waitFor(() => expect(new Set(views.get(BENCHMARK)?.selected_task_ids)).toEqual(new Set([TASK, OTHER_TASK])));
+  await waitFor(/** The server holds both tasks. */ () =>
+    expect(new Set(views.get(BENCHMARK)?.selected_task_ids)).toEqual(new Set([TASK, OTHER_TASK])),
+  );
   await user.click(all);
   expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" })).not.toBeChecked();
-  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([]));
+  await waitFor(/** The server holds none. */ () => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([]));
 });
 
 it("sends quick ticks in order, only the latest after the save in flight", async () => {

@@ -220,7 +220,7 @@ function BenchmarkPromptsWorkspace({
   /** Ticks every listed task for the bulk edit, or clears them all. */
   const selectAllTasks = (ticked: boolean) => {
     setTouched(true);
-    setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map((task) => task.taskId) : []));
+    setSelected(new Set(ticked ? (listing.data?.tasks ?? []).map(/** The task's id. */ (task) => task.taskId) : []));
   };
 
   return (
@@ -343,7 +343,7 @@ function PromptTree({
   readonly onSelectAll: (ticked: boolean) => void;
 }) {
   const total = listing.tasks.length;
-  const ticked = listing.tasks.filter((task) => selected.has(task.taskId)).length;
+  const ticked = listing.tasks.filter(/** Ticked for the bulk edit. */ (task) => selected.has(task.taskId)).length;
   const some = ticked > 0 && ticked < total;
   return (
     <nav aria-label="Prompts" className="border-r border-border-soft p-4 text-[13px]">
