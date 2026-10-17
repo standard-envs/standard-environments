@@ -91,6 +91,7 @@ covers:
   - "web/src/components/task-qa/workspace.tsx"
   - "web/src/components/task-qa/conversation.tsx"
   - "web/src/components/task-qa/transcript.tsx"
+  - "web/src/components/task-qa/conversation.module.css"
   - "web/src/components/task-qa/evidence-picker.tsx"
   - "web/src/components/task-qa/group-picker.tsx"
   - "services/api/src/ge_api/services/task_qa_choices.py"
@@ -122,9 +123,10 @@ use their tasks' drafts and do not require a GitHub connection.
 ## Conversation and evidence
 
 The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
-The transcript and composer use white paper with dark text in both themes; evidence
-and refinement controls retain the surrounding slate chrome. Code blocks remain dark,
-and links, errors, placeholders and keyboard focus use contrasting paper colors.
+Message bubbles and the message input use white paper with dark text in both themes.
+The empty suggestions, conversation status, evidence and proposal details, export
+links, and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
+dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
 messages; sequence numbers replay events without duplicating text. Stop interrupts
 the native turn and preserves the conversation. A closed SSE transport reconnects

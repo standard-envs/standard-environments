@@ -230,7 +230,7 @@ Gently rounded and consistent. Controls use 10px corners, cards and panels 12px,
 
 ### Task QA conversation
 
-The conversation transcript and composer use white paper with neutral near-black text in both themes. User messages use a subtle neutral wash; links, focus and error states retain their paper colors, and fenced code stays dark. Evidence and refinement controls remain in the surrounding chrome.
+Task QA message bubbles and the message input use white paper with neutral near-black text in both themes. The empty suggestions, conversation status, evidence and proposal details, export links, and Stop/Send controls stay in the surrounding slate chrome. Links, focus and error states retain their contrasting colors on paper, and fenced code stays dark.
 
 ### Inputs / Fields
 - **Style:** Slate Raised fill, a mid-slate outline, 10px corners.

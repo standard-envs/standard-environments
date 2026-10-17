@@ -279,7 +279,7 @@ export function Conversation({
         ) : null}
         {row ? <Refinement row={row} benchmarkId={benchmarkId} /> : null}
         <ThreadPrimitive.Viewport
-          className={`paper ${styles.chatPaper} ${styles.chatViewport} min-h-32 flex-1 space-y-4 overflow-y-auto rounded-xl border border-border-soft border-b-0 p-3`}
+          className="min-h-32 flex-1 space-y-4 overflow-y-auto rounded-t-xl rounded-b-none border border-border-soft border-b-0 p-3"
         >
           <ThreadPrimitive.Empty>
             <div className="space-y-3 p-3 text-sm text-muted">
@@ -442,7 +442,7 @@ export function Conversation({
           ) : null}
         </ThreadPrimitive.Viewport>
         <footer
-          className={`paper ${styles.chatPaper} ${styles.chatFooter} space-y-2 border border-border-soft border-t-0 p-3`}
+          className="space-y-2 rounded-t-none rounded-b-xl border border-border-soft border-t-0 p-3"
         >
           <div aria-live="polite" className="text-xs text-muted">
             {sending
@@ -462,7 +462,7 @@ export function Conversation({
             <ComposerPrimitive.Input
               aria-label="Message Task QA"
               placeholder="Ask about the selected tasks and runs…"
-              className="min-h-20 w-full resize-none bg-transparent text-sm caret-accent outline-none placeholder:text-faint"
+              className={`paper ${styles.chatPaper} min-h-20 w-full resize-none rounded p-2 text-sm caret-accent outline-none placeholder:text-faint`}
             />
             <div className="flex justify-end gap-2">
               <ComposerPrimitive.Cancel disabled={sending} className="button-secondary">

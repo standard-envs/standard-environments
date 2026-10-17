@@ -6,31 +6,6 @@
   color: var(--text);
 }
 
-:global([data-theme="light"]) .chatPaper.chatPaper {
-  --text: oklch(0.14 0 0);
-  --muted: oklch(0.24 0 0);
-  --faint: oklch(0.32 0 0);
-  --elev: oklch(0.965 0.004 240);
-}
-
-.chatViewport.chatViewport {
-  border-radius: 12px 12px 0 0;
-  border-bottom-width: 0;
-  box-shadow:
-    0 calc(0px - var(--paper-mat-size)) 0 var(--paper-mat),
-    var(--paper-mat-size) 0 0 var(--paper-mat),
-    calc(0px - var(--paper-mat-size)) 0 0 var(--paper-mat);
-}
-
-.chatFooter.chatFooter {
-  border-radius: 0 0 12px 12px;
-  border-top: 1px solid var(--border-soft);
-  box-shadow:
-    0 var(--paper-mat-size) 0 var(--paper-mat),
-    var(--paper-mat-size) 0 0 var(--paper-mat),
-    calc(0px - var(--paper-mat-size)) 0 0 var(--paper-mat);
-}
-
 .chatPaper :global(.prose a) {
   color: var(--accent);
   text-decoration: underline;

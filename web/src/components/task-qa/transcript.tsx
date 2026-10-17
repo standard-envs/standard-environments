@@ -4,6 +4,7 @@ import { MessagePrimitive, type ThreadMessageLike } from "@assistant-ui/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { QaTurn } from "@/data/task-qa-client";
+import styles from "./conversation.module.css";
 
 /** Render model text as Markdown, including evidence links, without raw HTML. */
 function MarkdownText({ text }: { text: string }) {
@@ -22,7 +23,9 @@ function MarkdownText({ text }: { text: string }) {
 /** User questions retain their own distinct surface in the transcript. */
 export function UserMessage() {
   return (
-    <MessagePrimitive.Root className="ml-8 max-w-[75ch] rounded-lg border border-border-soft bg-elev p-3">
+    <MessagePrimitive.Root
+      className={`paper ${styles.chatPaper} ml-8 max-w-[75ch] rounded-lg border border-border-soft p-3`}
+    >
       <div className="mb-1 text-xs text-muted">You</div>
       <MessagePrimitive.Content components={{ Text: MarkdownText }} />
     </MessagePrimitive.Root>
@@ -32,7 +35,9 @@ export function UserMessage() {
 /** Assistant messages share GE typography and keep citations interactive. */
 export function AssistantMessage() {
   return (
-    <MessagePrimitive.Root className="mr-3 max-w-[75ch] p-3">
+    <MessagePrimitive.Root
+      className={`paper ${styles.chatPaper} mr-3 max-w-[75ch] rounded-lg border border-border-soft p-3`}
+    >
       <div className="mb-1 text-xs text-muted">Task QA</div>
       <MessagePrimitive.Content components={{ Text: MarkdownText }} />
     </MessagePrimitive.Root>
