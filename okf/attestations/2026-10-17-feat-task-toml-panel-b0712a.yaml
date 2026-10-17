@@ -36,3 +36,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because workbench.tsx, dataset-client.ts and hooks.ts changed. Searched each note for task.toml, loadTaskPreviewWorkspace, fetchTaskInspection, TaskInspection, Task definition, run pane, the workspace route, task_toml, verifier_mode and environment_mode: the hits are the grading_type reader (trial-stream.ts, unchanged), trial-level verifier_environment_mode and the exact-run stage chip, none of which this diff changes. The notes were not otherwise read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat-task-toml-panel"
+  at: "2026-10-17T15:59:11Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against services/task_workspace.parsed_task_toml, routers/authoring.read_task_workspace and web components/task-toml-panel.tsx (compileEdits, stage). The rest of both notes was not re-read."
+  details: "Review fixes (2026-10-17): task-toml.md says config and verifier_modes are null when a stored file no longer parses or validates and the read still succeeds; ui-lab-consoles.md says the panel keeps one edit per field and drops an edit that only added a field when it is unset."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/feat-task-toml-panel"
+  at: "2026-10-17T15:59:11Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences against services/task_workspace.parsed_task_toml, routers/authoring.read_task_workspace and web components/task-toml-panel.tsx (compileEdits, stage). The rest of both notes was not re-read."
+  details: "Review fixes (2026-10-17): task-toml.md says config and verifier_modes are null when a stored file no longer parses or validates and the read still succeeds; ui-lab-consoles.md says the panel keeps one edit per field and drops an edit that only added a field when it is unset."
