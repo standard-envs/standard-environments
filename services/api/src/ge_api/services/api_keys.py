@@ -42,6 +42,31 @@ def _generate_prefix() -> str:
     return secrets.token_hex(6)
 
 
+def _new_secret() -> tuple[str, str]:
+    """A fresh key secret and the salt its hash is stored under."""
+    return secrets.token_urlsafe(_SECRET_BYTES), secrets.token_hex(_SALT_BYTES)
+
+
+def _key_row(
+    user_id: str,
+    secret: str,
+    salt: str,
+    *,
+    label: str | None,
+    expires_at: datetime | None,
+) -> ApiKey:
+    """*user_id*'s row for *secret* under a fresh prefix; a prefix collision retries
+    with another row, and each caller keeps its own transaction and audit."""
+    return ApiKey(
+        prefix=_generate_prefix(),
+        user_id=user_id,
+        salt=salt,
+        key_hash=_hash(secret, salt),
+        label=label,
+        expires_at=expires_at,
+    )
+
+
 def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
     if not presented.startswith(key_prefix):
         return None
@@ -128,16 +153,14 @@ class ApiKeyRepository:
         label: str | None = None,
         expires_in_days: int | None = None,
     ) -> str:
-        secret = secrets.token_urlsafe(_SECRET_BYTES)
-        salt = secrets.token_hex(_SALT_BYTES)
-        key_hash = _hash(secret, salt)
+        secret, salt = _new_secret()
         expires_at = (
             datetime.now(UTC) + timedelta(days=expires_in_days)
             if expires_in_days is not None
             else None
         )
         for _ in range(_PREFIX_ATTEMPTS):
-            prefix = _generate_prefix()
+            row = _key_row(user_id, secret, salt, label=label, expires_at=expires_at)
             try:
                 async with self._sessions() as session, session.begin():
                     # Locked on this session, never a nested one (PR 276).
@@ -148,24 +171,15 @@ class ApiKeyRepository:
                         is None
                     ):
                         raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
-                    session.add(
-                        ApiKey(
-                            prefix=prefix,
-                            user_id=user_id,
-                            salt=salt,
-                            key_hash=key_hash,
-                            label=label,
-                            expires_at=expires_at,
-                        )
-                    )
-                    session.add(_event(prefix, user_id, "created", "operator"))
+                    session.add(row)
+                    session.add(_event(row.prefix, user_id, "created", "operator"))
             except IntegrityError as exc:
                 # 23505 is unique_violation -- the colliding prefix, not an
                 # unknown user_id's FK violation, which must still raise.
                 if getattr(exc.orig, "sqlstate", None) != "23505":
                     raise
                 continue
-            return f"{self._key_prefix}{prefix}.{secret}"
+            return f"{self._key_prefix}{row.prefix}.{secret}"
         raise RuntimeError("could not allocate a unique API key prefix")
 
     async def revoke(self, prefix: str) -> bool:
@@ -239,21 +253,12 @@ async def issue_own_key(
         raise ApiKeyLimited(
             f"at most {MAX_KEYS_PER_HOUR} keys an hour; try again later", rate=True
         )
-    secret = secrets.token_urlsafe(_SECRET_BYTES)
-    salt = secrets.token_hex(_SALT_BYTES)
+    secret, salt = _new_secret()
+    expires_at = (
+        now + timedelta(days=expires_in_days) if expires_in_days is not None else None
+    )
     for _ in range(_PREFIX_ATTEMPTS):
-        row = ApiKey(
-            prefix=_generate_prefix(),
-            user_id=user_id,
-            salt=salt,
-            key_hash=_hash(secret, salt),
-            label=label,
-            expires_at=(
-                now + timedelta(days=expires_in_days)
-                if expires_in_days is not None
-                else None
-            ),
-        )
+        row = _key_row(user_id, secret, salt, label=label, expires_at=expires_at)
         try:
             async with session.begin_nested():
                 session.add(row)

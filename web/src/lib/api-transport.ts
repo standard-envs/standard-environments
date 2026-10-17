@@ -13,9 +13,9 @@ async function forwardIdentifiedRequest(
   configuration: { origin: string; upstream: string },
   authHeader: [name: string, value: string],
   fetcher: typeof fetch,
-  ambient = true,
-  // Bundle limit plus multipart framing; the API's own cap is authoritative.
-  maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024,
+  // Each bridge states its policy: whether its identity rides ambient browser credentials
+  // (so needs the origin check), and its largest body, else the bundle limit plus framing.
+  { ambient, maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024 }: { ambient: boolean; maxBodyBytes?: number },
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
@@ -134,7 +134,7 @@ export async function forwardAuthenticatedRequest(
     return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
   return withUploadSlot(request, path, `session:${accessToken}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, true, uploadBodyLimit(request, path),
+    request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path) },
   ));
 }
 
@@ -229,7 +229,7 @@ export async function forwardApiKeyRequest(
 ): Promise<Response> {
   const limit = isUpload(request, path) ? uploadBodyLimit(request, path) : API_KEY_BODY_BYTES;
   return withUploadSlot(request, path, `key:${apiKey}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, false, limit,
+    request, path, configuration, ["Authorization", `Bearer ${apiKey}`], fetcher, { ambient: false, maxBodyBytes: limit },
   ));
 }
 
@@ -249,6 +249,6 @@ export async function forwardDevHeaderRequest(
     });
   }
   return withUploadSlot(request, path, `dev:${devUserId}`, () => forwardIdentifiedRequest(
-    request, path, configuration, ["X-Dev-User", devUserId], fetcher, true, uploadBodyLimit(request, path),
+    request, path, configuration, ["X-Dev-User", devUserId], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path) },
   ));
 }
