@@ -327,6 +327,7 @@ __all__ = [
     "PromptWorkspace",
     "PromptWorkspaceDraft",
     "PromptWorkspaceFile",
+    "PromptWorkspaceView",
     "RepoBenchmark",
     "RepoImport",
     "RepoImportTask",
@@ -366,6 +367,7 @@ from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspace,
     PromptWorkspaceDraft,
     PromptWorkspaceFile,
+    PromptWorkspaceView,
 )
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,

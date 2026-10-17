@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     PromptWorkspace,
     PromptWorkspaceDraft,
     PromptWorkspaceFile,
+    PromptWorkspaceView,
     RepoBenchmark,
     RepoImport,
     RepoImportTask,
@@ -56,6 +57,8 @@ from ge_api.prompt_workspace_schemas import (
     PromptTaskRead,
     PromptTreeEntry,
     PromptTreeRead,
+    PromptViewRead,
+    PromptViewWrite,
 )
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -553,7 +556,51 @@ async def list_prompts(
             await _task_read(session, storage, folder, task_id, f"{org}/{name}", drafts)
             for folder, task_id, org, name in await _task_rows(session, base)
         ],
+        view=await _view_read(session, principal, benchmark_id),
     )
+
+
+async def _view_read(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> PromptViewRead:
+    """The caller's remembered ticks here; empty and unsaved without a row."""
+    row = await session.get(PromptWorkspaceView, (principal.user_id, benchmark_id))
+    if row is None:
+        return PromptViewRead()
+    return PromptViewRead(
+        open_paths=list(row.open_paths),
+        selected_task_ids=list(row.selected_task_ids),
+        saved=True,
+    )
+
+
+async def save_view(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    view: PromptViewWrite,
+) -> PromptViewRead:
+    """Replace the caller's ticks on a benchmark they can read; never shared."""
+    await load_base(session, principal, benchmark_id)
+    values = {
+        "user_id": principal.user_id,
+        "benchmark_id": benchmark_id,
+        "open_paths": view.open_paths,
+        "selected_task_ids": view.selected_task_ids,
+    }
+    await session.execute(
+        pg_insert(PromptWorkspaceView)
+        .values(values)
+        .on_conflict_do_update(
+            index_elements=["user_id", "benchmark_id"],
+            set_={
+                "open_paths": view.open_paths,
+                "selected_task_ids": view.selected_task_ids,
+                "updated_at": sa.func.now(),
+            },
+        )
+    )
+    return PromptViewRead(**view.model_dump(), saved=True)
 
 
 async def _task_read(

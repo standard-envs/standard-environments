@@ -54,6 +54,21 @@ class PromptPullRequestLink(BaseModel):
     branch: str
 
 
+class PromptViewWrite(BaseModel):
+    """The caller's ticks on a benchmark's prompts, saved whole on every change."""
+
+    #: Files open to edit, in the order they were opened.
+    open_paths: list[str] = Field(default_factory=list)
+    #: Tasks ticked for a bulk instruction edit.
+    selected_task_ids: list[UUID] = Field(default_factory=list)
+
+
+class PromptViewRead(PromptViewWrite):
+    """The caller's remembered ticks; `saved` is false until they first tick one."""
+
+    saved: bool = False
+
+
 class PromptListingRead(BaseModel):
     """What a benchmark's repository declares as prompts at the imported commit."""
 
@@ -74,6 +89,8 @@ class PromptListingRead(BaseModel):
     #: Edits of files the listing no longer shows (gone from the commit or no longer
     #: picked); they still reach a pull request until discarded.
     unlisted: list[PromptFileRead] = []
+    #: The caller's own ticks from their last visit, wherever it was.
+    view: PromptViewRead = Field(default_factory=lambda: PromptViewRead())
 
 
 class PromptEditRead(BaseModel):

@@ -49,6 +49,7 @@ export function listingWire(overrides: Record<string, unknown> = {}) {
         other_changes: ["tests/test.sh"],
       },
     ],
+    view: { open_paths: [], selected_task_ids: [], saved: false },
     ...overrides,
   };
 }
