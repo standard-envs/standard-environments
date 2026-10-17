@@ -435,6 +435,44 @@ def test_timeout_notifies_exact_terminal_event_with_last_observed_head(
     assert notify.call_args.args == ([{"event": "watch_timeout"}], OLD)
 
 
+@pytest.mark.parametrize("terminal", ["watch_timeout", "watch_failed"])
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("queue unavailable"), subprocess.TimeoutExpired("codex queue", 30)],
+)
+def test_terminal_notification_retries_without_more_github_polls(
+    tmp_path, monkeypatch, terminal, error
+):
+    """Terminal delivery gets bounded retries after the polling deadline or failure."""
+    clock = [0, 11] if terminal == "watch_timeout" else [0, 0]
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=clock))
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    snapshot = Mock(side_effect=RuntimeError("GitHub unavailable"))
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    notify = Mock(side_effect=[error, True])
+    result = watcher.watch(options(tmp_path, max_errors=2), notify)
+    assert result == (2 if terminal == "watch_timeout" else 1)
+    assert notify.call_count == 2
+    assert all(
+        call.args == ([{"event": terminal}], "") for call in notify.call_args_list
+    )
+    assert snapshot.call_count == (0 if terminal == "watch_timeout" else 1)
+    sleep.assert_called_once_with(1)
+
+
+def test_terminal_delivery_retry_limit_is_finite(tmp_path, monkeypatch):
+    """Persistent terminal queue failure exits after exactly the configured attempts."""
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=[0, 11]))
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    notify = Mock(side_effect=RuntimeError("queue unavailable"))
+    with pytest.raises(RuntimeError, match="queue unavailable"):
+        watcher.watch(options(tmp_path, max_errors=2), notify)
+    assert notify.call_count == 2
+    sleep.assert_called_once_with(1)
+
+
 def test_invalid_state_does_not_rebaseline(tmp_path):
     """Broken or mismatched durable state must fail instead of hiding fresh feedback."""
     args = options(tmp_path)

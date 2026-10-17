@@ -152,6 +152,7 @@ feedback from other users and terminal current-head Codex results are actionable
 The authenticated GitHub user's own replies and running/missing review states
 do not queue follow-ups. The initial baseline retains its URL backlog and adds
 author metadata so the hook excludes that user's existing replies too.
+A first snapshot of an already closed PR also emits a closure notification.
 A batch uses one fixed prompt with event metadata and
 URLs; review bodies never enter the queued message. Comment fingerprints retain
 edits at an existing URL. Events are evidence for triage, never merge authority.
@@ -193,7 +194,14 @@ cannot restore an inactive registration. The same lock covers delivery admission
 through queue completion, so a completed disarm cannot be followed by a new
 queue request. Notification failures count toward the
 consecutive error limit even when GitHub polling succeeds; snapshots advance
-only after notification succeeds. A crash can still repeat an accepted batch
+only after notification succeeds. Terminal timeout and failure notifications
+get up to `max_errors` delivery attempts (five for a registered watcher), with
+at most one second between attempts and the existing 30-second queue timeout
+per attempt. This delivery grace may continue after the polling deadline,
+without more GitHub requests. Malformed JSON or nonobject snapshots and receipts
+report an error and deactivate the registration with its PID cleared; registration
+commands also reject nonobject JSON with a structured error.
+A crash can still repeat an accepted batch
 before its receipt is saved, so delivery is at least once and the orchestrator
 must deduplicate events.
 This is session-bound local development tooling, with no production dependency

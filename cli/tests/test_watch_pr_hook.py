@@ -149,6 +149,87 @@ def test_builtin_timeout_is_caught_and_registration_finalized(
     assert error.call_count == (1 if source == "watch" else 5)
 
 
+@pytest.mark.parametrize("raw", ["not JSON", "[]", "null", '"invalid"'])
+def test_invalid_watch_state_still_finalizes_registration(tmp_path, monkeypatch, raw):
+    """Unusable saved snapshots cannot bypass inactive worker finalization."""
+    path, _ = config(tmp_path)
+    path.with_suffix(".watch.json").write_text(raw)
+    snapshot = Mock()
+    monkeypatch.setattr(watcher, "snapshot", snapshot)
+    assert hook.run(path) == 1
+    snapshot.assert_not_called()
+    final = json.loads(path.read_text())
+    assert not final["active"]
+    assert final["pid"] is None
+    assert final["exit_code"] == 1
+
+
+@pytest.mark.parametrize("raw", ["[]", "null", '"invalid"'])
+def test_nonobject_delivery_receipt_cannot_dispatch_or_bypass_finalization(
+    tmp_path, monkeypatch, raw
+):
+    """Invalid outbox shapes fail through the bounded inactive shutdown path."""
+    path, _ = config(tmp_path)
+    path.with_suffix(".delivery.json").write_text(raw)
+    monkeypatch.setattr(
+        watcher,
+        "snapshot",
+        lambda *_: {
+            "head": HEAD,
+            "state": "open",
+            "records": [
+                {
+                    "id": 1,
+                    "kind": "issue_comment",
+                    "body": "Feedback",
+                    "html_url": "https://github.com/o/r/pull/1#feedback",
+                    "user": {"login": "reviewer"},
+                }
+            ],
+            "checks": [],
+        },
+    )
+    monkeypatch.setattr(watcher.time, "sleep", Mock())
+    queue = Mock()
+    monkeypatch.setattr(hook.subprocess, "run", queue)
+    assert hook.run(path) == 1
+    queue.assert_not_called()
+    final = json.loads(path.read_text())
+    assert not final["active"]
+    assert final["pid"] is None
+    assert final["exit_code"] == 1
+
+
+def test_initial_closed_snapshot_delivers_closure_and_stops(tmp_path, monkeypatch):
+    """Closure before the first poll still notifies the registered thread."""
+    path, _ = config(tmp_path)
+    monkeypatch.setattr(
+        watcher,
+        "snapshot",
+        lambda *_: {"head": HEAD, "state": "closed", "records": [], "checks": []},
+    )
+    queue = Mock(return_value=subprocess.CompletedProcess([], 0, "Queued", ""))
+    monkeypatch.setattr(hook.subprocess, "run", queue)
+    assert hook.run(path) == 0
+    queue.assert_called_once()
+    payload = json.loads(queue.call_args.args[0][-1].split("\n", 1)[1])
+    assert payload["events"] == [{"event": "pr_state", "state": "closed", "head": HEAD}]
+    assert not json.loads(path.read_text())["active"]
+
+
+@pytest.mark.parametrize("command", ["status", "disarm"])
+def test_cli_rejects_nonobject_registration_cleanly(tmp_path, monkeypatch, command):
+    """Registration commands reject malformed JSON objects without mutating them."""
+    path, _ = config(tmp_path)
+    path.write_text("[]")
+    monkeypatch.setattr(hook, "registration", lambda thread: path)
+    monkeypatch.setattr(
+        hook.sys, "argv", ["watch_pr_hook.py", command, "--thread", THREAD]
+    )
+    assert hook.main() == 1
+    assert path.read_text() == "[]"
+
+
 def test_delivery_uses_explicit_thread_and_fixed_prompt_then_deduplicates(
     tmp_path, monkeypatch
 ):

@@ -164,6 +164,8 @@ def transition(previous: dict, data: dict, bot: str = BOT) -> tuple[dict, list[d
                 },
             }
         )
+        if data["state"] != "open":
+            events.append({"event": "pr_state", "state": data["state"], "head": head})
     elif previous["head"] != head:
         events.append({"event": "head_changed", "head": head})
     for record in data["records"]:
@@ -262,6 +264,33 @@ def emit(event: dict) -> None:
     print(json.dumps(event, separators=(",", ":")), flush=True)
 
 
+def notify_terminal(
+    args: argparse.Namespace,
+    notify: Callable[[list[dict], str], bool] | None,
+    event: str,
+    head: str,
+) -> None:
+    """Retry terminal delivery within a bounded grace period without more polling."""
+    if notify is None:
+        return
+    for attempt in range(args.max_errors):
+        try:
+            notify([{"event": event}], head)
+            return
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            emit(
+                {
+                    "event": "terminal_notification_error",
+                    "terminal": event,
+                    "attempt": attempt + 1,
+                    "detail": str(error)[:500],
+                }
+            )
+            if attempt + 1 == args.max_errors:
+                raise
+            time.sleep(min(args.interval, 1))
+
+
 def watch(
     args: argparse.Namespace,
     notify: Callable[[list[dict], str], bool] | None = None,
@@ -315,14 +344,12 @@ def watch(
                 emit({"event": "poll_error", "detail": detail})
                 save(path, previous)
             if args.once or failures >= args.max_errors:
-                if notify:
-                    notify([{"event": "watch_failed"}], previous.get("head", ""))
+                notify_terminal(args, notify, "watch_failed", previous.get("head", ""))
                 return 1
             delay = min(args.interval * 2 ** min(failures, 8), 300)
         time.sleep(min(delay, max(0, deadline - time.monotonic())))
     emit({"event": "watch_timeout"})
-    if notify:
-        notify([{"event": "watch_timeout"}], previous.get("head", ""))
+    notify_terminal(args, notify, "watch_timeout", previous.get("head", ""))
     return 2
 
 

@@ -39,12 +39,20 @@ def registration(thread: str) -> Path:
     return Path.home() / ".cache/ge-watch-pr/hooks" / checkout / f"{thread}.json"
 
 
+def read_object(path: Path) -> dict:
+    """Load hook-owned JSON objects, rejecting malformed shapes before dispatch."""
+    value = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{path.name} must be a JSON object")
+    return value
+
+
 @contextmanager
 def edit_registration(path: Path) -> Iterator[dict]:
     """Serialize registration updates independently of the long-lived worker lock."""
     with path.with_suffix(".registration.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        config = json.loads(path.read_text()) if path.exists() else {}
+        config = read_object(path)
         yield config
         watch_pr.save(path, config)
 
@@ -97,7 +105,7 @@ def deliver(path: Path, config: dict, events: list[dict], head: str) -> bool:
             json.dumps(payload, sort_keys=True).encode()
         ).hexdigest()
         receipt_path = path.with_suffix(".delivery.json")
-        receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else {}
+        receipt = read_object(receipt_path)
         # The arm deadline distinguishes identical terminal events from later arms.
         if receipt.get("fingerprint") == fingerprint and receipt.get("accepted"):
             return True
@@ -184,11 +192,12 @@ def run(path: Path) -> int:
                 lambda events, head: deliver(path, config, events, head),
                 lambda: not json.loads(path.read_text())["active"],
             )
+            state = read_object(state_path)
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
             # Builtin TimeoutError inherits OSError and reaches this finalization path.
             watch_pr.emit({"event": "hook_error", "detail": str(error)[:500]})
             result = 1
-        state = json.loads(state_path.read_text()) if state_path.exists() else {}
+            state = {}
         with edit_registration(path) as config:
             config.update(
                 active=config["active"]
@@ -308,7 +317,7 @@ def main() -> int:
             arm(args)
         else:
             path = registration(args.thread)
-            config = json.loads(path.read_text())
+            config = read_object(path)
             if args.command == "disarm":
                 with edit_registration(path) as config:
                     config["active"] = False
