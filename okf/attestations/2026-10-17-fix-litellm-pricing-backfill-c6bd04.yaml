@@ -1,0 +1,14 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/litellm-pricing-backfill"
+  at: "2026-10-17T16:02:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for 'harbor', '06b5908f' and '42931676'; the only hit is an unrelated Aikido file path. Neither note was re-read."
+  details: "Harbor pin 06b5908f -> 42931676: uv.lock moves only the harbor and harbor-rewardkit git revisions."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/litellm-pricing-backfill"
+  at: "2026-10-17T16:02:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for 'harbor', '06b5908f' and '42931676'; the only hit is an unrelated Aikido file path. Neither note was re-read."
+  details: "Harbor pin 06b5908f -> 42931676: uv.lock moves only the harbor and harbor-rewardkit git revisions."

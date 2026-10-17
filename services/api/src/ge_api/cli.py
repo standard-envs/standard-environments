@@ -191,6 +191,11 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.harbor_pricing_backfill import (
+    AGGREGATE_PRICED_AGENTS,
+    backfill_harbor_pricing,
+    fetch_runner_price_map,
+)
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.image_compose import (
@@ -568,6 +573,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=None, help="Inspect at most this many trials."
     )
     cost_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report without changing rows."
+    )
+    pricing_backfill = sub.add_parser(
+        "pricing-backfill",
+        help="Price stored tokens of uncosted trials as their Harbor adapter does.",
+    )
+    pricing_backfill.add_argument(
+        "--agent",
+        required=True,
+        choices=sorted(AGGREGATE_PRICED_AGENTS),
+        help="Agent whose uncosted trials are priced.",
+    )
+    pricing_backfill.add_argument(
+        "--limit", type=int, default=None, help="Price at most this many trials."
+    )
+    pricing_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."
     )
     runtime_backfill = sub.add_parser(
@@ -3725,6 +3746,24 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_pricing_backfill(args: argparse.Namespace) -> int:
+    """Run the Harbor pricing backfill for one agent and print its report."""
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await backfill_harbor_pricing(
+            session,
+            agent_name=args.agent,
+            price_map=fetch_runner_price_map(),
+            dry_run=args.dry_run,
+            limit=args.limit,
+        )
+    for field in ("scanned", "would_update", "updated", "skipped_unpriced"):
+        print(f"{field.replace('_', ' '):20s} {getattr(report, field)}")
+    return 0
+
+
 async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
@@ -4905,6 +4944,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_job_submit(args)
         if args.command == "cost-backfill":
             return await _run_cost_backfill(args)
+        if args.command == "pricing-backfill":
+            return await _run_pricing_backfill(args)
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
         if args.command == "restore-layered":

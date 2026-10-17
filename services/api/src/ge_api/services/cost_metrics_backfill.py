@@ -38,6 +38,26 @@ def _local_trial_dir(uri: str | None) -> Path | None:
     return Path(unquote(parsed.path))
 
 
+async def sync_cost_attribution(session: AsyncSession, trial: Trial) -> None:
+    """Make the trial's cost attribution match its cost, token counts and measurement
+    source, creating the row when the trial has none."""
+    attribution = await session.get(CostAttribution, trial.trial_id)
+    if attribution is None:
+        attribution = CostAttribution(
+            trial_id=trial.trial_id,
+            job_id=trial.job_id,
+            user_id=trial.submitted_by,
+            model_name=trial.model_name,
+            credential_source=trial.credential_source,
+        )
+        session.add(attribution)
+    attribution.cost_usd = trial.cost_usd
+    attribution.n_input_tokens = trial.n_input_tokens
+    attribution.n_cache_tokens = trial.n_cache_tokens
+    attribution.n_output_tokens = trial.n_output_tokens
+    attribution.cost_measurement_source = trial.cost_measurement_source
+
+
 async def backfill_cost_metrics(
     session: AsyncSession,
     *,
@@ -133,22 +153,7 @@ async def backfill_cost_metrics(
             trial.n_output_tokens,
             trial.cost_measurement_source,
         ) = desired
-        if attribution is None:
-            attribution = CostAttribution(
-                trial_id=trial.trial_id,
-                job_id=trial.job_id,
-                user_id=trial.submitted_by,
-                model_name=trial.model_name,
-                credential_source=trial.credential_source,
-            )
-            session.add(attribution)
-        (
-            attribution.cost_usd,
-            attribution.n_input_tokens,
-            attribution.n_cache_tokens,
-            attribution.n_output_tokens,
-            attribution.cost_measurement_source,
-        ) = desired
+        await sync_cost_attribution(session, trial)
         report.updated += 1
 
     return report
