@@ -136,10 +136,16 @@ Codex must load and trust the project hook before this lifecycle entrypoint runs
 Codex 0.163.0 resolves linked-worktree project hooks from the common checkout's
 `.codex` directory; the feature worktree's hook is not discoverable through that
 path before merge. A cache-only standalone Git fixture confirmed this behavior.
+The command resolves its handler and watcher import from that trusted common
+checkout, even when the feature branch lacks or changes those files. Registration
+identity comes from the invoking worktree's Git root, keeping its watch separate.
 The hook checks the runtime thread against the hook's session ID because Codex
 supplies the parent's session ID to subagent hooks; worker stops cannot rearm it.
 The watcher holds a per-registration lock and retains the original absolute
 deadline across rearming, so frequent turns cannot extend the authorized hour.
+One replacement may wait for that lock if a notification's follow-up turn stops
+before the delivering watcher exits; extra replacements exit. The waiting child
+checks the registration and original deadline after acquiring the worker lock.
 
 Quiet polls call only `gh api`. Existing feedback is reported once; new or edited
 feedback from other users and terminal current-head Codex results are actionable.
@@ -172,8 +178,9 @@ python3 scripts/watch_pr_hook.py disarm --thread ORCHESTRATOR_UUID
 
 Disarming prevents delivery and stops polling at the next interval boundary;
 an in-flight GitHub request can finish first. PR closure, timeout or unrecovered
-errors disable rearming. To begin a new bounded watch for the same PR, explicitly
-arm the inactive registration again after the old worker has exited; `arm`
+errors disable rearming. Launch and worker startup persist inactive state when
+the arm expired before a worker could start. To begin a new bounded watch for the
+same PR, explicitly arm the inactive registration again after the old worker has exited; `arm`
 refuses replacement while that worker holds the lock. Its snapshot and receipts
 remain intact; receipt fingerprints include the arm's deadline so a new explicit
 arm can report an identical timeout or failure. A separate registration update

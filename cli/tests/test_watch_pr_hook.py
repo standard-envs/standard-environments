@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -252,6 +253,110 @@ def test_project_hook_is_supported_stop_command_with_json_output():
     assert entry["type"] == "command"
     assert entry["timeout"] == 10
     assert entry["command"].endswith('/scripts/watch_pr_hook.py" hook')
+
+
+@pytest.mark.parametrize("branch_handler", ["missing", "malicious"])
+def test_linked_worktree_hook_uses_common_handler_and_worktree_registration(
+    tmp_path, monkeypatch, branch_handler
+):
+    """A trusted common hook cannot execute branch code or lose checkout identity."""
+    common = tmp_path / "common checkout"
+    feature = tmp_path / "feature checkout"
+    common.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CODEX_THREAD_ID", THREAD)
+    for name in ("watch_pr_hook.py", "watch_pr.py"):
+        target = common / "scripts" / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_text((SCRIPTS / name).read_text())
+    subprocess.run(["git", "init", "-q", str(common)], check=True)
+    subprocess.run(["git", "-C", str(common), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(common),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(common), "worktree", "add", "-q", "--detach", str(feature)],
+        check=True,
+    )
+    marker = tmp_path / "branch-executed"
+    for name in ("watch_pr_hook.py", "watch_pr.py"):
+        target = feature / "scripts" / name
+        if branch_handler == "missing":
+            target.unlink()
+        else:
+            target.write_text(
+                f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+            )
+    checkout = hashlib.sha256(str(feature.resolve()).encode()).hexdigest()[:16]
+    path = home / ".cache/ge-watch-pr/hooks" / checkout / f"{THREAD}.json"
+    path.parent.mkdir(parents=True)
+    watcher.save(path, {"active": True, "expires_at": 0, "thread": THREAD})
+    command = json.loads((SCRIPTS.parent / ".codex/hooks.json").read_text())["hooks"][
+        "Stop"
+    ][0]["hooks"][0]["command"]
+    result = subprocess.run(
+        command,
+        shell=True,
+        cwd=feature,
+        input=json.dumps({"session_id": THREAD}),
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {}
+    assert not marker.exists()
+    assert not json.loads(path.read_text())["active"]
+
+
+def test_replacement_waits_for_delivering_worker_then_resumes(tmp_path, monkeypatch):
+    """An immediate Stop after delivery retains one replacement across contention."""
+    path, _ = config(tmp_path)
+    watch = Mock(return_value=0)
+    monkeypatch.setattr(watcher, "watch", watch)
+    watcher.save(path.with_suffix(".watch.json"), {"pr_state": "open"})
+    results = []
+    with path.with_suffix(".lock").open("a") as lock:
+        hook.fcntl.flock(lock, hook.fcntl.LOCK_EX | hook.fcntl.LOCK_NB)
+        replacement = threading.Thread(target=lambda: results.append(hook.run(path)))
+        replacement.start()
+        replacement.join(timeout=0.1)
+        assert replacement.is_alive()
+        watch.assert_not_called()
+        assert hook.run(path) == 0
+        watch.assert_not_called()
+    replacement.join(timeout=5)
+    assert not replacement.is_alive()
+    assert results == [0]
+    watch.assert_called_once()
+
+
+@pytest.mark.parametrize("entry", ["launch", "run"])
+def test_expiry_before_worker_start_deactivates_registration(
+    tmp_path, monkeypatch, entry
+):
+    """An expired arm cannot remain reported active when no watcher starts."""
+    path, _ = config(tmp_path, expires_at=0)
+    command = Mock()
+    monkeypatch.setattr(hook.subprocess, "Popen", command)
+    monkeypatch.setattr(watcher, "watch", Mock())
+    getattr(hook, entry)(path)
+    assert not json.loads(path.read_text())["active"]
+    command.assert_not_called()
 
 
 @pytest.mark.parametrize("event", ["watch_timeout", "watch_failed"])

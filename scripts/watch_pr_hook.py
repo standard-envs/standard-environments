@@ -26,7 +26,16 @@ TERMINAL = {"completed", "failed", "quota"}
 def registration(thread: str) -> Path:
     """Locate this checkout's explicit thread registration, never a child default."""
     thread = str(uuid.UUID(thread))
-    checkout = hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
+    checkout_root = Path(
+        subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        ).stdout.strip()
+    ).resolve()
+    checkout = hashlib.sha256(str(checkout_root).encode()).hexdigest()[:16]
     return Path.home() / ".cache/ge-watch-pr/hooks" / checkout / f"{thread}.json"
 
 
@@ -82,6 +91,7 @@ def deliver(path: Path, config: dict, events: list[dict], head: str) -> bool:
     ).hexdigest()
     receipt_path = path.with_suffix(".delivery.json")
     receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else {}
+    # The arm deadline scopes this receipt; identical later-arm terminal events differ.
     if receipt.get("fingerprint") == fingerprint and receipt.get("accepted"):
         return True
     # External feedback is evidence within the operator's existing task authorization.
@@ -137,9 +147,16 @@ def run(path: Path) -> int:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return 0
+            with path.with_suffix(".pending.lock").open("a") as pending:
+                try:
+                    fcntl.flock(pending, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return 0
+                fcntl.flock(lock, fcntl.LOCK_EX)
         with edit_registration(path) as config:
             remaining = config["expires_at"] - time.time()
+            if remaining <= 0:
+                config["active"] = False
             if not config["active"] or remaining <= 0:
                 return 0
             config["pid"] = os.getpid()
@@ -180,10 +197,12 @@ def run(path: Path) -> int:
 
 
 def launch(path: Path) -> None:
-    """Detach a registered watcher while duplicate children exit on its file lock."""
-    config = json.loads(path.read_text())
-    if not config["active"] or config["expires_at"] <= time.time():
-        return
+    """Detach a watcher, allowing one pending child to wait for worker handoff."""
+    with edit_registration(path) as config:
+        if config["expires_at"] <= time.time():
+            config["active"] = False
+        if not config["active"]:
+            return
     with path.with_suffix(".jsonl").open("a") as output:
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "run", str(path)],
