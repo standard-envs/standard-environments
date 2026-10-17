@@ -553,3 +553,17 @@ it("shows per-round means, partial costs, independent timing coverage and cache 
   expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
   expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
 });
+
+it("shows no per-round usage for an in-progress row with no complete round", async () => {
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 3, pass_at_k: {}, usage: {
+    scored_attempts: 0, rounds: 0, per_round: null, retained_metrics: null,
+    input_tokens: null, input_covered_attempts: 0, output_tokens: null, output_covered_attempts: 0,
+    cached_input_tokens: null, cached_input_covered_attempts: 0, total_tokens: null, total_tokens_covered_attempts: 0,
+    cost_usd: null, cost_covered_attempts: 0, cost_complete_attempts: 0, cost_is_estimated: false,
+    average_agent_seconds: null, agent_duration_covered_attempts: 0,
+    total_completion_seconds: null, average_completion_seconds: null, completion_duration_covered_attempts: 0,
+  } })] }));
+  fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
+  expect(screen.queryByText(/Means per complete round/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Per round:/)).not.toBeInTheDocument();
+});
