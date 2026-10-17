@@ -20,7 +20,8 @@ vi.mock("@/app/(app)/tasks/selection-run", () => ({
 vi.mock("@/data/plugin-settings-client", () => ({
   fetchPluginSettings: vi.fn().mockResolvedValue([]),
 }));
-vi.mock("@/data/task-qa-client", () => ({
+vi.mock("@/data/task-qa-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/task-qa-client")>(),
   qaRequest: vi.fn(),
   qaStream: vi.fn(),
 }));

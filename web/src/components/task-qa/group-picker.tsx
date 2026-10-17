@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   qaRequest,
+  qaEvidenceChoicesKey,
   type QaContext,
   type QaEvidenceFilter,
 } from "@/data/task-qa-client";
@@ -133,7 +134,7 @@ export function GroupPicker({
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
   const query = useQuery({
-    queryKey: ["task-qa-evidence-choices", identity.userId, benchmarkId],
+    queryKey: qaEvidenceChoicesKey(identity.userId, benchmarkId),
     queryFn: ({ signal }) =>
       qaRequest<EvidenceChoices>(
         `/benchmarks/${benchmarkId}/evidence-choices`,
@@ -145,10 +146,13 @@ export function GroupPicker({
   });
   const filter = draft.evidence_filter ?? emptyFilter;
   const sharedGroup = navigation.groupId ?? query.data?.groups.find((group) => group.id !== "all")?.id;
-  const observedGroup = useRef<string | null>(null);
+  const observedGroup = useRef<string | undefined>(undefined);
+  // Opening retained evidence preserves its draft; later shared-group choices stage new evidence.
   useEffect(() => {
-    if (!query.data || !sharedGroup || observedGroup.current === sharedGroup || !query.data.groups.some((group) => group.id === sharedGroup && !group.unavailable)) return;
+    if (!query.data || !sharedGroup) return;
+    const previous = observedGroup.current;
     observedGroup.current = sharedGroup;
+    if (previous === undefined || previous === sharedGroup || !query.data.groups.some((group) => group.id === sharedGroup && !group.unavailable)) return;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
     onChange(executionContext(draft, filterExecutions(query.data, next), next, query.data.max_selected_runs, query.data.max_selected_execution_identities));
@@ -220,6 +224,7 @@ export function GroupPicker({
           value={filter.comparison_id}
           className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
           onChange={(event) => {
+            observedGroup.current = event.target.value === "all" ? sharedGroup : event.target.value;
             if (event.target.value !== "all") navigation.chooseComparison(event.target.value);
             change({ ...emptyFilter, comparison_id: event.target.value });
           }}

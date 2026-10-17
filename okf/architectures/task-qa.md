@@ -176,7 +176,8 @@ Leaderboard, Analyze Metrics, GE Analyze and Task QA share the canonical saved-g
 catalog and active group/partition preference per user and benchmark. Explicit URL
 selections take precedence over the browser preference; navigation and storage events
 refresh mounted pickers. Group edits invalidate Task QA's inventory. A changed active
-group stages evidence in Task QA; Apply is still required to change a retained chat.
+group stages evidence in Task QA after the picker opens; opening it preserves retained
+drafts, including All and narrower choices. Apply is required to change a retained chat.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that
