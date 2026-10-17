@@ -113,6 +113,8 @@ function IdentityTasksPage({
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetching, isError]);
 
+  // Review: GET /tasks filters Task.contributor_id by this viewer's id, preserved by
+  // corpusTaskFromWire, so appending pages retains the same single-id names key.
   const authors = usePersonNames(
     capabilities.canWrite
       ? (data?.items ?? []).flatMap((task) => task.contributorId ? [task.contributorId] : [])
@@ -659,6 +661,7 @@ function IdentityTasksPage({
             label="My tasks"
             viewportRef={taskViewport}
             onScroll={(event) => {
+              if (typeof IntersectionObserver !== "undefined") return;
               const element = event.currentTarget;
               if (element.scrollHeight - element.scrollTop - element.clientHeight <= 100
                 && hasNextPage && !isFetching && !isError) void fetchNextPage({ cancelRefetch: false });

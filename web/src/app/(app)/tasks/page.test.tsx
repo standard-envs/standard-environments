@@ -32,7 +32,7 @@ function manyTasks(count = 60): readonly datasetApi.CorpusTask[] {
     id: `task-${index}`,
     name: `task-${index}`,
     title: `Task ${index}`,
-    contributorId: index < 50 ? "first-creator" : "second-creator",
+    contributorId: "dev-contributor",
   }));
 }
 
@@ -185,15 +185,16 @@ describe("TasksPage", () => {
 
   /** Scrolling appends a bounded request and retains the selection and creator names. */
   it("loads beyond 50 tasks on scroll without replacing existing rows", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
     const rows = manyTasks();
     let resolveNext!: (page: CorpusTaskPage) => void;
     const next = new Promise<CorpusTaskPage>((resolve) => { resolveNext = resolve; });
     const fetch = mockTaskLists((offset) => offset === 0
       ? { items: rows.slice(0, 50), total: 60, limit: 50, offset }
       : next);
-    vi.mocked(personNamesApi.fetchPersonNames).mockImplementation(async (ids) => new Map(ids.map((id) => [
-      id, { name: id === "first-creator" ? "Ada Lovelace" : "Grace Hopper", role: "contributor" as const },
-    ])));
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
+    ]));
     const user = userEvent.setup();
     renderPage();
 
@@ -211,11 +212,50 @@ describe("TasksPage", () => {
     expect(within(viewport).getAllByRole("row")).toHaveLength(61);
     expect(within(viewport).getByRole("checkbox", { name: "Select Task 0" })).toBeChecked();
     expect(viewport.scrollTop).toBe(2_700);
-    expect(await within(viewport).findAllByText("Grace Hopper")).toHaveLength(10);
-    expect(within(viewport).getAllByText("Ada Lovelace")).toHaveLength(50);
+    expect(await within(viewport).findAllByText("Ada Lovelace")).toHaveLength(60);
+    expect(names).toHaveBeenCalledTimes(1);
+    expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
     expect(screen.queryByRole("button", { name: /^(Previous|Next) page$/ })).not.toBeInTheDocument();
     scrollTasks(viewport);
     expect(fetch.mock.calls.filter(([query]) => !query.forked)).toHaveLength(2);
+  });
+
+  /** Browsers with observer support continue only from the sentinel, never from scroll events. */
+  it("uses only the intersection observer when supported and keeps one creator lookup across pages", async () => {
+    let notify!: IntersectionObserverCallback;
+    let observerOptions: IntersectionObserverInit | undefined;
+    vi.stubGlobal("IntersectionObserver", class {
+      /** Retain the latest observer callback so the test controls intersection timing. */
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        notify = callback;
+        observerOptions = options;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    });
+    const rows = manyTasks(120);
+    const fetch = mockTaskLists((offset) => ({ items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset }));
+    const names = vi.mocked(personNamesApi.fetchPersonNames).mockResolvedValue(new Map([
+      ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
+    ]));
+    renderPage();
+    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    expect(observerOptions?.root).toBe(viewport);
+    expect(observerOptions?.rootMargin).toBe("0px 0px 100px 0px");
+    scrollTasks(viewport);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
+    act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(await within(viewport).findByText("Task 99")).toBeInTheDocument();
+    scrollTasks(viewport);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50]);
+    act(() => notify([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(await within(viewport).findByText("Task 119")).toBeInTheDocument();
+
+    expect(within(viewport).getAllByRole("row")).toHaveLength(121);
+    expect(await within(viewport).findAllByText("Ada Lovelace")).toHaveLength(120);
+    expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0, 50, 100]);
+    expect(names).toHaveBeenCalledTimes(1);
+    expect(names).toHaveBeenCalledWith(["dev-contributor"], expect.any(AbortSignal));
   });
 
   /** A failed continuation leaves loaded tasks usable and waits for an explicit retry. */
