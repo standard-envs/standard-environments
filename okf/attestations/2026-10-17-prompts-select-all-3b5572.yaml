@@ -16,34 +16,34 @@
   at: "2026-10-17T18:50:34Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions lost maxItems 1000 on task_ids (two lines removed). Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
 - note: "okf/architectures/run-submission.md"
   by: "claude/feat-prompts-select-all-tasks"
   at: "2026-10-17T18:50:35Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions lost maxItems 1000 on task_ids (two lines removed). Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/feat-prompts-select-all-tasks"
   at: "2026-10-17T18:50:36Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions lost maxItems 1000 on task_ids (two lines removed). Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/feat-prompts-select-all-tasks"
   at: "2026-10-17T18:50:37Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions lost maxItems 1000 on task_ids (two lines removed). Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "claude/feat-prompts-select-all-tasks"
   at: "2026-10-17T18:50:38Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions lost maxItems 1000 on task_ids (two lines removed). Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
 - note: "okf/schemas/agent-roster.md"
   by: "claude/feat-prompts-select-all-tasks"
   at: "2026-10-17T18:50:38Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions lost maxItems 1000 on task_ids (two lines removed). Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."
+  method: "Dependency-only: named because services/api/openapi.json was regenerated after ReplaceInstructions/AppendInstructions task_ids went from maxItems 1000 to the benchmark member limit, 100000. Searched the note for prompts/instructions, ReplaceInstructions, AppendInstructions and bulk edit: no match, so it describes neither the route nor the limit. Body not re-read."

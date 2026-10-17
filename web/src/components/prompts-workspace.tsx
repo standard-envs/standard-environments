@@ -370,12 +370,12 @@ function PromptTree({
             className="accent-accent"
             aria-label={`Select all ${total} task instructions`}
             aria-checked={some ? "mixed" : total > 0 && ticked === total}
-            ref={(node) => {
+            ref={/** Shows the half-tick, which only the DOM property can set. */ (node) => {
               if (node) node.indeterminate = some;
             }}
             checked={total > 0 && ticked === total}
             disabled={total === 0}
-            onChange={(event) => onSelectAll(event.target.checked)}
+            onChange={/** Ticks every listed task, or clears them all. */ (event) => onSelectAll(event.target.checked)}
           />
           <h3 className={cn(RAIL_HEADING, "mb-0 px-0")}>Task instructions · {total}</h3>
         </div>
@@ -607,7 +607,7 @@ function BulkInstructionBar({
           type="button"
           className="text-faint hover:text-text"
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={/** Opens or folds the bulk edit form; typed text is kept. */ () => setExpanded(!expanded)}
         >
           <span aria-hidden className="mr-1.5">
             {expanded ? "▾" : "▸"}
@@ -620,21 +620,25 @@ function BulkInstructionBar({
           <fieldset className="flex flex-wrap items-end gap-3" disabled={apply.isPending}>
             <label className="flex min-w-64 flex-1 flex-col gap-1">
               Replace this text
-              <textarea className={BULK_FIELD} value={text} onChange={(event) => setText(event.target.value)} />
+              <textarea
+                className={BULK_FIELD}
+                value={text}
+                onChange={/** Keeps the text to replace. */ (event) => setText(event.target.value)}
+              />
             </label>
             <label className="flex min-w-64 flex-1 flex-col gap-1">
               With
               <textarea
                 className={BULK_FIELD}
                 value={replacement}
-                onChange={(event) => setReplacement(event.target.value)}
+                onChange={/** Keeps the replacement text. */ (event) => setReplacement(event.target.value)}
               />
             </label>
             <button
               type="button"
               className={BUTTON}
               disabled={tasks.length === 0 || !text}
-              onClick={() => apply.mutate()}
+              onClick={/** Applies the replace to every selected task. */ () => apply.mutate()}
             >
               Apply to {tasks.length} task{tasks.length === 1 ? "" : "s"}
             </button>
