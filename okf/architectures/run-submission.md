@@ -2154,8 +2154,8 @@ until its removal, which needs the principal's yes.
 an authorized operator, or a benchmark recipient with readable shared evidence.
 Owner-only evidence stays submitter-only; other callers receive a non-disclosing 404.
 Logs do not require a Trial row. GCP reads use the phase output manifest and
-configured cloud estate (`phase_storage`, which reads a pre-U9 tree only from the CAS once
-`GE_GCPBATCH__LEGACY_TREES_MIGRATED` is set, and `phase_output_digests`: the ingested
+configured cloud estate (`phase_storage`, which reads every tree, a pre-U9 one included,
+only from the shared CAS, and `phase_output_digests`: the ingested
 `job_provider_phases` row, else the runner handle in `external_ref`; the trial
 artifact locator of ticket 445 uses the same two); the local lane reads the fixed runner log path and
 immediate trial directories while this host holds them. A finished docker job's folder is shipped and, once
