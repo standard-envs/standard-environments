@@ -395,8 +395,9 @@ text and rejects an editable/objective/feedback packet already over 16 MiB. The 
 evidence packet is checked during staging before Cloud Run starts; adding evidence
 can still exceed that cap. Uploaded report-only analyses lack analyst execution and
 are refused for refinement, while remaining usable in ordinary Task QA.
-Prompts preparation freezes the current edited full skill overlay. A continuation
-uses the active private candidate when its recorded Prompts baseline still matches;
+Prompts preparation validates requested editable paths against the enabled targets,
+then freezes the current edited full skill overlay. A continuation uses the active
+private candidate when its recorded Prompts baseline still matches;
 a changed Prompts baseline requires resetting the active revision before preparing
 another candidate, so neither workspace changes nor private changes are discarded. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,

@@ -755,7 +755,6 @@ async def refinement_targets(
     session_id: UUID,
     principal: CurrentUser,
     db: DbSession,
-    storage: Storage,
     github: OptionalGithub,
 ) -> list[dict[str, Any]]:
     """List existing skill bundles without changing the conversation's evidence."""
@@ -769,7 +768,6 @@ async def refinement_targets(
     # QaRoute maps repository failures; Refinement displays them even without options.
     return await target_options(
         db,
-        storage,
         principal,
         benchmark_id=conversation.benchmark_id,
         github=github,

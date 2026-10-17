@@ -2866,7 +2866,6 @@ async def test_target_discovery_never_reads_generated_overlay_history(
     monkeypatch.setattr(service, "read_manifest", counted)
     choices = await service.target_options(
         session,
-        bundle_storage,
         Principal(user_id=ADMIN, role=Role.ADMIN),
     )
     assert reads == 0

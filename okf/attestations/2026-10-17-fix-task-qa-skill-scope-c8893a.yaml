@@ -62,3 +62,10 @@
   status: pass
   method: "Review round: read changed transaction, canonical target, activation freshness and picker paragraphs against the backend helper, builder/store, decision route, frontend diff and regression cases; unchanged note sections not reverified."
   details: "Retain locks and roll back failed preparation, gate uploads, compare current manifest before activation, reject duplicate names and stale UI paths, refresh picks and offer target retry."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T18:03:56Z"
+  kind: reread
+  status: pass
+  method: "Read the baseline-helper sentence against prompt_workspace_baseline and its create_refinement caller; checked storage removal at target_options and route call sites. Other note sections not reread."
+  details: "Move selected-path validation and baseline building to the existing target helper; discovery no longer requires storage."

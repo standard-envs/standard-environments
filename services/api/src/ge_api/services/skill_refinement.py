@@ -25,7 +25,11 @@ from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
-from ge_api.services.skill_refinement_targets import editable_overlay_path, prompt_paths
+from ge_api.services.skill_refinement_targets import (
+    editable_overlay_path,
+    prompt_paths,
+    prompt_workspace_baseline,
+)
 from ge_api.services.task_qa import authorize_context, validate_execution_capacity
 from ge_api.services.task_tree import (
     TaskTreeError,
@@ -208,7 +212,6 @@ async def overlay_from_entries(
 
 async def target_options(
     db: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     *,
     benchmark_id: UUID | None = None,
@@ -379,12 +382,9 @@ async def create_refinement(
             "to prepare a new refinement",
         )
     if request.prompt_workspace:
-        from ge_api.services import prompt_workspaces as workspace
-
         options = (
             await target_options(
                 db,
-                storage,
                 principal,
                 benchmark_id=conversation.benchmark_id,
                 github=github,
@@ -392,25 +392,15 @@ async def create_refinement(
             if conversation.benchmark_id
             else []
         )
-        if not options or not set(request.editable_paths).issubset(options[0]["paths"]):
-            raise HTTPException(
-                422,
-                "Select editable files from this benchmark's enabled Prompts skills",
-            )
-        assert conversation.benchmark_id is not None and github is not None
-        overlays = await workspace.build_overlays(
+        prompt_baseline = await prompt_workspace_baseline(
             db,
             storage,
             principal,
-            github,
+            request,
+            options[0]["paths"] if options else None,
             conversation.benchmark_id,
-            key_prefix=key_prefix,
-            preserve_transaction=True,
-        )
-        if overlays.edited_overlay_id is None:
-            raise HTTPException(422, "Select this benchmark's enabled Prompts skills")
-        prompt_baseline = await load_skill_overlay(
-            db, principal, overlays.edited_overlay_id
+            github,
+            key_prefix,
         )
     if prompt_baseline is not None:
         baseline = prompt_baseline
