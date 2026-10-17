@@ -558,11 +558,11 @@ async def list_prompts(
             await _task_read(session, storage, folder, task_id, f"{org}/{name}", drafts)
             for folder, task_id, org, name in await _task_rows(session, base)
         ],
-        view=await _view_read(session, principal, benchmark_id),
+        view=await read_view(session, principal, benchmark_id),
     )
 
 
-async def _view_read(
+async def read_view(
     session: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> PromptViewRead:
     """The caller's remembered ticks here; empty and unsaved without a row."""

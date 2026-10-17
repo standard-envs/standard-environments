@@ -88,6 +88,11 @@ async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_upload
                 "review-orchestrator/references/checklist.md",
                 "review-security/SKILL.md",
             ],
+            "default_paths": [
+                "review-orchestrator/SKILL.md",
+                "review-orchestrator/references/checklist.md",
+                "review-security/SKILL.md",
+            ],
             "source_paths": {
                 "review-orchestrator/SKILL.md": ORCHESTRATOR,
                 "review-orchestrator/references/checklist.md": (
@@ -107,6 +112,47 @@ async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_upload
     assert response.json()[0]["paths"] == ["review-security/SKILL.md"]
     assert "run-analysis" not in response.text
     assert "Unrelated" not in response.text
+
+
+@pytest.mark.parametrize(
+    "choice", ["missing", "empty", "skill", "support", "stale", "other_user"]
+)
+async def test_refinement_defaults_follow_the_callers_persisted_prompt_choices(
+    client, prompt_refinement, choice
+):
+    """Saved per-user choices narrow defaults without removing bundled skill files."""
+    benchmark_id, base, _ = prompt_refinement
+    selected = {
+        "empty": [],
+        "skill": [ORCHESTRATOR],
+        "support": [f"{SKILLS}/review-orchestrator/references/checklist.md"],
+        "stale": ["disabled/SKILL.md", "src/templates/prompt.md"],
+        "other_user": [ORCHESTRATOR],
+    }
+    if choice != "missing":
+        saved = await client.put(
+            f"/custom-benchmarks/{benchmark_id}/prompts/view",
+            headers=as_user("dev-contributor" if choice == "other_user" else ADMIN),
+            json={"open_paths": selected[choice], "selected_task_ids": []},
+        )
+        assert saved.status_code == 200, saved.text
+    response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    target = response.json()[0]
+    assert target["paths"] == [
+        "review-orchestrator/SKILL.md",
+        "review-orchestrator/references/checklist.md",
+        "review-security/SKILL.md",
+    ]
+    assert target["default_paths"] == (
+        target["paths"]
+        if choice in {"missing", "other_user"}
+        else [
+            path
+            for path, source in target["source_paths"].items()
+            if source in selected[choice]
+        ]
+    )
 
 
 async def test_prepare_freezes_current_enabled_bundle_and_keeps_unselected_files(

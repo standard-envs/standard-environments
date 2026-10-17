@@ -212,10 +212,11 @@ use those same operations; synchronization and file comparison remain in one pla
 
 Benchmark Task QA skill refinement uses the same enabled skill roots and current
 workspace edits. Its editable-file defaults follow the files checked in Prompts,
-using the same browser-local selection and the API's exact source-to-overlay path
-mapping. An explicit empty selection stays empty; with no saved preference it selects
-all eligible prose. Changes in the mounted workspace or another browser tab refresh
-these defaults. Users can adjust the files in refinement before preparation; whole
+using the caller's persisted `PromptWorkspaceView.open_paths` and the API's exact
+source-to-overlay path mapping. The former browser-local selection helper is removed. An explicit empty saved selection stays empty;
+without a saved view it selects all eligible prose. Successful view saves invalidate
+refinement targets, including saves finishing after the workspace unmounts. Returning
+from another browser tab refetches these defaults. Users can adjust the files in refinement before preparation; whole
 enabled folders, including unchecked support files, stay in the frozen bundle. Other standalone prompt
 files and task instructions remain in their existing prompt-edit workflow.
 

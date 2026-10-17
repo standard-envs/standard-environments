@@ -365,10 +365,11 @@ there is no separate standalone service or database. The initial scope is privat
 Task QA for admins. Benchmark conversations discover their refinement target from
 that benchmark's enabled Prompts skill folders, using the imported eval set's
 `ge.toml` or saved Pick prompts selection. All eligible prose remains available,
-and saved file checkboxes in Prompts define the initial editable selection through
-exact repository-to-overlay path mappings. Explicit empty choices stay empty;
-without a saved preference, all eligible prose starts selected. Changes from the
-mounted workspace or another browser tab refresh these defaults. Users can adjust
+and the caller's database-backed Prompts view defines initial editable files through
+exact repository-to-overlay path mappings. Explicit empty saved choices stay empty;
+without a saved view, all eligible prose starts selected. Successful Prompts view
+saves invalidate the target query, including saves completed after leaving Prompts;
+returning from another browser tab also refreshes these defaults. Users can adjust
 editable files while the complete enabled skill bundle retains unchecked support
 files. Standalone prompt files, task instructions and unrelated plugin/uploaded
 overlays are not skill targets. A benchmark without enabled repository skills

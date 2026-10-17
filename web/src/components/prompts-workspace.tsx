@@ -76,6 +76,7 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
               setFailure(null);
               saved.current = next;
               if (!mounted.current) cache(next);
+              await queryClient.invalidateQueries({ queryKey: ["refinement-targets", benchmarkId] });
             } catch (error) {
               setFailure(error instanceof Error ? error.message : String(error));
             }
@@ -85,7 +86,7 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
         }
       })();
     },
-    [benchmarkId, cache],
+    [benchmarkId, cache, queryClient],
   );
   return { save, failure };
 }

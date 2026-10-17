@@ -12,7 +12,6 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
-import { usePromptSelection } from "@/data/prompt-workspaces-selection";
 import { Experiment } from "./experiment";
 
 type Target = {
@@ -22,7 +21,7 @@ type Target = {
   overlay_id?: string;
   prompt_workspace?: boolean;
   paths: string[];
-  source_paths?: Record<string, string>;
+  default_paths?: string[];
 };
 type Revision = {
   refinement_id: string;
@@ -131,12 +130,9 @@ export function Refinement({
     ? targetKey
     : targets.data?.find((value) => value.prompt_workspace)?.key || "";
   const target = targets.data?.find((value) => value.key === selectedKey);
-  const promptSelection = usePromptSelection(benchmarkId);
-  const promptSelectionKey = target?.prompt_workspace ? JSON.stringify(promptSelection) : "";
+  const defaultPaths = target?.default_paths ?? target?.paths ?? [];
+  const promptSelectionKey = target?.prompt_workspace ? JSON.stringify(target.default_paths ?? null) : "";
   if (pathSelection && pathSelection.promptSelection !== promptSelectionKey) setPathSelection(null);
-  const defaultPaths = target?.prompt_workspace && promptSelection !== null
-    ? target.paths.filter((path) => promptSelection.includes(target.source_paths?.[path] ?? path))
-    : target?.paths ?? [];
   const selectedPaths = pathSelection?.targetKey === selectedKey && pathSelection.promptSelection === promptSelectionKey
     ? pathSelection.paths.filter((path) => target?.paths.includes(path))
     : defaultPaths;
@@ -361,7 +357,7 @@ export function Refinement({
                 );
                 if (selected && revision.target.paths.every((path) => selected.paths.includes(path))) {
                   setTargetKey(selected.key);
-                  setPathSelection({ targetKey: selected.key, promptSelection: selected.prompt_workspace ? JSON.stringify(promptSelection) : "", paths: revision.target.paths });
+                  setPathSelection({ targetKey: selected.key, promptSelection: selected.prompt_workspace ? JSON.stringify(selected.default_paths ?? null) : "", paths: revision.target.paths });
                   setObjective(revision.objective);
                   setParentId(revision.refinement_id);
                   setError("");

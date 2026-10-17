@@ -231,6 +231,10 @@ async def target_options(
                 503, "GitHub repositories are not configured on this deployment"
             )
         sources = await prompt_sources(db, principal, benchmark_id, github)
+        from ge_api.services.prompt_workspaces import read_view
+
+        view = await read_view(db, principal, benchmark_id)
+        selected = set(view.open_paths) if view.saved else None
         return (
             [
                 {
@@ -239,6 +243,11 @@ async def target_options(
                     "prompt_workspace": True,
                     "paths": list(sources),
                     "source_paths": sources,
+                    "default_paths": [
+                        path
+                        for path, source in sources.items()
+                        if selected is None or source in selected
+                    ],
                 }
             ]
             if sources

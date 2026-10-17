@@ -171,12 +171,12 @@ function renderWorkspace(onLaunched = vi.fn(), readOnly = false) {
 }
 
 /** An active Task QA target query sharing the app cache with the prompt picker. */
-function RefinementTargetProbe({ calls }: { calls: number[] }) {
+function RefinementTargetProbe({ calls, choices = false }: { calls: number[]; choices?: boolean }) {
   const targets = useQuery({
     queryKey: ["refinement-targets", BENCHMARK, "session"],
     queryFn: async () => {
       calls.push(calls.length + 1);
-      return `Refinement targets ${calls.length}`;
+      return choices ? `Refinement choices: ${savedOpen().join(",")}` : `Refinement targets ${calls.length}`;
     },
     staleTime: Infinity,
   });
@@ -223,6 +223,28 @@ it("refreshes mounted refinement targets after prompt picks are saved or reset",
   await user.click(await screen.findByRole("button", { name: "Use ge.toml" }));
   expect(await screen.findByText("Refinement targets 3")).toBeInTheDocument();
   expect(calls).toEqual([1, 2, 3]);
+});
+
+it.each([false, true])("refreshes refinement choices after an in-flight view save completes (workspace unmounted: %s)", async (unmounted) => {
+  const user = userEvent.setup();
+  const targetCalls: number[] = [];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let release!: () => void;
+  viewGate = new Promise<void>((resolve) => { release = resolve; });
+  const view = (workspace: boolean) => (
+    <QueryClientProvider client={client}>
+      {workspace ? <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} /> : null}
+      <RefinementTargetProbe calls={targetCalls} choices />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view(true));
+  expect(await screen.findByText("Refinement choices:")).toBeInTheDocument();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  expect(targetCalls).toEqual([1]);
+  if (unmounted) rerender(view(false));
+  await act(async () => { release(); });
+  expect(await screen.findByText(`Refinement choices: ${SKILL}`)).toBeInTheDocument();
+  expect(targetCalls).toEqual([1, 2]);
 });
 
 it("reopens the files ticked on this benchmark at the last visit", async () => {
