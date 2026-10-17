@@ -12,3 +12,10 @@
   status: pass
   method: "Read the active-group and evidence-staging paragraphs against leaderboard-group-selection.ts, leaderboard-group-bar.tsx and task-qa/group-picker.tsx; unrelated sections were not reread."
   details: "Share canonical saved-group selection per user and benchmark with URL precedence; QA stages group changes and refreshes its inventory after group saves."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/shared-leaderboard-group-selection"
+  at: "2026-10-17T22:28:52Z"
+  kind: reread
+  status: pass
+  method: "Read the changed active-group, Back restoration and comparison-position paragraphs against leaderboard-group-selection.ts and leaderboard-group-bar.tsx after fixing the independent review findings; unrelated sections were not reread."
+  details: "Restore implicit group history and reset external group pagination/revision before reads."

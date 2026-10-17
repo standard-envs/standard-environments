@@ -23,10 +23,20 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
 }) {
   const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [revision, setRevision] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0);
   const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
   const { groupId, partitionId } = navigation;
+  const selectionKey = JSON.stringify([groupId, partitionId]);
+  const [position, setPosition] = useState<{ key: string; revision: string | null; offset: number }>({ key: selectionKey, revision: null, offset: 0 });
+  const revision = position.key === selectionKey ? position.revision : null;
+  const offset = position.key === selectionKey ? position.offset : 0;
+  /** Keep historical revision and pagination inside their active comparison. */
+  function setRevision(value: string | null) {
+    setPosition((current) => ({ key: selectionKey, revision: value, offset: current.key === selectionKey ? current.offset : 0 }));
+  }
+  /** A newly shared group always starts at its first page. */
+  function setOffset(value: number) {
+    setPosition((current) => ({ key: selectionKey, revision: current.key === selectionKey ? current.revision : null, offset: value }));
+  }
   const [navigationRestored, setNavigationRestored] = useState(false);
   const [editing, setEditing] = useState<ComparisonGroup>();
   const [editorRevision, setEditorRevision] = useState(0);
@@ -47,7 +57,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
       openEditor();
-      setRevision(null); setOffset(0); setNavigationRestored(true);
+      setPosition({ key: "", revision: null, offset: 0 }); setNavigationRestored(true);
     }
     restore(); window.addEventListener("popstate", restore);
     return /** Detach comparison navigation when the view closes. */ () => window.removeEventListener("popstate", restore);

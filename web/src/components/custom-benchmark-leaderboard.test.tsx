@@ -279,6 +279,26 @@ it("restores group and partition requests after browser history navigation", asy
   expect(fetch.mock.calls.some(([url]) => { const params = new URL(url, "http://localhost").searchParams; return params.get("group_id") === SECOND && params.get("partition_id") === OLD; })).toBe(true);
 });
 
+it("starts an externally selected comparison at its first page and current revision", async () => {
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : { ...partitionPage(url), total: 100, limit: 50 });
+  await screen.findByLabelText("Leaderboard group");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
+  await act(async () => {
+    localStorage.setItem(`ge.leaderboard-group:owner:${ID}`, JSON.stringify([SECOND, null]));
+    window.dispatchEvent(new StorageEvent("storage"));
+  });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => {
+    const params = new URL(url, "http://localhost").searchParams;
+    return params.get("group_id") === SECOND && params.get("offset") === "0";
+  })).toBe(true));
+  expect(fetch.mock.calls.some(([url]) => {
+    const params = new URL(url, "http://localhost").searchParams;
+    return params.get("group_id") === SECOND && params.get("offset") === "50";
+  })).toBe(false);
+});
+
 it.each([false, true])("ignores an editor reload after cancel or replacement (%s)", async (replace) => {
   let finish!: (value: object) => void;
   let reads = 0;

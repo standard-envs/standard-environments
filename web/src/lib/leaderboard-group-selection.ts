@@ -27,6 +27,8 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
     if (!enabled) return "";
     const params = new URLSearchParams(window.location.search);
     if (params.has("leaderboard_group")) return JSON.stringify([params.get("leaderboard_group"), params.get("leaderboard_partition")]);
+    const restored = window.history.state?.geLeaderboardSelection?.[key];
+    if (Array.isArray(restored)) return JSON.stringify(restored);
     try { return localStorage.getItem(key) ?? ""; } catch { return ""; }
   }, [key, enabled]);
   const saved = useSyncExternalStore(subscribe, read, serverSnapshot);
@@ -46,6 +48,10 @@ export function useLeaderboardGroupSelection(userId: string, benchmarkId: string
   /** Save one active comparison without modifying its definition or any chat evidence. */
   function chooseComparison(id: string | null, partition: string | null = null) {
     const url = new URL(window.location.href);
+    if (!url.searchParams.has("leaderboard_group")) {
+      const state = window.history.state;
+      window.history.replaceState({ ...state, geLeaderboardSelection: { ...state?.geLeaderboardSelection, [key]: [groupId, partitionId] } }, "", url);
+    }
     if (id) url.searchParams.set("leaderboard_group", id); else url.searchParams.delete("leaderboard_group");
     if (partition) url.searchParams.set("leaderboard_partition", partition); else url.searchParams.delete("leaderboard_partition");
     try { localStorage.setItem(key, id ? JSON.stringify([id, partition]) : ""); } catch { /* The URL remains the active selection. */ }

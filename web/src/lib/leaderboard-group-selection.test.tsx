@@ -48,3 +48,15 @@ it("observes storage events and browser history without replacing an explicit li
   });
   expect(screen.getByLabelText("group")).toHaveTextContent("history/all");
 });
+
+it("restores the previous default when Back returns to a URL without a group", async () => {
+  render(<Screen />);
+  fireEvent.click(screen.getByText("Choose group"));
+  expect(screen.getByLabelText("group")).toHaveTextContent("shared/partition");
+  await act(async () => {
+    const returned = new Promise<void>((resolve) => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history.back();
+    await returned;
+  });
+  expect(screen.getByLabelText("group")).toHaveTextContent("default/all");
+});
