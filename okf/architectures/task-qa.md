@@ -120,6 +120,9 @@ use their tasks' drafts and do not require a GitHub connection.
 ## Conversation and evidence
 
 The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
+The transcript and composer use white paper with dark text in both themes; evidence
+and refinement controls retain the surrounding slate chrome. Code blocks remain dark,
+and links, errors, placeholders and keyboard focus use contrasting paper colors.
 Closing or refreshing the page does not cancel a turn. Request UUIDs deduplicate
 messages; sequence numbers replay events without duplicating text. Stop interrupts
 the native turn and preserves the conversation. A closed SSE transport reconnects
@@ -355,16 +358,23 @@ usage head `b955d610a015`; runtime expects this single head with all histories r
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
 plugin. It uses the shared plugin settings, harness runner, Cloud SQL and CAS;
 there is no separate standalone service or database. The initial scope is private
-Task QA for admins. Registered plugins opt in through `skill.editable` prose paths.
-Run-analysis declares its skill and briefing templates. Plugin instruction rendering
-accepts an explicit inputs directory for evaluation tasks; ordinary plugin launches
-retain the default inputs folder under the installed skill. An invalid plugin registry
-omits plugin targets without hiding readable owned overlays. A missing or corrupt
-overlay manifest hides only that overlay. Uploaded skill overlays are offered only
-inside a private benchmark; My Tasks retains plugin targets. Discovery reads at most
-the 100 newest owned overlay manifests, ordered by creation time and ID, so generated
-history cannot make CAS reads unbounded. Older overlays remain addressable by ID.
-Code review uses the benchmark path.
+Task QA for admins. Benchmark conversations discover their refinement target from
+that benchmark's enabled Prompts skill folders, using the imported eval set's
+`ge.toml` or saved Pick prompts selection. Open-editor checkboxes do not define
+this scope. The target includes all editable prose across the enabled skills;
+users can narrow editable files while retaining the complete bundle and support
+files. Standalone prompt files, task instructions and unrelated plugin/uploaded
+overlays are not skill targets. A benchmark without enabled repository skills
+returns an empty target list with guidance to Pick prompts. Attached analyst
+reports and traces are evidence, not a request to refine the analyst plugin.
+
+My Tasks retains registered plugins that opt in through `skill.editable` prose
+paths. Plugin instruction rendering accepts an explicit inputs directory for
+evaluation tasks; ordinary launches retain the installed skill's inputs folder.
+New benchmark refinement requests must name the Prompts target; historical
+refinements remain readable and their owned rollback/reset remains available.
+Discovery reads the canonical repository selection without synchronizing or
+writing the prompt workspace.
 
 Preparation freezes the complete skill overlay, selected editable files, objective
 and evidence scope. Preparation reads the selected final baseline as bounded UTF-8
@@ -372,8 +382,10 @@ text and rejects an editable/objective/feedback packet already over 16 MiB. The 
 evidence packet is checked during staging before Cloud Run starts; adding evidence
 can still exceed that cap. Uploaded report-only analyses lack analyst execution and
 are refused for refinement, while remaining usable in ordinary Task QA.
-Explicit benchmark overlay selections stay authoritative even
-when the benchmark has an active revision. A request UUID deduplicates preparation. Staging retains one
+Prompts preparation freezes the current edited full skill overlay. A continuation
+uses the active private candidate when its recorded Prompts baseline still matches;
+a changed Prompts baseline requires resetting the active revision before preparing
+another candidate, so neither workspace changes nor private changes are discarded. A request UUID deduplicates preparation. Staging retains one
 packet and input manifest: editable baseline bytes, source identities and digests,
 file paths and byte counts, full source artifacts, the complete baseline bundle and prior feedback.
 The plugin publisher combines retained and synthesized input directories without
@@ -484,6 +496,10 @@ including task selection, overlay identities and current activation state. Succe
 submission changes the effective evaluation pair while retaining prior comparison and
 group IDs. Failed submission and idempotent replay do not replace that pair. Adoption
 checks the effective pair's completed, scored trials; a failed rerun is not adoptable.
+
+The history filter “Currently active only” follows the owner's current activation
+pointers. It does not filter enabled Prompts skills or every revision activated in
+the past.
 
 Activation requires both comparison arms to finish with every planned trial scored,
 plus an explicit human decision and reason. Adoption and rejection reauthorize the

@@ -334,7 +334,37 @@ it("pages saved revisions and explicitly opens active history", async () => {
   await screen.findByText("Older revision");
   expect(screen.queryByText("Recent 0")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Older revisions" })).toBeDisabled();
-  await userEvent.click(screen.getByLabelText("Activated revisions only"));
+  await userEvent.click(screen.getByLabelText("Currently active only"));
   await screen.findByText("Active historical revision");
   expect(screen.getByRole("button", { name: "Newer revisions" })).toBeDisabled();
+});
+
+
+it("defaults to every enabled Prompts skill and permits narrowing before preparation", async () => {
+  const user = userEvent.setup();
+  vi.mocked(qaRequest).mockImplementation(async (path, method) => {
+    if (path.endsWith("refinement-targets")) return [{
+      key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+      paths: ["review-orchestrator/SKILL.md", "review-security/SKILL.md"],
+    }];
+    if (method === "POST" && path.endsWith("/refinements")) return { refinement_id: "revision" };
+    return [];
+  });
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  const orchestrator = await screen.findByLabelText("review-orchestrator/SKILL.md");
+  expect(orchestrator).toBeChecked();
+  expect(screen.getByLabelText("review-security/SKILL.md")).toBeChecked();
+  expect(screen.getByRole("group", { name: "review-orchestrator" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Run analysis" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/upload the complete skill/)).not.toBeInTheDocument();
+  await user.click(screen.getByLabelText("review-security"));
+  await user.type(screen.getByLabelText("What should improve?"), "Check cited evidence");
+  await user.click(screen.getByRole("button", { name: "Prepare refinement" }));
+  await waitFor(() => expect(qaRequest).toHaveBeenCalledWith(
+    "/sessions/session/refinements", "POST", expect.objectContaining({
+      prompt_workspace: true, plugin: null, overlay_id: null,
+      editable_paths: ["review-orchestrator/SKILL.md"],
+    }),
+  ));
 });

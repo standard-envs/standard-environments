@@ -1,0 +1,351 @@
+"""Benchmark skill refinement follows its canonical Prompts selection."""
+
+from uuid import UUID, uuid4
+
+import pytest
+from test_analyses_api import _job
+from test_plugin_runs_api import ADMIN
+from test_prompt_workspaces_api import (
+    ORCHESTRATOR,
+    PROMPTS_MANIFEST,
+    SKILLS,
+    _linked,
+    _put,
+)
+from test_repo_imports_api import _imports
+from test_repo_imports_api import repo as repo  # noqa: F401
+from test_task_qa_api import qa as qa  # noqa: F401
+
+from ge_api.db.tables import SkillOverlay
+from ge_api.db.tables.skill_refinements import SkillRefinement
+from ge_api.services import skill_refinement as service
+from ge_api.services.task_tree import read_manifest, read_manifest_file
+from ge_api.testing import as_user
+from ge_core.layer_manifest import LayerEntry
+
+
+@pytest.fixture
+async def prompt_refinement(client, session, qa, repo):
+    """A repository benchmark with two enabled skills and completed run evidence."""
+    benchmark_id, source_id = await _linked(client, repo)
+    imported = await _imports(client, source_id)
+    task_id = imported[0]["tasks"][0]["task_id"]
+    job = await _job(session, ADMIN)
+    job.task_id = UUID(task_id)
+    await session.commit()
+    response = await client.post(
+        "/task-qa/sessions",
+        headers=as_user(ADMIN),
+        json={
+            "benchmark_id": benchmark_id,
+            "context": {"task_ids": [task_id], "job_ids": [str(job.job_id)]},
+        },
+    )
+    assert response.status_code == 201, response.text
+    row = response.json()
+    return (
+        benchmark_id,
+        f"/task-qa/sessions/{row['session_id']}",
+        {
+            "request_id": str(uuid4()),
+            "objective": "Inspect checked evidence across enabled skills",
+            "prompt_workspace": True,
+            "editable_paths": [
+                "review-orchestrator/SKILL.md",
+                "review-security/SKILL.md",
+            ],
+            "expected_context_revision": row["context_revision"],
+        },
+    )
+
+
+async def test_targets_follow_enabled_prompt_skills_not_global_plugins_or_uploads(
+    client, session, bundle_storage, prompt_refinement
+):
+    """Canonical picks restrict the target, even with unrelated owned uploads."""
+    benchmark_id, base, _ = prompt_refinement
+    blob = await bundle_storage.put_bytes(b"Unrelated instructions")
+    await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            LayerEntry("unrelated", directory=True),
+            LayerEntry("unrelated/SKILL.md", blob.digest, 22),
+        ],
+        "Unrelated upload",
+    )
+    await session.commit()
+    response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    assert response.json() == [
+        {
+            "key": "benchmark:" + benchmark_id,
+            "label": "Benchmark Prompts skills",
+            "prompt_workspace": True,
+            "paths": [
+                "review-orchestrator/SKILL.md",
+                "review-orchestrator/references/checklist.md",
+                "review-security/SKILL.md",
+            ],
+        }
+    ]
+    changed = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/prompts/picks",
+        headers=as_user("dev-contributor"),
+        json={"skills": [f"{SKILLS}/review-security"], "files": []},
+    )
+    assert changed.status_code == 200, changed.text
+    response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert response.json()[0]["paths"] == ["review-security/SKILL.md"]
+    assert "run-analysis" not in response.text
+    assert "Unrelated" not in response.text
+
+
+async def test_prepare_freezes_current_enabled_bundle_and_keeps_unselected_files(
+    client, session, bundle_storage, prompt_refinement
+):
+    """Only chosen prose is editable, while the whole multi-skill tree is retained."""
+    benchmark_id, base, body = prompt_refinement
+    updated = await _put(
+        client, benchmark_id, ORCHESTRATOR, b"Current edited orchestrator\n"
+    )
+    assert updated.status_code == 200, updated.text
+    response = await client.post(
+        base + "/refinements",
+        headers=as_user(ADMIN),
+        json={**body, "editable_paths": ["review-orchestrator/SKILL.md"]},
+    )
+    assert response.status_code == 200, response.text
+    row = await session.get(SkillRefinement, UUID(response.json()["refinement_id"]))
+    assert row.target["key"] == "benchmark:" + benchmark_id
+    assert row.target["paths"] == ["review-orchestrator/SKILL.md"]
+    assert row.target["prompt_workspace"] is True
+    baseline = await session.get(SkillOverlay, row.base_overlay_id)
+    entries = await read_manifest(bundle_storage, baseline.manifest_digest)
+    assert {entry.path for entry in entries if not entry.directory} == {
+        "review-orchestrator/SKILL.md",
+        "review-orchestrator/references/checklist.md",
+        "review-security/SKILL.md",
+    }
+    assert (
+        await read_manifest_file(
+            bundle_storage, entries, "review-orchestrator/SKILL.md"
+        )
+    ).content == "Current edited orchestrator\n"
+    assert row.target["prompt_baseline_digest"] == baseline.manifest_digest
+    assert row.analysis_id is None
+
+
+@pytest.mark.parametrize("forged", ["plugin", "overlay", "disabled"])
+async def test_prepare_rejects_targets_outside_the_current_prompts_selection(
+    client, session, bundle_storage, prompt_refinement, forged
+):
+    """The server rejects forged targets and paths after a Prompts selection change."""
+    benchmark_id, base, body = prompt_refinement
+    if forged == "plugin":
+        body = {
+            **body,
+            "prompt_workspace": False,
+            "plugin": "run-analysis",
+            "editable_paths": ["analyze-runs/SKILL.md"],
+        }
+    elif forged == "overlay":
+        blob = await bundle_storage.put_bytes(b"Other skill")
+        overlay = await service.overlay_from_entries(
+            session,
+            bundle_storage,
+            ADMIN,
+            [
+                LayerEntry("other", directory=True),
+                LayerEntry("other/SKILL.md", blob.digest, 11),
+            ],
+            "Other",
+        )
+        await session.commit()
+        body = {
+            **body,
+            "prompt_workspace": False,
+            "overlay_id": str(overlay.overlay_id),
+            "editable_paths": ["other/SKILL.md"],
+        }
+    else:
+        changed = await client.put(
+            f"/custom-benchmarks/{benchmark_id}/prompts/picks",
+            headers=as_user("dev-contributor"),
+            json={"skills": [f"{SKILLS}/review-security"], "files": []},
+        )
+        assert changed.status_code == 200, changed.text
+    response = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert response.status_code == 422, response.text
+    assert "Prompt" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("changed_prompts", [False, True])
+async def test_prepare_continues_the_active_candidate_or_refuses_changed_prompts(
+    client, session, bundle_storage, prompt_refinement, changed_prompts
+):
+    """Preparing again never silently drops a privately active candidate's edits."""
+    from dataclasses import replace
+
+    from ge_api.db.tables.skill_refinements import SkillActivation
+
+    benchmark_id, base, body = prompt_refinement
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    baseline = await session.get(SkillOverlay, row.base_overlay_id)
+    entries = await read_manifest(bundle_storage, baseline.manifest_digest)
+    content = b"Privately adopted instructions\n"
+    blob = await bundle_storage.put_bytes(content)
+    candidate = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            replace(entry, digest=blob.digest, size=len(content))
+            if entry.path == "review-orchestrator/SKILL.md"
+            else entry
+            for entry in entries
+        ],
+        "Active candidate",
+    )
+    row.candidate_overlay_id = candidate.overlay_id
+    row.status = "active"
+    session.add(
+        SkillActivation(
+            owner_id=ADMIN,
+            target_key=row.target["key"],
+            refinement_id=row.refinement_id,
+            history=[],
+        )
+    )
+    await session.commit()
+    if changed_prompts:
+        edited = await _put(
+            client, benchmark_id, ORCHESTRATOR, b"New workspace instructions\n"
+        )
+        assert edited.status_code == 200, edited.text
+    response = await client.post(
+        base + "/refinements",
+        headers=as_user(ADMIN),
+        json={**body, "request_id": str(uuid4())},
+    )
+    if changed_prompts:
+        assert response.status_code == 409, response.text
+        assert "reset its private default" in response.json()["detail"]
+    else:
+        assert response.status_code == 200, response.text
+        revision = await session.get(
+            SkillRefinement, UUID(response.json()["refinement_id"])
+        )
+        assert revision.base_overlay_id == candidate.overlay_id
+        assert revision.target["expected_active_id"] == str(row.refinement_id)
+        assert revision.target["prompt_baseline_digest"] == baseline.manifest_digest
+
+
+async def test_no_prompt_skills_gives_no_targets_and_cannot_prepare(
+    client, prompt_refinement
+):
+    """Disabling every skill leaves no global fallback or hidden refinement target."""
+    benchmark_id, base, body = prompt_refinement
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/prompts/picks",
+        headers=as_user("dev-contributor"),
+        json={"skills": [], "files": []},
+    )
+    assert response.status_code == 200, response.text
+    targets = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert targets.status_code == 200
+    assert targets.json() == []
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 422, prepared.text
+
+
+async def test_replay_uses_retained_scope_without_rebuilding_changed_prompts(
+    client, prompt_refinement, monkeypatch
+):
+    """A retry reauthorizes frozen evidence without rebuilding the current workspace."""
+    from ge_api.services import prompt_workspaces as workspace
+
+    benchmark_id, base, body = prompt_refinement
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 200, prepared.text
+    changed = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/prompts/picks",
+        headers=as_user("dev-contributor"),
+        json={"skills": [], "files": []},
+    )
+    assert changed.status_code == 200, changed.text
+
+    async def unexpected(*args, **kwargs):
+        """A retained request must not rebuild its bundle."""
+        pytest.fail("replay rebuilt the current Prompts workspace")
+
+    monkeypatch.setattr(workspace, "build_overlays", unexpected)
+    response = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["refinement_id"] == prepared.json()["refinement_id"]
+
+
+async def test_a_single_skill_plugin_evaluation_uses_its_repository_prompts(
+    client, prompt_refinement, repo
+):
+    """Analysis skills are eligible through Prompts, without registry inference."""
+    from test_prompt_workspaces_api import committed
+
+    _, base, _ = prompt_refinement
+    repo.install(
+        committed(
+            repo,
+            files={f"{SKILLS}/analyze-runs/SKILL.md": b"Analyze checked evidence\n"},
+            manifest=PROMPTS_MANIFEST,
+        )
+    )
+    response = await client.get(base + "/refinement-targets", headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 1
+    assert response.json()[0]["paths"] == ["analyze-runs/SKILL.md"]
+    assert response.json()[0]["prompt_workspace"] is True
+    assert "plugin" not in response.json()[0]
+
+
+@pytest.mark.parametrize("invalid", ["utf8", "file_size", "packet_size"])
+async def test_preparation_refuses_unsupported_editable_prompt_text(
+    client, prompt_refinement, repo, invalid
+):
+    """Invalid selected text is refused before a refinement can queue execution."""
+    from test_prompt_workspaces_api import committed
+
+    _, base, body = prompt_refinement
+    content = (
+        b"\xff"
+        if invalid == "utf8"
+        else b"x" * (2 * 1024 * 1024 + (invalid == "file_size"))
+    )
+    paths = [
+        f"review-orchestrator/file-{i}.md"
+        for i in range(9 if invalid == "packet_size" else 1)
+    ]
+    files = {f"{SKILLS}/review-orchestrator/SKILL.md": b"Skill instructions\n"}
+    files.update({f"{SKILLS}/{path}": content for path in paths})
+    repo.install(committed(repo, files=files, manifest=PROMPTS_MANIFEST))
+    response = await client.post(
+        base + "/refinements",
+        headers=as_user(ADMIN),
+        json={**body, "editable_paths": paths},
+    )
+    assert response.status_code == 422, response.text
+    assert {"utf8": "UTF-8", "file_size": "exceeds", "packet_size": "16 MiB"}[
+        invalid
+    ] in response.text

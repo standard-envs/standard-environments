@@ -1,0 +1,50 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:01Z"
+  kind: reread
+  status: pass
+  method: "Read changed refinement discovery, baseline, history and chat-color passages against skill_refinement.py, refinement.tsx, conversation.tsx and scoped CSS; remaining note sections not reverified."
+  details: "Canonical benchmark Prompts skills replace unrelated target discovery; all enabled skills default selected with optional narrowing; white chat surface and clear active-history label."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:01Z"
+  kind: reread
+  status: pass
+  method: "Read changed refinement discovery, baseline, history and chat-color passages against skill_refinement.py, refinement.tsx, conversation.tsx and scoped CSS; remaining note sections not reverified."
+  details: "Canonical benchmark Prompts skills replace unrelated target discovery; all enabled skills default selected with optional narrowing; white chat surface and clear active-history label."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for refinement, prompt_workspace and openapi and inspected the OpenAPI diff: optional RefinementCreate prompt_workspace plus schema descriptions only; did not reread their unrelated architectures."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for refinement, prompt_workspace and openapi and inspected the OpenAPI diff: optional RefinementCreate prompt_workspace plus schema descriptions only; did not reread their unrelated architectures."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for refinement, prompt_workspace and openapi and inspected the OpenAPI diff: optional RefinementCreate prompt_workspace plus schema descriptions only; did not reread their unrelated architectures."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for refinement, prompt_workspace and openapi and inspected the OpenAPI diff: optional RefinementCreate prompt_workspace plus schema descriptions only; did not reread their unrelated architectures."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for refinement, prompt_workspace and openapi and inspected the OpenAPI diff: optional RefinementCreate prompt_workspace plus schema descriptions only; did not reread their unrelated architectures."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/task-qa-skill-scope"
+  at: "2026-10-17T16:26:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for refinement, prompt_workspace and openapi and inspected the OpenAPI diff: optional RefinementCreate prompt_workspace plus schema descriptions only; did not reread their unrelated architectures."

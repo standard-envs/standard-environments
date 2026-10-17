@@ -1871,10 +1871,10 @@ async def test_evaluation_nonmember_does_not_pin_proposal(
     assert corrected.status_code == 200, corrected.text
 
 
-async def test_explicit_benchmark_baseline_survives_active_revision(
+async def test_uploaded_baseline_cannot_bypass_benchmark_prompts_scope(
     client, session, bundle_storage, refinement
 ):
-    """An uploaded benchmark bundle is an explicit selection, not an active default."""
+    """Legacy uploaded bundles remain retained but cannot become a new scoped target."""
     from test_custom_benchmarks_api import _create
 
     from ge_api.db.tables.skill_refinements import SkillActivation
@@ -1902,21 +1902,26 @@ async def test_explicit_benchmark_baseline_survives_active_revision(
         )
     )
     await session.flush()
-    chosen = await service.create_refinement(
-        session,
-        bundle_storage,
-        principal,
-        conversation,
-        RefinementCreate(
-            request_id=uuid4(),
-            objective="Selected original bundle",
-            overlay_id=row.base_overlay_id,
-            editable_paths=["analyze-runs/SKILL.md"],
-            expected_context_revision=conversation.context_revision,
-        ),
-    )
-    assert chosen.base_overlay_id == row.base_overlay_id
-    assert chosen.base_overlay_id != row.candidate_overlay_id
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException, match="enabled Prompts skills") as error:
+        await service.create_refinement(
+            session,
+            bundle_storage,
+            principal,
+            conversation,
+            RefinementCreate(
+                request_id=uuid4(),
+                objective="Selected original bundle",
+                overlay_id=row.base_overlay_id,
+                editable_paths=["analyze-runs/SKILL.md"],
+                expected_context_revision=conversation.context_revision,
+            ),
+        )
+    assert error.value.status_code == 422
+    activation = await session.get(SkillActivation, (ADMIN, row.target["key"]))
+    assert activation.refinement_id == row.refinement_id
+    assert row.base_overlay_id != row.candidate_overlay_id
 
 
 async def add_evaluation_members(session, benchmark_id, task_ids):
@@ -2294,7 +2299,7 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     benchmark_scope,
     damaged,
 ):
-    """The picker exposes usable registered paths and no other owner's metadata."""
+    """My Tasks offers plugins; benchmarks without Prompts offer no targets."""
     from test_custom_benchmarks_api import _create
 
     from ge_api.db.tables.task_qa import TaskQaSession
@@ -2318,7 +2323,7 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
             else (await bundle_storage.put_bytes(b"not a manifest")).digest
         )
     blob = await bundle_storage.put_bytes(b"skill instructions")
-    owned = await service.overlay_from_entries(
+    await service.overlay_from_entries(
         session,
         bundle_storage,
         ADMIN,
@@ -2344,19 +2349,16 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
     response = await client.get(path, headers=as_user(ADMIN))
     assert response.status_code == 200, response.text
     options = {item["key"]: item for item in response.json()}
-    registered = options["plugin:run-analysis"]
-    assert registered["label"] == "Run analysis"
-    assert "analyze-runs/SKILL.md" in registered["paths"]
-    assert "analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl" in registered["paths"]
-    if benchmark_scope is True:
-        assert options[f"overlay:{owned.overlay_id}"] == {
-            "key": f"overlay:{owned.overlay_id}",
-            "overlay_id": str(owned.overlay_id),
-            "label": "My private skill",
-            "paths": ["private/SKILL.md"],
-        }
+    if benchmark_scope:
+        assert not options
     else:
-        assert not any(key.startswith("overlay:") for key in options)
+        registered = options["plugin:run-analysis"]
+        assert registered["label"] == "Run analysis"
+        assert "analyze-runs/SKILL.md" in registered["paths"]
+        assert (
+            "analyze-runs/scripts/templates/TASK-BRIEF.md.tmpl" in registered["paths"]
+        )
+    assert not any(key.startswith("overlay:") for key in options)
     assert f"overlay:{foreign.overlay_id}" not in options
     assert "Other owner secret" not in response.text
     assert "confidential" not in response.text
@@ -2833,10 +2835,10 @@ async def test_private_refinement_evidence_survives_revision_deletion(
         )
 
 
-async def test_overlay_discovery_bounds_database_rows_before_manifest_reads(
+async def test_target_discovery_never_reads_generated_overlay_history(
     session, bundle_storage, refinement, monkeypatch
 ):
-    """Old generated bundles cannot make discovery read unbounded CAS history."""
+    """Generated bundles never enter the picker or trigger manifest discovery reads."""
     _, record, _ = refinement
     revision = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     baseline = await session.get(SkillOverlay, revision.base_overlay_id)
@@ -2866,10 +2868,9 @@ async def test_overlay_discovery_bounds_database_rows_before_manifest_reads(
         session,
         bundle_storage,
         Principal(user_id=ADMIN, role=Role.ADMIN),
-        include_overlays=True,
     )
-    assert reads <= 100
-    assert len([choice for choice in choices if "overlay_id" in choice]) == 100
+    assert reads == 0
+    assert not any("overlay_id" in choice for choice in choices)
     assert any(choice.get("plugin") == "run-analysis" for choice in choices)
 
 
@@ -3406,6 +3407,7 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
     import asyncio
     from datetime import UTC, datetime
     from pathlib import Path
+    from types import SimpleNamespace
 
     import sqlalchemy as sa
     from fastapi import HTTPException
@@ -3416,6 +3418,7 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
     from ge_api.db.tables.task_qa import TaskQaSession
     from ge_api.refinement_schemas import RefinementCreate
     from ge_api.routers.task_qa import prepare_refinement
+    from ge_core.config import Settings
     from ge_core.models.task import TaskVisibility
 
     monkeypatch.setenv(
@@ -3467,7 +3470,15 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
             CustomBenchmark, benchmark_id, with_for_update=True
         )
         pending = asyncio.create_task(
-            prepare_refinement(session_id, body, principal, preparing, bundle_storage)
+            prepare_refinement(
+                session_id,
+                body,
+                principal,
+                preparing,
+                bundle_storage,
+                github=None,
+                services=SimpleNamespace(settings=Settings()),
+            )
         )
         try:
             with pytest.raises(asyncio.TimeoutError):
@@ -3491,57 +3502,6 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
             await asyncio.gather(pending, return_exceptions=True)
             await preparing.rollback()
             await deleting.rollback()
-
-
-@pytest.mark.parametrize("invalid", ["utf8", "file_size", "packet_size"])
-async def test_preparation_refuses_unsupported_editable_overlay_text(
-    client, session, bundle_storage, refinement, invalid
-):
-    """Invalid selected text is refused before a refinement can queue execution."""
-    from test_custom_benchmarks_api import _create
-
-    from ge_api.db.tables.task_qa import TaskQaSession
-
-    base, record, body = refinement
-    existing = await session.get(SkillRefinement, UUID(record["refinement_id"]))
-    benchmark = await _create(client, user=ADMIN)
-    await add_evaluation_members(
-        session, benchmark["benchmark_id"], existing.context["task_ids"]
-    )
-    conversation = await session.get(TaskQaSession, existing.session_id)
-    conversation.benchmark_id = UUID(benchmark["benchmark_id"])
-    content = (
-        b"\xff"
-        if invalid == "utf8"
-        else b"x" * (2 * 1024 * 1024 + (invalid == "file_size"))
-    )
-    blob = await bundle_storage.put_bytes(content)
-    paths = [f"skill/file-{i}.md" for i in range(9 if invalid == "packet_size" else 1)]
-    overlay = await service.overlay_from_entries(
-        session,
-        bundle_storage,
-        ADMIN,
-        [
-            LayerEntry("skill", directory=True),
-            *[LayerEntry(path, blob.digest, len(content)) for path in paths],
-        ],
-        "uploaded text",
-    )
-    await session.commit()
-    response = await client.post(
-        base,
-        headers=as_user(ADMIN),
-        json={
-            **{key: value for key, value in body.items() if key != "plugin"},
-            "request_id": str(uuid4()),
-            "overlay_id": str(overlay.overlay_id),
-            "editable_paths": paths,
-        },
-    )
-    assert response.status_code == 422, response.text
-    assert {"utf8": "UTF-8", "file_size": "exceeds", "packet_size": "16 MiB"}[
-        invalid
-    ] in response.text
 
 
 async def test_preparation_refuses_uploaded_reports_without_analyst_execution(
