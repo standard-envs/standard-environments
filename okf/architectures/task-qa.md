@@ -156,7 +156,8 @@ Only the conversation owner may read or change it, including when the caller is
 another admin. The history picker returns only the owner's session IDs and titles;
 older pages remain reachable through Load older conversations. The picker omits session
 identifiers, shows New conversation for the default untitled name, and refreshes the
-server-generated first-message title after acceptance; meaningful saved titles remain visible. Opening a
+server-generated first-message title after acceptance; meaningful saved titles remain visible.
+Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
 SSE rechecks those scopes before every event batch and every 15 seconds while idle.
 An idle runtime poll checks the owner and credential; claiming or returning a turn

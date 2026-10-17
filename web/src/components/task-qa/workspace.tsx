@@ -5,7 +5,7 @@ import { useState } from "react";
 import { qaRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { useIdentity } from "@/lib/identity";
 import { Conversation } from "./conversation";
-import { conversationTitle } from "./conversation-title";
+import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 
 const emptyContext: QaContext = {
@@ -63,6 +63,8 @@ export function TaskQaWorkspace({
     },
     getNextPageParam: (lastPage) => lastPage.next_offset,
   });
+
+  const conversations = conversationOptions(history.data?.pages.flatMap((page) => page.items) ?? []);
 
   /** Remember a conversation ID, without storing its private content in local storage. */
   function select(id: string | null) {
@@ -157,13 +159,13 @@ export function TaskQaWorkspace({
               aria-label="Conversation history"
               className="min-w-0 flex-1 rounded border border-border-soft bg-panel p-2 text-sm"
               value={sessionId ?? ""}
-              title={conversationTitle(history.data?.pages.flatMap((page) => page.items).find((row) => row.session_id === sessionId)?.title ?? "")}
+              title={conversations.find((row) => row.session_id === sessionId)?.label ?? "Choose a conversation"}
               onChange={(event) => select(event.target.value || null)}
             >
               <option value="">Choose a conversation</option>
-              {history.data?.pages.flatMap((page) => page.items).map((row) => (
-                <option value={row.session_id} key={row.session_id} title={conversationTitle(row.title)}>
-                  {conversationTitle(row.title)}
+              {conversations.map((row) => (
+                <option value={row.session_id} key={row.session_id} title={row.label}>
+                  {row.label}
                 </option>
               ))}
             </select>

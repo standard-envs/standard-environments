@@ -10,3 +10,15 @@
   kind: reread
   status: pass
   method: "Read the Task QA conversation and private benchmark sections against BenchmarkDetails, custom-benchmark-detail, TaskQaWorkspace and Conversation; inspected real local API-backed browser states for stored chat titles, pointer and keyboard resizing, reload persistence, and composer visibility at 1280x720. Other sections were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/task-qa-conversation-workspace"
+  at: "2026-10-17T21:53:19Z"
+  kind: reread
+  status: pass
+  method: "Read Where it shows and Task QA against custom-benchmark-detail, BenchmarkDetails, TaskQaWorkspace and browser layout evidence; other dataset and access rules were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/task-qa-conversation-workspace"
+  at: "2026-10-17T21:53:19Z"
+  kind: reread
+  status: pass
+  method: "Read the history paragraph against conversationOptions and the duplicate-title regression; added numbered disambiguators for matching retained names. Other sections were not re-read in this follow-up."

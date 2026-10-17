@@ -544,6 +544,10 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
 ## Where it shows
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
+A draggable divider above the tabs resizes the metadata and repository details while
+keeping that header visible. Arrow keys resize it; Expand workspace hides the details,
+Show details restores them, and Reset layout clears the height saved for this user and
+benchmark. Task QA fills the remaining height, with room reserved for its composer.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

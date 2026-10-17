@@ -678,3 +678,24 @@ it("refreshes the conversation name as soon as its first message is accepted", a
   await user.type(await screen.findByRole("textbox", { name: "Message Task QA" }), "Compare the prompt costs{Enter}");
   expect(await screen.findByRole("option", { name: "Compare the prompt costs" })).toBeInTheDocument();
 });
+
+
+it("distinguishes duplicate untitled and named conversations without session IDs", async () => {
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const items = [
+    { ...row, session_id: "session", title: "Task QA" },
+    { ...row, session_id: "other-session", title: "Task QA" },
+    { ...row, session_id: "named-one", title: "Review prompt costs" },
+    { ...row, session_id: "named-two", title: "Review prompt costs" },
+  ];
+  vi.mocked(qa.qaRequest).mockImplementation((path, ...args) =>
+    path === "/sessions" ? Promise.resolve({ items, next_offset: null }) : previous(path, ...args),
+  );
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  for (const label of ["New conversation · 1", "New conversation · 2", "Review prompt costs · 1", "Review prompt costs · 2"]) {
+    expect(await screen.findByRole("option", { name: label })).toBeInTheDocument();
+  }
+  expect(screen.queryByRole("option", { name: /session|named-one|named-two/ })).not.toBeInTheDocument();
+});
