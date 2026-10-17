@@ -142,6 +142,7 @@ function TabCount({ children }: { children: React.ReactNode }) {
   return children === undefined ? null : <span className={styles.tabCount}>{children}</span>;
 }
 
+/** The inspector's overview tab: the instruction, environment facts and the read-only task.toml. */
 function Overview({ task, devUserId, environment, mcpServers }: { task: TaskInspection; devUserId: string; environment: ReturnType<typeof readTaskToml>["environment"]; mcpServers: ReturnType<typeof readTaskToml>["mcpServers"] }) {
   return (
     <div className={styles.overviewGrid}>

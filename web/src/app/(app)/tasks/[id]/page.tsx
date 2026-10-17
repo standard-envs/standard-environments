@@ -1,5 +1,6 @@
 import { Workbench } from "./workbench";
 
+/** The task workbench; `?job=` opens that run and `?toml=1` opens the task.toml panel. */
 export default async function TaskWorkbenchPage({
   params,
   searchParams,

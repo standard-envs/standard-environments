@@ -500,9 +500,8 @@ async def test_workspace_config_carries_each_steps_verifier_mode(
     task_mode: str,
     security_mode: str,
 ) -> None:
-    """The parsed task.toml shows a step's own verifier mode beside the task's, as
-    the code-review team tasks declare them (ge-d07-llm-judge), and Harbor's
-    resolution: a step with no mode of its own inherits the task's."""
+    """Each step's own verifier mode, shaped like ge-d07-llm-judge, and Harbor's
+    resolution of it: a step with no mode of its own inherits the task's."""
     root = write_bundle(tmp_path / f"step-verifier-modes-{task_mode}")
     toml = root / "task.toml"
     toml.write_text(

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -74,7 +74,7 @@ function renderWorkbench(task: Task, initialTomlOpen = false) {
       : Response.json({ trial_id: TRIAL_ID, grading_retryable: false, grading_retry_reason: "none", grading_retry_job_id: null }),
   ));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  return render(
     <IdentityProvider initialIdentity={{ userId: OWNER, displayName: "Owner", role: "contributor", canReview: false }}>
       <QueryClientProvider client={client}>
         <Workbench taskId={TASK_ID} initialJobId={JOB_ID} initialTomlOpen={initialTomlOpen} />
@@ -123,8 +123,29 @@ it("saves the owner's edit as the next version and opens it", async () => {
 
   expect(save).toHaveBeenCalledWith(TASK, schemaWire.schema_digest, [
     { op: "set", path: ["verifier", "environment_mode"], value: "separate" },
-  ]);
+  ], expect.any(AbortSignal));
   expect(navigation.push).toHaveBeenCalledWith(`/tasks/${NEXT_TASK_ID}?toml=1`);
+});
+
+it("never navigates back to the saved task after the reader leaves mid-save", async () => {
+  const user = userEvent.setup();
+  let finish: (taskId: string) => void = () => undefined;
+  const save = vi.spyOn(authoringApi, "saveTaskConfigEdits").mockImplementation(
+    () => new Promise((resolve) => { finish = resolve; }),
+  );
+  const { unmount } = renderWorkbench(TASK, true);
+  const panel = await screen.findByRole("region", { name: "task.toml" });
+  await user.click(await within(panel).findByRole("button", { name: "Edit verifier.environment_mode" }));
+  await user.selectOptions(within(panel).getByRole("combobox", { name: "Environment mode" }), "separate");
+  await user.click(within(panel).getByRole("button", { name: "Save as new version" }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+
+  unmount();
+  finish(NEXT_TASK_ID);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect((save.mock.calls[0][3] as AbortSignal).aborted).toBe(true);
+  expect(navigation.push).not.toHaveBeenCalled();
 });
 
 it("shows a public task's task.toml without Edit", async () => {

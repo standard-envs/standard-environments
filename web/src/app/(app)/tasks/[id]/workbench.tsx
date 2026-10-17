@@ -206,6 +206,9 @@ export function Workbench({
   // Leaving the page aborts a pending Edit, so it never navigates the reader back.
   const draftController = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => draftController.current?.abort(), []);
+  // The same for a pending task.toml save.
+  const tomlSaveController = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => tomlSaveController.current?.abort(), []);
   const [draftError, setDraftError] = useState<string | null>(null);
   const task = resources.task;
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
@@ -264,7 +267,10 @@ export function Workbench({
   const saveTomlEdits = useCallback(
     async (schemaDigest: string, operations: readonly AuthoringConfigOperation[]) => {
       if (!task) return;
-      const nextTaskId = await saveTaskConfigEdits(task, schemaDigest, operations);
+      const controller = new AbortController();
+      tomlSaveController.current = controller;
+      const nextTaskId = await saveTaskConfigEdits(task, schemaDigest, operations, controller.signal);
+      if (controller.signal.aborted) return;
       // The same caches a draft's Save version refreshes: this version is now superseded.
       void queryClient.invalidateQueries({
         queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
@@ -621,7 +627,7 @@ export function Workbench({
             />
           )}
           </div>
-          {/* task.toml shares the run pane rather than replacing it (principal, 2026-10-17). */}
+          {/* task.toml shares the run pane, so the run stays in view while it is open. */}
           {tomlOpen && task.taskToml !== undefined ? (
             <div className="flex min-h-0 flex-1 flex-col border-t border-border">
               <TaskTomlPanel
