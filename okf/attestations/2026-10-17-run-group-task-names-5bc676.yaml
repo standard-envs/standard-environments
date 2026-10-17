@@ -5,3 +5,24 @@
   status: pass
   method: "Run-group task names (2026-10-17): read the new sentence against run-groups-table.tsx taskLabel and its three uses, and run_groups.py, which fills RunGroupChildRead.task_name from each child's task org and name; run-groups-table.test.tsx covers names and the short-id fallback. The rest of the note was not re-read."
   details: "Run-group details label tasks by org/name instead of a short id."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/run-group-task-names"
+  at: "2026-10-17T18:17:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (run-group task names, 2026-10-17): run-submission.md gained one sentence on how the runs table labels tasks. Searched each body for task_name, run-groups-table and short id; none describes the runs table's task labels. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/run-group-task-names"
+  at: "2026-10-17T18:17:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (run-group task names, 2026-10-17): run-submission.md gained one sentence on how the runs table labels tasks. Searched each body for task_name, run-groups-table and short id; none describes the runs table's task labels. Not re-read otherwise."
+  details: "No note text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/run-group-task-names"
+  at: "2026-10-17T18:17:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (run-group task names, 2026-10-17): run-submission.md gained one sentence on how the runs table labels tasks. Searched each body for task_name, run-groups-table and short id; none describes the runs table's task labels. Not re-read otherwise."
+  details: "No note text changes."
