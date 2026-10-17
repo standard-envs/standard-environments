@@ -377,7 +377,7 @@ GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `42931676`
   the exact name, then the bare slug, then agy's `-low/-medium/-high` and `-thinking` stripped,
   and otherwise takes the consensus rate among `<provider>/<slug>` listings. Before this,
   `gemini-4-argon` (listed only as `gemini/…`, `vertex_ai/…`) recorded no cost.
-  `ge-api pricing-backfill --agent <name>` prices already-ingested uncosted trials through the
+  `ge-ingest pricing-backfill --agent <name>` prices already-ingested uncosted trials through the
   same function and labels them `harbor_context`; codex is excluded because it prices per call.
 
 - 2026-10-14, harbor-patches#31: antigravity-cli runs every step of a multi-step task.

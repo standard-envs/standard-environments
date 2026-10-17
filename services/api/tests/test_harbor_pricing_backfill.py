@@ -64,6 +64,7 @@ def _trial(
 
 
 def test_operator_names_the_agent_and_can_preview() -> None:
+    """The CLI takes an agent from the registry, a dry-run flag and a limit."""
     args = build_parser().parse_args(
         ["pricing-backfill", "--agent", "antigravity-cli", "--dry-run", "--limit", "3"]
     )
@@ -73,6 +74,7 @@ def test_operator_names_the_agent_and_can_preview() -> None:
 async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     session, users
 ) -> None:
+    """Argon prices from its prefixed listing; other rows stay untouched."""
     session.add_all(
         [
             _trial(ARGON_ID, "gemini-4-argon"),

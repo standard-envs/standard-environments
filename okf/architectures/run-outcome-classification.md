@@ -824,7 +824,7 @@ responses without summaries. Deferred rows say "Loading trial details…" until 
 failed reads offer Retry instead of treating pending evidence as unavailable.
 Trial details and run totals share measured-cost authority: positive historical
 costs are recorded, while zero is recorded only from explicit ATIF final metrics.
-`ge-api pricing-backfill --agent antigravity-cli|gemini-cli` gives an uncosted trial with
+`ge-ingest pricing-backfill --agent antigravity-cli|gemini-cli` gives an uncosted trial with
 stored tokens the cost its Harbor adapter's `aggregate_cost_usd` computes today, labelled
 `harbor_context`; a model LiteLLM does not list stays unknown.
 Missing individual usage stays unknown:

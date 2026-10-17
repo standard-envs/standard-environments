@@ -70,6 +70,7 @@ async def backfill_harbor_pricing(
         statement = statement.limit(limit)
     trials = list(await session.scalars(statement))
     report = HarborPricingBackfillReport(scanned=len(trials))
+    # The swap is synchronous: no await runs before the restore, so no task sees it.
     bundled = litellm.model_cost
     litellm.model_cost = {**bundled, **price_map}
     try:
