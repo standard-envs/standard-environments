@@ -55,6 +55,7 @@ export function TaskTomlPanel({
     [config, operations.length, verifierModes],
   );
 
+  /** Keeps the latest edit of each field; unsetting an added field drops its edit. */
   const stage = (_operation: AuthoringConfigOperation, fieldEdit: AuthoringConfigOperation) => {
     setEdits((current) => {
       const others = current.filter((item) => item.path.join(".") !== fieldEdit.path.join("."));
@@ -64,10 +65,12 @@ export function TaskTomlPanel({
     });
     setSaveError(null);
   };
+  /** Drops every staged edit and any save error. */
   const discard = () => {
     setEdits([]);
     setSaveError(null);
   };
+  /** Saves the staged operations as the next version, then clears them. */
   const save = () => {
     if (!onSave || !schema.data) return;
     setSaving(true);
