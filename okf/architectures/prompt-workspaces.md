@@ -106,7 +106,9 @@ gets 404, and a lost GitHub grant answers 409 with the reason. Disconnecting the
 repository keeps the workspace; its `import_id` is set null with the source's imports.
 
 `POST /custom-benchmarks/{id}/prompts/instructions` applies one append or replace to
-the selected tasks' instructions, all or none. A task the edit leaves alone (no match,
+the selected tasks' instructions, all or none. It takes at least one task id and at
+most the benchmark member limit (`CUSTOM_BENCHMARK_MEMBER_LIMIT`, 100,000), so a
+select-all over any benchmark fits one request. A task the edit leaves alone (no match,
 already ending with the text, a replace whose new text equals the old, or an append
 or replace that would grow it past the file cap in UTF-8 bytes,
 sized before the string is built) is listed with the reason. The route holds one of
