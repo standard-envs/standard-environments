@@ -680,8 +680,8 @@ fallback for failed indexed requests, except explicit size refusals; Metrics doe
 load those files first or replace refused live data with stale saved measurements.
 A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
 row's leaderboard evidence trial ids, read through the round path: any invisible id
-refuses the whole set with 404, and a set over the snapshot's entry limit is refused
-with 413 before any query. Executions carry the row's `comparison` identity, which keys
+refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
+ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
 A row's snapshot is cached in the browser until its trial list changes, and Analyze
 reads the leaderboard page once per comparison instead of polling it.

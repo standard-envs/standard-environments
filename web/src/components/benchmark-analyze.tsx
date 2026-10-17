@@ -104,10 +104,14 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
  *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
  *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
 function rowCandidates(page: BenchmarkLeaderboardPage): Candidate[] {
-  return [...page.items, ...page.incomplete].map((row) => {
+  const rows = [...page.items, ...page.incomplete].map((row) => {
     const c = row.configuration;
-    const comparison = { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion };
-    const label = configurationName(comparison);
+    return { row, comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
+  });
+  const names = rows.map(({ comparison }) => configurationName(comparison));
+  // Rows are keyed by provider too, so a name two rows share gains the provider that tells them apart.
+  return rows.map(({ row, comparison }, index) => {
+    const label = names.indexOf(names[index]) === names.lastIndexOf(names[index]) ? names[index] : `${names[index]} · ${comparison.model_provider}`;
     const trialRuns = Object.fromEntries(row.evidence.map((item) => [item.trial_id, { run_group_id: item.group_id, job_id: item.job_id }]));
     const runs = new Map<string, typeof row.evidence>();
     for (const item of row.evidence) {
@@ -306,7 +310,7 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
       <thead><tr><th className="pr-3">Select</th><th className="pr-3">Baseline</th><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Runs</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} className="border-t border-border-soft align-top">
         {controls(row, row.label)}
-        <td className="py-2 pr-3">{String(displayModelName(row.comparison?.model) ?? "")}</td>
+        <td className="py-2 pr-3">{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
         <td className="py-2 pr-3">{String(row.comparison?.harness ?? "")} / {String(row.comparison?.harness_version ?? "")}</td>
         <td className="py-2 pr-3">{String(row.comparison?.reasoning_effort ?? "")}</td>
         <td className="whitespace-nowrap py-2 pr-3">{row.completion}</td>
@@ -442,7 +446,9 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
   const [includeText, setIncludeText] = useState(false);
   const exporter = useMutation({
     mutationFn: async () => {
-      const exported = chosen.filter((c) => c.trialIds || c.target?.kind === "run_group");
+      // A run whose model row is also ticked is already in that row's trials.
+      const covered = new Set(chosen.flatMap((c) => (c.children ?? []).map((run) => run.id)));
+      const exported = chosen.filter((c) => (c.trialIds || c.target?.kind === "run_group") && !covered.has(c.id));
       // The manifest and row order name run groups, so a model row contributes the runs it pools.
       const ids = [...new Set(exported.flatMap((c) => (c.children ?? [c]).flatMap((run) => run.target?.kind === "run_group" ? [run.target.groupId] : [])))];
       const reports = await Promise.all(exported.map(async (c) => {
@@ -550,15 +556,17 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const groupRows = useMemo(() => group.query.data ? rowCandidates(group.query.data) : undefined, [group.query.data]);
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
-  // Rows from pages already read in this comparison stay selectable after paging away from them.
-  const comparisonKey = JSON.stringify([group.effectiveGroupId, group.partitionId, group.revision]);
-  const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; rows: ReadonlyMap<string, Candidate> }>({ key: "", shown: [], rows: new Map() });
-  if (custom && groupRows && (paged.key !== comparisonKey || paged.shown !== shown)) {
-    const rows = new Map(paged.key === comparisonKey ? paged.rows : []);
-    for (const c of shown) rows.set(c.id, c);
-    setPaged({ key: comparisonKey, shown, rows });
+  // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
+  // and an edited group or a Refresh starts over, so a row the leaderboard dropped is not kept.
+  const [refreshes, setRefreshes] = useState(0);
+  const comparisonKey = JSON.stringify([group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
+  const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; pages: ReadonlyMap<number, Candidate[]> }>({ key: "", shown: [], pages: new Map() });
+  if (custom && groupRows && group.query.data && (paged.key !== comparisonKey || paged.shown !== shown)) {
+    const pages = new Map(paged.key === comparisonKey ? paged.pages : []);
+    pages.set(group.query.data.offset, shown);
+    setPaged({ key: comparisonKey, shown, pages });
   }
-  const flat = custom ? [...new Map([...paged.rows, ...shown.map((c) => [c.id, c] as const)]).values()] : shown;
+  const flat = custom ? [...new Map([...paged.pages.values(), shown].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && selected.includes(c.id)).flatMap((c) => runId(c) ?? []))].map((groupId) => ({
@@ -715,7 +723,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {workspace === "analysis" ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
       {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
-      <Button variant="ghost" onClick={() => { void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      <Button variant="ghost" onClick={() => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>

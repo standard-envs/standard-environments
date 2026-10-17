@@ -18,7 +18,7 @@ from ge_api.schemas import (
     TraceMetricsRead,
 )
 from ge_api.services import trace_metrics
-from ge_api.services.observability import indexed_snapshot
+from ge_api.services.observability import indexed_snapshot, trial_set
 
 router = APIRouter(prefix="/observability", tags=["observability"])
 
@@ -33,7 +33,7 @@ async def read_trial_set_observability(
 ) -> dict[str, Any]:
     """Observe an explicit trial set; any invisible trial refuses the whole set."""
     return await indexed_snapshot(
-        session, principal, "trials", frozenset(body.trial_ids)
+        session, principal, "trials", trial_set(body.trial_ids)
     )
 
 

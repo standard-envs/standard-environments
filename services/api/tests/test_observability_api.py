@@ -282,6 +282,23 @@ async def test_trial_set_over_the_entry_limit_is_refused_before_any_query(
     assert response.status_code == 413
 
 
+async def test_trial_set_counts_repeated_ids_against_the_entry_limit(
+    client, users, monkeypatch
+):
+    """One id repeated past the limit is refused, not collapsed and admitted."""
+    from uuid import uuid4
+
+    from ge_api.services import observability
+
+    monkeypatch.setattr(observability, "MAX_SNAPSHOT_ENTRIES", 2)
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(uuid4())] * 3},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 413
+
+
 async def test_trial_set_snapshot_refuses_an_oversized_set(
     client, session, users, tmp_path, monkeypatch
 ):

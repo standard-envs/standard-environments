@@ -117,3 +117,10 @@
   status: pass
   method: "Re-read the edited sentences against service.py finish and _save_trial_metrics after the save moved to the end of finish; did not re-read untouched sections."
   details: "The worker's trace-metric save now runs at the end of finish, the job workflow's last step, so no earlier step waits on extraction."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/analyze-model-rows"
+  at: "2026-10-17T19:34:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial-set sentence against routers/observability.py and services/observability.py trial_set; did not re-read other sections."
+  details: "The entry limit counts the posted list, repeated ids included."

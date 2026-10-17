@@ -507,6 +507,51 @@ it("keeps a row ticked on one page selected after paging to the next", async () 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, "row:page-two-row"]));
 });
 
+it("forgets a row a refreshed leaderboard no longer lists, even from another page", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };
+  const second = { ...groupPage, items: [], incomplete: [], offset: 50, total: 51, limit: 50 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : path.includes("offset=50") ? second : first);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · xhigh" }));
+  await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("offset=50"))).toBe(true));
+  // An edit drops the xhigh row from page one while the viewer is on page two.
+  first = { ...first, items: first.items.filter((row) => row !== xhigh) };
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
+});
+
+it("exports a run once when its model row is ticked beside it", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const run = `${XHIGH_ROW}/run:${xhigh.evidence[0].group_id}`;
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${encodeURIComponent(run)}&baseline=${XHIGH_ROW}`);
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenCalled());
+  const trials = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions.map((e) => e.trial_id));
+  expect(trials).toHaveLength(new Set(trials).size);
+  expect(new Set(trials)).toEqual(new Set(xhigh.evidence.map((item) => item.trial_id)));
+});
+
+it("names the provider when two rows differ only by it", async () => {
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  const other = { ...low, configuration_id: "other-provider", configuration: { ...low.configuration, model_provider: "azure" } };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, items: [...groupPage.items, other] });
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  mount("custom");
+  const provider = String(low.configuration.model_provider);
+  expect(await screen.findByRole("checkbox", { name: `Select gpt-6-luna · codex@0.162.1 · low · ${provider}` })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select gpt-6-luna · codex@0.162.1 · low · azure" })).toBeInTheDocument();
+});
+
 it("points a pooled row to its runs for GE Analyze", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();

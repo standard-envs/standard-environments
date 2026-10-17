@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -63,6 +64,13 @@ type SnapshotTarget = UUID | frozenset[UUID]
 def _reject_oversized_snapshot() -> None:
     """Reject an entire selection rather than silently truncating comparisons."""
     raise HTTPException(413, "Comparison exceeds the snapshot size limit")
+
+
+def trial_set(trial_ids: Sequence[UUID]) -> frozenset[UUID]:
+    """The posted ids as a set; the entry limit counts the list, repeats included."""
+    if len(trial_ids) > MAX_SNAPSHOT_ENTRIES:
+        _reject_oversized_snapshot()
+    return frozenset(trial_ids)
 
 
 type SnapshotSources = tuple[
