@@ -1,0 +1,28 @@
+- note: "okf/architectures/task-qa.md"
+  by: "codex/my-tasks-scroll-author"
+  at: "2026-10-17T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched contributor, author, CorpusTask, dataset-client, tasks/page and scroll references; reviewed the frontend diff. These notes were not reread in full."
+  details: "Shared task mapper now preserves contributor_id for My Tasks author display; task execution, QA, Skill2Env and taxonomy behavior are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/my-tasks-scroll-author"
+  at: "2026-10-17T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched contributor, author, CorpusTask, dataset-client, tasks/page and scroll references; reviewed the frontend diff. These notes were not reread in full."
+  details: "Shared task mapper now preserves contributor_id for My Tasks author display; task execution, QA, Skill2Env and taxonomy behavior are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/my-tasks-scroll-author"
+  at: "2026-10-17T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched contributor, author, CorpusTask, dataset-client, tasks/page and scroll references; reviewed the frontend diff. These notes were not reread in full."
+  details: "Shared task mapper now preserves contributor_id for My Tasks author display; task execution, QA, Skill2Env and taxonomy behavior are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/my-tasks-scroll-author"
+  at: "2026-10-17T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched contributor, author, CorpusTask, dataset-client, tasks/page and scroll references; reviewed the frontend diff. These notes were not reread in full."
+  details: "Shared task mapper now preserves contributor_id for My Tasks author display; task execution, QA, Skill2Env and taxonomy behavior are unchanged."
