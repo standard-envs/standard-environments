@@ -35,6 +35,7 @@ import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
 import { useTaskFile } from "@/data/hooks";
 import { aggregationLabel, criterionKey, criterionShowsWeight } from "@/lib/criterion-key";
+import { TaskTomlPanel } from "@/components/task-toml-panel";
 import { readTaskToml } from "@/lib/task-toml";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
@@ -124,7 +125,7 @@ export function HeroTaskInspectorView({ initialFile,
             <Tabs.Tab id="runs"><Activity size={15} /> Runs <TabCount>{runs.data?.items.length}</TabCount><Tabs.Indicator /></Tabs.Tab>
           </Tabs.List>
         </Tabs.ListContainer>
-        <Tabs.Panel id="overview" className={styles.panel}><Overview task={task} environment={taskToml.environment} mcpServers={taskToml.mcpServers} /></Tabs.Panel>
+        <Tabs.Panel id="overview" className={styles.panel}><Overview task={task} devUserId={devUserId} environment={taskToml.environment} mcpServers={taskToml.mcpServers} /></Tabs.Panel>
         <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace initialFile={initialFile} task={task} manifest={manifest} devUserId={devUserId} /></Tabs.Panel>
         <Tabs.Panel id="evaluation" className={styles.panel}><EvaluationWorkspace task={task} /></Tabs.Panel>
         <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} devUserId={devUserId} /></Tabs.Panel>
@@ -141,7 +142,7 @@ function TabCount({ children }: { children: React.ReactNode }) {
   return children === undefined ? null : <span className={styles.tabCount}>{children}</span>;
 }
 
-function Overview({ task, environment, mcpServers }: { task: TaskInspection; environment: ReturnType<typeof readTaskToml>["environment"]; mcpServers: ReturnType<typeof readTaskToml>["mcpServers"] }) {
+function Overview({ task, devUserId, environment, mcpServers }: { task: TaskInspection; devUserId: string; environment: ReturnType<typeof readTaskToml>["environment"]; mcpServers: ReturnType<typeof readTaskToml>["mcpServers"] }) {
   return (
     <div className={styles.overviewGrid}>
       <section className={styles.instructionColumn}>
@@ -174,8 +175,9 @@ function Overview({ task, environment, mcpServers }: { task: TaskInspection; env
             </Accordion.Body></Accordion.Panel>
           </Accordion.Item>
           <Accordion.Item id="toml">
-            <Accordion.Heading><Accordion.Trigger><span className={styles.accordionTitle}><FileCode2 size={17} /> task.toml source</span><Accordion.Indicator><ChevronDown size={16} /></Accordion.Indicator></Accordion.Trigger></Accordion.Heading>
-            <Accordion.Panel><Accordion.Body><pre className={styles.toml}>{task.taskToml}</pre></Accordion.Body></Accordion.Panel>
+            <Accordion.Heading><Accordion.Trigger><span className={styles.accordionTitle}><FileCode2 size={17} /> task.toml</span><Accordion.Indicator><ChevronDown size={16} /></Accordion.Indicator></Accordion.Trigger></Accordion.Heading>
+            {/* The same panel as the workbench, read-only; editing is offered there. */}
+            <Accordion.Panel><Accordion.Body><TaskTomlPanel taskToml={task.taskToml} config={task.config} devUserId={devUserId} /></Accordion.Body></Accordion.Panel>
           </Accordion.Item>
         </Accordion>
 

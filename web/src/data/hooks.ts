@@ -640,6 +640,15 @@ export function useCorpusTasks(
   });
 }
 
+/** The pinned Harbor task.toml schema; fixed for a deploy, so it is read once. */
+export function useAuthoringTaskSchema(devUserId: string) {
+  return useQuery({
+    queryKey: ["authoring-task-schema", devUserId],
+    queryFn: ({ signal }) => authoringApi.loadAuthoringTaskSchema(signal),
+    staleTime: Infinity,
+  });
+}
+
 export function useTaskInspection(taskId: string, devUserId: string) {
   return useQuery({
     queryKey: queryKeys.taskInspection(taskId, devUserId),

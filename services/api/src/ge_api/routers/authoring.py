@@ -291,6 +291,7 @@ async def read_task_workspace(
         validity_gate=await read_task_validity_gate(session, task_id),
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
+        config=tomllib.loads(workspace.task_toml),
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         can_edit=workspace.can_edit,
         can_save_private=workspace.can_save_private,

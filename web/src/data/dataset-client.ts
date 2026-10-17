@@ -20,10 +20,13 @@ import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metr
 
 import { z } from "zod";
 
+import { jsonValue } from "./authoring-client";
+
 import type {
   AttemptFailure,
   CriteriaSet,
   GateCheck,
+  JsonValue,
   TaskProvenance,
   TaskState,
 } from "@/contracts";
@@ -1466,6 +1469,8 @@ export interface TaskInspection {
   readonly createdAt: string;
   readonly instruction: string;
   readonly taskToml: string;
+  /** The parsed task.toml, as the workspace read states it. */
+  readonly config: Readonly<Record<string, JsonValue>>;
   readonly criteria: CriteriaSet;
   readonly gate: TaskGate | null;
   /** Presigned object-storage URL for the bundle archive, from the API. */
@@ -1484,6 +1489,7 @@ const taskWorkspaceWireSchema = z.object({
   validity_gate: gateWireSchema.nullable().default(null),
   instruction: z.string(),
   task_toml: z.string(),
+  config: z.record(z.string(), jsonValue),
   criteria: criteriaWireSchema.omit({ revision_id: true }),
   can_edit: z.boolean(),
   can_save_private: z.boolean().optional(),
@@ -1532,6 +1538,7 @@ export async function fetchTaskInspection(
     createdAt: detail.created_at,
     instruction: workspace.instruction,
     taskToml: workspace.task_toml,
+    config: workspace.config,
     criteria: mapCriteria(workspace.criteria),
     gate: gate
       ? {

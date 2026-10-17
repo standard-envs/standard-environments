@@ -313,6 +313,8 @@ class TaskWorkspaceRead(BaseModel):
     validity_gate: ValidityGateRead | None
     instruction: str
     task_toml: str
+    #: The parsed task.toml, as the draft workspace states it.
+    config: dict[str, JsonValue]
     criteria: TaskCriteriaRead
     can_edit: bool
     can_save_private: bool = False

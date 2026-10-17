@@ -147,7 +147,8 @@ const fileWireSchema = z.object({
   content: z.string(),
 });
 
-const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
+/** Any JSON value, typed as the contract's `JsonValue`. */
+export const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
     z.string(),
     z.number(),
@@ -522,6 +523,33 @@ export async function savePrivateVersion(
     }),
   );
   return wire.task_id;
+}
+
+/** Refused when the task's open draft already holds edits a config save would ship too. */
+export class DraftHasChangesError extends Error {
+  constructor(readonly draftId: string) {
+    super("This task's draft already has unsaved changes. Open the draft to save or discard them first.");
+    this.name = "DraftHasChangesError";
+  }
+}
+
+/**
+ * Saves task.toml edits as the task's next private version: the draft path an
+ * instruction edit takes (open, compile, save), returning the new task id.
+ */
+export async function saveTaskConfigEdits(
+  task: Pick<Task, "id" | "digest">,
+  schemaDigest: string,
+  operations: readonly AuthoringConfigOperation[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const abort = signal ?? new AbortController().signal;
+  const draftId = await openTaskDraft(task.id, abort);
+  const draft = await loadDraftAuthoringWorkspace(draftId, abort);
+  // A fresh draft is seeded with the task's own digest; any other means pending edits.
+  if (draft.digest !== task.digest) throw new DraftHasChangesError(draftId);
+  const compiled = await compileDraftAuthoring(draft, schemaDigest, operations, [], abort);
+  return savePrivateVersion(compiled);
 }
 
 export async function submitTaskForReview(
@@ -1289,6 +1317,8 @@ export async function loadTaskPreviewWorkspace(
       can_save_private: z.boolean().optional(),
       can_run: z.boolean().optional(),
       continue_until_budget: z.boolean().nullable().default(null),
+      task_toml: z.string(),
+      config: z.record(z.string(), jsonValue),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;
@@ -1317,6 +1347,8 @@ export async function loadTaskPreviewWorkspace(
       canSavePrivate: wire.can_save_private,
       canRun: wire.can_run,
       continueUntilBudget: wire.continue_until_budget,
+      taskToml: wire.task_toml,
+      config: wire.config,
     },
     criteria: mapCriteria({
       ...wire.criteria,

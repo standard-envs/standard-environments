@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import tomllib
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -119,6 +120,7 @@ weight = 2.0
         "validity_gate": expected_gate,
         "instruction": expected_instruction,
         "task_toml": expected_task_toml,
+        "config": tomllib.loads(expected_task_toml),
         "criteria": {
             "aggregation": "weighted_mean",
             "rubric_documents": [],
@@ -151,6 +153,7 @@ weight = 2.0
         },
         "can_edit": True,
         "can_save_private": True,
+        "can_run": True,
         # The corpus task names no agent timeout: short, so no continuation.
         "continue_until_budget": False,
     }
@@ -478,6 +481,51 @@ async def test_a_rubric_folder_run_by_rewardkit_lists_its_judge_criteria(
         ("pr-720-g04", "recall", 2.0),
     ]
     assert criteria[0]["path"] == "tests/rubric/recall/judge.toml"
+
+
+async def test_workspace_config_carries_each_steps_verifier_mode(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    """The parsed task.toml shows a step's own verifier mode beside the task's, as
+    the code-review team tasks declare them (ge-d07-llm-judge)."""
+    root = write_bundle(tmp_path / "step-verifier-modes")
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            'environment_mode = "separate"', 'environment_mode = "shared"', 1
+        )
+        + '\n[[steps]]\nname = "security"\n[steps.agent]\ntimeout_sec = 3600.0\n'
+        '\n[[steps]]\nname = "validator"\n[steps.agent]\ntimeout_sec = 3600.0\n'
+        '\n[steps.verifier]\ntimeout_sec = 900.0\nenvironment_mode = "separate"\n'
+        '\n[steps.verifier.environment]\ncpus = 1\nmemory_mb = 2048\n'
+    )
+    for step in ("security", "validator"):
+        (root / "steps" / step).mkdir(parents=True)
+        (root / "steps" / step / "instruction.md").write_text(f"Step {step}.\n")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    task = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    config = response.json()["config"]
+    assert config["verifier"]["environment_mode"] == "shared"
+    assert [step["name"] for step in config["steps"]] == ["security", "validator"]
+    assert "verifier" not in config["steps"][0]
+    assert config["steps"][1]["verifier"]["environment_mode"] == "separate"
+    assert config["steps"][1]["verifier"]["environment"] == {
+        "cpus": 1,
+        "memory_mb": 2048,
+    }
 
 
 async def test_a_steps_rubric_is_listed_under_its_step(

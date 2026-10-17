@@ -480,13 +480,17 @@ describe("run section layout (487)", () => {
     );
     render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
 
-    // The panel scrolls only if its section is a bounded flex column that clips.
+    // The panel scrolls only if its parent is a bounded flex column that clips: the run
+    // half of the section, which task.toml shares when open.
     const panel = (await screen.findByText("Set up a run")).parentElement as HTMLElement;
-    const section = panel.parentElement as HTMLElement;
-    expect(section.tagName).toBe("SECTION");
-    expect([...section.classList]).toEqual(
+    const column = panel.parentElement as HTMLElement;
+    expect([...column.classList]).toEqual(
+      expect.arrayContaining(["flex", "min-h-0", "flex-1", "flex-col", "overflow-hidden"]),
+    );
+    expect([...(column.parentElement as HTMLElement).classList]).toEqual(
       expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-hidden"]),
     );
+    expect(column.parentElement?.tagName).toBe("SECTION");
     expect([...panel.classList]).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
   });
 });

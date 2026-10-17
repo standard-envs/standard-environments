@@ -83,7 +83,6 @@
 .serverRow strong, .serverRow code { display: block; }
 .serverRow strong { font-size: 10.5px; }
 .serverRow code { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 8.5px; }
-.toml { max-height: 260px; overflow: auto; white-space: pre-wrap; color: color-mix(in oklch, var(--foreground) 82%, var(--muted)); font: 9.5px/1.55 var(--font-mono); }
 .mutedCopy { padding: 5px; color: var(--muted); font-size: 11px; }
 .bundleStrip { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 11px 13px; border: 1px solid var(--lab-line); }
 .bundleStrip > svg { color: var(--accent); }

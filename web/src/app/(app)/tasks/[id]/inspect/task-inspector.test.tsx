@@ -59,6 +59,17 @@ function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
     createdAt: "2026-08-21T12:00:00Z",
     instruction: "Reconcile every ledger entry against the bank statement.",
     taskToml: TASK_TOML,
+    config: {
+      environment: {
+        docker_image: "ge-composed:abc123",
+        network_mode: "public",
+        cpus: 2,
+        memory_mb: 4096,
+        mcp_servers: [
+          { name: "clock", transport: "stdio", command: "/usr/local/bin/ge-mcp", args: ["clock"] },
+        ],
+      },
+    },
     criteria: {
       aggregation: "weighted_mean",
       criteria: [

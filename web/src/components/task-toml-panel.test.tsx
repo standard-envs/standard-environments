@@ -1,0 +1,173 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { JsonValue } from "@/contracts";
+import { DraftHasChangesError } from "@/data/authoring-client";
+import schemaWire from "@/data/__fixtures__/authoring-task-schema.json";
+import codeReviewTask from "@/data/__fixtures__/code-review-team-task-toml.json";
+
+import type { AuthoringTaskSchema } from "@/data/authoring-client";
+
+import { ConfigSection, setOperation } from "./harbor-config-fields";
+import { TaskTomlPanel } from "./task-toml-panel";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+const config = codeReviewTask.config as Record<string, JsonValue>;
+// ge-d07-llm-judge: seven reviewer steps with no [steps.verifier], then the validator.
+const SECURITY = 0;
+const VALIDATOR = 7;
+
+function wrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  };
+}
+
+function stubSchema() {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/authoring/task-schema")) {
+      return new Response(JSON.stringify(schemaWire), { status: 200 });
+    }
+    return new Response("unexpected", { status: 500 });
+  }));
+}
+
+/** The read row holding one field's Edit button. */
+function row(path: string) {
+  return screen.getByRole("button", { name: `Edit ${path}` }).parentElement as HTMLElement;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("setOperation", () => {
+  it("nests a value under the deepest table that exists", () => {
+    expect(setOperation(config, ["steps", SECURITY, "verifier", "environment_mode"], "shared")).toEqual({
+      op: "set",
+      path: ["steps", SECURITY, "verifier"],
+      value: { environment_mode: "shared" },
+    });
+  });
+
+  it("sets the field itself when its table exists", () => {
+    expect(setOperation(config, ["steps", VALIDATOR, "verifier", "environment_mode"], "shared")).toEqual({
+      op: "set",
+      path: ["steps", VALIDATOR, "verifier", "environment_mode"],
+      value: "shared",
+    });
+  });
+});
+
+describe("TaskTomlPanel", () => {
+  it("shows the task's and each step's verifier mode", async () => {
+    stubSchema();
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} devUserId="dev" onSave={vi.fn()} />,
+      { wrapper: wrapper() },
+    );
+
+    const panel = await screen.findByRole("region", { name: "task.toml" });
+    expect(await within(panel).findByText(/Harbor \S+ · schema/)).toBeInTheDocument();
+    expect(row("verifier.environment_mode")).toHaveTextContent("shared");
+    expect(row(`steps.${VALIDATOR}.verifier.environment_mode`)).toHaveTextContent("separate");
+    expect(row(`steps.${SECURITY}.verifier.environment_mode`)).toHaveTextContent("unset");
+    expect(screen.getByTestId("task-toml-source")).toHaveTextContent('environment_mode = "separate"');
+  });
+
+  it("stages a step's verifier mode and saves it as one compilable operation", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    const onSave = vi.fn(async () => undefined);
+    render(
+      <TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} devUserId="dev" onSave={onSave} />,
+      { wrapper: wrapper() },
+    );
+
+    const path = `steps.${SECURITY}.verifier.environment_mode`;
+    await user.click(await screen.findByRole("button", { name: `Edit ${path}` }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "separate");
+
+    expect(screen.getByText("1 change staged")).toBeInTheDocument();
+    expect(row(path)).toHaveTextContent("separate");
+    expect(row(path)).toHaveTextContent("staged");
+    await user.click(screen.getByRole("button", { name: "Save as new version" }));
+
+    expect(onSave).toHaveBeenCalledWith(schemaWire.schema_digest, [
+      { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "separate" } },
+    ]);
+    expect(await screen.findByText("task.toml")).toBeInTheDocument();
+    expect(screen.queryByText("1 change staged")).not.toBeInTheDocument();
+  });
+
+  it("offers no Edit without a save path", async () => {
+    stubSchema();
+    render(<TaskTomlPanel taskToml={codeReviewTask.task_toml} config={config} devUserId="dev" />, {
+      wrapper: wrapper(),
+    });
+
+    expect(await screen.findAllByText("shared")).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+  });
+
+  it("links to the draft when its own unsaved edits block the save", async () => {
+    stubSchema();
+    const user = userEvent.setup();
+    const draftId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+    render(
+      <TaskTomlPanel
+        taskToml={codeReviewTask.task_toml}
+        config={config}
+        devUserId="dev"
+        onSave={() => Promise.reject(new DraftHasChangesError(draftId))}
+      />,
+      { wrapper: wrapper() },
+    );
+
+    await user.click(await screen.findByRole("button", { name: `Edit steps.${VALIDATOR}.verifier.environment_mode` }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Environment mode" }), "shared");
+    await user.click(screen.getByRole("button", { name: "Save as new version" }));
+
+    expect(await screen.findByRole("link", { name: "Open the draft" })).toHaveAttribute("href", `/tasks/drafts/${draftId}`);
+    expect(screen.getByText("1 change staged")).toBeInTheDocument();
+  });
+});
+
+describe("ConfigSection in edit mode (the draft editor)", () => {
+  const schema: AuthoringTaskSchema = {
+    harborVersion: schemaWire.harbor_version,
+    schemaVersion: schemaWire.schema_version,
+    schemaDigest: schemaWire.schema_digest,
+    root: schemaWire.root as Record<string, JsonValue>,
+  };
+
+  it("gives each step its own verifier fields and stages a compilable operation", async () => {
+    const user = userEvent.setup();
+    const onOperation = vi.fn();
+    render(
+      <ConfigSection
+        schema={schema}
+        fieldKey="steps"
+        node={(schemaWire.root.properties as Record<string, Record<string, JsonValue>>).steps}
+        config={config}
+        onOperation={onOperation}
+        defaultOpen
+      />,
+    );
+
+    const modes = screen.getAllByRole("combobox", { name: "Environment mode" });
+    expect(modes).toHaveLength(8);
+    expect(modes[VALIDATOR]).toHaveValue("separate");
+    expect(modes[SECURITY]).toHaveValue("");
+    await user.selectOptions(modes[SECURITY], "shared");
+
+    expect(onOperation).toHaveBeenCalledWith(
+      { op: "set", path: ["steps", SECURITY, "verifier"], value: { environment_mode: "shared" } },
+      ["steps", SECURITY, "verifier", "environment_mode"],
+    );
+    expect(screen.getByText("Edit Steps as JSON")).toBeInTheDocument();
+  });
+});
