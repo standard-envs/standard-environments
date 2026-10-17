@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-prompts-sticky-paper"
+  at: "2026-10-17T17:10:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the runtime schema readiness paragraph against services/api/src/ge_api/db/schema_revision.py (ALEMBIC_HEAD) and migrations/versions/20261017_prompt_workspace_views.py (revision, down_revision); test_migrations.py::test_runtime_schema_revision_is_the_single_alembic_head passes. The rest of the note was not re-read."
+  details: "Runtime schema head sentence moved to c4d2f8a17e05 (prompt_workspace_views) after b7e1a6c93f20."
