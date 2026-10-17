@@ -1,0 +1,270 @@
+"""Exercise the read-only PR watcher with GitHub-shaped responses."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+SPEC = importlib.util.spec_from_file_location(
+    "watch_pr", Path(__file__).parents[2] / "scripts" / "watch_pr.py"
+)
+assert SPEC and SPEC.loader
+watcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(watcher)
+HEAD = "a" * 40
+OLD = "b" * 40
+
+
+def comment(number=1, body="Please fix this", *, kind="issue_comment", **fields):
+    """Build the common GitHub comment and review response fields."""
+    return {
+        "id": number,
+        "body": body,
+        "kind": kind,
+        "user": {"login": watcher.BOT},
+        "html_url": f"https://github.com/o/r/pull/1#issuecomment-{number}",
+        **fields,
+    }
+
+
+def data(*records, head=HEAD, checks=()):
+    """Build one completely collected poll response."""
+    return {"head": head, "state": "open", "records": list(records), "checks": checks}
+
+
+def options(tmp_path, **changes):
+    """Create bounded watcher options without invoking the CLI."""
+    return argparse.Namespace(
+        **{
+            "repo": "o/r",
+            "pr": 1,
+            "state": tmp_path / "state.json",
+            "timeout": 10,
+            "interval": 1,
+            "once": True,
+            "max_errors": 2,
+            "stop_on_event": False,
+            "bot_login": watcher.BOT,
+            **changes,
+        }
+    )
+
+
+def test_baseline_backlog_restart_new_and_edited_comments():
+    """Existing feedback is listed once; restarts detect new and edited bodies."""
+    original = comment()
+    previous, events = watcher.transition({}, data(original))
+    assert events[0]["backlog"] == [original["html_url"]]
+    assert watcher.transition(json.loads(json.dumps(previous)), data(original))[1] == []
+    edited = comment(body="Changed feedback")
+    updated, events = watcher.transition(previous, data(edited, comment(2)))
+    assert [e["event"] for e in events] == ["comment_edited", "comment_added"]
+    assert watcher.transition(updated, data(edited, comment(2)))[1] == []
+
+
+def test_empty_or_stale_evidence_never_means_complete():
+    """Silence, pending reviews and old-head reviews do not prove completion."""
+    stale = comment(
+        kind="review",
+        commit_id=OLD,
+        submitted_at="2026-10-17T12:00:00Z",
+        state="COMMENTED",
+    )
+    pending = comment(2, kind="review", commit_id=HEAD, state="PENDING")
+    assert watcher.codex_states(data(stale, pending)) == {
+        "review": {"status": "missing"}
+    }
+
+
+def test_submitted_review_is_bound_to_current_head_and_known_bot():
+    """A submitted Codex review proves current-head completion regardless of verdict."""
+    review = comment(
+        kind="review",
+        commit_id=HEAD,
+        submitted_at="2026-10-17T12:00:00Z",
+        state="CHANGES_REQUESTED",
+    )
+    assert (
+        watcher.codex_states(data(review))["submitted_review"]["status"] == "completed"
+    )
+    review["user"] = {"login": "fake-codex-user"}
+    assert watcher.codex_states(data(review)) == {"review": {"status": "missing"}}
+
+
+def test_edited_summary_has_independent_head_bound_lane_states():
+    """Structured summary edits preserve failures and exclude stale lane results."""
+    lanes = {
+        "code_review": {"commit_sha": HEAD, "status": "failed"},
+        "security_review": {"commit_sha": OLD, "status": "completed"},
+    }
+    record = comment(body="<!-- codex-review-state:v1 " + json.dumps(lanes) + " -->")
+    previous, _ = watcher.transition({}, data(record))
+    assert previous["codex"]["summary:code_review"]["status"] == "failed"
+    assert "summary:security_review" not in previous["codex"]
+    lanes["code_review"]["status"] = "completed"
+    record["body"] = "<!-- codex-review-state:v1 " + json.dumps(lanes) + " -->"
+    _, events = watcher.transition(previous, data(record))
+    assert [e["event"] for e in events] == ["comment_edited", "codex_state"]
+    assert events[1]["status"] == "completed"
+    _, events = watcher.transition(previous, data(record, head=OLD))
+    assert events[0]["event"] == "head_changed"
+    assert all(e.get("source") != "summary:code_review" for e in events)
+
+
+def test_quota_comment_is_alerted_without_claiming_head_coverage():
+    """Unscoped usage-limit comments remain diagnostic feedback, not completion."""
+    previous, _ = watcher.transition({}, data())
+    _, events = watcher.transition(
+        previous, data(comment(body="Codex usage limit reached"))
+    )
+    assert events[0]["diagnostic"].startswith("quota")
+    assert watcher.codex_states(data(comment(body="Codex usage limit reached"))) == {
+        "review": {"status": "missing"}
+    }
+
+
+def test_check_completion_uses_latest_trusted_run_and_real_conclusion():
+    """An older success or unrelated app cannot hide a new failed Codex check."""
+    check = {
+        "id": 20,
+        "name": "Codex review",
+        "head_sha": HEAD,
+        "app": {"slug": watcher.APP},
+        "status": "completed",
+        "conclusion": "failure",
+        "html_url": "https://github.com/check/20",
+    }
+    checks = [check, {**check, "id": 10, "conclusion": "success"}]
+    assert (
+        watcher.codex_states(data(checks=checks))["check:Codex review"]["status"]
+        == "failed"
+    )
+    assert watcher.codex_states(data(checks=[{**check, "app": {"slug": "other"}}])) == {
+        "review": {"status": "missing"}
+    }
+    assert (
+        watcher.codex_states(data(checks=[{**check, "status": "in_progress"}]))[
+            "check:Codex review"
+        ]["status"]
+        == "running"
+    )
+
+
+def test_snapshot_flattens_all_pages_and_detects_head_races(monkeypatch):
+    """Keep later-page feedback and checks; reject mixed-head polls."""
+    api = Mock(
+        side_effect=[
+            {"head": {"sha": HEAD}, "state": "open"},
+            [[comment()], [comment(2)]],
+            [[]],
+            [[]],
+            [{"check_runs": [{"id": 3}]}, {"check_runs": [{"id": 4}]}],
+            {"head": {"sha": HEAD}},
+        ]
+    )
+    monkeypatch.setattr(watcher, "api", api)
+    result = watcher.snapshot("o/r", 1, 100)
+    assert [r["id"] for r in result["records"]] == [1, 2]
+    assert [r["id"] for r in result["checks"]] == [3, 4]
+    api.side_effect = [
+        {"head": {"sha": HEAD}, "state": "open"},
+        [[]],
+        [[]],
+        [[]],
+        [{"check_runs": []}],
+        {"head": {"sha": OLD}},
+    ]
+    with pytest.raises(RuntimeError, match="head changed"):
+        watcher.snapshot("o/r", 1, 100)
+
+
+def test_api_is_paginated_read_only_and_time_bounded(monkeypatch):
+    """gh receives an explicit GET, all-page options and a finite subprocess timeout."""
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, "[[{}]]", ""))
+    monkeypatch.setattr(watcher.subprocess, "run", run)
+    monkeypatch.setattr(watcher.time, "monotonic", lambda: 10)
+    assert watcher.api("repos/o/r/issues/1/comments", 12, pages=True) == [[{}]]
+    args, kwargs = run.call_args
+    assert args[0] == [
+        "gh",
+        "api",
+        "--method",
+        "GET",
+        "repos/o/r/issues/1/comments",
+        "--paginate",
+        "--slurp",
+    ]
+    assert kwargs["timeout"] == 2
+    with pytest.raises(TimeoutError):
+        watcher.api("repos/o/r", 9)
+
+
+def test_watch_persists_baseline_then_alerts_only_once_on_restart(
+    tmp_path, monkeypatch
+):
+    """Each complete poll survives restart, including its comment fingerprints."""
+    monkeypatch.setattr(watcher, "snapshot", lambda *_: data(comment()))
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+    args = options(tmp_path)
+    assert watcher.watch(args) == 0
+    assert emit.call_count == 1
+    assert json.loads(args.state.read_text())["target"] == "o/r#1"
+    assert watcher.watch(args) == 0
+    assert emit.call_count == 1
+
+
+def test_errors_back_off_and_stop_without_destroying_baseline(tmp_path, monkeypatch):
+    """Repeated API failures deduplicate alerts and stop at a bounded error count."""
+    monkeypatch.setattr(
+        watcher, "snapshot", Mock(side_effect=RuntimeError("HTTP 429 quota"))
+    )
+    sleep = Mock()
+    monkeypatch.setattr(watcher.time, "sleep", sleep)
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+    args = options(tmp_path, once=False)
+    assert watcher.watch(args) == 1
+    assert emit.call_args.args[0]["event"] == "poll_error"
+    assert emit.call_count == 1
+    sleep.assert_called_once_with(2)
+    assert not json.loads(args.state.read_text()).get("initialized")
+
+
+def test_timeout_never_turns_missing_review_into_completion(tmp_path, monkeypatch):
+    """The global deadline has a distinct exit and never invents review evidence."""
+    monkeypatch.setattr(watcher.time, "monotonic", Mock(side_effect=[0, 11]))
+    emit = Mock()
+    monkeypatch.setattr(watcher, "emit", emit)
+    assert watcher.watch(options(tmp_path)) == 2
+    emit.assert_called_once_with({"event": "watch_timeout"})
+
+
+def test_invalid_state_does_not_rebaseline(tmp_path):
+    """Broken or mismatched durable state must fail instead of hiding fresh feedback."""
+    args = options(tmp_path)
+    args.state.write_text("not JSON")
+    with pytest.raises(ValueError):
+        watcher.watch(args)
+    args.state.write_text(json.dumps({"version": 1, "target": "other/repo#1"}))
+    with pytest.raises(ValueError, match="another PR"):
+        watcher.watch(args)
+
+
+@pytest.mark.parametrize("duration", ["nan", "inf", "-1", "0"])
+def test_cli_rejects_unbounded_or_nonpositive_durations(monkeypatch, duration):
+    """Invalid durations fail parsing before any GitHub request can run."""
+    monkeypatch.setattr(
+        watcher.argparse._sys,
+        "argv",
+        ["watch_pr.py", "1", "--repo", "o/r", "--timeout", duration],
+    )
+    with pytest.raises(SystemExit) as error:
+        watcher.main()
+    assert error.value.code == 2

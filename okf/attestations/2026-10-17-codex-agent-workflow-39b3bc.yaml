@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/agent-workflow"
+  at: "2026-10-17T14:20:01Z"
+  kind: reread
+  status: pass
+  method: "Read CLAUDE.md, AGENTS.md, scripts/review_receipt.py, scripts/watch_pr.py and the pre-push hook; documented Luna review instructions, existing changed-surface verification and the read-only event watcher."

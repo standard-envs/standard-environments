@@ -67,12 +67,12 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 1. Never commit on `main`.
 2. Fast-forward the root `main` to `origin/main` before creating a worktree or reporting status.
 3. One purpose per PR, about a thousand hand-written lines, with a one-line reason in the body when larger.
-4. Every opened non-draft PR enters `/compound-engineering:ce-babysit-pr`.
+4. Claude Code sessions enter `/compound-engineering:ce-babysit-pr` for every opened non-draft PR; Codex sessions use the read-only watcher in the Codex workflow below unless the principal requests babysitting.
 5. Run `/compound-engineering:ce-noslop` on the comments, docstrings and docs a change adds, not on PR bodies.
 6. Before the first push of a branch that changes anything but Markdown, an independent headless session reviews it once using Codex for Codex sessions and Claude Code for Claude Code sessions, and its findings are fixed under rule 8 without another pass; the pre-push hook refuses such a first push that contains no reviewed commit and asks no review of a Markdown-only branch.
    Codex sessions run this command as a background process with an output watcher:
    ```
-   uv run python scripts/review_receipt.py codex --model gpt-6.1-sol --effort high
+   uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh
    ```
    This launches `codex exec review` against the merge base with `origin/main`, retains native JSONL events in `.review/`, and records the explicit model, reasoning effort, reviewed head/base, exit status and transcript hash in its Codex receipt; only a completed turn with a review message on an unchanged clean tree gets a receipt.
    Claude Code sessions run this command as a background process with an output watcher:
@@ -81,11 +81,11 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    ```
    A Claude report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose; a dirty tree gets no receipt.
 
-7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate, pushes, opens the PR and babysits it.
+7. That review is its own headless session in the CLI named by rule 6, not a delegated agent, so Agents rule 1 does not bind it; after fixing its findings the session pings the principal only for a suggestion worth their time, then runs the gate through the push, opens the PR and starts the watcher required by rule 4.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 9. GitHub Actions runs no tests: the pre-push gate is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
-11. The gate runs once, on a branch's first push; a small review-round fix runs only the tests it adds or touches plus ruff, mypy, `tsc` and eslint on the files it changed, then pushes with `--no-verify`.
+11. The first push runs the changed-surface gate selected by `.githooks/pre-push` from the complete PR diff, with `GE_PRE_PUSH_FULL=1` reserved for an explicit full-gate request; a small review-round fix runs only the tests it adds or touches plus ruff, mypy, `tsc` and eslint on the files it changed, then pushes with `--no-verify`.
 
 ## After merge
 
@@ -96,8 +96,30 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Agents
 
 1. Agents a Claude Code session delegates to run on Sonnet 5.5 unless the principal names another model, and never spawn subagents, teams or workflows, unless requested.  When spawning agents, always make sure they do not spawn additional agents under them.  You are the main orchestrator.
-2. Codex sessions choose their own model and are not bound by rule 1, but need to choose a codex model, preferably GPT 6.1 Sol high for moderate to high complexity and GPT-6 Luna High for Lower complexity workhorse type tasks.
+2. Codex sessions follow the Codex workflow below and are not bound by rule 1.
 3. No long command holds a session in the foreground: the gate, a push that runs it, a test suite, a build, a server or a headless review is started as a background process with a watcher on its output, and the session stays free while it runs.
+
+
+## Codex workflow
+
+1. Launch the main Codex orchestrator on `gpt-6-astra`, which owns task boundaries, delegation, integration, evidence and the final report; repository instructions cannot change an already-running session's model.
+2. Delegate bounded work with a clear expected result and an established implementation pattern to `gpt-6-luna` at `xhigh`, including routine edits, focused tests, documentation and review triage.
+3. Delegate work with uncertain causes, interacting components, new interfaces, concurrency, migrations, authorization or data-integrity consequences to `gpt-6.1-sol` at `high`, even when the diff is small.
+4. Escalate a Luna task to Sol when it finds ambiguity that affects behavior or cannot make progress after one attempted fix, passing its evidence instead of restarting the investigation.
+5. Give each worker the worktree path, owned files, expected behavior, relevant constraints and verification command, and tell it not to delegate further.
+6. Use a fresh worker context with explicit model and reasoning settings, keep parallel workers on disjoint files, and run test suites and gates serially across the clone.
+7. Keep trivial operations in the orchestrator when delegation would cost more than the work, and report unavailable requested models instead of silently substituting one.
+8. Run the independent headless review in Git rule 6 on Luna `xhigh`, applying PR Review Toolkit's `code-reviewer` instructions and only the additional review aspects relevant to the diff in that same session.
+9. Resolve PR Review Toolkit from the installed plugin registry, including the Claude plugin registry when Codex has no copy, and read its agent Markdown as review instructions rather than assuming Claude slash commands execute in Codex.
+10. The review session must report the plugin path and aspects actually read, review the merge-base diff with related code as needed, and return evidence-backed findings without spawning agents, editing files or running another review of itself.
+11. If PR Review Toolkit is unavailable, use an installed Cursor Thermos review plugin after reading its entrypoint, or report that neither requested plugin is available before using native Codex review alone.
+12. Select verification from changed files and their affected behavior, retain owning suites and shared contract checks selected by the hook, and report that selected language checks can still cover the whole project.
+13. Do not run the selected gate manually and again through the push, and record the exact scope, commands, results and skips rather than describing a selected gate as a full gate.
+14. After opening or updating a PR, run `scripts/watch_pr.py` as a background process using the invocation in `okf/runbooks/pre-push-reviews.md`, and inspect only its emitted events rather than repeatedly asking an agent to poll GitHub.
+15. Process new or edited comments and current-head review results once, route bounded fixes to Luna and difficult fixes to Sol, and re-arm the watcher with the same state file after handling an event.
+16. A quiet watcher, an old-head review, an absent Codex check or an exhausted reviewer quota is not a completed review, and the final report names any review still pending or unavailable.
+17. The watcher only observes GitHub, stops at its runtime limit or PR closure, and grants no authority to merge, enable auto-merge or update the base branch.
+18. Report whether monitoring is active or stopped and how to resume it, because a local watcher is session-bound development tooling and is not a durable service.
 
 
 ## Behavior guidelines to operate with maximum efficiency
