@@ -443,6 +443,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/harnesses")
         or _is_authoring_path(path)
         or path.startswith("/catalog/")
+        # A posted trial set is a read whose body is filtered to the caller.
+        or path.startswith("/observability/")
         # Definitions are authenticated and run rows include `requested_by`;
         # mutations return those same principal-bearing rows.
         or path == "/dataset-pipelines"

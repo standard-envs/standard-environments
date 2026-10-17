@@ -221,6 +221,64 @@ async def test_round_snapshot_keeps_public_members_and_refuses_private_members(
     assert (await client.get(url, headers=as_user(STRANGER))).status_code == 404
 
 
+async def test_trial_set_snapshot_observes_listed_trials_and_refuses_hidden_ones(
+    client, session, users, tmp_path
+):
+    """A leaderboard row's evidence is read as one set under the round rule."""
+    from uuid import uuid4
+
+    task = await _task(session, name="set-metrics", visibility=TaskVisibility.BENCHMARK)
+    first = await _run(session, tmp_path, task=task)
+    second = await _run(session, tmp_path, task=task)
+    ids = [str(first.trial_id), str(second.trial_id)]
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [*ids, ids[0]]},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 200, response.text
+    _assert_private_cache_boundary(response)
+    assert set(response.json()["trials"]) == set(ids)
+    assert response.json()["group"] is None
+    unknown = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [ids[0], str(uuid4())]},
+        headers=as_user(STRANGER),
+    )
+    assert unknown.status_code == 404
+    empty = await client.post(
+        "/observability/trials", json={"trial_ids": []}, headers=as_user(STRANGER)
+    )
+    assert empty.status_code == 422
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    hidden = await client.post(
+        "/observability/trials", json={"trial_ids": ids}, headers=as_user(STRANGER)
+    )
+    assert hidden.status_code == 404
+    owner = await client.post(
+        "/observability/trials", json={"trial_ids": ids}, headers=as_user(RUNNER)
+    )
+    assert owner.status_code == 200, owner.text
+
+
+async def test_trial_set_snapshot_refuses_an_oversized_set(
+    client, session, users, tmp_path, monkeypatch
+):
+    """A pooled row larger than the snapshot limit is refused whole, never truncated."""
+    from ge_api.services import observability
+
+    task = await _task(session, name="set-limit", visibility=TaskVisibility.BENCHMARK)
+    trial = await _run(session, tmp_path, task=task)
+    monkeypatch.setattr(observability, "MAX_SNAPSHOT_BYTES", 16)
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(trial.trial_id)]},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 413
+
+
 async def test_cold_read_populates_cache_and_next_read_skips_artifacts(
     client, session, users, tmp_path, monkeypatch
 ):
