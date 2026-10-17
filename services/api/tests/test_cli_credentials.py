@@ -876,6 +876,7 @@ async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
             manifest_digest="sha256:" + "d" * 64,
             folders=["review-security"],
             label=None,
+            owner_only=False,
         )
 
     monkeypatch.setattr(api_cli, "session_scope", fake_scope)
