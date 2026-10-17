@@ -684,8 +684,9 @@ it("reports a failed retry-state request instead of hiding the control", async (
   );
 
   expect(
-    await screen.findByText("Trial traces request failed with HTTP 503"),
+    await screen.findByText("retry state unavailable"),
   ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 });
 
 it("links to a terminal grading replacement with its real status", async () => {

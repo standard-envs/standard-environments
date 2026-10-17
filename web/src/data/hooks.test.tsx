@@ -12,6 +12,7 @@ import {
 } from "@/contracts";
 
 import * as fixtures from "./fixtures";
+import { trialDetail } from "./trial.test-support";
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
 import * as datasetApi from "./dataset-client";
@@ -2038,8 +2039,18 @@ describe("useWorkspace with a live trial", () => {
   const liveRef = "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0";
   const INGESTED_TRIAL = "9685c7af-2e5b-49d0-8eb9-e7fe3c5d7979";
 
+  /** Provide recorded metadata once a stream names its ingested trial. */
+  beforeEach(() => {
+    vi.spyOn(api, "fetchApiTrial").mockImplementation(
+      /** Return the detail for the id authorized by the query. */
+      async (id) => trialDetail(id),
+    );
+  });
+
   it("streams preview data, resumes its cursor, and replaces it with terminal ATIF", async () => {
-    const fetchTranscript = vi.spyOn(api, "fetchTranscript");
+    const fetchTranscript = vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+      ...fixtures.transcript, trialId: "36af7554-ad7d-4141-b9bb-d31b12933aa0", agentVersion: "0.145.0",
+    });
     const fetchGrade = vi.spyOn(api, "fetchGrade");
     let calls = 0;
     const stream = vi
@@ -2105,6 +2116,7 @@ describe("useWorkspace with a live trial", () => {
     await waitFor(() =>
       expect(mounted.result.current.resources.transcript).toMatchObject({
         trialId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+        agentVersion: "0.145.0",
         status: "complete",
         costUsd: 0.3,
         costMeasurementSource: "atif_final_metrics",
@@ -2118,9 +2130,9 @@ describe("useWorkspace with a live trial", () => {
       JSON.stringify(mounted.result.current.resources.transcript),
     ).not.toContain("working");
     // The recorded row is looked up only under the ingested id the terminal event named.
-    expect(fetchTranscript.mock.calls.map(([id]) => id)).toEqual([
+    await waitFor(() => expect(fetchTranscript.mock.calls.map(([id]) => id)).toEqual([
       "36af7554-ad7d-4141-b9bb-d31b12933aa0",
-    ]);
+    ]));
     expect(fetchGrade).not.toHaveBeenCalled();
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
@@ -2194,7 +2206,7 @@ describe("useWorkspace with a live trial", () => {
     const fetchRecorded = vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue(null);
     const { Wrapper } = wrapper();
     renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
-    await waitFor(() => expect(fetchRecorded).toHaveBeenCalledWith(trialId, expect.any(AbortSignal)));
+    await waitFor(() => expect(fetchRecorded).toHaveBeenCalledWith(trialId, expect.any(AbortSignal), undefined, trialDetail(trialId)));
   });
 
   it("shows the recorded version once a live reference's trial is ingested (code review 64bb60d71)", async () => {
@@ -2243,7 +2255,7 @@ describe("useWorkspace with a live trial", () => {
         agentVersionCheck: "match",
       }),
     );
-    expect(fetchTranscript).toHaveBeenCalledWith(trialId, "dev-contributor");
+    expect(fetchTranscript).toHaveBeenCalledWith(trialId, "dev-contributor", trialDetail(trialId));
     expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain(
       "streamed-final",
     );
@@ -4580,6 +4592,7 @@ const listingRow = () => ({
 
 it("preserves recorded partial usage when terminal playback replaces the transcript", async () => {
   const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+  vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId));
   const retainedMetrics = { total_trajectories: 8, observed_trajectories: 8, known_prompt_tokens: 600, prompt_tokens_covered_trajectories: 6, known_cached_tokens: null, cached_tokens_covered_trajectories: 0, known_completion_tokens: 60, completion_tokens_covered_trajectories: 6, known_cost_usd: null, cost_usd_covered_trajectories: 0, estimated_cost_usd: 0.5, estimated_trajectories: 6, pricing_basis: "Frozen catalog token rates" };
   vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, costUsd: null, retainedMetrics });
   vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
@@ -4614,26 +4627,28 @@ it.each([
   /** The status the merged transcript carries mid-replay for one recorded status. */
   async (recorded, shown) => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId));
     vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, status: recorded });
     replayingStream(trialId);
     const { Wrapper } = wrapper();
     const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
 
     await waitFor(() => expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain("replayed"));
-    expect(mounted.result.current.resources.transcript?.status).toBe(shown);
+    await waitFor(() => expect(mounted.result.current.resources.transcript?.status).toBe(shown));
     if (shown !== "running") expect(mounted.result.current.resources.transcript?.phase ?? null).toBeNull();
   },
 );
 
 it("shows a finished trial's recorded cost, not the replay's estimate", async () => {
   const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+  vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId));
   vi.spyOn(api, "fetchTranscript").mockResolvedValue({ ...fixtures.transcript, trialId, status: "error", costUsd: 0.15, retainedMetrics: undefined });
   replayingStream(trialId);
   const { Wrapper } = wrapper();
   const mounted = renderHook(() => useWorkspace(fixtures.TASK_ID, trialId, intents, "dev-contributor"), { wrapper: Wrapper });
 
   await waitFor(() => expect(JSON.stringify(mounted.result.current.resources.transcript)).toContain("replayed"));
-  expect(mounted.result.current.resources.transcript?.costUsd).toBe(0.15);
+  await waitFor(() => expect(mounted.result.current.resources.transcript?.costUsd).toBe(0.15));
 });
 
 it("summarizes a huge argument without splitting the whole value into lines", () => {

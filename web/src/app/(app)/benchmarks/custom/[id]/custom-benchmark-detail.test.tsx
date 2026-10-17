@@ -1026,6 +1026,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
     artifacts: [],
   };
   vi.spyOn(taskQaApi, "qaRequest").mockImplementation(async (path, method, body) => {
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path.endsWith("/prompts"))
       return session.context.task_ids.length ? [{ path: "instruction.md" }] : [];

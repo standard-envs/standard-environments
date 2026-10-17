@@ -6,6 +6,7 @@ import type { Transcript } from "@/contracts";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
+import { trialDetail } from "@/data/trial.test-support";
 import * as hooks from "@/data/hooks";
 
 import { TrialReview } from "./trial-review";
@@ -28,8 +29,11 @@ function renderPage(trialId: string, transcript?: Transcript) {
     isLoading: false,
     error: null,
   } as unknown as ReturnType<typeof hooks.useWorkspace>);
+  if (api.isApiTrialId(trialId)) {
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB }));
+  }
   vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
-  vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded" } as api.PlatformJob);
+  vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded", submittedBy: "dev-contributor" } as api.PlatformJob);
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "run-analysis",
     version: "0.3.0",

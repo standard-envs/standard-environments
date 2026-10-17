@@ -378,6 +378,8 @@ describe("BenchmarksPage", () => {
       expect.objectContaining({ incompleteOffset: 1, missingOffset: 0 }),
     );
     const viewport = screen.getByRole("region", { name: "Benchmark leaderboard rounds" });
+    expect(within(viewport).getAllByRole("row")).toHaveLength(2);
+    await user.click(within(screen.getByRole("region", { name: "Completed benchmark rounds" })).getByRole("button", { name: "Refresh now" }));
     await waitFor(() => expect(within(viewport).getAllByRole("row")).toHaveLength(6));
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(viewport).toHaveStyle({ maxHeight: "270px" });
