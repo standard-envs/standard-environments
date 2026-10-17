@@ -29,6 +29,8 @@ from ge_api.prompt_workspace_schemas import (
     PromptPullRequestRead,
     PromptPullRequestStart,
     PromptTreeRead,
+    PromptViewRead,
+    PromptViewWrite,
 )
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.prompt_workspaces import (
@@ -42,6 +44,7 @@ from ge_api.services.prompt_workspaces import (
     push_pull_request,
     read_prompt_file,
     save_prompt_file,
+    save_view,
     set_picks,
 )
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
@@ -98,6 +101,27 @@ async def read_prompts(
         raise workspace_error(exc) from exc
     await session.commit()
     return listing
+
+
+@router.put(
+    "/{benchmark_id}/prompts/view",
+    response_model=PromptViewRead,
+    responses=_ERRORS,
+    summary="Remember the caller's ticked prompt files and bulk-edit tasks",
+)
+async def put_view(
+    benchmark_id: UUID,
+    body: PromptViewWrite,
+    principal: CurrentUser,
+    session: DbSession,
+) -> PromptViewRead:
+    """The caller's own ticks, kept per benchmark so any browser reopens them."""
+    try:
+        view = await save_view(session, principal, benchmark_id, body)
+    except WORKSPACE_FAILURES as exc:
+        raise workspace_error(exc) from exc
+    await session.commit()
+    return view
 
 
 @router.get(

@@ -41,6 +41,11 @@ const listingWireSchema = z.object({
       other_changes: z.array(z.string()),
     }),
   ),
+  view: z.object({
+    open_paths: z.array(z.string()),
+    selected_task_ids: z.array(z.string().uuid()),
+    saved: z.boolean(),
+  }),
 });
 
 const outcomeWireSchema = z.object({
@@ -100,6 +105,14 @@ export interface PromptListing {
   /** Edits of files the listing no longer shows (gone upstream or unpicked); they still reach a pull. */
   readonly unlisted: readonly PromptFile[];
   readonly tasks: readonly PromptTask[];
+  /** The caller's ticks from their last visit, wherever it was. */
+  readonly view: PromptView & { readonly saved: boolean };
+}
+
+/** One user's ticks on a benchmark's prompts: files open to edit, tasks picked for a bulk edit. */
+export interface PromptView {
+  readonly openPaths: readonly string[];
+  readonly selectedTaskIds: readonly string[];
 }
 
 /** The pull request a workspace opened on its repository. */
@@ -190,6 +203,11 @@ export async function fetchPromptListing(
       revisionId: task.revision_id,
       otherChanges: task.other_changes,
     })),
+    view: {
+      openPaths: wire.view.open_paths,
+      selectedTaskIds: wire.view.selected_task_ids,
+      saved: wire.view.saved,
+    },
   };
 }
 
@@ -331,6 +349,14 @@ export async function savePromptPicks(benchmarkId: string, picks: PromptPicks): 
   await fetchCustomBenchmarkJson(`${prompts(benchmarkId)}/picks`, {
     method: "PUT",
     body: JSON.stringify(picks),
+  });
+}
+
+/** Remembers the caller's ticks on this benchmark, replacing the last saved set. */
+export async function savePromptView(benchmarkId: string, view: PromptView): Promise<void> {
+  await fetchCustomBenchmarkJson(`${prompts(benchmarkId)}/view`, {
+    method: "PUT",
+    body: JSON.stringify({ open_paths: view.openPaths, selected_task_ids: view.selectedTaskIds }),
   });
 }
 

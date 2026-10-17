@@ -34,8 +34,10 @@ from test_repo_sources_api import (
 )
 
 from ge_api.db.tables import (
+    CustomBenchmark,
     DraftRevision,
     PromptWorkspace,
+    PromptWorkspaceView,
     RepoBenchmark,
     RepoImport,
     RepoImportTask,
@@ -1440,3 +1442,111 @@ async def test_benchmark_editor_cannot_read_repository_prompts(
     )
     assert grant.status_code == 204, grant.text
     assert (await _listing(client, benchmark_id, STRANGER)).status_code == 404
+
+
+async def _view(client, benchmark_id: str, body: dict, user: str = OWNER):
+    """PUT the caller's ticked prompt files and bulk-edit tasks as *user*."""
+    return await client.put(
+        f"/custom-benchmarks/{benchmark_id}/prompts/view",
+        json=body,
+        headers=as_user(user),
+    )
+
+
+async def test_the_listing_brings_back_the_callers_ticks_from_any_browser(
+    client, session, users, repo
+) -> None:
+    """2026-10-17: the Prompts tab's ticks live in the database, not one browser's
+    storage. The listing starts unsaved and empty, then returns what was put."""
+    benchmark_id, _ = await _linked(client, repo)
+    first = (await _listing(client, benchmark_id)).json()
+    assert first["view"] == {"open_paths": [], "selected_task_ids": [], "saved": False}
+    beta = first["tasks"][1]["task_id"]
+
+    put = await _view(
+        client,
+        benchmark_id,
+        {"open_paths": [SECURITY, ORCHESTRATOR], "selected_task_ids": [beta]},
+    )
+    assert put.status_code == 200, put.text
+    assert put.json() == {
+        "open_paths": [SECURITY, ORCHESTRATOR],
+        "selected_task_ids": [beta],
+        "saved": True,
+    }
+    again = (await _listing(client, benchmark_id)).json()["view"]
+    assert again == put.json()
+
+    cleared = await _view(
+        client, benchmark_id, {"open_paths": [], "selected_task_ids": []}
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert (await _listing(client, benchmark_id)).json()["view"] == {
+        "open_paths": [],
+        "selected_task_ids": [],
+        "saved": True,
+    }
+
+
+async def test_each_user_keeps_their_own_ticks(client, session, users, repo) -> None:
+    """An admin reading the owner's benchmark sees none of the owner's ticks, and their
+    own save leaves the owner's untouched; a stranger cannot save ticks at all."""
+    benchmark_id, _ = await _linked(client, repo)
+    assert (
+        await _view(client, benchmark_id, {"open_paths": [SECURITY]})
+    ).status_code == 200
+
+    admin = (await _listing(client, benchmark_id, "dev-admin")).json()["view"]
+    assert admin == {"open_paths": [], "selected_task_ids": [], "saved": False}
+    saved = await _view(client, benchmark_id, {"open_paths": [TEMPLATE]}, "dev-admin")
+    assert saved.status_code == 200, saved.text
+
+    assert (await _listing(client, benchmark_id)).json()["view"]["open_paths"] == [
+        SECURITY
+    ]
+    assert (await _listing(client, benchmark_id, "dev-admin")).json()["view"][
+        "open_paths"
+    ] == [TEMPLATE]
+    refused = await _view(client, benchmark_id, {"open_paths": [SECURITY]}, STRANGER)
+    assert refused.status_code == 404
+
+
+async def test_an_archived_benchmark_still_remembers_ticks(
+    client, session, users, repo
+) -> None:
+    """Archiving makes the prompts read-only; ticking which to read is not an edit."""
+    benchmark_id, _ = await _linked(client, repo)
+    archived = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/archive", headers=as_user(OWNER)
+    )
+    assert archived.status_code == 200, archived.text
+    saved = await _view(client, benchmark_id, {"open_paths": [REFERENCE]})
+    assert saved.status_code == 200, saved.text
+    assert (await _listing(client, benchmark_id)).json()["view"]["open_paths"] == [
+        REFERENCE
+    ]
+
+
+async def test_deleting_the_benchmark_takes_its_remembered_ticks(
+    client, session, users, repo
+) -> None:
+    """A delete is a delete: the views go with the benchmark they belong to."""
+    benchmark_id, _ = await _linked(client, repo)
+    assert (
+        await _view(client, benchmark_id, {"open_paths": [SECURITY]})
+    ).status_code == 200
+    preview = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/delete/preview", headers=as_user(OWNER)
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert await session.get(CustomBenchmark, UUID(benchmark_id)) is None
+    left = await session.scalar(
+        sa.select(sa.func.count()).select_from(PromptWorkspaceView)
+    )
+    assert left == 0

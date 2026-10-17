@@ -13,7 +13,7 @@ import {
   listingWire,
 } from "@/data/prompt-workspaces.test-support";
 
-import { fetchPromptListing } from "@/data/prompt-workspaces-client";
+import { fetchPromptListing, type PromptListing } from "@/data/prompt-workspaces-client";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 
 import { PromptsWorkspace } from "./prompts-workspace";
@@ -59,10 +59,29 @@ let listing: unknown;
 let fileText = "# Orchestrator\n";
 const calls: { method: string; url: string; body?: unknown }[] = [];
 
+/** Each benchmark's saved ticks, as `PUT /prompts/view` keeps them in the database. */
+interface ViewWire {
+  readonly open_paths: string[];
+  readonly selected_task_ids: string[];
+  readonly saved: boolean;
+}
+const views = new Map<string, ViewWire>();
+/** Seeds *benchmarkId*'s saved ticks, as if saved on an earlier visit. */
+const remember = (open_paths: string[], benchmarkId = BENCHMARK, selected_task_ids: string[] = []) =>
+  views.set(benchmarkId, { open_paths, selected_task_ids, saved: true });
+/** The open files the server holds for *benchmarkId*. */
+const savedOpen = (benchmarkId = BENCHMARK) => views.get(benchmarkId)?.open_paths ?? [];
+/** The benchmark id a prompts route names. */
+const benchmarkOf = (url: string) => url.split("/custom-benchmarks/")[1]?.split("/")[0] ?? "";
+/** Holds view saves until released, to test their order; null answers at once. */
+let viewGate: Promise<void> | null = null;
+
 beforeEach(() => {
   window.localStorage.clear();
   launched.length = 0;
   calls.length = 0;
+  views.clear();
+  viewGate = null;
   listing = twoTasks();
   fileText = "# Orchestrator\n";
   vi.stubGlobal(
@@ -71,7 +90,16 @@ beforeEach(() => {
       const url = String(input);
       const method = init?.method ?? "GET";
       calls.push({ method, url, body: init?.body });
-      if (url.endsWith("/prompts") && method === "GET") return Response.json(listing);
+      if (url.endsWith("/prompts") && method === "GET") {
+        const view = views.get(benchmarkOf(url));
+        return Response.json(view ? { ...(listing as object), view } : listing);
+      }
+      if (url.endsWith("/prompts/view") && method === "PUT") {
+        await viewGate;
+        const body = JSON.parse(String(init?.body)) as Omit<ViewWire, "saved">;
+        views.set(benchmarkOf(url), { ...body, saved: true });
+        return Response.json({ ...body, saved: true });
+      }
       if (url.includes("/prompts/files/") && method === "GET") return new Response(fileText);
       if (url.includes("/prompts/files/") && method === "DELETE") return new Response(null, { status: 204 });
       if (url.includes("/prompts/files/") && method === "PUT") {
@@ -167,7 +195,9 @@ it("opens a ticked skill file in an editor and saves it", async () => {
   await user.click(screen.getByRole("button", { name: `Save ${SKILL}` }));
 
   await waitFor(() =>
-    expect(calls.find((call) => call.method === "PUT")).toMatchObject({ body: "tighter" }),
+    expect(
+      calls.find((call) => call.method === "PUT" && call.url.includes("/prompts/files/")),
+    ).toMatchObject({ body: "tighter" }),
   );
 });
 
@@ -225,17 +255,202 @@ it("reopens a task instruction opened at the last visit", async () => {
 });
 
 it("drops a remembered file the benchmark no longer lists", async () => {
-  window.localStorage.setItem(
-    `ge.prompts.open.${BENCHMARK}`,
-    JSON.stringify(["src/plugin/skills/removed/SKILL.md", SKILL]),
-  );
+  remember(["src/plugin/skills/removed/SKILL.md", SKILL]);
   renderWorkspace();
 
   expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
   expect(screen.queryByRole("textbox", { name: "Edit src/plugin/skills/removed/SKILL.md" })).toBeNull();
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
+});
+
+it("brings back ticked task instructions from the last visit", async () => {
+  const user = userEvent.setup();
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]));
+  cleanup();
+
+  renderWorkspace();
+
+  expect(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-002" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" })).not.toBeChecked();
+});
+
+it("sends quick ticks in order, only the latest after the save in flight", async () => {
+  const user = userEvent.setup();
+  let release: () => void = () => {};
+  viewGate = new Promise<void>((resolve) => (release = resolve));
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+
+  await act(async () => release());
+
   await waitFor(() =>
-    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
+    expect(views.get(BENCHMARK)).toEqual({
+      open_paths: [SKILL],
+      selected_task_ids: [TASK, OTHER_TASK],
+      saved: true,
+    }),
   );
+  const saves = calls.filter((call) => call.url.endsWith("/prompts/view"));
+  expect(saves.map((call) => JSON.parse(String(call.body)))).toEqual([
+    { open_paths: [SKILL], selected_task_ids: [] },
+    { open_paths: [SKILL], selected_task_ids: [TASK, OTHER_TASK] },
+  ]);
+});
+
+it("starts afresh from the next user's ticks when the identity switches", async () => {
+  // The workspace stays mounted across a dev identity switch, so state kept for the first
+  // user would otherwise be shown, and saved, as the second user's view.
+  remember([SKILL]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The workspace as *devUserId* sees it, on one shared query client. */
+  const view = (devUserId: string) => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId={devUserId} onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(view("dev-contributor"));
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  views.clear();
+
+  rerender(view("dev-admin-2"));
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).not.toBeChecked();
+  expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).toBeNull();
+});
+
+it("never imports a browser's old ticks, which no user owns", async () => {
+  // The old key held only the benchmark id, so the first identity to open
+  // the tab on that origin would have taken another user's ticks as its own.
+  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
+  renderWorkspace();
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).not.toBeChecked();
+  expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).toBeNull();
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
+});
+
+it("prunes against this visit's fetch even when a saver from the last visit lands first", async () => {
+  // The unmounted saver's cache write counted as this visit's fetch, so the
+  // one-shot prune ran against the cached listing and the fresh one never pruned.
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [skill] = twoTasks().skills;
+  listing = listingWire({
+    skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
+    tasks: twoTasks().tasks,
+  });
+  remember([REMOVED, SKILL]);
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  let release: () => void = () => {};
+  viewGate = new Promise<void>((resolve) => (release = resolve));
+  /** The workspace on the one shared query client, as on a return to the tab. */
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  // The first visit's own fetch completes; only the return visit's fetch is held.
+  const first = render(view());
+  await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(client.getQueryState(promptWorkspaceKeys.listing("dev-contributor", BENCHMARK))?.fetchStatus).toBe("idle"));
+  first.unmount();
+  let arrive: (response: Response) => void = () => {};
+  stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
+  render(view());
+  await screen.findByRole("checkbox", { name: SKILL });
+
+  await act(async () => release());
+  await waitFor(() =>
+    expect(
+      client.getQueryData<PromptListing>(promptWorkspaceKeys.listing("dev-contributor", BENCHMARK))?.view
+        .selectedTaskIds,
+    ).toEqual([OTHER_TASK]),
+  );
+  await act(async () => arrive(Response.json({ ...twoTasks(), view: views.get(BENCHMARK) })));
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: `Edit ${REMOVED}` })).toBeNull());
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
+});
+
+it("comes back to the saved ticks while this visit's listing is still loading", async () => {
+  // A save left the cached listing's old view, so a return visit seeded
+  // stale ticks and a tick made before the refetch landed overwrote the saved ones.
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The workspace on the one shared query client, as on a return to the tab. */
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
+  );
+  const first = render(view());
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
+  first.unmount();
+  stubListing(() => new Promise<Response>(() => {}));
+
+  render(view());
+
+  expect(await screen.findByRole("checkbox", { name: SKILL })).toBeChecked();
+  expect(screen.getByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+});
+
+it("never prunes against the cached listing when a save lands before this visit's fetch", async () => {
+  const ADDED = "src/plugin/skills/review-orchestrator/NEW.md";
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  remember([ADDED, SKILL]);
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  stubListing(() => new Promise<Response>(() => {}));
+
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK]));
+  await user.click(screen.getByRole("checkbox", { name: "Select dev-contributor/ge-001" }));
+
+  await waitFor(() => expect(views.get(BENCHMARK)?.selected_task_ids).toEqual([OTHER_TASK, TASK]));
+  expect(savedOpen()).toEqual([ADDED, SKILL]);
+});
+
+it("never saves the ticks it only loaded", async () => {
+  remember([SKILL]);
+  renderWorkspace();
+
+  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
+});
+
+it("says so when the ticks could not be saved, and keeps them on screen", async () => {
+  const user = userEvent.setup();
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/prompts/view")
+        ? Response.json({ detail: "database unavailable" }, { status: 503 })
+        : base(input, init),
+    ),
+  );
+  renderWorkspace();
+  await user.click(await screen.findByRole("checkbox", { name: SKILL }));
+
+  expect(await screen.findByText(/Your ticks were not saved/)).toHaveTextContent("database unavailable");
+  expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked();
 });
 
 it("restores each benchmark's own open files when the workspace switches benchmark", async () => {
@@ -255,8 +470,8 @@ it("restores each benchmark's own open files when the workspace switches benchma
   rerender(view(OTHER));
 
   await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).not.toBeChecked());
-  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${OTHER}`) ?? "[]")).toEqual([]);
-  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
+  expect(savedOpen(OTHER)).toEqual([]);
+  expect(savedOpen()).toEqual([SKILL]);
   rerender(view(BENCHMARK));
   await waitFor(() => expect(screen.getByRole("checkbox", { name: SKILL })).toBeChecked());
 });
@@ -264,7 +479,7 @@ it("restores each benchmark's own open files when the workspace switches benchma
 it("never carries an unsaved draft into another benchmark", async () => {
   const user = userEvent.setup();
   const OTHER = "8f6f2d3c-1b4a-4e59-9c7d-0a1b2c3d4e5f";
-  window.localStorage.setItem(`ge.prompts.open.${OTHER}`, JSON.stringify([SKILL]));
+  remember([SKILL], OTHER);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // The other benchmark was visited before, so its listing renders at once.
   await client.fetchQuery({
@@ -298,12 +513,12 @@ it("prunes remembered files against the fresh listing, not a cached one", async 
     skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
     tasks: twoTasks().tasks,
   });
+  remember([REMOVED, SKILL]);
   await client.fetchQuery({
     queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
     queryFn: () => fetchPromptListing(BENCHMARK),
   });
   listing = twoTasks();
-  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED, SKILL]));
 
   render(
     <QueryClientProvider client={client}>
@@ -311,9 +526,7 @@ it("prunes remembered files against the fresh listing, not a cached one", async 
     </QueryClientProvider>,
   );
 
-  await waitFor(() =>
-    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
-  );
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
   expect(screen.queryByRole("textbox", { name: `Edit ${REMOVED}` })).toBeNull();
 });
 
@@ -321,14 +534,14 @@ it("prunes on a return visit while the cached listing is still fresh", async () 
   const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
   // The app's QueryClient keeps a listing fresh for 30 seconds (providers.tsx).
   // Review note (PR 839): the prune waits for a fetch made on this visit, never the cache,
-  // so without the hook's `refetchOnMount: "always"` storage stays [REMOVED, SKILL] (red).
+  // so without the hook's `refetchOnMount: "always"` the saved ticks stay [REMOVED, SKILL] (red).
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   listing = twoTasks();
+  remember([REMOVED, SKILL]);
   await client.fetchQuery({
     queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
     queryFn: () => fetchPromptListing(BENCHMARK),
   });
-  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED, SKILL]));
 
   render(
     <QueryClientProvider client={client}>
@@ -336,9 +549,7 @@ it("prunes on a return visit while the cached listing is still fresh", async () 
     </QueryClientProvider>,
   );
 
-  await waitFor(() =>
-    expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]),
-  );
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
 });
 
 /** Answers the listing GET with *answer*, every other request as the suite's stub. */
@@ -358,8 +569,8 @@ it("never prunes against the cached listing when this visit's fetch fails", asyn
   const ADDED = "src/plugin/skills/review-orchestrator/NEW.md";
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = promptWorkspaceKeys.listing("dev-contributor", BENCHMARK);
+  remember([ADDED, SKILL]);
   await client.fetchQuery({ queryKey: key, queryFn: () => fetchPromptListing(BENCHMARK) });
-  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([ADDED, SKILL]));
   stubListing(async () => Response.json({ detail: "unavailable" }, { status: 503 }));
 
   render(
@@ -369,7 +580,8 @@ it("never prunes against the cached listing when this visit's fetch fails", asyn
   );
 
   await waitFor(() => expect(client.getQueryState(key)?.status).toBe("error"));
-  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([ADDED, SKILL]);
+  expect(savedOpen()).toEqual([ADDED, SKILL]);
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
 });
 
 it("remembers a tick made before this visit's listing arrives", async () => {
@@ -389,7 +601,7 @@ it("remembers a tick made before this visit's listing arrives", async () => {
   await user.click(await screen.findByRole("checkbox", { name: SKILL }));
   unmount();
 
-  expect(JSON.parse(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`) ?? "[]")).toEqual([SKILL]);
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
 });
 
 it("keeps a remembered editor typed in before this visit's listing arrives", async () => {
@@ -401,11 +613,11 @@ it("keeps a remembered editor typed in before this visit's listing arrives", asy
     skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
     tasks: twoTasks().tasks,
   });
+  remember([REMOVED]);
   await client.fetchQuery({
     queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
     queryFn: () => fetchPromptListing(BENCHMARK),
   });
-  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([REMOVED]));
   let arrive: (response: Response) => void = () => {};
   stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
 
@@ -426,11 +638,11 @@ it("keeps a remembered editor typed in before this visit's listing arrives", asy
 it("keeps the cached workspace and its drafts when this visit's fetch fails", async () => {
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  remember([SKILL]);
   await client.fetchQuery({
     queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
     queryFn: () => fetchPromptListing(BENCHMARK),
   });
-  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
   let arrive: (response: Response) => void = () => {};
   stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
 

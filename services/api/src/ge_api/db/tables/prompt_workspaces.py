@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check
+from ge_api.db.base import Base, Timestamp, created_at, digest_check
 
 
 class PromptWorkspace(Base):
@@ -98,4 +98,35 @@ class PromptWorkspaceDraft(Base):
         sa.Uuid,
         sa.ForeignKey("task_drafts.draft_id", ondelete="CASCADE"),
         nullable=False,
+    )
+
+
+class PromptWorkspaceView(Base):
+    """One user's ticks on one benchmark's prompts: the files open to edit and the
+    tasks picked for a bulk edit, so they come back on the next visit anywhere."""
+
+    __tablename__ = "prompt_workspace_views"
+    # The primary key leads with the user; a benchmark delete cascades by this one.
+    __table_args__ = (
+        sa.Index("ix_prompt_workspace_views_benchmark_id", "benchmark_id"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    open_paths: Mapped[list[str]] = mapped_column(
+        sa.ARRAY(sa.Text), nullable=False, server_default=sa.text("'{}'")
+    )
+    selected_task_ids: Mapped[list[UUID]] = mapped_column(
+        sa.ARRAY(sa.Uuid), nullable=False, server_default=sa.text("'{}'")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.now()
     )
