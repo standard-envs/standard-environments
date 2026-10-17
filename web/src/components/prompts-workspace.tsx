@@ -32,36 +32,6 @@ import { cn } from "@/lib/utils";
 
 const PANEL = "border-b border-border-soft p-4 text-[13px]";
 
-/** Where a benchmark's open prompt files were kept in one browser before 2026-10-17; read
- * once to carry them into the database, then removed. */
-const legacyOpenSlot = (benchmarkId: string) => `ge.prompts.open.${benchmarkId}`;
-
-/** The files the browser remembered before the database did; storage may be off. */
-function readLegacyOpen(benchmarkId: string): string[] {
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(legacyOpenSlot(benchmarkId)) ?? "[]");
-    return Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Forgets the browser's copy once the database holds the ticks. */
-function forgetLegacyOpen(benchmarkId: string): void {
-  try {
-    window.localStorage.removeItem(legacyOpenSlot(benchmarkId));
-  } catch {
-    // Storage off: nothing was kept there to forget.
-  }
-}
-
-/** The ticks to start a visit from: the caller's saved view, or the browser's old copy
- * before they ever saved one. */
-function startingView(benchmarkId: string, view: PromptListing["view"]): PromptView {
-  if (view.saved) return view;
-  return { openPaths: readLegacyOpen(benchmarkId), selectedTaskIds: [] };
-}
-
 /** A view as one comparable string, to tell a change from the saved state. */
 const viewKey = (view: PromptView) => JSON.stringify([view.openPaths, view.selectedTaskIds]);
 
@@ -106,8 +76,6 @@ function useViewSaver(benchmarkId: string, devUserId: string) {
               setFailure(null);
               saved.current = next;
               if (!mounted.current) cache(next);
-              // The browser's old copy goes only once the database holds the ticks.
-              forgetLegacyOpen(benchmarkId);
             } catch (error) {
               setFailure(error instanceof Error ? error.message : String(error));
             }
@@ -182,15 +150,16 @@ function BenchmarkPromptsWorkspace({
   }, []);
   const [picking, setPicking] = useState(false);
   if (listing.data && baseline === null) {
-    const start = startingView(benchmarkId, listing.data.view);
     setBaseline(viewKey(listing.data.view));
-    setOpen(start.openPaths);
-    setSelected(new Set(start.selectedTaskIds));
+    setOpen(listing.data.view.openPaths);
+    setSelected(new Set(listing.data.view.selectedTaskIds));
   }
   // The first listing fetched this visit drops ticks it no longer lists; untouched ticks
   // take its view when saved there, and a failed fetch or an unsaved view changes nothing.
   const [pruned, setPruned] = useState(false);
-  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !pruned) {
+  // Not while fetching: the last visit's saver can write the cache first, which already
+  // counts as fetched after mount.
+  if (baseline !== null && listing.isSuccess && listing.isFetchedAfterMount && !listing.isFetching && !pruned) {
     const fresh = listing.data;
     const listed = openablePaths(fresh);
     const tasks = new Set(fresh.tasks.map((task) => task.taskId));

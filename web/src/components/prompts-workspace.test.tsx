@@ -13,7 +13,7 @@ import {
   listingWire,
 } from "@/data/prompt-workspaces.test-support";
 
-import { fetchPromptListing } from "@/data/prompt-workspaces-client";
+import { fetchPromptListing, type PromptListing } from "@/data/prompt-workspaces-client";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 
 import { PromptsWorkspace } from "./prompts-workspace";
@@ -263,31 +263,62 @@ it("sends quick ticks in order, only the latest after the save in flight", async
   ]);
 });
 
-it("carries the files this browser remembered into the database once", async () => {
+it("never imports a browser's old ticks, which no user owns", async () => {
+  // Review (PR 1026): the old key held only the benchmark id, so the first identity to open
+  // the tab on that origin would have taken another user's ticks as its own.
   window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
   renderWorkspace();
 
-  expect(await screen.findByRole("textbox", { name: `Edit ${SKILL}` })).toBeInTheDocument();
-  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
-  expect(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`)).toBeNull();
+  expect(await screen.findByRole("checkbox", { name: SKILL })).not.toBeChecked();
+  expect(screen.queryByRole("textbox", { name: `Edit ${SKILL}` })).toBeNull();
+  expect(calls.filter((call) => call.url.endsWith("/prompts/view"))).toEqual([]);
 });
 
-it("keeps the browser's old copy when its first save fails", async () => {
-  // Review (2026-10-17): the copy was removed when the save was sent, so a failed PUT lost it.
-  window.localStorage.setItem(`ge.prompts.open.${BENCHMARK}`, JSON.stringify([SKILL]));
-  const base = vi.mocked(fetch).getMockImplementation()!;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).endsWith("/prompts/view")
-        ? Response.json({ detail: "database unavailable" }, { status: 503 })
-        : base(input, init),
-    ),
+it("prunes against this visit's fetch even when a saver from the last visit lands first", async () => {
+  // Review (PR 1026): the unmounted saver's cache write counted as this visit's fetch, so the
+  // one-shot prune ran against the cached listing and the fresh one never pruned.
+  const REMOVED = "src/plugin/skills/review-orchestrator/OLD.md";
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [skill] = twoTasks().skills;
+  listing = listingWire({
+    skills: [{ ...skill, files: [...skill.files, { ...skill.files[0], path: REMOVED }] }],
+    tasks: twoTasks().tasks,
+  });
+  remember([REMOVED, SKILL]);
+  await client.fetchQuery({
+    queryKey: promptWorkspaceKeys.listing("dev-contributor", BENCHMARK),
+    queryFn: () => fetchPromptListing(BENCHMARK),
+  });
+  let release: () => void = () => {};
+  viewGate = new Promise<void>((resolve) => (release = resolve));
+  /** The workspace on the one shared query client, as on a return to the tab. */
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} />
+    </QueryClientProvider>
   );
-  renderWorkspace();
+  // The first visit's own fetch completes; only the return visit's fetch is held.
+  const first = render(view());
+  await user.click(await screen.findByRole("checkbox", { name: "Select dev-contributor/ge-002" }));
+  await waitFor(() => expect(client.getQueryState(promptWorkspaceKeys.listing("dev-contributor", BENCHMARK))?.fetchStatus).toBe("idle"));
+  first.unmount();
+  let arrive: (response: Response) => void = () => {};
+  stubListing(() => new Promise<Response>((resolve) => (arrive = resolve)));
+  render(view());
+  await screen.findByRole("checkbox", { name: SKILL });
 
-  expect(await screen.findByText(/Your ticks were not saved/)).toBeInTheDocument();
-  expect(window.localStorage.getItem(`ge.prompts.open.${BENCHMARK}`)).toBe(JSON.stringify([SKILL]));
+  await act(async () => release());
+  await waitFor(() =>
+    expect(
+      client.getQueryData<PromptListing>(promptWorkspaceKeys.listing("dev-contributor", BENCHMARK))?.view
+        .selectedTaskIds,
+    ).toEqual([OTHER_TASK]),
+  );
+  await act(async () => arrive(Response.json({ ...twoTasks(), view: views.get(BENCHMARK) })));
+
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: `Edit ${REMOVED}` })).toBeNull());
+  await waitFor(() => expect(savedOpen()).toEqual([SKILL]));
 });
 
 it("comes back to the saved ticks while this visit's listing is still loading", async () => {
